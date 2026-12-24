@@ -1412,12 +1412,15 @@ impl Conv {
     /// A keep-alive repeats the last byte of its direction: when that byte is part of a message
     /// of several segments, tshark leaves the probe to the reassembly and shows no `data`.
     fn note_joined(&mut self, seg: &TcpSeg, dir: usize, payload: &[u8], ann: &mut Annotation) {
+        let http = self.web.as_ref().is_some_and(|w| w.tunnel.is_none()) && !self.tls.bound;
         let (d, _) = self.pair(dir);
         if ann.loose == Loose::Probe {
+            // HTTP and DNS know which message has the byte; of the others only the last segment
+            // with data is looked at.
             let inside = d
                 .reasm_done
                 .is_some_and(|(start, end)| ge(seg.seq, start) && lt(seg.seq, end));
-            if d.marks.has(Marks::JOINED) || inside {
+            if ann.joined || inside || !http && d.marks.has(Marks::JOINED) {
                 ann.loose = Loose::None;
             }
         } else if !ann.drop_payload {

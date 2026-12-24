@@ -194,7 +194,8 @@ impl Pending {
         // joins, and completes the message when the analysis flags it).
         if rel == 0 {
             return match self.need {
-                Need::OneMore | Need::Chunks => len > self.contig,
+                // (a message that waits for one more segment is said to end at the next byte)
+                Need::OneMore | Need::Chunks => len > self.contig + 1,
                 // (past the end of the message: observed on 4.2.2, 4.4.7 and 4.6.4)
                 Need::Bytes(total) => len > total,
                 Need::Fin(_) | Need::Nothing => false,
@@ -377,7 +378,11 @@ impl Pending {
                     Step::Whole(walk.end)
                 }
                 Chunks::More if self.shrink() => Step::Wait,
-                Chunks::More | Chunks::Broken => Step::GiveUp,
+                Chunks::More => Step::GiveUp,
+                Chunks::Broken => {
+                    out.malformed();
+                    Step::GiveUp
+                }
             };
         }
         let mut tmp = scratch(mode);
@@ -826,7 +831,7 @@ pub(crate) fn place(
             cut: over.is_some() && !i.payload.is_empty(),
         };
     }
-    if let Some(old) = slot.take().filter(|p| !matches!(p.need, Need::Fin(_))) {
+    if let Some(old) = slot.take() {
         stash_away(stash, *old);
     }
     Place::Alone {
@@ -847,10 +852,8 @@ pub(crate) fn feed(
     let mut out = Outcome::default();
     let mut behind: &[u8] = &[];
     // A segment with no data is not reassembled, except a FIN that ends a body.
-    let ends_body = i.fin
-        && slot
-            .as_ref()
-            .is_some_and(|p| matches!(p.need, Need::Fin(_)) || p.until == usize::MAX);
+    let to_fin = |p: &Pending| matches!(p.need, Need::Fin(_)) || p.until == usize::MAX;
+    let ends_body = i.fin && (slot.as_deref().is_some_and(to_fin) || stash.iter().any(to_fin));
     if i.payload.is_empty() && !ends_body {
         return out;
     }
@@ -859,6 +862,7 @@ pub(crate) fn feed(
         Place::Joins => out.joined = true,
         Place::Again => {
             out.touched = true;
+            out.joined = true;
             return out;
         }
         Place::Dropped { cut } => {
@@ -889,7 +893,7 @@ pub(crate) fn feed(
                         // (observed: the segment is counted and listed twice).
                         twice = true;
                         p.add(p.contig, tail, i.frame);
-                        p.later_data = true;
+                        p.later_data = matches!(p.need, Need::Fin(_));
                         step = p.ends(i.fin);
                     } else {
                         behind = tail;
@@ -904,8 +908,10 @@ pub(crate) fn feed(
                     }
                     if len == 0 && !waits {
                         // The FIN another message of this direction waits for: this one, behind it,
-                        // ends too, and is read as it is (observed).
-                        step = p.read_as_is(mode, heads);
+                        // ends too if it has one segment, and is read as it is (observed).
+                        if !p.grown {
+                            step = p.read_as_is(mode, heads);
+                        }
                     } else if (ends || p.contig > before) && p.until <= p.contig {
                         step = p.read(muted, mode, heads, &mut out, i.fin);
                     } else if p.grown && p.until == 0 && off + len <= before {
@@ -1145,6 +1151,7 @@ impl DnsHeld {
             Place::Joins => out.joined = true,
             Place::Again => {
                 out.touched = true;
+                out.joined = true;
                 return out;
             }
             Place::Dropped { cut } => {
