@@ -821,10 +821,7 @@ impl Parsed {
             } else if name.eq_ignore_ascii_case(b"content-encoding") {
                 parsed.encoding = Some(value.to_vec());
             } else if name.eq_ignore_ascii_case(b"transfer-encoding") {
-                parsed.chunked |= value
-                    .to_ascii_lowercase()
-                    .windows(7)
-                    .any(|w| w == b"chunked");
+                parsed.chunked |= http::Coding::of(value) == http::Coding::Chunked;
             }
         }
         parsed.body = m.get(pos..).unwrap_or_default().to_vec();

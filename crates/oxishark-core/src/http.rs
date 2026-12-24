@@ -435,11 +435,37 @@ impl Awaited {
     }
 }
 
-/// Whether a `Transfer-Encoding` value says chunked.
-fn says_chunked(value: &[u8]) -> bool {
-    String::from_utf8_lossy(value)
-        .to_ascii_lowercase()
-        .contains("chunked")
+/// What the `Transfer-Encoding` header of a message says of its body (4.2.2, 4.4.7 and 4.6.4; 25
+/// values with and without a `Content-Length`). What is shown and what is waited for differ.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Coding {
+    /// There is no such header.
+    #[default]
+    Unsaid,
+    /// An item of the list starts with `chunked` in lower case: the chunks are walked.
+    Chunked,
+    /// Anything else: the body takes the rest of the data, whatever length the headers promise.
+    Other,
+}
+
+impl Coding {
+    pub(crate) fn of(value: &[u8]) -> Self {
+        let chunked = |item: &[u8]| item.trim_ascii_start().starts_with(b"chunked");
+        if value.split(|&c| c == b',').any(chunked) {
+            Self::Chunked
+        } else {
+            Self::Other
+        }
+    }
+}
+
+/// Whether the reassembly waits for chunks after this `Transfer-Encoding` value: it starts with
+/// `chunked`, in any case.
+fn awaits_chunks(value: &[u8]) -> bool {
+    let value = value.trim_ascii_start();
+    value
+        .get(..7)
+        .is_some_and(|v| v.eq_ignore_ascii_case(b"chunked"))
 }
 
 /// Reads lines from `pos` to the blank line, whatever they are: the offset after the blank line,
@@ -460,7 +486,7 @@ fn blank_line(d: &[u8], mut pos: usize) -> Option<(usize, Awaited, bool)> {
         if name.eq_ignore_ascii_case(b"content-length") {
             length.header(value);
         } else if name.eq_ignore_ascii_case(b"transfer-encoding") {
-            chunked |= says_chunked(value);
+            chunked |= awaits_chunks(value);
         }
     }
 }
@@ -501,16 +527,16 @@ fn awaited(d: &[u8], start: usize, reply: Reply) -> Option<(Need, usize)> {
         .then_some((Need::Fin(body.saturating_sub(start)), body))
 }
 
-/// Headers of one message. Returns the content length (the first valid one), whether the body is
-/// chunked, and how the section ended.
+/// Headers of one message. Returns the content length (the first valid one), the transfer coding,
+/// and how the section ended.
 fn headers(
     d: &[u8],
     mut pos: usize,
     mut first: Option<&[u8]>,
     desegment: bool,
     f: &mut Fields,
-) -> (Option<u64>, bool, End) {
-    let (mut length, mut chunked) = (None, false);
+) -> (Option<u64>, Coding, End) {
+    let (mut length, mut coding) = (None, Coding::Unsaid);
     let mut awaited = Awaited::default();
     loop {
         let start = pos;
@@ -519,7 +545,7 @@ fn headers(
             None => match line(d, pos) {
                 // A reassembling dissector waits for the end of a line it has only part of.
                 Some((t, n)) if !desegment || terminated(d, pos, t, n) => (t, n),
-                _ => return (length, chunked, End::Stop),
+                _ => return (length, coding, End::Stop),
             },
         };
         pos = next;
@@ -529,7 +555,7 @@ fn headers(
             } else {
                 End::Blank(pos)
             };
-            return (length, chunked, end);
+            return (length, coding, end);
         }
         if is_start(text) {
             let end = if desegment {
@@ -537,17 +563,17 @@ fn headers(
             } else {
                 End::Next(start)
             };
-            return (length, chunked, end);
+            return (length, coding, end);
         }
         let Some(colon) = text.iter().position(|&c| c == b':') else {
             // Not a header: the headers end here and the body starts at this very line.
             if desegment {
-                return (length, chunked, End::Odd);
+                return (length, coding, End::Odd);
             }
             if next == start + text.len() {
-                return (length, chunked, End::Cut);
+                return (length, coding, End::Cut);
             }
-            return (length, chunked, End::Blank(start));
+            return (length, coding, End::Blank(start));
         };
         // A continuation line (it starts with a space or a tab) is no header of its own: the white
         // space is part of its name. The lines after it are read as headers (observed, #759).
@@ -582,7 +608,13 @@ fn headers(
         } else if name.eq_ignore_ascii_case(b"upgrade") {
             f.7.upgrade = !value.is_empty();
         } else if name.eq_ignore_ascii_case(b"transfer-encoding") {
-            chunked |= says_chunked(value);
+            let says = Coding::of(value);
+            if desegment && !(says == Coding::Chunked && awaits_chunks(value)) {
+                return (length, coding, End::Odd);
+            }
+            if coding != Coding::Chunked {
+                coding = says;
+            }
         }
     }
 }
@@ -911,7 +943,7 @@ fn message(
         return Step::NotMessage;
     }
     f.proto("http");
-    let (length, chunked, end) = if kind_request || kind_response {
+    let (length, coding, end) = if kind_request || kind_response {
         headers(d, after_first, None, desegment, f)
     } else if desegment {
         // Header lines with no request or status line before them are not waited for.
@@ -968,7 +1000,7 @@ fn message(
             waits: !bare,
         }
     };
-    body_step(d, body, (cut, desegment), (kind, length, chunked), f)
+    body_step(d, body, (cut, desegment), (kind, length, coding), f)
 }
 
 /// What the headers say about the body when they give neither a length nor chunks.
@@ -987,7 +1019,7 @@ fn body_step(
     d: &[u8],
     body: usize,
     (cut, desegment): (bool, bool),
-    (kind, length, chunked): (Body, Option<u64>, bool),
+    (kind, length, coding): (Body, Option<u64>, Coding),
     f: &mut Fields,
 ) -> Step {
     let walked = |walk: Walk, f: &mut Fields| {
@@ -995,6 +1027,7 @@ fn body_step(
         f.7.lost |= walk.lost;
         Step::Done(walk.end)
     };
+    let chunked = coding == Coding::Chunked;
     let here = d.len().max(body);
     let end = length.map(|n| body.saturating_add(usize::try_from(n).unwrap_or(usize::MAX)));
     if let Body::Ignored { no_body } = kind {
@@ -1032,6 +1065,13 @@ fn body_step(
             }
             Chunks::End(walk) => walked(walk, f),
         };
+    }
+    if coding == Coding::Other {
+        match kind {
+            Body::ToTheEnd { response, .. } => return Step::Rest { response, body },
+            Body::None { waits: true } => return Step::Done(here),
+            _ => {}
+        }
     }
     // A length is honoured also for the codes that carry no body (1xx, 204, 304): it takes the
     // bytes that follow, but nothing is waited for. Not when they say chunked too (observed).

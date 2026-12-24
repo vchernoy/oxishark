@@ -401,7 +401,7 @@ struct Dir {
     /// The sequence range of the last message the reassembly put together from several segments.
     reasm_done: Option<(u32, u32)>,
     marks: Marks,
-    /// The end of the data seen so far, dissected or not (see `Dir::sent`).
+    /// The end of the data handed to a dissector so far (see `Dir::sent`).
     top: u32,
     ssh: crate::protoports::Ssh,
     /// DNS over TCP in this direction (see [`DnsTcp`]).
@@ -472,15 +472,18 @@ impl Dir {
         }
     }
 
-    /// Notes `len` bytes of data at `seq`. Returns whether data past `seq` was seen before.
-    fn sent(&mut self, seq: u32, len: u32) -> bool {
-        let known = self.marks.has(Marks::SENT) && lt(seq, self.top);
-        let end = seq.wrapping_add(len);
-        if len > 0 && (!self.marks.has(Marks::SENT) || gt(end, self.top)) {
+    /// Whether data right in front of `seq` or past it was handed to a dissector before (observed:
+    /// a segment sent again that starts exactly where the data ended counts as seen).
+    fn known(&self, seq: u32) -> bool {
+        self.marks.has(Marks::SENT) && le(seq, self.top)
+    }
+
+    /// Notes that data up to `end` was handed to a dissector.
+    fn sent(&mut self, end: u32) {
+        if !self.marks.has(Marks::SENT) || gt(end, self.top) {
             self.marks.set(Marks::SENT, true);
             self.top = end;
         }
-        known
     }
 }
 
@@ -642,6 +645,10 @@ pub struct Annotation {
     ta_flags: u16,
     /// What the reassembly may do with the segment.
     role: Role,
+    /// The segment belongs to a message that was in the making.
+    joined: bool,
+    /// It starts behind all data handed to a dissector before.
+    fresh: bool,
     /// What earlier segments change in the chain.
     loose: Loose,
     ta: TaOut,
@@ -1379,6 +1386,11 @@ impl Flows {
             );
             conv.open_tunnel(seg.compat, 0);
         }
+        if let Some(len) = seg.seglen.filter(|&n| n > 0) {
+            if ann.role == Role::Plain || ann.fresh || ann.joined {
+                conv.pair(dir).0.sent(seg.seq.wrapping_add(len));
+            }
+        }
         if let Some(payload) = payload.filter(|p| prefs.desegment && !p.is_empty()) {
             conv.note_joined(seg, dir, payload, &mut ann);
         }
@@ -1402,7 +1414,10 @@ impl Conv {
     fn note_joined(&mut self, seg: &TcpSeg, dir: usize, payload: &[u8], ann: &mut Annotation) {
         let (d, _) = self.pair(dir);
         if ann.loose == Loose::Probe {
-            if d.marks.has(Marks::JOINED) {
+            let inside = d
+                .reasm_done
+                .is_some_and(|(start, end)| ge(seg.seq, start) && lt(seg.seq, end));
+            if d.marks.has(Marks::JOINED) || inside {
                 ann.loose = Loose::None;
             }
         } else if !ann.drop_payload {
@@ -1795,6 +1810,7 @@ impl Conv {
                 // No message was ever begun: the segment belongs to none.
                 crate::reasm::Outcome::default()
             };
+            ann.joined |= o.joined;
             if ann.drop_chain && !o.touched {
                 ann.strip_http = true;
             }
@@ -2055,11 +2071,12 @@ impl Conv {
                 candidate: true,
                 role: ann.role,
             };
-            let (touched, tcp) = st.held.feed(&input, seg.mdns, &mut scratch);
-            if !touched {
+            let o = st.held.feed(&input, seg.mdns, &mut scratch);
+            ann.joined |= o.joined;
+            if !o.touched {
                 return; // the plain dissection of the segment holds
             }
-            note.tcp = tcp;
+            note.tcp = o.tcp;
             note.show_flagged = ann.role == Role::Repeat;
         } else {
             if ann.drop_payload || !prefs.analyze {
@@ -2203,6 +2220,8 @@ impl Conv {
             drop_chain: false,
             ta_flags: 0,
             role: Role::Plain,
+            joined: false,
+            fresh: false,
             loose: Loose::None,
             ta: TaOut::default(),
             initial_rtt: 0,
@@ -2238,8 +2257,10 @@ impl Conv {
             0
         };
         out.ta_flags = found;
-        let known = self.pair(dir).0.sent(s.seq, seglen.unwrap_or(0));
+        let known = self.pair(dir).0.known(s.seq);
         if prefs.desegment {
+            // (on 4.2 and 4.4 one out of order counts as read, a repeated one does not)
+            out.fresh = !known || found & flag::OUT_OF_ORDER != 0;
             out.role = Role::of(found, known, s.compat);
             if s.cut && out.role == Role::Repeat {
                 // A segment cut short by the capture is left out of the reassembly: it is read

@@ -72,6 +72,9 @@ pub(crate) struct Pending {
     frames: Vec<(usize, u32)>,
     /// A segment after the first brought bytes, and the dissector asked for one more.
     grown: bool,
+    /// The first message in it is complete and shown (chunked: its bytes are no longer held), and it
+    /// goes on with the next (see [`Pending::goes_on`]).
+    shown: bool,
     /// Where the bytes held are put together and read again, when that is not the end of whatever
     /// segment comes next (0).
     until: usize,
@@ -126,6 +129,7 @@ impl Pending {
             early: Vec::new(),
             frames: vec![(0, frame)],
             grown: false,
+            shown: false,
             until: 0,
             fields: Vec::new(),
             chain: Vec::new(),
@@ -204,7 +208,7 @@ impl Pending {
             Need::Fin(_) => true,
             Need::Bytes(total) => rel < total,
             // The dissector asked for one more segment: the one right after what is there.
-            Need::OneMore | Need::Chunks => rel <= self.top,
+            Need::OneMore | Need::Chunks => rel <= self.top || rel < self.until,
             Need::Nothing => false,
         }
     }
@@ -299,6 +303,47 @@ impl Pending {
         }
     }
 
+    /// The messages in the bytes held were read, and `next` was left waiting. When that one began
+    /// before the last segment (at `off`) did, no message begins there: the reassembly goes on with
+    /// all the bytes held, and shows the messages in them anew with every segment (observed). `tail`:
+    /// what of the segment was not read yet; it is counted and listed as one more.
+    fn goes_on(&mut self, next: Option<&Self>, off: usize, (tail, frame): (&[u8], u32)) -> bool {
+        let Some(next) = next else {
+            return false;
+        };
+        let from = next.start.wrapping_sub(self.start) as usize;
+        if from > off || self.held.len() > MAX_HELD {
+            return false;
+        }
+        if !tail.is_empty() {
+            self.grown = false;
+            self.add(self.contig, tail, frame);
+        }
+        self.until = match next.need {
+            Need::Bytes(total) => from.saturating_add(total),
+            Need::Fin(_) => usize::MAX,
+            _ => 0,
+        };
+        self.need = Need::OneMore;
+        self.later_data = false;
+        true
+    }
+
+    /// Reads the bytes held as the last ones of the message.
+    fn read_as_is(&mut self, mode: Mode<'_>, heads: &mut Heads) -> Step {
+        let mut tmp = scratch(mode);
+        http::dissect(&self.held, false, false, &mut tmp);
+        heads.note(tmp.7.read);
+        self.asked = Asked::default();
+        self.fields = tmp.0;
+        self.chain = tmp.11;
+        if tmp.7.read.rest && heads.seen {
+            self.chain.push("http");
+        }
+        self.ctype = 0;
+        Step::Ends(self.contig)
+    }
+
     /// Reads the bytes held, after new ones came in order.
     fn read(
         &mut self,
@@ -315,6 +360,9 @@ impl Pending {
             self.chain = Vec::new();
             self.ctype = 0;
             return Step::Ends(self.contig);
+        }
+        if self.shown && self.chunked {
+            return Step::Whole(0);
         }
         if self.chunked {
             // The headers are read: walk the chunks, and let go of the ones passed.
@@ -482,6 +530,17 @@ pub(crate) enum Role {
     Muted,
 }
 
+impl<'a> Input<'a> {
+    /// The segment without its first `n` bytes.
+    fn after(self, n: usize) -> Self {
+        Self {
+            seq: self.seq.wrapping_add(u32::try_from(n).unwrap_or(0)),
+            payload: self.payload.get(n..).unwrap_or(&[]),
+            ..self
+        }
+    }
+}
+
 impl Role {
     /// `flags`: the findings of the analysis; `known`: data past the start of the segment was seen
     /// before it.
@@ -511,6 +570,15 @@ impl Role {
         }
     }
 
+    /// What may be done with the bytes behind a message that ends in the segment.
+    fn behind(self) -> Self {
+        if self == Self::New {
+            Self::Repeat
+        } else {
+            self
+        }
+    }
+
     /// Whether the segment is read when it belongs to no message in the making.
     pub(crate) fn alone(self) -> bool {
         matches!(self, Self::Plain | Self::New)
@@ -518,6 +586,7 @@ impl Role {
 }
 
 /// One TCP segment as the reassembly sees it.
+#[derive(Clone, Copy)]
 pub(crate) struct Input<'a> {
     pub frame: u32,
     pub seq: u32,
@@ -535,6 +604,9 @@ pub(crate) struct Outcome {
     /// The segment took part in a message (started, continued or ended it): the HTTP fields the
     /// plain dissection found in it are replaced by `http`.
     pub touched: bool,
+    /// It belongs to a message that was in the making, or goes on behind the last one: its data
+    /// counts as handed to a dissector.
+    pub joined: bool,
     /// `tcp.reassembled.*` and `tcp.segment*`, when the segment ends a message.
     pub tcp: Pairs,
     /// The HTTP fields of the messages that end in this segment.
@@ -681,48 +753,53 @@ pub(crate) enum Place {
     Joins,
     /// It is the first segment of that message again: it shows nothing.
     Again,
-    /// A segment sent again that belongs to no message: it is not dissected.
-    Dropped,
-    /// It is read on its own, from this offset on.
-    Alone(usize),
+    /// A segment sent again that belongs to no message: it is not dissected. `cut`: it starts in the
+    /// last message and goes on behind it.
+    Dropped { cut: bool },
+    /// It is read on its own. `cut`: without its first bytes, which belong to the last message.
+    Alone { cut: bool },
 }
 
-/// Finds the message a segment belongs to and puts it in the slot.
+/// Finds the message a segment belongs to and puts it in the slot. A segment that starts inside
+/// the last message put together from several segments is looked at from the end of that message on
+/// (observed): `i` is cut there.
 pub(crate) fn place(
     slot: &mut Option<Box<Pending>>,
     stash: &mut Vec<Pending>,
     done: Option<(u32, u32)>,
-    i: &Input<'_>,
+    i: &mut Input<'_>,
+    compat: Compat,
 ) -> Place {
-    let len = i.payload.len();
     #[allow(clippy::cast_possible_wrap)]
-    let rel_of = |p: &Pending| i64::from(i.seq.wrapping_sub(p.start) as i32);
-    let mut joins = slot.as_ref().is_some_and(|p| p.takes(rel_of(p), len));
-    if !joins {
-        // A message that was left waiting (the segment after a hole began another one) takes a
-        // segment that falls inside it, when the one in the making does not.
-        if let Some(k) = stash.iter().rposition(|p| p.takes(rel_of(p), len)) {
-            joins = true;
-            let back = stash.remove(k);
+    let rel_of = |p: &Pending, i: &Input<'_>| i64::from(i.seq.wrapping_sub(p.start) as i32);
+    let mut joins = |i: &Input<'_>| {
+        // The message that starts last in front of the segment has it or none does (observed).
+        let behind = |p: &Pending| usize::try_from(rel_of(p, i)).ok();
+        let mut near = slot.as_deref().and_then(behind);
+        let mut from = None;
+        for (k, p) in stash.iter().enumerate() {
+            if let Some(rel) = behind(p).filter(|&rel| near.is_none_or(|n| rel < n)) {
+                (near, from) = (Some(rel), Some(k));
+            }
+        }
+        #[allow(clippy::cast_possible_wrap)]
+        let last = done.and_then(|(start, _)| {
+            usize::try_from(i64::from(i.seq.wrapping_sub(start) as i32)).ok()
+        });
+        if near.zip(last).is_some_and(|(n, l)| l < n) {
+            return false;
+        }
+        if let Some(back) = from.map(|k| stash.remove(k)) {
             if let Some(old) = slot.replace(Box::new(back)) {
                 stash.push(*old);
             }
         }
-    }
-    if joins {
+        slot.as_deref()
+            .is_some_and(|p| p.takes(rel_of(p, i), i.payload.len()))
+    };
+    if joins(i) {
         return Place::Joins;
     }
-    match slot.as_ref().map(|p| rel_of(p)) {
-        Some(0) => return Place::Again,
-        _ if !i.role.alone() => return Place::Dropped,
-        _ => {}
-    }
-    if let Some(old) = slot.take().filter(|p| !matches!(p.need, Need::Fin(_))) {
-        stash_away(stash, *old);
-    }
-    // A segment (one the analysis did not flag, so a one-byte overlap) that starts inside the last
-    // message put together from several segments: its first byte is one more byte of that message
-    // and shows nothing; the bytes after it are read as the start of the next.
     #[allow(clippy::cast_possible_wrap)]
     let over = done.and_then(|(start, end)| {
         let from_start = i.seq.wrapping_sub(start) as i32;
@@ -731,7 +808,30 @@ pub(crate) fn place(
             .ok()
             .filter(|&n| from_start >= 0 && n > 0)
     });
-    Place::Alone(over.unwrap_or(0).min(len))
+    if let Some(over) = over {
+        *i = i.after(over);
+        if !i.payload.is_empty() && joins(i) {
+            return Place::Joins;
+        }
+    }
+    if slot.as_deref().is_some_and(|p| rel_of(p, i) == 0) && !i.payload.is_empty() {
+        if i.role == Role::Muted && compat.is_46() && i.payload.len() == 1 {
+            // A keep-alive that repeats all there is of the message: 4.6 forgets it (4.6.4).
+            *slot = None;
+        }
+        return Place::Again;
+    }
+    if !i.role.alone() {
+        return Place::Dropped {
+            cut: over.is_some() && !i.payload.is_empty(),
+        };
+    }
+    if let Some(old) = slot.take().filter(|p| !matches!(p.need, Need::Fin(_))) {
+        stash_away(stash, *old);
+    }
+    Place::Alone {
+        cut: over.is_some(),
+    }
 }
 
 /// Feeds the next segment of a direction.
@@ -745,32 +845,27 @@ pub(crate) fn feed(
     heads: &mut Heads,
 ) -> Outcome {
     let mut out = Outcome::default();
-    let mut payload = i.payload;
-    let mut seq = i.seq;
-    let mut bound = i.candidate;
     let mut behind: &[u8] = &[];
     // A segment with no data is not reassembled, except a FIN that ends a body.
     let ends_body = i.fin
         && slot
             .as_ref()
-            .is_some_and(|p| matches!(p.need, Need::Fin(_)));
+            .is_some_and(|p| matches!(p.need, Need::Fin(_)) || p.until == usize::MAX);
     if i.payload.is_empty() && !ends_body {
         return out;
     }
-    match place(slot, stash, *done, i) {
-        Place::Joins => {}
+    let mut i = *i;
+    match place(slot, stash, *done, &mut i, mode.0) {
+        Place::Joins => out.joined = true,
         Place::Again => {
             out.touched = true;
             return out;
         }
-        Place::Dropped => return out,
-        Place::Alone(over) => {
-            if over > 0 {
-                out.touched = true;
-                payload = payload.get(over..).unwrap_or(&[]);
-                seq = seq.wrapping_add(u32::try_from(over).unwrap_or(0));
-            }
+        Place::Dropped { cut } => {
+            out.joined = cut;
+            return out;
         }
+        Place::Alone { cut } => out.touched |= cut,
     }
     let muted = i.role == Role::Muted;
     if let Some(p) = slot.as_deref_mut() {
@@ -782,6 +877,7 @@ pub(crate) fn feed(
             Need::OneMore | Need::Chunks => {
                 let before = p.contig;
                 let len = i.payload.len();
+                let mut twice = false;
                 if off <= before && before < p.until && p.until <= off + len {
                     // The message is put together where it was said to end, inside the segment.
                     let (head, tail) = i.payload.split_at(p.until - off);
@@ -791,14 +887,26 @@ pub(crate) fn feed(
                     if matches!(step, Step::Wait) && !tail.is_empty() {
                         // The dissector asks for one more segment, and the rest of this one is it
                         // (observed: the segment is counted and listed twice).
+                        twice = true;
                         p.add(p.contig, tail, i.frame);
+                        p.later_data = true;
                         step = p.ends(i.fin);
                     } else {
                         behind = tail;
                     }
                 } else {
                     p.add(off, i.payload, i.frame);
-                    if p.contig > before && p.until <= p.contig {
+                    let waits = p.until == usize::MAX;
+                    p.later_data |= waits && p.top > top;
+                    let ends = i.fin && waits && p.later_data && p.contig >= p.top;
+                    if ends {
+                        p.until = 0;
+                    }
+                    if len == 0 && !waits {
+                        // The FIN another message of this direction waits for: this one, behind it,
+                        // ends too, and is read as it is (observed).
+                        step = p.read_as_is(mode, heads);
+                    } else if (ends || p.contig > before) && p.until <= p.contig {
                         step = p.read(muted, mode, heads, &mut out, i.fin);
                     } else if p.grown && p.until == 0 && off + len <= before {
                         // Bytes that are there already: from then on the message is said to end at
@@ -806,7 +914,7 @@ pub(crate) fn feed(
                         p.until = before + 1;
                     }
                 }
-                p.grown |= p.contig > before;
+                p.grown = !twice && (p.grown || p.contig > before);
             }
             Need::Bytes(_) | Need::Fin(_) => {
                 p.add(off, i.payload, i.frame);
@@ -821,16 +929,19 @@ pub(crate) fn feed(
             }
             Need::Nothing => p.add(off, i.payload, i.frame),
         }
+        let begins = off;
         let (length, again, walked) = match step {
             Step::GiveUp => {
                 *slot = None;
                 return out;
             }
             Step::Wait => {
-                let Need::Bytes(total) = p.need else {
-                    return out;
+                let total = match p.need {
+                    Need::Bytes(total) => total,
+                    Need::OneMore if p.until > p.contig => p.until,
+                    _ => return out,
                 };
-                if i.role != Role::Plain || off + i.payload.len() <= total {
+                if off + i.payload.len() <= total {
                     return out;
                 }
                 // A piece of the message is missing, but its length is known: the bytes behind its
@@ -839,9 +950,10 @@ pub(crate) fn feed(
                     stash_away(stash, *old);
                 }
                 let cut = total.saturating_sub(off);
-                payload = i.payload.get(cut..).unwrap_or(&[]);
-                seq = i.seq.wrapping_add(u32::try_from(cut).unwrap_or(0));
-                scan(slot, payload, seq, i.frame, mode, heads, &mut out, i.fin);
+                if cut == 0 {
+                    return out; // behind the end, yet no other message has it
+                }
+                feed_rest(slot, stash, done, i.after(cut), mode, heads, &mut out);
                 return out;
             }
             Step::Ends(length) => (length, false, 0),
@@ -874,10 +986,11 @@ pub(crate) fn feed(
         if !first && (!again || muted) {
             out.chain.push("tcp.segments");
         }
-        bound = true;
         if muted {
             // The segment is no subdissector's: the message ends here for the reassembly, nothing
             // is read from it and no message is left waiting for its body.
+            let cut = length.saturating_sub(begins);
+            feed_rest(slot, stash, done, i.after(cut), mode, heads, &mut out);
             return out;
         }
         out.show_flagged = !i.role.alone();
@@ -886,10 +999,12 @@ pub(crate) fn feed(
             // from the bytes held.
             if p.chunked {
                 // The message was read before: its fields, then what follows it.
-                if p.response {
-                    heads.pop(false);
+                if !p.shown {
+                    if p.response {
+                        heads.pop(false);
+                    }
+                    heads.push(p.asked);
                 }
-                heads.push(p.asked);
                 out.chain.extend(p.chain.iter().copied());
                 out.http.extend(p.fields.iter().cloned());
                 if out.broken || p.last {
@@ -908,53 +1023,70 @@ pub(crate) fn feed(
                     &mut out,
                     i.fin,
                 );
+                if p.goes_on(slot.as_deref(), begins, (behind, i.frame)) {
+                    p.held.drain(..walked.min(p.held.len()));
+                    p.base += walked;
+                    p.shown = true;
+                    out.tcp = Vec::new();
+                    *slot = Some(p);
+                    return out;
+                }
             } else {
                 scan(
                     slot, &p.held, p.start, i.frame, mode, heads, &mut out, i.fin,
                 );
-                // The next message began before this segment did: the reassembly goes on with all
-                // the bytes held, and they are read anew with every segment (observed).
-                let next = slot.as_ref().map(|n| {
-                    let from = n.start.wrapping_sub(p.start);
-                    (usize::try_from(from).unwrap_or(usize::MAX), n.need)
-                });
-                if let Some((from, need)) = next.filter(|&(n, _)| {
-                    behind.is_empty()
-                        && n <= length.saturating_sub(i.payload.len())
-                        && p.held.len() <= MAX_HELD
-                }) {
-                    p.until = match need {
-                        Need::Bytes(total) => from.saturating_add(total),
-                        _ => 0,
-                    };
-                    p.need = Need::OneMore;
+                if p.goes_on(slot.as_deref(), begins, (behind, i.frame)) {
                     out.tcp = Vec::new();
                     *slot = Some(p);
                     return out;
                 }
             }
-            out.end_of_joined();
-            if i.role == Role::Plain && !behind.is_empty() {
-                let at = u32::try_from(length).unwrap_or(0);
-                seq = p.start.wrapping_add(at);
-                scan(slot, behind, seq, i.frame, mode, heads, &mut out, i.fin);
+            if let (Some(next), Some((_, end))) = (slot.as_deref(), done.as_mut()) {
+                *end = next.start;
             }
+            out.end_of_joined();
+            let read = i.payload.len() - behind.len();
+            feed_rest(slot, stash, done, i.after(read), mode, heads, &mut out);
             return out;
         }
         heads.push(p.asked);
         out.http = p.fields;
-        if i.role != Role::Plain {
-            return out; // (observed: the bytes behind the message are not read)
-        }
         let off = usize::try_from(i.seq.wrapping_sub(p.start)).unwrap_or(0);
         let cut = length.saturating_sub(off).min(i.payload.len());
-        payload = i.payload.get(cut..).unwrap_or(&[]);
-        seq = i.seq.wrapping_add(u32::try_from(cut).unwrap_or(0));
+        feed_rest(slot, stash, done, i.after(cut), mode, heads, &mut out);
+        return out;
     }
-    if bound {
-        scan(slot, payload, seq, i.frame, mode, heads, &mut out, i.fin);
+    if i.candidate {
+        let fin = i.fin;
+        scan(slot, i.payload, i.seq, i.frame, mode, heads, &mut out, fin);
     }
     out
+}
+
+/// Feeds what of a segment is behind the end of a message in the making. When the analysis marked
+/// the segment as sent again, that is not read on its own (observed).
+fn feed_rest(
+    slot: &mut Option<Box<Pending>>,
+    stash: &mut Vec<Pending>,
+    done: &mut Option<(u32, u32)>,
+    rest: Input<'_>,
+    mode: Mode<'_>,
+    heads: &mut Heads,
+    out: &mut Outcome,
+) {
+    if rest.payload.is_empty() {
+        return;
+    }
+    let rest = Input {
+        candidate: true,
+        role: rest.role.behind(),
+        ..rest
+    };
+    let more = feed(slot, stash, done, &rest, mode, heads);
+    out.tcp.extend(more.tcp);
+    out.http.extend(more.http);
+    out.chain.extend(more.chain);
+    out.found |= more.found;
 }
 
 /// The messages of DNS over TCP that wait for bytes, in one direction. Each has its length in front
@@ -997,63 +1129,91 @@ impl DnsHeld {
     }
 
     /// Feeds the next segment. The fields and protocols of the messages that end in it go to `f`;
-    /// returns whether it is part of a message of several segments, and that message's `tcp.*`
-    /// fields if it ends.
-    pub(crate) fn feed(&mut self, i: &Input<'_>, mdns: bool, f: &mut Fields) -> (bool, Pairs) {
-        let add = |n: usize| i.seq.wrapping_add(u32::try_from(n).unwrap_or(0));
-        let rest = |n: usize| i.payload.get(n..).unwrap_or(&[]);
-        match place(&mut self.slot, &mut self.stash, self.done, i) {
-            Place::Joins => {}
-            Place::Again => return (true, Vec::new()),
-            Place::Dropped => return (false, Vec::new()),
-            Place::Alone(over) => {
-                self.scan(rest(over), add(over), i.frame, mdns, f);
-                return (over > 0 || self.waiting(), Vec::new());
+    /// returns whether it is part of a message of several segments and whether that one was in the
+    /// making, and its `tcp.*` fields if it ends.
+    pub(crate) fn feed(&mut self, i: &Input<'_>, mdns: bool, f: &mut Fields) -> Outcome {
+        let mut out = Outcome::default();
+        let mut i = *i;
+        let behind = i.role.behind();
+        match place(
+            &mut self.slot,
+            &mut self.stash,
+            self.done,
+            &mut i,
+            f.compat(),
+        ) {
+            Place::Joins => out.joined = true,
+            Place::Again => {
+                out.touched = true;
+                return out;
+            }
+            Place::Dropped { cut } => {
+                out.joined = cut;
+                return out;
+            }
+            Place::Alone { cut } => {
+                self.scan(i.payload, i.seq, i.frame, mdns, f);
+                out.touched = cut || self.waiting();
+                return out;
             }
         }
         let Some(mut p) = self.slot.take() else {
-            return (false, Vec::new());
+            return out;
         };
+        out.touched = true;
         let off = usize::try_from(i.seq.wrapping_sub(p.start)).unwrap_or(0);
         p.add(off, i.payload, i.frame);
         let known = match p.need {
             Need::Bytes(total) => Some(total),
             _ => None,
         };
-        // (a lone byte asks for one more segment, all of it)
-        let length = known.unwrap_or(p.contig.max(2));
-        let plain = i.role == Role::Plain;
+        // (a lone byte asks for one more segment, all of it if a message ends in it)
+        let muted = i.role == Role::Muted;
+        let length = known.unwrap_or_else(|| match (p.held.first(), p.held.get(1)) {
+            _ if muted => p.contig,
+            (Some(&a), Some(&b)) => p.contig.max(2 + usize::from(u16::from_be_bytes([a, b]))),
+            _ => 2,
+        });
+        if p.contig >= 2 {
+            p.need = Need::Bytes(length);
+        }
         if p.contig < length {
-            let behind = off + i.payload.len() > length;
-            if behind {
+            if off + i.payload.len() > length {
                 stash_away(&mut self.stash, *p);
-                if plain {
-                    let cut = length.saturating_sub(off);
-                    self.scan(rest(cut), add(cut), i.frame, mdns, f);
-                }
+                let rest = Input {
+                    role: behind,
+                    ..i.after(length.saturating_sub(off))
+                };
+                out.tcp = self.feed(&rest, mdns, f).tcp;
             } else {
                 self.slot = Some(p);
             }
-            return (true, Vec::new());
+            return out;
         }
-        let tcp = p.tcp_fields(length);
+        out.tcp = p.tcp_fields(length);
         let end = p.start.wrapping_add(u32::try_from(length).unwrap_or(0));
         self.done = Some((p.start, end));
         let held = p.held.get(..length).unwrap_or(&[]);
-        if i.role == Role::Muted {
-            return (true, tcp);
-        }
-        if known.is_none() {
+        if muted {
+            f.proto("tcp.segments");
+        } else if known.is_none() {
             self.scan(held, p.start, i.frame, mdns, f);
             f.proto("tcp.segments");
-            return (true, tcp);
+            if let (Some(next), Some((_, end))) = (self.slot.as_deref(), self.done.as_mut()) {
+                *end = next.start;
+            }
+            return out;
+        } else {
+            crate::dns::dissect_pdus(held, mdns, f);
+            f.proto("tcp.segments");
         }
-        crate::dns::dissect_pdus(held, mdns, f);
-        f.proto("tcp.segments");
-        if plain {
-            let cut = length.saturating_sub(off);
-            self.scan(rest(cut), add(cut), i.frame, mdns, f);
+        let rest = Input {
+            role: behind,
+            ..i.after(length.saturating_sub(off))
+        };
+        if !rest.payload.is_empty() {
+            out.tcp.extend(self.feed(&rest, mdns, f).tcp);
         }
-        (true, tcp)
+        out
     }
 }
