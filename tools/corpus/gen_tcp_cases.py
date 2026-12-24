@@ -6,11 +6,13 @@ The captures are deterministic (no random numbers) and small enough to commit:
 `corpus/tcp_cases/tcp_cases.pcap`. They are compared with tshark in the flows and reasm modes
 (`python3 tools/oracle/run_all.py compare tcp_cases --mode reasm --min 100`).
 
-Usage: gen_tcp_cases.py <outdir>
+Usage: gen_tcp_cases.py <outdir> [golden file]
 """
 
 import os
+import re
 import struct
+import subprocess
 import sys
 
 from scapy.all import IP, TCP, Ether, Raw
@@ -869,6 +871,7 @@ def loss(kind, script):
                 top = max(top, end)
                 c.sseq = base + top
 
+    case.loss = f"{kind} | {script}"
     return case
 
 
@@ -977,5 +980,38 @@ def generate(outdir):
     return path
 
 
+def golden(capture, path):
+    """Writes what the tshark in the PATH shows for the loss cases, for `cargo test`
+    (crates/oxishark-core/tests/tcp_loss.rs): per case the frames (numbered in the case) with a
+    message or a reassembly, as frame=codes or ids:tcp.reassembled.length:tcp.segment."""
+    names = "http.response.code dns.id tcp.reassembled.length tcp.segment tcp.stream tcp.srcport"
+    cmd = ["tshark", "-r", capture, "-T", "fields"]
+    out = subprocess.run(
+        cmd + [x for n in names.split() for x in ("-e", n)],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    streams = {}
+    for number, line in enumerate(out.splitlines(), 1):
+        codes, ids, length, segments, stream, port = line.split("\t")
+        rows = streams.setdefault(int(stream), (number, []))[1]
+        first = streams[int(stream)][0]
+        if port in ("80", "53") and (codes or ids or length):
+            ids = ",".join(str(int(i, 16)) for i in ids.split(",") if i)
+            segments = ",".join(str(int(n) - first + 1) for n in segments.split(",") if n)
+            rows.append(f"{number - first + 1}={codes}{ids}:{length}:{segments}")
+    said = subprocess.run(["tshark", "-v"], capture_output=True, text=True, check=True).stdout
+    version = re.search(r"\d+\.\d+\.\d+", said).group()
+    with open(path, "w") as f:
+        f.write(f"# tshark {version} on corpus/tcp_cases (tools/corpus/gen_tcp_cases.py)\n")
+        for stream, case in enumerate(CASES):
+            if hasattr(case, "loss"):
+                f.write(f"{case.loss} | {' '.join(streams[stream][1])}".rstrip() + "\n")
+
+
 if __name__ == "__main__":
-    print(generate(sys.argv[1]))
+    made = generate(sys.argv[1])
+    print(made)
+    if len(sys.argv) > 2:
+        golden(made, sys.argv[2])
