@@ -157,10 +157,14 @@ impl Addr {
         })
     }
 
+    pub(crate) fn bytes(&self) -> &[u8] {
+        self.b.get(..usize::from(self.len)).unwrap_or_default()
+    }
+
     /// The address in the text form tshark prints (dotted quad, or RFC 5952 for IPv6).
     #[must_use]
     pub fn text(&self) -> String {
-        let b = self.b.get(..usize::from(self.len)).unwrap_or_default();
+        let b = self.bytes();
         if self.len == 4 {
             b.iter()
                 .map(ToString::to_string)

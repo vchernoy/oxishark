@@ -2939,11 +2939,46 @@ fn ipv6_ext_fields(nh: u8, h: &[u8], size: usize, f: &mut Fields) {
     }
 }
 
+/// How many bytes of a routing header `h` tshark reads; more than there are is an exception (swept
+/// on 4.2.2, 4.4.7 and 4.6.4 for lengths, segments left and contents).
+fn routing_need(h: &[u8]) -> usize {
+    let first = usize::from(byte(h, 4).unwrap_or(0));
+    match byte(h, 2) {
+        Some(2) => 24,
+        Some(3) => rpl_last(h).map_or(0, |(at, kept)| at + kept),
+        // RFC 8754: as many segments as the last entry says.
+        Some(4) => 8 + 16 * (first + 1),
+        // RFC 9631: 2 or 4 byte segment identifiers up to the current one, and up to a zero one.
+        Some(kind @ (5 | 6)) => {
+            let size = if kind == 5 { 2 } else { 4 };
+            let ids = h.get(4..).unwrap_or_default().chunks_exact(size);
+            let count = ids.take_while(|id| id.iter().any(|&b| b != 0)).count();
+            4 + size * (count.max(usize::from(byte(h, 3).unwrap_or(0))) + 1)
+        }
+        _ => 0,
+    }
+}
+
+/// Where the last address of a type 3 header lies and how many bytes of it are there (RFC 6554),
+/// if there is one. The addresses in front of the last one leave out another number of bytes.
+fn rpl_last(h: &[u8]) -> Option<(usize, usize)> {
+    let (shared, missing) = (byte(h, 4)? >> 4, byte(h, 4)? & 0x0f);
+    let (step, kept) = (16 - i32::from(shared), 16 - i32::from(missing));
+    let room = i32::try_from(h.len()).ok()? - 8;
+    // The rounding is towards zero: a header with too little room for the padding and the last
+    // address still has one if less than another address is missing.
+    let before = (room - i32::from(byte(h, 5)? >> 4) - kept) / step;
+    if room == 0 || before < 0 {
+        return None;
+    }
+    Some((usize::try_from(8 + before * step).ok()?, usize::try_from(kept).ok()?))
+}
+
 /// The destination the transport protocols see behind a routing header `h` with segments left: the
 /// last address of types 0 and 3, the first one of types 2 and 4 (#671, observed on 4.2.2, 4.4.7
-/// and 4.6.4). `dst` is the destination of the IPv6 header, which completes the shortened addresses
-/// of type 3.
-fn routing_hop(h: &[u8], dst: &[u8]) -> Option<Addr> {
+/// and 4.6.4). `dst` is the destination in front of the header, which completes the shortened
+/// addresses of type 3.
+fn routing_hop(h: &[u8], dst: Addr) -> Option<Addr> {
     let kind = byte(h, 2)?;
     if byte(h, 3)? == 0 {
         return None;
@@ -2952,15 +2987,9 @@ fn routing_hop(h: &[u8], dst: &[u8]) -> Option<Addr> {
         0 => Addr::new(h.get(8..)?.chunks_exact(16).last()?),
         2 | 4 => Addr::new(slice(h, 8, 16)?),
         3 => {
-            // RFC 6554: the addresses in front of the last one leave out another number of bytes.
-            // What is too small for one more address is not counted (observed with odd lengths).
-            let (shared, missing) = (byte(h, 4)? >> 4, usize::from(byte(h, 4)? & 0x0f));
-            let (kept, pad) = (16 - missing, usize::from(byte(h, 5)? >> 4));
-            let (room, step) = (h.len().checked_sub(8)?, 16 - usize::from(shared));
-            let at = 8 + room.saturating_sub(pad + kept) / step * step;
-            let kept = slice(h, at, kept)?;
-            let mut full = dst.get(..missing)?.to_vec();
-            full.extend(kept);
+            let (at, kept) = rpl_last(h)?;
+            let mut full = dst.bytes().get(..16 - kept)?.to_vec();
+            full.extend(slice(h, at, kept)?);
             Addr::new(&full)
         }
         _ => None,
@@ -3142,10 +3171,13 @@ fn ipv6_layer<'a>(
                     return None;
                 }
                 if nh == 43 && !quoted {
-                    hop = d
-                        .get(off..off + size)
-                        .and_then(|h| routing_hop(h, d.get(24..40)?))
-                        .or(hop);
+                    let header = d.get(off..off + size)?;
+                    if routing_need(header) > size {
+                        f.exception(false);
+                        return None;
+                    }
+                    let dst = hop.or_else(|| Addr::new(d.get(24..40)?));
+                    hop = dst.and_then(|dst| routing_hop(header, dst)).or(hop);
                 }
                 if !quoted
                     && matches!(nh, 0 | 60)
