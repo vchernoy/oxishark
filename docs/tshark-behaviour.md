@@ -1068,7 +1068,8 @@ tunnel (GRE with protocol 0x6558) is a second hit; we do not dissect tunnels yet
   destination is the last address of the route, which is also the destination TCP and UDP see.
 - An IPv6 routing header with segments left changes the destination TCP, UDP and ICMPv6 see, not the one of the IP tables
   (#671; 4.2.2, 4.4.7 and 4.6.4, `-z conv,udp`, `conv,tcp`, `endpoints,udp`, `udp.stream`; segments left 1, 2, 3 and 9): types 0 and 3 give the last address of the
-  header (type 3 with the prefix its shortened address leaves out taken from `ipv6.dst`), types 2 and 4 the first. Types 1,
+  header (type 3 with the prefix its shortened address leaves out taken from `ipv6.dst`; what is too little for one more address
+  at its end is ignored), types 2 and 4 the first. Types 1,
   5, 43 and 253, no segments left and a header in an ICMPv6 quote keep `ipv6.dst`. `conv,ipv6`, `ipv6_dests,tree` and the
   fields always show `ipv6.dst`.
 - TCP: a conversation is a `tcp.stream`, so a reused port pair is two rows. **[4.2]** a segment reaches the tap only if

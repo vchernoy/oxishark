@@ -283,20 +283,23 @@ fn quoted_packets_do_not_touch_their_conversation() {
 #[test]
 fn a_routing_header_names_the_other_end() {
     let datagram = [0x03, 0xe8, 0x07, 0xd0, 0, 8, 0, 0]; // 1000 -> 2000
-    for (kind, left, host) in [
-        (0, 1, 0x11),
-        (2, 1, 0x10),
-        (3, 1, 0x11),
-        (4, 2, 0x10),
-        (0, 0, 2),
-        (253, 1, 2),
+    // (length in units of eight bytes: a type 3 header with half an address more)
+    for (kind, length, left, host) in [
+        (0, 4, 1, 0x11),
+        (2, 4, 1, 0x10),
+        (3, 4, 1, 0x11),
+        (3, 3, 1, 0x10),
+        (4, 4, 2, 0x10),
+        (0, 4, 0, 2),
+        (253, 4, 1, 2),
     ] {
-        let mut header = vec![17, 4, kind, left, 0, 0, 0, 0];
+        let mut header = vec![17, length, kind, left, 0, 0, 0, 0];
         for address in [0x10, 0x11] {
             header.extend([
                 0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, address,
             ]);
         }
+        header.truncate(8 + usize::from(length) * 8);
         header.extend(datagram);
         let packet = ip_packet(true, 1, 2, 43, &header);
         let packets: [(u64, &[u8]); 1] = [(0, &packet)];

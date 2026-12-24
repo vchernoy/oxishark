@@ -1,4 +1,5 @@
-"""Compare IPv6 extension and fragment boundaries in per-frame io,phs."""
+"""Compare IPv6 extension and fragment boundaries in per-frame io,phs, and the UDP conversations
+behind routing headers (#671)."""
 
 import struct
 import subprocess
@@ -60,6 +61,30 @@ def options():
     compare(data, args, number, env)
 
 
+def routing():
+    """The UDP conversation behind a routing header: every type, segments left or not, and lengths
+    that hold half an address. Not here: headers too short for one address, which tshark takes for
+    malformed (no conversation)."""
+    data = bytearray(struct.pack("<IHH4I", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
+    args = ["-n", "-r", "-", "-q"]
+    env = tshark_table.our_env()
+    number = 0
+    sizes = [(kind, 0, 0) for kind in (0, 1, 2, 4, 43, 253)]
+    # Type 3: the bytes the addresses leave out (all but the last one, the last one), the padding.
+    shortened = ((0x00, 0), (0x88, 0), (0x40, 0), (0x04, 4), (0xFF, 7), (0x3C, 5), (0xC3, 1))
+    sizes.extend((3, compressed, pad << 4) for compressed, pad in shortened)
+    for kind, compressed, pad in sizes:
+        for length in range(2, 8):
+            for left in (0, 1, 3):
+                number += 1
+                addresses = bytes((17 + 7 * i) % 251 + 1 for i in range(length * 8))
+                ext = bytes([17, length, kind, left, compressed, pad, 0, 0]) + addresses
+                payload = ext + struct.pack(">HHHH", 62000, 62001, 8, 1)
+                data.extend(record(True, 43, payload, len(payload)))
+                args.extend(["-z", f"conv,udp,frame.number=={number}"])
+    compare(data, args, number, env)
+
+
 def compare(data, args, number, env):
     want = subprocess.check_output(["tshark", *args], input=data, env=env)
     got = subprocess.check_output([CLI, *args], input=data, env=env)
@@ -71,3 +96,4 @@ def compare(data, args, number, env):
 if __name__ == "__main__":
     check()
     options()
+    routing()

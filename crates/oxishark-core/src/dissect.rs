@@ -2928,11 +2928,10 @@ fn ipv6_ext_fields(nh: u8, h: &[u8], size: usize, f: &mut Fields) {
     }
 }
 
-// The length octet is read even for Pad1. An option can consume bytes
-// past the declared extension, but the next header still starts at size.
 /// The destination the transport protocols see behind a routing header `h` with segments left: the
-/// last address of types 0 and 3, the first one of types 2 and 4 (#671, observed on 4.2.2). `dst` is
-/// the destination of the IPv6 header, which completes the shortened addresses of type 3.
+/// last address of types 0 and 3, the first one of types 2 and 4 (#671, observed on 4.2.2, 4.4.7
+/// and 4.6.4). `dst` is the destination of the IPv6 header, which completes the shortened addresses
+/// of type 3.
 fn routing_hop(h: &[u8], dst: &[u8]) -> Option<Addr> {
     let kind = byte(h, 2)?;
     if byte(h, 3)? == 0 {
@@ -2942,9 +2941,13 @@ fn routing_hop(h: &[u8], dst: &[u8]) -> Option<Addr> {
         0 => Addr::new(h.get(8..)?.chunks_exact(16).last()?),
         2 | 4 => Addr::new(slice(h, 8, 16)?),
         3 => {
-            let missing = usize::from(byte(h, 4)? & 0x0f);
-            let end = h.len().checked_sub(usize::from(byte(h, 5)? >> 4))?;
-            let kept = h.get(end.checked_sub(16 - missing)?.max(8)..end)?;
+            // RFC 6554: the addresses in front of the last one leave out another number of bytes.
+            // What is too small for one more address is not counted (observed with odd lengths).
+            let (shared, missing) = (byte(h, 4)? >> 4, usize::from(byte(h, 4)? & 0x0f));
+            let (kept, pad) = (16 - missing, usize::from(byte(h, 5)? >> 4));
+            let (room, step) = (h.len().checked_sub(8)?, 16 - usize::from(shared));
+            let at = 8 + room.saturating_sub(pad + kept) / step * step;
+            let kept = slice(h, at, kept)?;
             let mut full = dst.get(..missing)?.to_vec();
             full.extend(kept);
             Addr::new(&full)
@@ -2953,6 +2956,8 @@ fn routing_hop(h: &[u8], dst: &[u8]) -> Option<Addr> {
     }
 }
 
+// The length octet is read even for Pad1. An option can consume bytes
+// past the declared extension, but the next header still starts at size.
 fn check_ipv6_options(d: &[u8], reported: usize, size: usize, f: &mut Fields) -> bool {
     let mut pos = 2;
     while pos < size {
