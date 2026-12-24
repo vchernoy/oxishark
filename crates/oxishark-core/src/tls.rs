@@ -11,6 +11,7 @@
 
 use crate::dissect::{Compat, FieldPlan, Fields};
 use crate::tls_handshake::{Cut, Msg};
+use std::num::NonZeroU32;
 
 /// The handshake message types tshark names (the others show an empty handshake node).
 fn known_handshake(t: u8) -> bool {
@@ -31,7 +32,7 @@ pub(crate) struct State {
     /// server now means that the session is resumed.
     short: bool,
     /// The direction the last `ClientHello` went.
-    client: Option<usize>,
+    client: Option<u8>,
     /// A segment of the conversation went to TLS by the heuristic: from then on every segment that
     /// is not text is TLS's (see [`is_text`]).
     pub(crate) bound: bool,
@@ -46,10 +47,10 @@ pub(crate) struct State {
     alpn_app: u8,
     /// A port TLS owns whose application protocol the data is labelled with (0 for none).
     pub(crate) app_port: u16,
-    /// The number of the TLS conversation (`tls.stream`, tshark 4.6), once it has one.
-    pub(crate) stream: Option<u32>,
+    /// The number of the TLS conversation (`tls.stream`, tshark 4.6) and one, once it has one.
+    stream: Option<NonZeroU32>,
     /// A handshake message of each side that goes on in the next record.
-    fragments: [Option<Box<Fragments>>; 2],
+    fragments: Option<Box<[Fragments; 2]>>,
     /// A segment seen without its conversation. The fields of certificates need the conversation
     /// table anyway (see [`crate::depends_on_flows`]), so they are not read twice.
     pub(crate) alone: bool,
@@ -74,7 +75,7 @@ impl State {
     /// client's `ChangeCipherSpec` encrypted, #617).
     fn side(&self, dir: usize, server: Option<usize>) -> usize {
         usize::from(match self.client {
-            Some(client) => dir != client,
+            Some(client) => dir != usize::from(client),
             None => server == Some(dir),
         })
     }
@@ -82,7 +83,7 @@ impl State {
     /// Gives the conversation the next number when TLS sees it for the first time.
     pub(crate) fn number(&mut self, next: &mut u32) {
         if self.stream.is_none() {
-            self.stream = Some(*next);
+            self.stream = NonZeroU32::MIN.checked_add(*next);
             *next += 1;
         }
     }
@@ -91,9 +92,23 @@ impl State {
     pub(crate) fn size(&self) -> usize {
         self.fragments
             .iter()
-            .flatten()
+            .flat_map(|sides| sides.iter())
             .map(|f| f.data.len() + 4 * f.frames.len())
             .sum()
+    }
+
+    /// Takes out the message a side has begun.
+    fn begun(&mut self, side: usize) -> Option<Fragments> {
+        let held = self.fragments.as_mut()?.get_mut(side)?;
+        (!held.data.is_empty()).then(|| std::mem::take(held))
+    }
+
+    /// Keeps the message a side has begun.
+    fn keep(&mut self, side: usize, begun: Fragments) {
+        let sides = self.fragments.get_or_insert_with(Box::default);
+        if let Some(slot) = sides.get_mut(side) {
+            *slot = begun;
+        }
     }
 
     /// Whether the connection has settled on SSL 3.0 to TLS 1.2: from then on a record of any version
@@ -294,7 +309,7 @@ pub(crate) fn complete_end(d: &[u8], settled: bool) -> (usize, bool) {
 /// The number of the TLS conversation, which tshark shows from 4.6.
 pub(crate) fn stream(st: &State, out: &mut Sink<'_>) {
     if let Some(number) = st.stream.filter(|_| st.compat.is_46()) {
-        out.put("tls.stream", || number.to_string());
+        out.put("tls.stream", || (number.get() - 1).to_string());
     }
 }
 
@@ -450,7 +465,7 @@ fn heartbeat(d: &[u8], at: usize, end: usize, out: &mut Sink<'_>) -> Result<(), 
 }
 
 /// A handshake message that is cut by the end of its record and goes on in the next one.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Fragments {
     data: Vec<u8>,
     /// The frame of every piece.
@@ -499,13 +514,11 @@ fn handshake(
     let node = |out: &mut Sink<'_>| out.put("tls.handshake", || "1".to_string());
     let mut first = true;
     let side = st.side(from.dir, from.server);
-    if let Some(mut held) = st.fragments.get_mut(side).and_then(Option::take) {
+    if let Some(mut held) = st.begun(side) {
         node(out);
         let (taken, complete) = held.feed(record, from.frame);
         if !complete {
-            if let Some(slot) = st.fragments.get_mut(side) {
-                *slot = Some(held);
-            }
+            st.keep(side, held);
             return Ok(());
         }
         at += taken;
@@ -543,12 +556,11 @@ fn handshake(
         }
         first = false;
         let Some(len) = len else {
-            if let Some(slot) = st.fragments.get_mut(side) {
-                *slot = Some(Box::new(Fragments {
-                    data: rest.to_vec(),
-                    frames: vec![from.frame],
-                }));
-            }
+            let begun = Fragments {
+                data: rest.to_vec(),
+                frames: vec![from.frame],
+            };
+            st.keep(side, begun);
             return Ok(());
         };
         message(d, at, at + 4 + len, st, from.dir, out)?;
@@ -585,7 +597,7 @@ fn message(
     out.put("tls.handshake.type", || ty.to_string());
     out.put("tls.handshake.length", || (end - at - 4).to_string());
     match ty {
-        1 => st.client = Some(dir),
+        1 => st.client = Some(u8::from(dir != 0)),
         14 => st.short = false,
         _ => {}
     }

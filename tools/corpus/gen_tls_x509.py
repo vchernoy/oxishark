@@ -31,7 +31,6 @@ from gen_x509 import (  # noqa: E402
     SHA256_RSA,
     T61,
     UNIVERSAL,
-    UTC,
     UTF8,
     VISIBLE,
     C,
