@@ -344,29 +344,36 @@ struct Unacked {
 #[derive(Debug, Default, Clone)]
 struct DnsTcp {
     /// Without reassembly: how far the last message that did not end in its segment reaches from
-    /// `start_seq`, the start of that segment.
-    need: usize,
+    /// `start_seq`, the start of that segment (see `Dir::relative`).
+    need: u32,
     start_seq: u32,
     /// With reassembly: the messages that wait for bytes.
     held: crate::reasm::DnsHeld,
 }
 
 impl DnsTcp {
-    /// How many bytes from `seq` on belong to the message that ran past an earlier segment.
-    fn inside(&self, seq: u32) -> usize {
-        let into = seq.wrapping_sub(self.start_seq) as usize;
-        let inside = (1..self.need).contains(&into);
-        if inside { self.need - into } else { 0 }
+    /// How many of the `len` bytes from `seq` on belong to the message that ran past an earlier
+    /// segment: none when its end is past the highest number, all when the end of the segment is
+    /// (observed: a capture that starts in the middle, and data from before the first byte seen).
+    fn inside(&self, seq: u32, len: usize) -> usize {
+        let end = self.start_seq.wrapping_add(self.need);
+        let inside = self.start_seq < seq && seq < end;
+        let ends = u32::try_from(len).is_ok_and(|len| seq.checked_add(len).is_some());
+        match (inside, ends) {
+            (true, true) => (end - seq) as usize,
+            (true, false) => len,
+            (false, _) => 0,
+        }
     }
 
     /// Reads a segment without reassembly and returns how much of it is the rest of the message
     /// that ran past an earlier one.
-    fn read_alone(&mut self, seg: &TcpSeg, payload: &[u8], f: &mut Fields) -> usize {
-        let skip = self.inside(seg.seq);
+    fn read_alone(&mut self, seq: u32, mdns: bool, payload: &[u8], f: &mut Fields) -> usize {
         let size = payload.len();
-        if let Some((_, end)) = crate::dns::dissect_tcp(payload, skip, size, seg.mdns, f) {
-            self.start_seq = seg.seq;
-            self.need = end;
+        let skip = self.inside(seq, size);
+        if let Some((_, end)) = crate::dns::dissect_tcp(payload, skip, size, mdns, f) {
+            self.start_seq = seq;
+            self.need = u32::try_from(end).unwrap_or(0);
         }
         skip
     }
@@ -2163,7 +2170,7 @@ impl Conv {
                 }
                 return;
             }
-            if st.read_alone(seg, data, &mut scratch) == 0 {
+            if st.read_alone(rel, seg.mdns, data, &mut scratch) == 0 {
                 return;
             }
         } else {

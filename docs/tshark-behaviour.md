@@ -135,7 +135,10 @@ Rules found by cross-checking (all in `crates/oxishark-core/src/dissect.rs` with
       with it off every segment is read from its own first byte): the message is dissected as far as the segment goes (`dns.id`,
       no `dns.qry.name` if the question is cut), and the missing bytes are taken from the start of the next segments of the same
       direction, which show no `dns.*` fields; the segment in which they end continues with the next length after them. A single
-      last byte (half a length) is dropped: the next segment starts with a new length. A length of 0 shows nothing.
+      last byte (half a length) is dropped: the next segment starts with a new length. A length of 0 shows nothing. In a capture that starts
+      in the middle, the bytes from before the first one seen have relative numbers just under 2^32: a message whose end is past that covers no
+      later segment, and a segment that begins in a message and ends past that shows nothing (4.2.2 and 4.4.7, `START_SCRIPTS` in
+      `tools/corpus/gen_tcp_cases.py`).
     - **Reassembly on**: an unfinished message is not dissected; the frame that completes it shows it, with
       `tcp.reassembled.length` (length including the two bytes), `tcp.segment.count`, `tcp.segment` (the frames, starting with
       the one that began the message) and `tcp.segments`. Whole messages after it in the same frame are shown too; an unfinished one
