@@ -408,6 +408,8 @@ the per-conversation cost is in `docs/benchmarks.md`.
 **Web page.** The page keeps frames and dissects them on demand; the conversation state cannot be replayed for one frame,
 so `Session` works out what the earlier frames add to a frame once when it arrives and stores it (a `Note`: about 110
 bytes for a TCP segment, 24 or 48 for a UDP datagram, a DNS message or an echo reply) next to the frame.
+The note of a frame that ends a TLS Certificate message holds the certificates as `tls.handshake.certificate` does; the fields inside
+them are read again when the frame is shown or a filter asks for them, because their text takes a third more memory.
 
 Relative times in filters use decimal seconds. With tshark 4.6.10, run
 `tshark -r web/examples/varied.pcap -T fields -e frame.number -Y "tcp.analysis.ack_rtt == 0.000012000"`
