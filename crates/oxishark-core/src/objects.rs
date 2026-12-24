@@ -198,6 +198,18 @@ impl HttpObjects {
         if conv.shared.switched {
             return;
         }
+        if input.alone {
+            let mut out = Out {
+                ready: &mut self.ready,
+                compat: self.compat,
+            };
+            let mut rest = &input.payload[..];
+            while !rest.is_empty() && !conv.shared.switched {
+                let end = out.alone(&mut conv.shared, rest, fr.number, true);
+                rest = rest.get(end.max(1)..).unwrap_or_default();
+            }
+            return;
+        }
         let input = Input {
             frame: 0, // (only for the fields)
             seq: input.seq,
@@ -256,22 +268,7 @@ impl HttpObjects {
             ready: &mut self.ready,
             compat: self.compat,
         };
-        let mut tmp = Fields::scratch(self.compat);
-        let response = is_response(payload.trim_ascii_start());
-        let reply = sh.reply(response);
-        let (ext, start, line) = http::extent(payload, reply, &mut tmp);
-        let end = match ext {
-            Extent::NotMessage => {
-                out.continuation(sh, payload, fr.number);
-                return;
-            }
-            Extent::Complete(e) => e.min(payload.len()),
-            Extent::More(Need::Bytes(e)) => start.saturating_add(e).min(payload.len()),
-            Extent::More(_) => payload.len(),
-        };
-        sh.heads.note(tmp.7.read);
-        let m = payload.get(line..end).unwrap_or_default();
-        out.message(sh, m, fr.number, (reply, tmp.7.lost));
+        out.alone(sh, payload, fr.number, false);
     }
 }
 
@@ -282,6 +279,43 @@ struct Out<'a> {
 }
 
 impl Out<'_> {
+    /// Reads the first message of data that is not reassembled, and returns where it ends. `cut`: the
+    /// capture has only the start of the data.
+    fn alone(&mut self, sh: &mut Shared, payload: &[u8], frame: u64, cut: bool) -> usize {
+        let mut tmp = Fields::scratch(self.compat);
+        let response = is_response(payload.trim_ascii_start());
+        let reply = sh.reply(response);
+        let (ext, start, line) = http::extent(payload, reply, &mut tmp);
+        let end = match ext {
+            Extent::NotMessage => {
+                self.continuation(sh, payload, frame);
+                return payload.len();
+            }
+            Extent::Complete(e) => e.min(payload.len()),
+            Extent::More(Need::Bytes(e)) => start.saturating_add(e).min(payload.len()),
+            Extent::More(_) => payload.len(),
+        };
+        sh.heads.note(tmp.7.read);
+        let chunks = tmp.7.body > 0;
+        let cut_short = match ext {
+            // The headers or a chunk do not end here.
+            Extent::More(Need::OneMore | Need::Chunks) => true,
+            // Chunks are not looked at then (4.2.2; 4.4.7 and 4.6.4 read them).
+            _ => chunks && self.compat.is_40_or_42(),
+        };
+        if cut && cut_short {
+            let (first, _) = http::line(payload, 0).unwrap_or_default();
+            let message = response || http::method(first).is_some() || first.contains(&b':');
+            if !message && payload.len() > 1 {
+                self.continuation(sh, payload, frame);
+            }
+            return payload.len();
+        }
+        let m = payload.get(line..end).unwrap_or_default();
+        self.message(sh, m, frame, (reply, tmp.7.lost));
+        end
+    }
+
     /// Data that starts no message: after one CRLF, if it starts with one, an object when it
     /// starts with a printable ASCII byte (observed: a bare LF in front is not skipped here).
     fn continuation(&mut self, sh: &Shared, data: &[u8], frame: u64) {

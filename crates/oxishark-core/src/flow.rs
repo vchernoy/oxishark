@@ -1052,6 +1052,8 @@ pub(crate) struct HttpInput {
     pub(crate) payload: Vec<u8>,
     pub(crate) candidate: bool,
     pub(crate) role: Role,
+    /// It is left out of the reassembly and read by itself: the capture does not have all of it.
+    pub(crate) alone: bool,
 }
 
 impl Flows {
@@ -1692,7 +1694,7 @@ impl Conv {
         seg: &TcpSeg,
         dir: usize,
         (frame, payload, whole): (u32, Option<&[u8]>, Option<&[u8]>),
-        (desegment, tap): (bool, Option<&mut Option<HttpInput>>),
+        (desegment, mut tap): (bool, Option<&mut Option<HttpInput>>),
         plan: &FieldPlan,
         ann: &mut Annotation,
     ) {
@@ -1753,6 +1755,13 @@ impl Conv {
             }
             None => (payload, seg.seq, seg.http_candidate),
         };
+        // The first fragment of an IP datagram: its data has no known length, and like a segment the
+        // capture cut short it is left out of the reassembly (observed).
+        let (payload, whole) = if desegment && seg.seglen.is_none() && rest_at.is_none() {
+            (None, payload.or(whole))
+        } else {
+            (payload, whole)
+        };
         if desegment {
             // With reassembly AllJoyn keeps what it took: from then on this direction is its
             // own, a segment HTTP would take by itself included, whatever the other direction
@@ -1796,7 +1805,7 @@ impl Conv {
                 },
                 keep: 0,
             };
-            if let Some(tap) = tap {
+            if let Some(tap) = tap.as_deref_mut() {
                 *tap = Some(HttpInput {
                     tunnel: 0,
                     seq: input.seq,
@@ -1804,6 +1813,7 @@ impl Conv {
                     payload: input.payload.to_vec(),
                     candidate: input.candidate,
                     role: input.role,
+                    alone: false,
                 });
             }
             let o = if input.candidate || self.web.is_some() {
@@ -1871,6 +1881,17 @@ impl Conv {
         }
         // A segment the capture cut short is no part of a reassembly: it is read as without one.
         if (!desegment || whole.is_some()) && !upgraded && !dropped {
+            if let Some((tap, data)) = tap.zip(whole).filter(|_| candidate || self.http_bound) {
+                *tap = Some(HttpInput {
+                    tunnel: 0,
+                    seq,
+                    fin: false,
+                    payload: data.to_vec(),
+                    candidate,
+                    role: ann.role,
+                    alone: true,
+                });
+            }
             // tshark's heuristic bound the conversation to HTTP: from then on every segment goes
             // to HTTP, whether or not its own first line looks like a message.
             if let Some(payload) = payload
