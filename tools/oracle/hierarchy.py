@@ -360,6 +360,16 @@ def probes():
             yield list(conversation(f"window probe {port}", port, client, window))
 
 
+def spurious():
+    """Data sent again after its acknowledgment."""
+    client = 9000
+    for port, message in ((80, GET), (5001, GET), (5001, b"abcdefgh"), (53, DNS), (80, b"\0\1")):
+        for again in (message, message + message):
+            client += 1
+            steps = [("c", message), ("s", b"ack"), ("c", message), ("s", b"ack"), ("c", again, 0)]
+            yield from conversation("spurious", port, client, steps)
+
+
 def messages():
     """Data from the other side while a message waits, and messages with an error in them."""
     client = 50000
@@ -437,7 +447,7 @@ def check(name, cases, options=(), counts=None):
 
 def main():
     differ = 0
-    for part in (quoted, cuts, tags, fragments, conversations, several, messages):
+    for part in (quoted, cuts, tags, fragments, conversations, several, spurious, messages):
         differ += check(part.__name__, part())
     talks = list(probes())
     last = list(itertools.accumulate(len(talk) for talk in talks))
@@ -446,6 +456,7 @@ def main():
     differ += check("HTTP without reassembly", (c for c in cuts() if c[0].startswith("http")), off)
     differ += check("messages without reassembly", messages(), off)
     differ += check("DNS without reassembly", several(), off)
+    differ += check("spurious without reassembly", spurious(), off)
     cut = (case for case in cuts() if case[0].startswith(("dns", "ntp")))
     differ += check("DNS and NTP without reassembly", cut, off)
     if differ and tshark_table.version() in OBSERVED:

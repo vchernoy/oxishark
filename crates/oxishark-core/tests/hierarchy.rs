@@ -773,3 +773,21 @@ fn nothing_is_known_of_probes_behind_an_upgrade() {
     let got = talk(80, 9000, &steps);
     assert_eq!(got.last().map(String::as_str), Some("ip:tcp"));
 }
+
+#[test]
+fn a_spurious_retransmission_is_dissected_without_reassembly() {
+    let packets = [
+        whole(ip(1, 2, 6, false, &tcp((40100, 80), 1, 1, 9000, GET))),
+        whole(ip(2, 1, 6, false, &tcp((80, 40100), 1, 28, 9000, &[]))),
+        whole(ip(1, 2, 6, false, &tcp((40100, 80), 1, 1, 9000, GET))),
+    ];
+    for (compat, desegment, want) in [
+        (Compat::V42, true, "ip:tcp"),
+        (Compat::V42, false, "ip:tcp:http"),
+        (Compat::V44, false, "ip:tcp:http"),
+        (Compat::V46Early, false, "ip:tcp"),
+    ] {
+        let got = chains_with(compat, desegment, &packets);
+        assert_eq!(got, ["ip:tcp:http", "ip:tcp", want], "{compat:?}");
+    }
+}

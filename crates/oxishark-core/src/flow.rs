@@ -603,8 +603,8 @@ pub struct Annotation {
     /// The analysis marked the segment as one whose payload is not dissected (a retransmission,
     /// out-of-order or keep-alive): the application protocol fields are dropped.
     drop_payload: bool,
-    /// The protocols above TCP are not in the chain: `drop_payload`, or a retransmission seen as
-    /// spurious, which tshark does not hand to the application either.
+    /// The protocols above TCP are not in the chain: `drop_payload`, or a window probe that waits
+    /// for the rest of a message.
     drop_chain: bool,
     /// The analysis flags of the segment (`flag::*`), 0 when the analysis is off.
     ta_flags: u16,
@@ -1700,7 +1700,7 @@ impl Conv {
         // A segment the analysis marked is not dissected, whatever its bytes spell. tshark 4.6 hands
         // a spurious retransmission to no application protocol even without reassembly (4.2 and 4.4
         // do, observed).
-        let dropped = ann.drop_payload || ann.drop_chain && (desegment || seg.compat.is_46());
+        let dropped = ann.drop_chain;
         if !desegment && dropped {
             ann.strip_http = true;
         }
@@ -2267,8 +2267,7 @@ impl Conv {
         } else {
             0
         };
-        out.drop_chain = out.drop_payload
-            || prefs.analyze && ta.is_some_and(|t| t.flags & flag::SPURIOUS_RETRANSMISSION != 0);
+        out.drop_chain = out.drop_payload;
         if prefs.analyze
             && seglen.is_some_and(|n| n > 0)
             && ta.is_some_and(|t| t.flags & flag::KEEP_ALIVE != 0)
