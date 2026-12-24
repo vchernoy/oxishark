@@ -24,9 +24,14 @@ pub(crate) struct State {
     /// The last `ServerHello` chose TLS 1.3, or a client sent early data: records of type 23 show
     /// an opaque type.
     v13: bool,
-    /// A `ChangeCipherSpec` was sent in this direction: its handshake records of 16 bytes and
-    /// more are encrypted, until the next hello.
+    /// The client (0) or the server (1) sent a `ChangeCipherSpec`: its handshake records of 16
+    /// bytes and more are encrypted, until its next hello.
     ccs: [bool; 2],
+    /// A TLS 1.2 `ServerHello` came and no `ServerHelloDone` yet: a `ChangeCipherSpec` of the
+    /// server now means that the session is resumed.
+    short: bool,
+    /// The direction the last `ClientHello` went.
+    client: Option<usize>,
     /// A segment of the conversation went to TLS by the heuristic: from then on every segment that
     /// is not text is TLS's (see [`is_text`]).
     pub(crate) bound: bool,
@@ -45,11 +50,7 @@ pub(crate) struct State {
     pub(crate) app_port: u16,
     /// The number of the TLS conversation (`tls.stream`, tshark 4.6), once it has one.
     pub(crate) stream: Option<u32>,
-    /// Without reassembly on a port the heuristic took: the `ClientHello` record did not end in its
-    /// segment and no whole `ClientHello` followed. The server's handshake records after the client's
-    /// `ChangeCipherSpec` then show as encrypted (a `NewSessionTicket`, issue #617).
-    hello_cut: bool,
-    /// A handshake message of each direction that goes on in the next record.
+    /// A handshake message of each side that goes on in the next record.
     fragments: [Option<Box<Fragments>>; 2],
     /// The tshark release to follow.
     compat: Compat,
@@ -63,6 +64,18 @@ impl State {
             compat,
             ..Self::default()
         }
+    }
+
+    /// Which side sends in direction `dir`: 0 for the client, 1 for the server. Without a
+    /// `ClientHello` the port tells (`server`, the direction the registered port sends in), and on
+    /// a port no dissector owns both directions count as the client's (observed: a `ClientHello`
+    /// cut by the end of its segment, without reassembly, makes the server's records after the
+    /// client's `ChangeCipherSpec` encrypted, #617).
+    fn side(&self, dir: usize, server: Option<usize>) -> usize {
+        usize::from(match self.client {
+            Some(client) => dir != client,
+            None => server == Some(dir),
+        })
     }
 
     /// Gives the conversation the next number when TLS sees it for the first time.
@@ -107,9 +120,12 @@ impl State {
         self.client_sid = if id.is_empty() { 0 } else { sid_hash(id) };
     }
 
-    /// Whether a `ServerHello` with this session id resumes the session the client offered.
-    pub(crate) fn resumes(&self, id: &[u8]) -> bool {
-        !id.is_empty() && !self.v13 && self.client_sid == sid_hash(id)
+    /// Whether a `ServerHello` with this session id resumes the session the client offered. If
+    /// not, the messages that follow may still tell (a session ticket).
+    pub(crate) fn resumes(&mut self, id: &[u8]) -> bool {
+        let same = !id.is_empty() && !self.v13 && self.client_sid == sid_hash(id);
+        self.short = !same && !self.v13;
+        same
     }
 
     /// The application protocol a `ServerHello` chose.
@@ -253,29 +269,26 @@ pub(crate) fn stream(st: &State, out: &mut Sink<'_>) {
     }
 }
 
-/// Dissects the records of one segment. `registered` is a port TLS owns; otherwise the heuristic
-/// took the segment (its first record is already checked). `at` is the direction (0 or 1) and the
-/// number of the frame.
-pub(crate) fn dissect(
-    d: &[u8],
-    registered: bool,
-    st: &mut State,
-    at: (usize, u32),
-    out: &mut Sink<'_>,
-) {
-    stream(st, out);
-    // Data that ends inside a field ends the dissection of the segment.
-    let _ = records(d, registered, st, at, out);
+/// Where a segment comes from.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Origin {
+    /// The direction (0 or 1).
+    pub(crate) dir: usize,
+    /// The direction a server on a port TLS owns sends in; none when the heuristic took the
+    /// segment (its first record is already checked).
+    pub(crate) server: Option<usize>,
+    pub(crate) frame: u32,
 }
 
-fn records(
-    d: &[u8],
-    registered: bool,
-    st: &mut State,
-    (dir, frame): (usize, u32),
-    out: &mut Sink<'_>,
-) -> Result<(), Cut> {
-    st.bound |= !registered;
+/// Dissects the records of one segment.
+pub(crate) fn dissect(d: &[u8], st: &mut State, from: Origin, out: &mut Sink<'_>) {
+    stream(st, out);
+    // Data that ends inside a field ends the dissection of the segment.
+    let _ = records(d, st, from, out);
+}
+
+fn records(d: &[u8], st: &mut State, from: Origin, out: &mut Sink<'_>) -> Result<(), Cut> {
+    st.bound |= from.server.is_none();
     let mut at = 0;
     while let (Some(&ty), Some(version), Some(len)) = (d.get(at), be16(d, at + 1), be16(d, at + 3))
     {
@@ -291,13 +304,13 @@ fn records(
         let end = at + 5 + len;
         let Some(body) = d.get(at + 5..end) else {
             // the rest of the record is in another segment
-            if ty == 22 && d.get(at + 5) == Some(&1) && !registered {
-                st.hello_cut = true;
-            }
             out.put("tls.segment.data", || hex(d.get(at..).unwrap_or_default()));
             return Ok(());
         };
         st.seen |= version_ok(version);
+        if st.server_version == 0 {
+            st.server_version = version;
+        }
         out.put("tls.record", || "1".to_string());
         let opaque = ty == 23 && st.v13;
         out.put(
@@ -310,23 +323,23 @@ fn records(
         );
         out.put("tls.record.version", || format!("0x{version:04x}"));
         out.put("tls.record.length", || len.to_string());
-        if len == 0 && ty != 23 || len > 0x4800 {
+        if len == 0 && matches!(ty, 20 | 21) || len > 0x4800 {
             out.put("tls.record.length.invalid", || "1".to_string());
         }
         match ty {
             20 => {
                 out.put("tls.change_cipher_spec", || "1".to_string());
                 // In TLS 1.3 the message is a compatibility signal and changes nothing.
-                if let Some(c) = st.ccs.get_mut(dir).filter(|_| !st.v13) {
+                let side = st.side(from.dir, from.server);
+                if side == 1 && std::mem::take(&mut st.short) {
+                    out.put("tls.resumed", || "1".to_string());
+                }
+                if let Some(c) = st.ccs.get_mut(side).filter(|_| !st.v13) {
                     *c = true;
                 }
             }
             21 => alert(body, out),
-            22 => {
-                let after_cut_hello = st.hello_cut && dir == 1 && st.ccs[0];
-                let encrypted = after_cut_hello || st.ccs.get(dir).copied().unwrap_or(false);
-                handshake(d, (at + 5, end), encrypted, st, (dir, frame), out)?;
-            }
+            22 => handshake(d, (at + 5, end), st, from, out)?,
             23 => {
                 out.put("tls.app_data", || bytes(body));
                 let alpn = match st.alpn_app {
@@ -429,18 +442,19 @@ impl Fragments {
 fn handshake(
     d: &[u8],
     (mut at, end): (usize, usize),
-    encrypted: bool,
     st: &mut State,
-    (dir, frame): (usize, u32),
+    from: Origin,
     out: &mut Sink<'_>,
 ) -> Result<(), Cut> {
     let record = d.get(at..end).filter(|r| !r.is_empty()).ok_or(Cut)?;
     let node = |out: &mut Sink<'_>| out.put("tls.handshake", || "1".to_string());
-    if let Some(mut held) = st.fragments.get_mut(dir).and_then(Option::take) {
+    let mut first = true;
+    let side = st.side(from.dir, from.server);
+    if let Some(mut held) = st.fragments.get_mut(side).and_then(Option::take) {
         node(out);
-        let (taken, complete) = held.feed(record, frame);
+        let (taken, complete) = held.feed(record, from.frame);
         if !complete {
-            if let Some(slot) = st.fragments.get_mut(dir) {
+            if let Some(slot) = st.fragments.get_mut(side) {
                 *slot = Some(held);
             }
             return Ok(());
@@ -455,24 +469,36 @@ fn handshake(
         });
         node(out);
         let len = held.data.len();
-        message(&held.data, 0, len, st, dir, out)?;
-    } else if encrypted && record.len() >= 16 {
-        node(out);
-        return Ok(());
+        message(&held.data, 0, len, st, from.dir, out)?;
+        first = false;
+    } else if record.len() >= 16 {
+        if let Some(ccs) = st.ccs.get_mut(side).filter(|c| **c) {
+            if !starts_hello(record) {
+                node(out);
+                return Ok(());
+            }
+            // A new handshake on the same connection.
+            *ccs = false;
+        }
     }
     while at < end {
-        node(out);
         let rest = d.get(at..end).unwrap_or_default();
-        match be24(rest, 1).filter(|n| rest.len() >= 4 + n) {
+        let len = be24(rest, 1).filter(|n| rest.len() >= 4 + n);
+        // An unknown message (tshark takes it for encrypted) has a node only at the start.
+        if first || len.is_none() || rest.first().is_some_and(|&t| known_handshake(t)) {
+            node(out);
+        }
+        first = false;
+        match len {
             Some(len) => {
-                message(d, at, at + 4 + len, st, dir, out)?;
+                message(d, at, at + 4 + len, st, from.dir, out)?;
                 at += 4 + len;
             }
             None => {
-                if let Some(slot) = st.fragments.get_mut(dir) {
+                if let Some(slot) = st.fragments.get_mut(side) {
                     *slot = Some(Box::new(Fragments {
                         data: rest.to_vec(),
-                        frames: vec![frame],
+                        frames: vec![from.frame],
                     }));
                 }
                 return Ok(());
@@ -480,6 +506,13 @@ fn handshake(
         }
     }
     Ok(())
+}
+
+/// Whether a record that may be encrypted starts with a whole hello in the clear.
+fn starts_hello(record: &[u8]) -> bool {
+    matches!(record.first(), Some(1 | 2))
+        && be24(record, 1).is_some_and(|n| 4 + n <= record.len())
+        && be16(record, 4).is_some_and(version_ok)
 }
 
 /// One whole handshake message with its header.
@@ -496,15 +529,9 @@ fn message(
     };
     out.put("tls.handshake.type", || ty.to_string());
     out.put("tls.handshake.length", || (end - at - 4).to_string());
-    // A new hello starts over in the clear.
     match ty {
-        1 => {
-            st.hello_cut = false;
-            if let Some(c) = st.ccs.get_mut(dir) {
-                *c = false;
-            }
-        }
-        2 => st.ccs = [st.ccs[0], false],
+        1 => st.client = Some(dir),
+        14 => st.short = false,
         _ => {}
     }
     let compat = st.compat;
@@ -561,9 +588,12 @@ mod tests {
         let mut v = Vec::new();
         dissect(
             d,
-            registered,
             st,
-            (dir, 1),
+            Origin {
+                dir,
+                server: registered.then_some(1),
+                frame: 1,
+            },
             &mut Sink::List(&mut v, &FieldPlan::default()),
         );
         v

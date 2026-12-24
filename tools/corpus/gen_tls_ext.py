@@ -95,7 +95,6 @@ CLIENT = [
     (44, v16(b"cookie-value")),
     (45, v8(b"\x01\x00\x05")),
     (47, v16(v16(NAME) + v16(NAME))),
-    (48, v16(v8(bytes.fromhex("551d25")) + v16(b"\x30\x00"))),
     (49, b""),
     (50, lst16([0x0403, 0x0804])),
     (51, v16(u16(0x0A0A) + v16(b"\0") + u16(29) + v16(bytes(range(32))) + u16(0x11EC) + v16(bytes(1216)))),

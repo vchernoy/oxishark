@@ -1493,6 +1493,8 @@ impl Conv {
         };
         // The bytes TLS reads and their sequence number.
         let joined: Vec<u8>;
+        // TLS is asked twice: for a reassembled record and for what follows it in the segment.
+        let mut twice = false;
         let (data, start) = match step {
             Step::Dropped => {
                 if !flagged {
@@ -1525,12 +1527,20 @@ impl Conv {
                 let start = seg.seq.wrapping_add(skip as u32);
                 (data, start)
             }
-            Step::Waits { header, tail: None } => {
+            Step::Waits {
+                header,
+                tail: None,
+                shown,
+            } => {
                 let mut list = Vec::new();
                 if header {
                     note.chain.push("tls");
                     self.tls.number(streams);
-                    crate::tls::stream(&self.tls, &mut crate::tls::Sink::List(&mut list, plan));
+                    let mut sink = crate::tls::Sink::List(&mut list, plan);
+                    crate::tls::stream(&self.tls, &mut sink);
+                    if let Some(d) = shown {
+                        sink.put("tls.segment.data", || crate::tls::hex(&d));
+                    }
                 }
                 ann.tls = Some(Box::new(list));
                 ann.reasm = Some(Box::new(note));
@@ -1566,6 +1576,7 @@ impl Conv {
                 note.chain.extend(["tls", "tcp.segments"]);
                 if joined.len() > length {
                     note.chain.push("tls");
+                    twice = true;
                 }
                 (&joined[..], start)
             }
@@ -1577,7 +1588,21 @@ impl Conv {
         self.tls.number(streams);
         let mut list = Vec::new();
         let mut sink = crate::tls::Sink::List(&mut list, plan);
-        crate::tls::dissect(data, registered, &mut self.tls, (dir, frame), &mut sink);
+        if twice {
+            crate::tls::stream(&self.tls, &mut sink);
+        }
+        // The direction in which the port that TLS owns sends.
+        let server = match seg.tls_app {
+            0 => 1,
+            app if app == seg.sport => dir,
+            _ => 1 - dir,
+        };
+        let from = crate::tls::Origin {
+            dir,
+            server: registered.then_some(server),
+            frame,
+        };
+        crate::tls::dissect(data, &mut self.tls, from, &mut sink);
         if desegment && !matches!(mark, Mark::Flagged { .. }) {
             let seen = self.tls.seen;
             let (end, cut) = crate::tls::complete_end(data, seen);

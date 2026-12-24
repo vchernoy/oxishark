@@ -151,8 +151,13 @@ pub(crate) enum Step {
     Dropped,
     /// It is part of a record that still waits. `header`: TLS was asked and wants more, so the
     /// frame shows TLS. `tail` is where the bytes behind the record start in the segment (behind a
-    /// hole, the segment that reaches past the end of the record).
-    Waits { header: bool, tail: Option<usize> },
+    /// hole, the segment that reaches past the end of the record). `shown` are the bytes held so
+    /// far when this segment brought the end of the record's header.
+    Waits {
+        header: bool,
+        tail: Option<usize>,
+        shown: Option<Vec<u8>>,
+    },
     /// It ends a record: the bytes TLS reads and their sequence number, and the fields that list
     /// the segments.
     Ends {
@@ -284,6 +289,7 @@ impl Held {
                 return Step::Waits {
                     header: false,
                     tail: tail.map(|t| t + skip),
+                    shown: None,
                 };
             }
             let mut step = self.ends(k, need);
@@ -305,6 +311,7 @@ impl Held {
             return Step::Waits {
                 header: !flagged,
                 tail: None,
+                shown: None,
             };
         }
         let need = cut_record(&r.data, seen);
@@ -314,6 +321,7 @@ impl Held {
             return Step::Waits {
                 header: true,
                 tail: None,
+                shown: need.map(|_| r.data.clone()),
             };
         }
         let length = r.data.len();

@@ -39,7 +39,8 @@ enum Kex {
     PskRsa,
     PskDhe,
     PskEcdhe,
-    EcJpake,
+    /// The Chinese SM2 suites: a signature, and an encrypted secret.
+    Sm2,
     Other,
 }
 
@@ -146,9 +147,6 @@ fn kex(suite: u16) -> Kex {
         | 0xc09d
         | 0xc0a0
         | 0xc0a1
-        | 0xe003
-        | 0xe013
-        | 0xe053
         | 0xfefe
         | 0xfeff => Kex::Rsa,
         0x002c
@@ -192,7 +190,7 @@ fn kex(suite: u16) -> Kex {
         | 0xc099
         | 0xccae => Kex::PskRsa,
         0xc033..=0xc03b | 0xc09a | 0xc09b | 0xccac | 0xd001..=0xd003 | 0xd005 => Kex::PskEcdhe,
-        0xc0ff => Kex::EcJpake,
+        0xe003 | 0xe013 | 0xe053 => Kex::Sm2,
         _ => Kex::Other,
     }
 }
@@ -283,7 +281,7 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
 
     /// Reads a length and checks it: a length out of its bounds, one past the end of the
     /// structure (`end`) and no room for the length itself each add an expert item. Returns where
-    /// the value starts and ends.
+    /// the value starts and ends, and nothing after the last two, which end the structure.
     fn vector(
         &mut self,
         name: &'static str,
@@ -307,7 +305,7 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
         }
         if len > end - start {
             self.node("tls.malformed.buffer_too_small");
-            return Ok(Some((start, end)));
+            return Ok(None);
         }
         Ok(Some((start, start + len)))
     }
@@ -351,27 +349,25 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
     fn client_hello(&mut self, start: usize, end: usize) -> Read<()> {
         self.version(start, end, In::ClientHello)?;
         self.random(start + 2, false)?;
-        let (mut at, id) = self.session_id(start + 34)?;
+        let (at, id) = self.session_id(start + 34)?;
         self.st.offer_session(id);
-        let suites = usize::from(self.put_u16("tls.handshake.cipher_suites_length", at)?);
-        at += 2;
-        if suites > 0 {
-            self.slice(at, suites)?;
-            self.node("tls.handshake.ciphersuites");
-            for i in 0..suites / 2 {
-                self.put_hex16("tls.handshake.ciphersuite", at + i * 2)?;
-            }
-            at += suites;
+        let len = "tls.handshake.cipher_suites_length";
+        let Some((s, e)) = self.vector(len, at, end, Bounds(2, 2, 0xfffe))? else {
+            return Ok(());
+        };
+        self.node("tls.handshake.ciphersuites");
+        for i in 0..(e - s) / 2 {
+            self.put_hex16("tls.handshake.ciphersuite", s + i * 2)?;
         }
-        let methods = usize::from(self.put_u8("tls.handshake.comp_methods_length", at)?);
-        at += 1;
-        if methods > 0 {
-            self.slice(at, methods)?;
+        let len = "tls.handshake.comp_methods_length";
+        let Some((s, at)) = self.vector(len, e, end, Bounds(1, 1, 0xff))? else {
+            return Ok(());
+        };
+        if at > s {
             self.node("tls.handshake.comp_methods");
-            for i in 0..methods {
-                self.put_u8("tls.handshake.comp_method", at + i)?;
-            }
-            at += methods;
+        }
+        for i in s..at {
+            self.put_u8("tls.handshake.comp_method", i)?;
         }
         if at < end {
             self.extension_list(at, end, In::ClientHello)?;
@@ -535,7 +531,7 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
                 Ok(e)
             }
             13 | 50 => self.signature_algorithms(at, end),
-            34 if asks => self.signature_algorithms(at, end),
+            34 if client || asks && self.compat.is_46() => self.signature_algorithms(at, end),
             34 => self.delegated_credential(at, end),
             15 => {
                 self.put_u8("tls.handshake.extension.heartbeat.mode", at)?;
@@ -545,12 +541,8 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
             17513 if client => self.alps(at, end),
             17613 if client && self.compat.is_46() => self.alps(at, end),
             17613 if !self.compat.is_46() => self.unknown(at, end),
-            17513 | 17613 => {
-                if msg == In::Encrypted {
-                    self.put_bytes("tls.handshake.extensions_alps.settings", at, end - at)?;
-                }
-                Ok(end)
-            }
+            // the settings of a server are not shown
+            17513 | 17613 => Ok(end),
             18 if answer => self.timestamps(at, end),
             21 => {
                 self.put_bytes("tls.handshake.extensions_padding_data", at, end - at)?;
@@ -1263,14 +1255,13 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
             self.extension_list(at, end, In::CertRequest)?;
             return Ok(());
         }
-        let count = usize::from(self.put_u8("tls.handshake.cert_types_count", start)?);
-        let mut at = start + 1;
-        if count > 0 {
-            self.node("tls.handshake.cert_types");
-            for i in 0..count {
-                self.put_u8("tls.handshake.cert_type", at + i)?;
-            }
-            at += count;
+        let len = "tls.handshake.cert_types_count";
+        let Some((s, mut at)) = self.vector(len, start, end, Bounds(1, 1, 0xff))? else {
+            return Ok(());
+        };
+        self.node("tls.handshake.cert_types");
+        for i in s..at {
+            self.put_u8("tls.handshake.cert_type", i)?;
         }
         if self.st.signs_with_scheme() {
             at = self.signature_algorithms(at, end)?;
@@ -1299,34 +1290,35 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
         Ok(at)
     }
 
-    /// A length of two bytes and its value: a part of the key exchange messages.
+    /// A length and its value: a part of the key exchange messages.
     fn part(
         &mut self,
         (len, value): (&'static str, &'static str),
-        width: usize,
+        bounds: Bounds,
         at: usize,
-    ) -> Read<usize> {
-        let n = if width == 1 {
-            usize::from(self.put_u8(len, at)?)
-        } else {
-            usize::from(self.put_u16(len, at)?)
+        end: usize,
+    ) -> Read<Option<usize>> {
+        let Some((s, e)) = self.vector(len, at, end, bounds)? else {
+            return Ok(None);
         };
-        self.put_bytes(value, at + width, n)?;
-        Ok(at + width + n)
+        self.put_bytes(value, s, e - s)?;
+        Ok(Some(e))
     }
 
-    fn signature(&mut self, at: usize) -> Read<()> {
+    fn signature(&mut self, at: usize, end: usize) -> Read<()> {
         let at = if self.st.signs_with_scheme() {
             self.signature_scheme(at)?;
             at + 2
         } else {
             at
         };
-        self.part(("tls.handshake.sig_len", "tls.handshake.sig"), 2, at)?;
+        let names = ("tls.handshake.sig_len", "tls.handshake.sig");
+        self.part(names, Bounds(2, 0, 0xffff), at, end)?;
         Ok(())
     }
 
-    fn ecdhe_params(&mut self, at: usize) -> Read<Option<usize>> {
+    /// RFC 8422: a named curve and the server's point.
+    fn ecdhe_params(&mut self, at: usize, end: usize) -> Read<Option<usize>> {
         let ty = self.u8(at)?;
         self.out
             .put("tls.handshake.server_curve_type", || format!("0x{ty:02x}"));
@@ -1338,78 +1330,121 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
             "tls.handshake.server_point_len",
             "tls.handshake.server_point",
         );
-        self.part(names, 1, at + 3).map(Some)
+        self.part(names, Bounds(1, 1, 0xff), at + 3, end)
     }
 
-    fn dhe_params(&mut self, at: usize) -> Read<usize> {
-        let at = self.part(("tls.handshake.p_len", "tls.handshake.p"), 2, at)?;
-        let at = self.part(("tls.handshake.g_len", "tls.handshake.g"), 2, at)?;
-        self.part(("tls.handshake.ys_len", "tls.handshake.ys"), 2, at)
+    /// Lengths and values one after the other, all of two length bytes.
+    fn parts(
+        &mut self,
+        names: &[(&'static str, &'static str)],
+        mut at: usize,
+        end: usize,
+    ) -> Read<Option<usize>> {
+        for &pair in names {
+            match self.part(pair, Bounds(2, 1, 0xffff), at, end)? {
+                Some(next) => at = next,
+                None => return Ok(None),
+            }
+        }
+        Ok(Some(at))
+    }
+
+    fn dhe_params(&mut self, at: usize, end: usize) -> Read<Option<usize>> {
+        const NAMES: [(&str, &str); 3] = [
+            ("tls.handshake.p_len", "tls.handshake.p"),
+            ("tls.handshake.g_len", "tls.handshake.g"),
+            ("tls.handshake.ys_len", "tls.handshake.ys"),
+        ];
+        self.parts(&NAMES, at, end)
+    }
+
+    /// The hint of a pre-shared key. 4.2 shows it only when nothing follows.
+    fn psk_hint(&mut self, at: usize, end: usize) -> Read<Option<usize>> {
+        if self.compat.is_40_or_42() && at + 2 + usize::from(self.u16(at)?) != end {
+            return Ok(None);
+        }
+        let names = ("tls.handshake.hint_len", "tls.handshake.hint");
+        self.part(names, Bounds(2, 0, 0xffff), at, end)
     }
 
     fn server_key_exchange(&mut self, start: usize, end: usize) -> Read<()> {
-        let hint = ("tls.handshake.hint_len", "tls.handshake.hint");
+        const RSA: [(&str, &str); 2] = [
+            ("tls.handshake.modulus_len", "tls.handshake.modulus"),
+            ("tls.handshake.exponent_len", "tls.handshake.exponent"),
+        ];
+        let old = self.compat.is_40_or_42();
         match kex(self.st.suite) {
             Kex::Ecdhe => {
-                if let Some(at) = self.ecdhe_params(start)? {
-                    if at < end {
-                        self.signature(at)?;
-                    }
+                if let Some(at) = self.ecdhe_params(start, end)?.filter(|&at| at < end) {
+                    self.signature(at, end)?;
                 }
             }
             Kex::Dhe(signed) => {
-                let at = self.dhe_params(start)?;
-                if signed {
-                    self.signature(at)?;
+                if let Some(at) = self.dhe_params(start, end)?.filter(|_| signed) {
+                    self.signature(at, end)?;
                 }
             }
             Kex::Rsa => {
-                let names = ("tls.handshake.modulus_len", "tls.handshake.modulus");
-                let at = self.part(names, 2, start)?;
-                let names = ("tls.handshake.exponent_len", "tls.handshake.exponent");
-                let at = self.part(names, 2, at)?;
-                self.signature(at)?;
+                if let Some(at) = self.parts(&RSA, start, end)? {
+                    self.signature(at, end)?;
+                }
             }
+            Kex::Sm2 => self.signature(start, end)?,
             Kex::Psk | Kex::PskRsa => {
-                self.part(hint, 2, start)?;
+                self.psk_hint(start, end)?;
             }
-            Kex::PskDhe => {
-                let at = self.part(hint, 2, start)?;
-                self.dhe_params(at)?;
+            Kex::PskDhe if !old => {
+                if let Some(at) = self.psk_hint(start, end)? {
+                    self.dhe_params(at, end)?;
+                }
             }
-            Kex::PskEcdhe => {
-                let at = self.part(hint, 2, start)?;
-                self.ecdhe_params(at)?;
+            Kex::PskEcdhe if !old => {
+                if let Some(at) = self.psk_hint(start, end)? {
+                    self.ecdhe_params(at, end)?;
+                }
             }
             _ => {}
         }
         Ok(())
     }
 
-    fn client_key_exchange(&mut self, start: usize, _end: usize) -> Read<()> {
-        let identity = ("tls.handshake.identity_len", "tls.handshake.identity");
-        let point = (
-            "tls.handshake.client_point_len",
-            "tls.handshake.client_point",
-        );
-        let public = ("tls.handshake.yc_len", "tls.handshake.yc");
-        let secret = ("tls.handshake.epms_len", "tls.handshake.epms");
+    fn client_key_exchange(&mut self, start: usize, end: usize) -> Read<()> {
         let kind = kex(self.st.suite);
-        let at = if matches!(kind, Kex::Psk | Kex::PskRsa | Kex::PskDhe | Kex::PskEcdhe) {
-            self.part(identity, 2, start)?
-        } else {
-            start
+        // 4.2 does not read the messages of the two mixed exchanges.
+        if self.compat.is_40_or_42() && matches!(kind, Kex::PskDhe | Kex::PskEcdhe) {
+            return Ok(());
+        }
+        let mut at = start;
+        if matches!(kind, Kex::Psk | Kex::PskRsa | Kex::PskDhe | Kex::PskEcdhe) {
+            let names = ("tls.handshake.identity_len", "tls.handshake.identity");
+            match self.part(names, Bounds(2, 0, 0xffff), start, end)? {
+                Some(next) => at = next,
+                None => return Ok(()),
+            }
+        }
+        let (names, bounds) = match kind {
+            Kex::Ecdhe | Kex::PskEcdhe => (
+                (
+                    "tls.handshake.client_point_len",
+                    "tls.handshake.client_point",
+                ),
+                Bounds(1, 0, 0xff),
+            ),
+            Kex::Dhe(_) | Kex::Dh | Kex::PskDhe => (
+                ("tls.handshake.yc_len", "tls.handshake.yc"),
+                Bounds(2, 1, 0xffff),
+            ),
+            Kex::Rsa | Kex::PskRsa | Kex::Sm2 => (
+                ("tls.handshake.epms_len", "tls.handshake.epms"),
+                Bounds(2, 0, 0xffff),
+            ),
+            _ => return Ok(()),
         };
-        match kind {
-            Kex::Ecdhe | Kex::PskEcdhe => self.part(point, 1, at)?,
-            Kex::Dhe(_) | Kex::Dh | Kex::PskDhe => self.part(public, 2, at)?,
-            Kex::Rsa | Kex::PskRsa => self.part(secret, 2, at)?,
-            _ => at,
-        };
+        self.part(names, bounds, at, end)?;
         Ok(())
     }
 
-    fn certificate_verify(&mut self, start: usize, _end: usize) -> Read<()> {
+    fn certificate_verify(&mut self, start: usize, end: usize) -> Read<()> {
         let mut at = start;
         if self.st.signs_with_scheme() || self.st.is_v13() {
             self.signature_scheme(at)?;
@@ -1419,7 +1454,7 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
             "tls.handshake.client_cert_vrfy.sig_len",
             "tls.handshake.client_cert_vrfy.sig",
         );
-        self.part(names, 2, at)?;
+        self.part(names, Bounds(2, 0, 0xffff), at, end)?;
         Ok(())
     }
 
@@ -1437,21 +1472,18 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
     fn certificate_url(&mut self, start: usize) -> Read<()> {
         self.put_u8("tls.handshake.cert_url_type", start)?;
         let len = usize::from(self.put_u16("tls.handshake.cert_url.url_hash_len", start + 1)?);
-        self.slice(start + 3, len)?;
-        self.node("tls.handshake.cert_url.url_hash");
         let mut at = start + 3;
         let stop = at + len;
         while at < stop {
-            let n = usize::from(self.put_u16("tls.handshake.cert_url.url_len", at)?);
+            let n = usize::from(self.u16(at)?);
+            self.node("tls.handshake.cert_url.url_hash");
+            self.put_u16("tls.handshake.cert_url.url_len", at)?;
             self.put_str("tls.handshake.cert_url.url", at + 2, n)?;
             at += 2 + n;
-            let padding = self.u8(at)?;
+            self.u8(at)?;
             self.node("tls.handshake.cert_url.padding");
-            at += 1;
-            if padding == 1 {
-                self.put_bytes("tls.handshake.cert_url.sha1", at, 20)?;
-                at += 20;
-            }
+            self.put_bytes("tls.handshake.cert_url.sha1", at + 1, 20)?;
+            at += 21;
         }
         Ok(())
     }
@@ -1498,7 +1530,11 @@ const HELLO_RETRY: [u8; 32] = [
 fn millis(ms: u64, iso: bool) -> String {
     #[allow(clippy::cast_possible_truncation)] // tshark keeps 32 bits of the seconds too
     let (secs, rest) = ((ms / 1000) as u32, (ms % 1000) as u32);
-    utc(secs, rest * 1_000_000, iso)
+    let text = utc(secs, rest * 1_000_000, iso);
+    match text.strip_suffix("+0000") {
+        Some(t) => format!("{t}Z"),
+        None => text,
+    }
 }
 
 /// The extensions of a hello body, as (type, value), up to the first that does not fit.

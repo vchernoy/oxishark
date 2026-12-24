@@ -3860,9 +3860,12 @@ fn tls_payload(payload: &[u8], registered: bool, ports: (u16, u16), f: &mut Fiel
     }
     crate::tls::dissect(
         payload,
-        registered,
         &mut crate::tls::State::on_port(app_port, f.compat()),
-        (0, 0),
+        crate::tls::Origin {
+            dir: 0,
+            server: registered.then_some(usize::from(app_port != ports.0)),
+            frame: 0,
+        },
         &mut crate::tls::Sink::Frame(f),
     );
 }
