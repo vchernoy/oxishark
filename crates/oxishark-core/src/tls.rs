@@ -1022,14 +1022,21 @@ mod tests {
 
     #[test]
     fn certificate_list_has_a_length_and_bytes_per_certificate() {
-        // Two certificates of 2 and 1 bytes: list length (3 + 2) + (3 + 1) = 9.
-        let msg = [11, 0, 0, 12, 0, 0, 9, 0, 0, 2, 0xaa, 0xbb, 0, 0, 1, 0xcc];
-        let mut rec = vec![22, 3, 3, 0, 16];
-        rec.extend_from_slice(&msg);
-        let v = run(&rec, true, &mut State::default(), 0);
-        assert_eq!(get(&v, "tls.handshake.certificates_length"), ["9"]);
+        let list = |certificates: &[u8]| {
+            let len = u8::try_from(certificates.len()).expect("short");
+            let mut rec = vec![22, 3, 3, 0, len + 7, 11, 0, 0, len + 3, 0, 0, len];
+            rec.extend_from_slice(certificates);
+            run(&rec, true, &mut State::default(), 0)
+        };
+        let v = list(&[0, 0, 3, 4, 1, 0xaa, 0, 0, 2, 4, 0]);
+        assert_eq!(get(&v, "tls.handshake.certificates_length"), ["11"]);
         assert_eq!(get(&v, "tls.handshake.certificates"), ["1"]);
+        assert_eq!(get(&v, "tls.handshake.certificate_length"), ["3", "2"]);
+        assert_eq!(get(&v, "tls.handshake.certificate"), ["0401aa", "0400"]);
+        // The bytes are those of the DER element: here one that goes on after its certificate,
+        // then one that the segment ends in, which ends everything.
+        let v = list(&[0, 0, 2, 4, 3, 0, 0, 1, 4]);
         assert_eq!(get(&v, "tls.handshake.certificate_length"), ["2", "1"]);
-        assert_eq!(get(&v, "tls.handshake.certificate"), ["aabb", "cc"]);
+        assert_eq!(get(&v, "tls.handshake.certificate"), ["0403000001"]);
     }
 }

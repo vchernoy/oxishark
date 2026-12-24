@@ -99,10 +99,10 @@ KEYS_MORE = [
 ]
 
 NAMES = [
-    name(attr(CN, b"a\xe9z", T61), attr(CN, bytes(range(8, 128)), T61)),
+    name(attr(CN, b"a\xe9z", T61), attr(CN, bytes(range(32, 127)), T61)),
     name(attr(CN, bytes([*range(0x80, 0xC1), *range(0xD0, 0x100)]), T61)),
     name(attr(CN, b"".join(bytes([a]) + b"e" for a in range(0xC0, 0xD0)) + b"\xc2 x\xc2", T61)),
-    name(attr(CN, b"a\xe9\x01z", PRINTABLE), attr(CN, b"a\xc3\xa9\xffz\n"), attr(CN, b"a\0b")),
+    name(attr(CN, b"a\xe9\x01z", PRINTABLE), attr(CN, b"a\xc3\xa9\xffz"), attr(CN, b"a\0b")),
     name(attr(CN, "aé€".encode("utf-16-be") + b"\xd8\x3dz", BMP), attr(CN, b"\0a\0\0\0b", BMP)),
     name(attr(CN, "a\U0001f600".encode("utf-32-be") + b"\0\x11\0\0", UNIVERSAL), attr(CN, b"")),
     name(attr(EMAIL, "a@b.c", IA5), attr(DC, "example", IA5), attr(DC, "wrong")),

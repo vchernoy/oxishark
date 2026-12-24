@@ -438,8 +438,8 @@ struct Conv {
     completeness: u8,
     /// The HTTP requests not answered yet (which were HEAD ones).
     heads: crate::reasm::Heads,
-    /// What TLS has learned from the records so far.
-    tls: crate::tls::State,
+    /// What TLS has learned from the records so far, once it has seen one.
+    tls: Option<Box<crate::tls::State>>,
     /// tshark's heuristic took the conversation for HTTP: every segment of it goes to HTTP.
     http_bound: bool,
     /// The HTTP dissector handed the conversation to HTTP/2 or an upgraded protocol: no more
@@ -1445,9 +1445,19 @@ impl Conv {
         }
     }
 
+    /// Whether TLS has the conversation (see `State::bound`).
+    fn tls_bound(&self) -> bool {
+        self.tls.as_deref().is_some_and(|t| t.bound)
+    }
+
+    fn tls_state(&mut self, compat: Compat) -> &mut crate::tls::State {
+        self.tls
+            .get_or_insert_with(|| Box::new(crate::tls::State::on_port(0, compat)))
+    }
+
     /// Whether a TLS record of this direction waits for the segment.
     fn tls_waits(&self, seg: &TcpSeg, dir: usize, payload: Option<&[u8]>) -> bool {
-        (self.tls.bound || !self.http_bound)
+        (self.tls_bound() || !self.http_bound)
             && self
                 .dirs
                 .get(dir)
@@ -1474,14 +1484,14 @@ impl Conv {
         let Some(payload) = payload.filter(|p| !p.is_empty()) else {
             return;
         };
-        if self.http_bound && !self.tls.bound {
+        if self.http_bound && !self.tls_bound() {
             // The heuristic bound the conversation to HTTP, also on a port TLS owns: TLS is not
             // tried again.
             ann.tls = Some(Box::default());
             return;
         }
         let mark = Mark::new(flagged, ann.ta_flags, seg.compat);
-        let settled = self.tls.settled();
+        let settled = self.tls.as_deref().is_some_and(crate::tls::State::settled);
         let step = match self.pair(dir).0.tls.as_deref_mut().filter(|_| desegment) {
             Some(held) => held.feed((seg.seq, payload, frame), mark, settled),
             None if mark == Mark::Plain && (desegment || !flagged) => Step::Alone { skip: 0 },
@@ -1508,7 +1518,7 @@ impl Conv {
                 let text = crate::tls::is_text(data);
                 // (without reassembly what HART-IP leaves on its port stays without a protocol)
                 let hart = !desegment && !matches!(seg.hart, crate::http::Hart::No);
-                let bound = seg.tls_data && self.tls.bound && !text && !hart;
+                let bound = seg.tls_data && self.tls_bound() && !text && !hart;
                 ann.tls_chain = bound;
                 if seg.tls.is_none() && !bound {
                     return;
@@ -1535,9 +1545,10 @@ impl Conv {
                 let mut list = Vec::new();
                 if header {
                     note.chain.push("tls");
-                    self.tls.number(streams);
+                    let state = self.tls_state(seg.compat);
+                    state.number(streams);
                     let mut sink = crate::tls::Sink::List(&mut list, plan);
-                    crate::tls::stream(&self.tls, &mut sink);
+                    crate::tls::stream(state, &mut sink);
                     if let Some(d) = shown {
                         sink.put("tls.segment.data", || crate::tls::hex(&d));
                     }
@@ -1582,14 +1593,15 @@ impl Conv {
             }
         };
         let registered = seg.tls.unwrap_or(true);
-        if registered && self.tls.app_port == 0 {
-            self.tls.app_port = seg.tls_app;
+        let state = self.tls_state(seg.compat);
+        if registered && state.app_port == 0 {
+            state.app_port = seg.tls_app;
         }
-        self.tls.number(streams);
+        state.number(streams);
         let mut list = Vec::new();
         let mut sink = crate::tls::Sink::List(&mut list, plan);
         if twice {
-            crate::tls::stream(&self.tls, &mut sink);
+            crate::tls::stream(state, &mut sink);
         }
         // The direction in which the port that TLS owns sends.
         let server = match seg.tls_app {
@@ -1602,9 +1614,9 @@ impl Conv {
             server: registered.then_some(server),
             frame,
         };
-        crate::tls::dissect(data, &mut self.tls, from, &mut sink);
+        crate::tls::dissect(data, state, from, &mut sink);
+        let settled = state.settled();
         if desegment && !matches!(mark, Mark::Flagged { .. }) {
-            let settled = self.tls.settled();
             let (end, cut) = crate::tls::complete_end(data, settled);
             if let Some(rest) = data.get(end..).filter(|_| cut) {
                 #[allow(clippy::cast_possible_truncation)]
@@ -1744,7 +1756,7 @@ impl Conv {
             dirs: [Dir::new(compat), Dir::new(compat)],
             completeness: 0,
             heads: crate::reasm::Heads::default(),
-            tls: crate::tls::State::on_port(0, compat),
+            tls: None,
             http_bound: false,
             http_upgraded: false,
             handshake_rtt: 0,
@@ -1765,7 +1777,7 @@ impl Conv {
                     })
             })
             .sum::<usize>()
-            + self.tls.size()
+            + self.tls.as_deref().map_or(0, crate::tls::State::size)
     }
 
     /// Splits the two directions into (this segment's, the other one's).

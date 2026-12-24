@@ -1,6 +1,7 @@
 IEEE 802.11 Radiotap Capture header	802.11 Radiotap	radiotap	T	T	T
 Authentication Header	AH	ah	T	T	T
 Address Resolution Protocol	ARP/RARP	arp	T	T	T
+4.2,4.4,4.6|Basic Encoding Rules (ASN.1 X.690)	BER	ber	T	T	F
 Datagram Congestion Control Protocol	DCCP	dccp	T	T	T
 Dynamic Host Configuration Protocol	DHCP/BOOTP	dhcp	T	T	T
 DHCPv6	DHCPv6	dhcpv6	T	T	T
@@ -25,9 +26,17 @@ Link-local Multicast Name Resolution	LLMNR	llmnr	T	T	T
 Malformed Packet	Malformed packet	_ws.malformed	T	T	F
 Multicast Domain Name System	mDNS	mdns	T	T	T
 MultiProtocol Label Switching Header	MPLS	mpls	T	T	T
+4.2,4.4,4.6|NetScape Certificate Extensions	NS_CERT_EXTS	ns_cert_exts	T	T	T
 Network Time Protocol	NTP	ntp	T	T	T
 Null/Loopback	Null	null	T	T	T
+4.2,4.4,4.6|Online Certificate Status Protocol	OCSP	ocsp	T	T	T
 Open Shortest Path First	OSPF	ospf	T	T	T
+4.2,4.4|PKCS#1	PKCS-1	pkcs-1	T	T	T
+4.2,4.4,4.6|PKIX1Explicit	PKIX1EXPLICIT	pkix1explicit	T	T	T
+4.2|PKIX1Implitit	PKIX1IMPLICIT	pkix1implicit	T	T	T
+4.4,4.6|PKIX1Implicit	PKIX1IMPLICIT	pkix1implicit	T	T	T
+4.6|PKIX Algorithms	PKIXALGS	pkixalgs	T	T	T
+4.2,4.4,4.6|PKIX Qualified	PKIXQUALIFIED	pkixqualified	T	T	T
 Point-to-Point Protocol	PPP	ppp	T	T	T
 Stream Control Transmission Protocol	SCTP	sctp	T	T	T
 Short Frame	Short frame	_ws.short	T	T	F
@@ -38,3 +47,7 @@ Transport Layer Security	TLS	tls	T	T	T
 User Datagram Protocol	UDP	udp	T	T	T
 802.1Q Virtual LAN	VLAN	vlan	T	T	T
 Virtual Router Redundancy Protocol	VRRP	vrrp	T	T	T
+4.2,4.4,4.6|X.509 Authentication Framework	X509AF	x509af	T	T	T
+4.2,4.4,4.6|X.509 Certificate Extensions	X509CE	x509ce	T	T	T
+4.2,4.4,4.6|X.509 Information Framework	X509IF	x509if	T	T	T
+4.2,4.4,4.6|X.509 Selected Attribute Types	X509SAT	x509sat	T	T	T

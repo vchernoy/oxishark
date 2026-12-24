@@ -772,7 +772,6 @@ PROTOCOLS = {
         "ocsp.thisUpdate",
         "ocsp.nextUpdate",
         "ocsp.singleExtensions",
-        "pkix1explicit.id",
         "pkix1explicit.oid",
         "pkix1explicit.Extension_element",
         "pkix1explicit.critical",

@@ -2262,11 +2262,6 @@ static FIELDS: &[FieldDef] = &[
         source: Source::Direct("ocsp.singleExtensions"),
     },
     FieldDef {
-        name: "pkix1explicit.id",
-        ty: FieldType::Str,
-        source: Source::Direct("pkix1explicit.id"),
-    },
-    FieldDef {
         name: "pkix1explicit.Extension_element",
         ty: FieldType::Bool,
         source: Source::Present("pkix1explicit.Extension_element"),

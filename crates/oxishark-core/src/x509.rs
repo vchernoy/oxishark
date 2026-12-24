@@ -678,7 +678,7 @@ impl<'o, 's> Tree<'o, 's> {
         self.number("x509af.extensions", extensions.count()?);
         for e in extensions.all(SEQUENCE) {
             self.node("x509af.Extension_element");
-            part(self.extension(("x509af.extension.id", "x509af.critical"), e))?;
+            part(self.extension((Some("x509af.extension.id"), "x509af.critical"), e))?;
         }
         Ok(())
     }
@@ -783,7 +783,8 @@ impl<'o, 's> Tree<'o, 's> {
     /// The extensions of a response: like those of a certificate, with fields of another name.
     fn response_extensions(&mut self, label: &'static str, list: Der<'_>) -> Read<()> {
         self.number(label, list.count()?);
-        let name = self.alg("pkix1explicit.id", "pkix1explicit.oid");
+        // (called `pkix1explicit.id` up to 4.4, a name that two fields share there)
+        let name = self.compat.is_46().then_some("pkix1explicit.oid");
         for e in list.all(SEQUENCE) {
             self.node("pkix1explicit.Extension_element");
             part(self.extension((name, "pkix1explicit.critical"), e))?;
@@ -1116,10 +1117,17 @@ impl<'o, 's> Tree<'o, 's> {
         }
     }
 
-    fn extension(&mut self, names: (&'static str, &'static str), mut d: Der<'_>) -> Read<()> {
-        let id = self.oid(names.0, &mut d)?;
+    fn extension(
+        &mut self,
+        (name, flag): (Option<&'static str>, &'static str),
+        mut d: Der<'_>,
+    ) -> Read<()> {
+        let id = oid(d.want(OID)?.bytes());
+        if let Some(name) = name {
+            self.out.put(name, || id.clone());
+        }
         if let Some(critical) = d.maybe(BOOLEAN)? {
-            self.boolean(names.1, critical.bytes().first().is_some_and(|&b| b != 0));
+            self.boolean(flag, critical.bytes().first().is_some_and(|&b| b != 0));
         }
         let value = d.want(OCTET_STRING)?;
         self.extension_value(&id, Der::new(value.bytes()))
