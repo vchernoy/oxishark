@@ -317,3 +317,75 @@ fn a_routing_header_names_the_other_end() {
         );
     }
 }
+
+/// The rows of `conv,udp` for a packet with these routing headers.
+fn behind_routing(headers: &[&[u8]]) -> Vec<String> {
+    let datagram = [0x03, 0xe8, 0x07, 0xd0, 0, 8, 0, 0]; // 1000 -> 2000
+    let mut content = Vec::new();
+    for (at, header) in headers.iter().enumerate() {
+        let next = if at + 1 == headers.len() { 17 } else { 43 };
+        content.push(next);
+        content.push(u8::try_from(header.len() / 8).expect("small"));
+        content.extend(*header);
+    }
+    content.extend(datagram);
+    let packet = ip_packet(true, 1, 2, 43, &content);
+    raw_ip_rows("conv,udp", &[(0, &packet)])
+}
+
+#[test]
+fn a_shortened_address_lacks_the_prefix_of_the_hop_before() {
+    let mut first = [0; 22];
+    first[..2].copy_from_slice(&[2, 1]);
+    first[6..].copy_from_slice(&[0xfd, 1, 2, 3, 4, 5, 6, 7, 0, 0, 0, 0, 0, 0, 0, 9]);
+    // Type 3: the one address leaves out eight bytes.
+    let second = [3, 1, 0x88, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7];
+    let to = |headers: &[&[u8]], host: &str| {
+        let rows = behind_routing(headers);
+        let want = format!("2001:db8::1:1000 <-> {host}:2000 ");
+        assert!(rows.iter().all(|row| row.starts_with(&want)), "{rows:?}");
+        assert_eq!(rows.len(), 1);
+    };
+    to(&[&second], "2001:db8::7");
+    to(&[&first, &second], "fd01:203:405:607::7");
+    // With no segments left the first header says nothing.
+    first[1] = 0;
+    to(&[&first, &second], "2001:db8::7");
+    // More padding than data: no address in it.
+    let mut padded = [0x11; 22];
+    padded[..6].copy_from_slice(&[3, 1, 0xf0, 0x70, 0, 0]);
+    to(&[&padded], "2001:db8::2");
+}
+
+#[test]
+fn a_routing_header_too_short_for_its_contents_is_malformed() {
+    // Type, segments left, two bytes; how long it is in units of eight bytes; whether it fits.
+    for (start, length, fits) in [
+        ([2, 0, 0, 0], 0, false),
+        ([2, 1, 0, 0], 1, false),
+        ([2, 1, 0, 0], 2, true),
+        ([3, 1, 0, 0], 0, true),
+        ([3, 1, 0, 0], 1, false),
+        ([3, 1, 0, 0], 2, true),
+        ([4, 0, 0, 0], 1, false),
+        ([4, 1, 0, 0], 2, true),
+        ([4, 1, 1, 0], 2, false),
+        ([4, 1, 1, 0], 4, true),
+        ([5, 1, 0, 0], 0, true),
+        ([5, 2, 0, 0], 0, false),
+        ([5, 9, 0, 0], 1, false),
+        ([5, 9, 0, 0], 2, true),
+        ([6, 0, 0, 0], 0, true),
+        // (an identifier that is not zero has another one behind it)
+        ([6, 0, 1, 0], 0, false),
+        ([6, 9, 0, 0], 4, false),
+        ([6, 9, 0, 0], 5, true),
+        ([0, 1, 0, 0], 0, true),
+        ([253, 9, 0, 0], 0, true),
+    ] {
+        let mut header = start.to_vec();
+        header.resize(6 + length * 8, 0);
+        let rows = behind_routing(&[&header]).len();
+        assert_eq!(rows, usize::from(fits), "{start:?} {length}");
+    }
+}

@@ -62,27 +62,49 @@ def options():
 
 
 def routing():
-    """The UDP conversation behind a routing header: every type, segments left or not, and lengths
-    that hold half an address. Not here: headers too short for one address, which tshark takes for
-    malformed (no conversation)."""
+    """The chain and the UDP conversation behind routing headers: every type, with segments left or
+    not, with half an address too much and too short for what they announce, and two in a row."""
     data = bytearray(struct.pack("<IHH4I", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
     args = ["-n", "-r", "-", "-q"]
     env = tshark_table.our_env()
     number = 0
-    sizes = [(kind, 0, 0) for kind in (0, 1, 2, 4, 43, 253)]
-    # Type 3: the bytes the addresses leave out (all but the last one, the last one), the padding.
+    # Two bytes after the segments left. Type 3: the bytes the addresses leave out (all but the
+    # last one, the last one), the padding. Type 4: the last entry.
+    kinds = [(kind, 0, 0) for kind in (0, 1, 2, 5, 6, 43, 253)]
     shortened = ((0x00, 0), (0x88, 0), (0x40, 0), (0x04, 4), (0xFF, 7), (0x3C, 5), (0xC3, 1))
-    sizes.extend((3, compressed, pad << 4) for compressed, pad in shortened)
-    for kind, compressed, pad in sizes:
-        for length in range(2, 8):
-            for left in (0, 1, 3):
-                number += 1
-                addresses = bytes((17 + 7 * i) % 251 + 1 for i in range(length * 8))
-                ext = bytes([17, length, kind, left, compressed, pad, 0, 0]) + addresses
-                payload = ext + struct.pack(">HHHH", 62000, 62001, 8, 1)
-                data.extend(record(True, 43, payload, len(payload)))
-                args.extend(["-z", f"conv,udp,frame.number=={number}"])
-    compare(data, args, number, env)
+    kinds.extend((3, compressed, pad << 4) for compressed, pad in shortened)
+    kinds.extend((3, compressed, pad << 4) for compressed, pad in ((0xF0, 0), (0xF0, 7), (0xC8, 12)))
+    kinds.extend((4, last, 0) for last in (0, 1, 2, 255))
+    kinds.append((6, 1, 0))
+
+    def header(following, length, kind, left, compressed, pad, word):
+        addresses = bytes((word + 7 * i) % 251 + 1 for i in range(length * 8))
+        return bytes([following, length, kind, left, compressed, pad, 0, 0]) + addresses
+
+    chains = [
+        [(length, kind, left, *rest)]
+        for kind, *rest in kinds
+        for length in range(8)
+        for left in (0, 1, 3, 9)
+    ]
+    chains += [
+        [(4, kind, left, 0, 0), (length, 3, then, 0x88, 0)]
+        for kind in (0, 1, 2, 3, 4)
+        for left in (0, 1)
+        for length in (1, 3)
+        for then in (0, 1)
+    ]
+    for chain in chains:
+        ext = b"".join(
+            header(17 if at + 1 == len(chain) else 43, *values, 17 + at)
+            for at, values in enumerate(chain)
+        )
+        number += 1
+        payload = ext + struct.pack(">HHHH", 62000, 62001, 8, 1)
+        data.extend(record(True, 43, payload, len(payload)))
+        args.extend(["-z", f"conv,udp,frame.number=={number}"])
+        args.extend(["-z", f"io,phs,frame.number=={number}"])
+    compare(data, args, 2 * number, env)
 
 
 def compare(data, args, number, env):

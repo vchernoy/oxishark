@@ -1805,18 +1805,26 @@ fn cooked_protocol(kind: u16, f: &mut Fields) {
 }
 
 fn eth_payload(d: &[u8], rem: usize, mut t: u16, mut off: usize, f: &mut Fields) {
-    let mut alone = false;
+    let (mut alone, mut vlans) = (false, 0);
     while matches!(t, 0x8100 | 0x88a8 | 0x9100) {
         let (name, tci) = if t == 0x88a8 {
             ("ieee8021ad", "ieee8021ad.tci")
         } else {
             ("vlan", "vlan.tci")
         };
+        let left = (d.len().saturating_sub(off), rem.saturating_sub(off));
+        if name == "vlan" {
+            // tshark reads 20 VLAN tags, names the next one and stops (4.2.2, 4.4.7, 4.6.4).
+            if vlans == 20 {
+                let _ = f.layer(name, left, 2, 2);
+                return;
+            }
+            vlans += 1;
+        }
         // An 802.1ad tag matches a bare filter once two bytes of it are captured.
         if name == "ieee8021ad" && d.len() >= off + 2 {
             f.9.mark(HeaderPresence::AD);
         }
-        let left = (d.len().saturating_sub(off), rem.saturating_sub(off));
         if alone && t == 0x88a8 {
             // Two 802.1ad tags in a row are one layer, a third one starts the next.
             alone = false;
@@ -2971,7 +2979,10 @@ fn rpl_last(h: &[u8]) -> Option<(usize, usize)> {
     if room == 0 || before < 0 {
         return None;
     }
-    Some((usize::try_from(8 + before * step).ok()?, usize::try_from(kept).ok()?))
+    Some((
+        usize::try_from(8 + before * step).ok()?,
+        usize::try_from(kept).ok()?,
+    ))
 }
 
 /// The destination the transport protocols see behind a routing header `h` with segments left: the
@@ -3882,7 +3893,11 @@ fn ntp_udp(payload: &[u8], reported: usize, f: &mut Fields) {
         Some(7) => &[2, 3, 4],
         _ => &[1, 2, 3, 4, 8, 12, 16, 24, 32, 40, 48],
     };
-    let need = ends.iter().copied().find(|&end| end > payload.len()).unwrap_or(need);
+    let need = ends
+        .iter()
+        .copied()
+        .find(|&end| end > payload.len())
+        .unwrap_or(need);
     f.layer("ntp", (payload.len(), reported), 1, need);
     ntp_header(payload, f);
 }
@@ -4023,8 +4038,6 @@ fn saphdb_takes(d: &[u8]) -> bool {
     d.len() == 14 || (d.len() >= 32 && byte(d, 23) == Some(0) && be32(d, 28) == Some(0))
 }
 
-/// The protocol the first port of a segment that has one selects, if a port selects any: a port
-/// that another dissector owns without a known name ends the search.
 /// Hands a TCP payload to TLS; the flow table redoes this with the conversation's state.
 fn tls_payload(payload: &[u8], registered: bool, ports: (u16, u16), f: &mut Fields) {
     let app_port = [ports.0, ports.1]
@@ -4057,6 +4070,8 @@ enum PortOwner {
     None,
 }
 
+/// The protocol the first port of a segment that has one selects, if a port selects any: a port
+/// that another dissector owns without a known name ends the search.
 fn tcp_name(src: u16, dst: u16, compat: Compat, ntp: bool) -> PortOwner {
     let order = if src < dst {
         [(src, false), (dst, true)]

@@ -582,7 +582,9 @@ impl Ssh {
     /// Reads a segment. Returns whether its last byte is part of a packet of several segments.
     pub(crate) fn feed(&mut self, mut d: &[u8]) -> bool {
         if let Self::Start = self {
-            let line = d.starts_with(b"SSH-").then(|| d.iter().position(|&b| b == b'\n'));
+            let line = d
+                .starts_with(b"SSH-")
+                .then(|| d.iter().position(|&b| b == b'\n'));
             let Some(rest) = line.flatten().and_then(|end| d.get(end + 1..)) else {
                 return false;
             };
