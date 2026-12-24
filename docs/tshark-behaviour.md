@@ -4015,8 +4015,9 @@ Observations:
 Observed with tshark 4.2.2, 4.4.7 and 4.6.4 on `corpus/synthetic/tls_ext.pcap`, `tls_ext_server.pcap`, `tls_messages.pcap` and
 `tls_hrr_ech.pcap` (hand-built, `tools/corpus/gen_tls_ext.py`), on the openssl captures `tlsf_*.pcap` (`tools/corpus/gen_tls_fields.py`) and on
 generated conversations with one message each (every cipher suite, every extension type in every message, lengths off by one, messages
-cut at any byte); commands `-T pdml` and `-T fields -e tls...`. In about 60,000 frames of randomly damaged messages 99.8% agree in every
-`tls.*` field on all three releases.
+cut at any byte); commands `-T pdml` and `-T fields -e tls...`. In 88,000 frames of randomly damaged messages per release 99.9% agree
+in every `tls.*` field (`tls.stream` aside, which counts on from a conversation that oxishark gives to HTTP: a ServerHello with
+`http/1.1` and two line feeds behind it).
 
 **Records and messages.**
 
