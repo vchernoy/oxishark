@@ -460,11 +460,11 @@ struct Web {
     tunnel: Option<Tunnel>,
 }
 
-/// The most CONNECT tunnels inside one another that are followed (with `Compat::V46`, see
+/// The most CONNECT tunnels inside one another that are followed (see
 /// [`Conv::tunnelled`]). tshark 4.6.4 goes on up to its limit of 500 layers.
 const MAX_NESTED: usize = 16;
 
-/// The inside of a CONNECT tunnel (#304). Observed on 4.2.2: tshark dissects its segments as those
+/// The inside of a CONNECT tunnel (#304). Observed: tshark dissects its segments as those
 /// of a conversation of its own, between the port the first of them comes from and the one the
 /// URI of the request names.
 #[derive(Debug, Clone)]
