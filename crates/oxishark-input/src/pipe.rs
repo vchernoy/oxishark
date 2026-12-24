@@ -70,7 +70,7 @@ impl Signals {
         };
         // As tshark: `nohup` starts a program with SIGHUP ignored, and it stays ignored. A script
         // starts a background job with SIGINT ignored, and that ends the capture all the same.
-        let hangup = Some(SIGHUP).filter(|_| !hangup_is_ignored());
+        let hangup = (!hangup_is_ignored()).then_some(SIGHUP);
         for signal in [SIGINT, SIGTERM].into_iter().chain(hangup) {
             signals
                 .registrations
