@@ -269,8 +269,14 @@ fn quoted_packets_do_not_touch_their_conversation() {
         }
         // Quoted only: no row. An error that quotes an error is one packet of the outer hosts.
         let nested = time_exceeded(v6, &error);
-        assert!(raw_ip_rows("conv,udp", &[(0, &error), (1, &nested)]).is_empty());
-        assert!(raw_ip_rows("endpoints,udp", &[(0, &error), (1, &nested)]).is_empty());
+        assert_eq!(
+            raw_ip_rows("conv,udp", &[(0, &error), (1, &nested)]),
+            [""; 0]
+        );
+        assert_eq!(
+            raw_ip_rows("endpoints,udp", &[(0, &error), (1, &nested)]),
+            [""; 0]
+        );
         assert_eq!(
             raw_ip_rows(&format!("endpoints,{tables}"), &[(0, &nested)]).len(),
             2
