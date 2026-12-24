@@ -40,7 +40,7 @@ impl Session {
     fn save_link(&self) -> u32 {
         self.src_header
             .map(|h| h.0)
-            .or_else(|| self.store.metas.first().map(|m| m.linktype))
+            .or_else(|| self.store.metas.get(0).map(|m| m.linktype))
             .unwrap_or(1)
     }
 
@@ -101,7 +101,7 @@ impl Session {
         } else {
             let mut n = 0usize;
             let mut bytes = 0usize;
-            for m in self.store.metas.iter().skip(start) {
+            for m in self.store.metas.iter_from(start) {
                 let grown = bytes + m.len as usize;
                 if n > 0 && grown > max_bytes {
                     break;
@@ -184,7 +184,7 @@ impl Session {
         let writer = self.writer_for(format)?;
         let mut size = writer.header_len();
         if all {
-            for m in &self.store.metas {
+            for m in self.store.metas.iter() {
                 size += writer.packet_len(m.len);
             }
         } else {

@@ -28,6 +28,7 @@ use crate::capture::Frame;
 use crate::dissect::{Compat, Fields};
 use crate::flow::{Addr, Flows, Limits, Prefs, flag};
 use crate::http::{self, Asked, Chunks, Extent, Need, Reply, Walk, WalkFrom};
+use crate::note::Note;
 use crate::reasm::Heads;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
@@ -271,7 +272,7 @@ impl HttpObjects {
         if f.7.udp {
             self.datagram(fr, f);
         }
-        let Some(ann) = self.flows.annotate(fr, f) else {
+        let Some(Note::Segment(ann)) = self.flows.annotate(fr, f) else {
             return;
         };
         let Some(seg) = f.segment().filter(|s| !s.in_error) else {

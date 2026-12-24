@@ -31,9 +31,10 @@ impl<R> Drop for Pipe<R> {
     }
 }
 
-pub(super) fn reader<R: Read + AsFd + 'static>(source: R) -> io::Result<Box<dyn Read>> {
-    if FileType::from_raw_mode(fstat(&source)?.st_mode) != FileType::Fifo {
-        return Ok(Box::new(source));
+pub(super) fn reader<R: Read + AsFd + 'static>(source: R) -> io::Result<super::Input> {
+    let kind = FileType::from_raw_mode(fstat(&source)?.st_mode);
+    if kind != FileType::Fifo {
+        return Ok((Box::new(source), kind != FileType::RegularFile));
     }
     let (wake, notify) = UnixStream::pair()?;
     let mut input = Pipe {
@@ -49,7 +50,7 @@ pub(super) fn reader<R: Read + AsFd + 'static>(source: R) -> io::Result<Box<dyn 
                 notify.try_clone()?,
             )?);
     }
-    Ok(Box::new(input))
+    Ok((Box::new(input), true))
 }
 
 impl<R: AsFd> Read for Pipe<R> {
