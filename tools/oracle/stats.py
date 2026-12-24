@@ -80,11 +80,11 @@ PHS_CASES = [
     ["-Y", "udp", "-z", "io,phs"],
 ]
 PHS_MIN = {
-    "synthetic": 88.0,
+    "synthetic": 89.0,
     "loopback": 100.0,
     "reasm": 100.0,
-    "reasm_edge": 90.0,
-    "generated": 50.0,
+    "reasm_edge": 92.0,
+    "generated": 51.0,
     "detect": 24.0,
 }
 # What 4.2 reaches (#650, #658, #659).
