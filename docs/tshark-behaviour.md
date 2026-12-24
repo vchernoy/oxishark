@@ -266,8 +266,15 @@ Rules found by cross-checking (all in `crates/oxishark-core/src/dissect.rs` with
     from the first segment of the conversation that held a request or a response on (a `NOTIFY` does not count), also behind a
     message in the same segment (`http:http`), with reassembly on and off (#264; `corpus/http_cuts`). `-Y http` is not there yet
     in oxishark for such a segment (#43).
-  - Body: 1xx/204/304 have none, whatever the headers say. Otherwise `Transfer-Encoding: chunked` takes precedence over
-    `Content-Length` (see "Chunk size lines" below for the sizes); after the zero chunk come trailers up to an empty line, and an
+  - A segment the analysis calls a retransmission, out of order or a keep-alive is not dissected, with reassembly off too (a
+    spurious retransmission is, up to 4.4), and leaves no trace: `abcdefgh` at 28, `GET /a HTTP/1.1` at 1, `ijklmnop` at 36 with
+    `-o tcp.desegment_tcp_streams:FALSE` shows `tcp` on all three frames (port 80), and on port 5001 the heuristic does not take the
+    conversation. Nor does such a `101` with `Upgrade` or an HTTP/2 preface end HTTP, or a `CONNECT` or its 200 open a tunnel
+    (4.2.2, 4.4.7 and 4.6.4; `LATE_CASES` in `gen_tcp_cases.py`).
+  - Body: 1xx/204/304 have none, whatever the headers say, but a `Content-Length` on them takes the bytes that are there, unless the
+    headers say chunked too: `HTTP/1.1 304 X`, `Content-Length: 5`, `Transfer-Encoding: chunked`, blank line and a `201` in one segment
+    show `304,201` (4.2.2, 4.4.7 and 4.6.4, reassembly on and off; `NO_BODY_CASES` in `gen_tcp_cases.py`). Otherwise
+    `Transfer-Encoding: chunked` takes precedence over `Content-Length` (see "Chunk size lines" below for the sizes); after the zero chunk come trailers up to an empty line, and an
     empty line in front of the first chunk eats the remainder. Chunk data that runs past the
     segment, and up to 4.2 a last chunk with nothing behind its size line, make the packet malformed: the message keeps its fields and
     nothing after it is read. Then `Content-Length` bytes.
@@ -458,9 +465,10 @@ observed, not necessarily its intent.
 - **Chunk size lines** (4.2.2, 4.4.7 and 4.6.4 alike; `SIZE_CASES` and `CHUNK_END_CASES` in `gen_tcp_cases.py`, about 100 size lines and
   100 ends of a body with a second response behind them, in one segment and in two, reassembly on and off; #88). Two readings of
   one line, `HTTP/1.1 200 OK`, `Transfer-Encoding: chunked`, blank line, `<size line>`, data:
-  - *What is shown* takes the number C's `strtoul` reads in base 16: white space, a sign and `0x` may stand in front (` 6`, `+6`, `0x6`, `6g`
-    and `6;a=b` are 6), no digits are 0 (`zz`, `0x`, `_6`, `- 6`), and only the low 32 bits count (`100000006` and `-fffffffa` are 6;
-    `ffffffffffffffffff` is ffffffff). A size above 0x80000000 (`-1`, `80000001`) makes the packet malformed. Data with a blank line in
+  - *What is shown* takes the number C's `strtoll` reads in base 16: white space, a sign and `0x` may stand in front (` 6`, `+6`, `0x6`, `6g`
+    and `6;a=b` are 6), no digits are 0 (`zz`, `0x`, `_6`, `- 6`), a number that does not fit a signed 64-bit one is the greatest or the
+    least that does, and only the low 32 bits count (`100000006`, `7fffffff00000006` and `-fffffffa` are 6; `8000000000000006`,
+    `ffffffff00000006` and `ffffffffffffffffff` are ffffffff; `-8000000000000006` and `-10000000000000006` are 0). A size above 0x80000000 (`-1`, `80000001`) makes the packet malformed. Data with a blank line in
     it tells 6 from 0: `a\r\n\r\nb`.
   - *What is waited for* takes only digits, with `0x` or not, at most 80000000, and behind them the end of the line, a space, a tab, a semicolon
     or a NUL. The missing data of `6`, `0x6`, `6 a` and `80000000` is waited for. Any other finished line (`+6`, ` 6`, `6g`, `zz`, `-0`, `100000006`,
@@ -648,8 +656,13 @@ are not even `http` in `-z io,phs`.
   on free ones, also when it is cut into several segments (`eth:ethertype:ip:tcp:http:http`).
 - A `CONNECT` that is read inside a tunnel and granted opens a tunnel in the tunnel (**[4.6]** everywhere, up to 4.4 only where HTTP in
   the tunnel is read at all, which takes a server that speaks first). Its segments are those of one more conversation, with the same rules.
-  To a port the segment came through already (`CONNECT h:31001` and in it `CONNECT h:31001`) 4.6.4 goes in circles until its limit of 500
-  layers and prints "Dissector bug, protocol HTTP"; the segments show nothing. oxishark shows nothing there and more than 16 tunnels deep.
+- **Circles.** To the host and port of a tunnel the segment came through already (`CONNECT h:31001` and in it `CONNECT h:31001`) 4.6.4
+  goes in circles until its limit of 500 layers and prints "Dissector bug, protocol HTTP"; the segments show nothing. What is compared is
+  the text in front of the first colon and the number behind it: `h:31001` and `h:031001` are the same, `x` is 0 (`h:x`, `h:0`),
+  bytes above 0x7f are all alike; `h:31001` in `i:31001`, `H:31001`, `h:31002` or `h:65536` in `h:0` are tunnels like any other
+  (proxy on 8080, `CONNECT p2:8080`, `CONNECT p3:8080`, `CONNECT www:443`, each with its 200, then TLS: every TLS record shows). The port of
+  the other end counts too, so there are no circles when the server speaks first in one of the two and the client in the other.
+  oxishark shows nothing in circles and more than 16 tunnels deep.
 - A 200 that is sent again after data went through the tunnel changes nothing (with reassembly off 4.2.2 and 4.4.7 dissect it, and on a free port
   its heuristic can take the conversation inside: TLS is not shown any more).
 
@@ -659,9 +672,10 @@ arrives before the reply was seen is read as HTTP: a TLS record there shows noth
 `--export-objects` follows the same rules: HTTP in a tunnel is a file only where its fields are shown, and the `CONNECT` and its
 200 have none. `-z follow,http` is not supported by oxishark.
 
-Not modelled: protocols that put segments together themselves (SMTP, IRC, DNS over TCP) inside a tunnel; a server that speaks
-first in a tunnel in a tunnel (some of it is not shown by 4.6.4); and with reassembly off
-a `CONNECT` or its 200 that arrives out of order (4.2.2, 4.4.7 and 4.6.4 open no tunnel then; oxishark does).
+Not modelled: protocols that put segments together themselves (SMTP, IRC, DNS over TCP) inside a tunnel; and two cases of a server that
+speaks first. A tunnel is known to tshark by the host and port in the URI and the port at the other end, which is then the proxy's: two TCP
+connections to one proxy with a tunnel to the same `h:31001` share what is known of it, a tunnel opened inside it included. And when the server speaks first in a tunnel and in the one inside it,
+some segments show other fields (4.2.2, 4.4.7 and 4.6.4: `h:443` inside `h:443`, proxy on 8080, shows TLS; oxishark nothing).
 
 ## Export objects: `--export-objects http,<dir>` (#50)
 
@@ -1443,8 +1457,9 @@ dissected frame; `-Y` runs an optimized evaluator that must give the same answer
   `-Y icmpv6` matches a complete 40-byte IPv6 header without any ICMPv6 bytes. This also
   holds after a complete destination options header containing a single PadN option
   (8 and 16 bytes tested), but not after the same length of Pad1 bytes. Other extension
-  chains remain outside this rule, and so does an HTTP segment that starts no message: `-Y http` matches it in tshark and not in
-  oxishark, though `-z io,phs` counts it as `http` in both (#43, #264).
+  chains remain outside this rule, and so do an HTTP segment that starts no message and a segment inside a CONNECT tunnel
+  that shows no `http.*` field (TLS, or data nobody reads): `-Y http` matches them in tshark and not in
+  oxishark, though `-z io,phs` counts them as `http` in both (#43, #264, #304).
 - **DNS-like protocol names:** the fields are always `dns.*`, but the bare name depends on the UDP ports: 53 is `dns`,
   5353 `mdns`, 5355 `llmnr`; when a datagram has two known ports the lower one wins. `llmnr` has no
   `dns.flags.recdesired/authoritative/recavail`; `rcode`, `authoritative`, `recavail` exist only in responses

@@ -729,6 +729,13 @@ fn chunk_size_lines_are_read_as_numbers_in_c() {
         ("-1", "200"),
         ("80000001", "200"),
         ("ffffffffffffffffff", "200"),
+        // A number beyond 64 bits with a sign counts as the last one that fits.
+        ("ffffffff00000006", "200"),
+        ("8000000000000006", "200"),
+        ("7fffffff00000006", "200|201"),
+        ("-7ffffffffffffffa", "200|201"),
+        ("-8000000000000006", "200"),
+        ("-10000000000000006", "200"),
     ] {
         for ahead in ["", "1\r\na\r\n"] {
             let body = [ahead.as_bytes(), size.as_bytes(), data, next].concat();
@@ -739,6 +746,12 @@ fn chunk_size_lines_are_read_as_numbers_in_c() {
                 }
             }
         }
+    }
+    // Read as 0, the least number that fits ends the body at the blank line behind it.
+    for size in ["-8000000000000005", "-10000000000000005"] {
+        let body = [size.as_bytes(), b"\r\n\r\n", &next[..]].concat();
+        let (got, _) = chunk_body(Compat::V46, true, &body);
+        assert_eq!(got, "200|201", "{size}");
     }
     // 0x80000000 is the biggest size that is waited for.
     for (size, codes) in [("80000000", ""), ("80000001", "200"), ("fffffffe", "200")] {
@@ -828,4 +841,36 @@ fn a_negative_zero_is_a_length() {
     ];
     let r = run(Prefs::default(), &stream(false, parts), NAMES);
     assert_eq!([row(&r[0]), row(&r[1])], [",200,,,,", ",201,,,,"]);
+}
+
+#[test]
+fn a_code_with_no_body_takes_a_length_only_when_it_is_not_chunked() {
+    let next = "HTTP/1.1 201 C\r\nContent-Length: 0\r\n\r\n";
+    for code in ["100", "204", "304"] {
+        for (headers, body, codes) in [
+            ("Content-Length: 5\r\nTransfer-Encoding: chunked", "", 2),
+            ("Transfer-Encoding: chunked\r\nContent-Length: 5", "", 2),
+            (
+                "Transfer-Encoding: chunked\r\nContent-Length: 5",
+                "hello",
+                1,
+            ),
+            ("Content-Length: 5", "hello", 2),
+            ("Content-Length: 5", "", 1),
+        ] {
+            let data = format!("HTTP/1.1 {code} X\r\n{headers}\r\n\r\n{body}{next}");
+            let segs = [(false, 0, ACK | PSH, data.as_bytes())];
+            let want = [code, "201"][..codes].join("|");
+            for compat in RELEASES {
+                for desegment in [true, false] {
+                    let prefs = Prefs {
+                        desegment,
+                        ..Prefs::default()
+                    };
+                    let got = run_as(compat, prefs, &segs, &["http.response.code"]);
+                    assert_eq!(got[0][0], want, "{code} {headers:?} {body:?} {compat:?}");
+                }
+            }
+        }
+    }
 }

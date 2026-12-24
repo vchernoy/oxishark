@@ -338,18 +338,102 @@ fn a_tunnel_in_a_tunnel() {
             let r = inside_as(compat, 8080, to, true, talk);
             assert_eq!(r, ["CONNECT,,,", ",200,,", ",,23,", ",,23,"], "{to}");
         }
-        // To a port it came through already: tshark gives up, and so does this without going
-        // round for ever.
-        let again: &[u8] = b"CONNECT i:9999 HTTP/1.1\r\n\r\n";
-        let talk = &[(CLIENT, again), (SERVER, OK), (CLIENT, TLS), (CLIENT, GET)];
-        let r = inside_as(compat, 8080, ":9999", true, talk);
-        assert_eq!(r, ["CONNECT,,,", ",200,,", ",,,", ",,,"]);
     }
     // Up to 4.4 only the CONNECT itself is found, by the heuristic.
     assert_eq!(
         inside(8080, ":9999", true, talk),
         ["CONNECT,,,", ",,,", ",,,", ",,,"]
     );
+}
+
+#[test]
+fn a_tunnel_to_a_host_and_port_it_came_through_already_shows_nothing() {
+    // The outer one goes to `h`. tshark 4.6.4 gives the inner one up, and so does this without going
+    // round for ever.
+    for (outer, uri, shown) in [
+        (":9999", "h:9999", false),
+        (":9999", "h:09999/x", false),
+        (":9999", "H:9999", true), // the name is compared as text
+        (":9999", "i:9999", true),
+        (":9999", "h:9998", true),
+        (":x", "h:0", false),
+        (":x", "i:0", true),
+        (":65536", "h:0", true),
+    ] {
+        let connect = format!("CONNECT {uri} HTTP/1.1\r\n\r\n");
+        let talk = [(CLIENT, connect.as_bytes()), (SERVER, OK), (CLIENT, TLS)];
+        for compat in V46 {
+            let r = inside_as(compat, 8080, outer, true, &talk);
+            assert_eq!(r[..2], ["CONNECT,,,", ",200,,"]);
+            let last = if shown { ",,23," } else { ",,," };
+            assert_eq!(r[2], last, "{outer} {uri}");
+        }
+    }
+    // Three proxies on one port.
+    let talk = &[
+        (CLIENT, &b"CONNECT i:8080 HTTP/1.1\r\n\r\n"[..]),
+        (SERVER, OK),
+        (CLIENT, b"CONNECT j:443 HTTP/1.1\r\n\r\n"),
+        (SERVER, OK),
+        (CLIENT, TLS),
+        (SERVER, TLS),
+    ];
+    let r = inside_as(Compat::V46, 8080, ":8080", true, talk);
+    let grant = ["CONNECT,,,", ",200,,"];
+    assert_eq!([&r[..2], &r[2..4]], [grant, grant]);
+    assert_eq!(r[4..], [",,23,", ",,23,"]);
+    // The other end counts too: the first segment in the outer tunnel is the server's here, so the
+    // inner one comes from another port. Up to 4.4 this is how a tunnel in a tunnel is read at all.
+    let same: &[u8] = b"CONNECT h:9999 HTTP/1.1\r\n\r\n";
+    let talk = &[(SERVER, TLS), (CLIENT, same), (SERVER, OK), (CLIENT, TLS)];
+    for compat in RELEASES {
+        let r = inside_as(compat, 80, ":9999", true, talk);
+        assert_eq!(r, [",,,", "CONNECT,,,", ",200,,", ",,23,"], "{compat:?}");
+    }
+}
+
+const RELEASES: [Compat; 4] = [Compat::V42, Compat::V44, Compat::V46Early, Compat::V46];
+
+#[test]
+fn a_message_that_arrives_late_leaves_no_trace() {
+    // Out of order, and with reassembly off: the segment is not dissected.
+    let connect: &[u8] = b"CONNECT h:443 HTTP/1.1\r\n\r\n";
+    let upgrade: &[u8] = b"HTTP/1.1 101 S\r\nUpgrade: websocket\r\n\r\n";
+    let len = |b: &[u8]| u32::try_from(b.len()).unwrap();
+    for compat in RELEASES {
+        for port in [80, 31000] {
+            let (c, g, u) = (len(connect), len(GET), len(upgrade));
+            // The heuristic does not take the conversation, so TLS can.
+            let talk = &[
+                (CLIENT, 1 + g, &b"abcdefgh"[..]),
+                (CLIENT, 1, GET),
+                (CLIENT, 9 + g, TLS),
+            ];
+            let r = run_at(compat, port, false, talk);
+            let tls = if port == 80 { ",,," } else { ",,23," };
+            assert_eq!(r, [",,,", ",,,", tls], "{compat:?} {port}");
+            // No tunnel.
+            let talk = &[
+                (CLIENT, 1 + c, &b"abcdefgh"[..]),
+                (CLIENT, 1, connect),
+                (SERVER, 1, OK),
+                (CLIENT, 9 + c, GET),
+            ];
+            let r = run_at(compat, port, false, talk);
+            assert_eq!(r, [",,,", ",,,", ",200,,", "GET,,,"], "{compat:?} {port}");
+            // No upgrade, with reassembly on neither.
+            for desegment in [true, false] {
+                let talk = &[
+                    (CLIENT, 1, GET),
+                    (SERVER, 1 + u, REPLY),
+                    (SERVER, 1, upgrade),
+                    (SERVER, 1 + u + len(REPLY), REPLY),
+                ];
+                let r = run_at(compat, port, desegment, talk);
+                assert_eq!(r, ["GET,,,", ",200,,", ",,,", ",200,,"], "{compat:?}");
+            }
+        }
+    }
 }
 
 #[test]

@@ -84,8 +84,17 @@ pub(crate) enum Asked {
     Nothing,
     Other,
     Head,
-    /// CONNECT, and the port its URI names (`None` without a colon).
-    Connect(Option<u16>),
+    /// CONNECT, and what its URI names (`None` without a colon).
+    Connect(Option<Authority>),
+}
+
+/// The host and the port in the URI of a CONNECT request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Authority {
+    pub(crate) port: u16,
+    /// A hash of both, in place of a host name of any length: tshark compares them (see
+    /// `flow::Tunnel`).
+    pub(crate) id: u64,
 }
 
 impl Asked {
@@ -94,22 +103,34 @@ impl Asked {
         match method(l) {
             None | Some(b"NOTIFY" | b"SUBSCRIBE" | b"UNSUBSCRIBE") => Self::Nothing,
             Some(b"HEAD") => Self::Head,
-            Some(b"CONNECT") => Self::Connect(uri_port(l.split(|&c| c == b' ').nth(1))),
+            Some(b"CONNECT") => Self::Connect(authority(l.split(|&c| c == b' ').nth(1))),
             Some(_) => Self::Other,
         }
     }
 }
 
-/// The port in the URI of a CONNECT request: the digits behind the first colon (observed, #304:
-/// `[::1]:443` and `h:x` count as port 0).
-fn uri_port(uri: Option<&[u8]>) -> Option<u16> {
-    let uri = uri?;
-    let at = uri.iter().position(|&c| c == b':')? + 1;
+/// The host and the port in the URI of a CONNECT request: what is in front of the first colon and
+/// the digits behind it (observed, #304: `[::1]:443` and `h:x` count as port 0). The host is
+/// compared as text: `a` is not `A`, but all bytes above 0x7f are alike. The
+/// URI ends at a NUL.
+fn authority(uri: Option<&[u8]>) -> Option<Authority> {
+    use std::hash::Hasher;
+    let uri = uri?.split(|&c| c == 0).next()?;
+    let colon = uri.iter().position(|&c| c == b':')?;
+    let (host, at) = (uri.get(..colon)?, colon + 1);
     let digits = uri.get(at..)?.iter().take_while(|c| c.is_ascii_digit());
     let value = digits.fold(0u32, |n, &c| {
         n.wrapping_mul(10).wrapping_add(u32::from(c - b'0'))
     });
-    Some(u16::try_from(value).unwrap_or(0))
+    let mut hash = std::hash::DefaultHasher::new();
+    for &c in host {
+        hash.write_u8(c.min(0x80));
+    }
+    hash.write_u32(value);
+    Some(Authority {
+        port: u16::try_from(value).unwrap_or(0),
+        id: hash.finish(),
+    })
 }
 
 /// How the body of a response is read, by the request it answers.
@@ -608,8 +629,9 @@ impl Walk {
 /// one size line per capture).
 struct SizeLine {
     /// The size in front of the line, `None` if it is too big for tshark (above 0x80000000). It is
-    /// what C's `strtoul` reads in base 16 (white space, a sign and `0x` are fine, no digits are
-    /// 0), cut to 32 bits: `-1` is too big, `100000002` is 2.
+    /// what C's `strtoll` reads in base 16 (white space, a sign and `0x` are fine, no digits are
+    /// 0, the greatest or least signed 64-bit number for one beyond them), cut to 32 bits: `-1` and
+    /// `8000000000000005` are too big, `100000002` is 2, `-8000000000000005` is 0.
     size: Option<usize>,
     /// The reassembly takes the line for a size too. It is stricter: digits, with `0x` or not, and
     /// behind them the end of the line, a space, a tab, a semicolon or a NUL. At any other line
@@ -637,10 +659,11 @@ fn size_line(l: &[u8]) -> SizeLine {
             .map(|v| v | u64::from(digit));
         count += 1;
     }
-    let number = match value {
-        Some(v) if minus => v.wrapping_neg(),
+    let number = match value.and_then(|v| i64::try_from(v).ok()) {
+        Some(v) if minus => -v,
         Some(v) => v,
-        None => u64::MAX,
+        None if minus => i64::MIN,
+        None => i64::MAX,
     };
     let fits = |v: u64| v <= 0x8000_0000;
     SizeLine {
@@ -853,7 +876,10 @@ fn message(
     let kind_response = status.is_some();
     let code = status.flatten();
     set_code(code, f);
-    f.7.read.interim = status.is_some_and(|c| c.unwrap_or(0) < 200);
+    if kind_request || kind_response {
+        // (data that starts no message leaves what was read in front of it)
+        f.7.read.interim = status.is_some_and(|c| c.unwrap_or(0) < 200);
+    }
     let switching =
         f.0.get(fields_before)
             .is_some_and(|(n, v)| *n == "http.response.code" && v == "101");
@@ -1008,8 +1034,8 @@ fn body_step(
         };
     }
     // A length is honoured also for the codes that carry no body (1xx, 204, 304): it takes the
-    // bytes that follow, but nothing is waited for.
-    match (kind, end) {
+    // bytes that follow, but nothing is waited for. Not when they say chunked too (observed).
+    match (kind, end.filter(|_| !chunked)) {
         (Body::None { waits } | Body::ToTheEnd { waits, .. }, Some(end)) => {
             Step::Done(if waits { end } else { end.min(here) })
         }

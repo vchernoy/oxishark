@@ -487,12 +487,12 @@ struct Web {
 const MAX_NESTED: usize = 16;
 
 /// The inside of a CONNECT tunnel (#304). Observed: tshark dissects its segments as those
-/// of a conversation of its own, between the port the first of them comes from and the one the
-/// URI of the request names.
+/// of a conversation of its own, between the port the first of them comes from and the host and
+/// port the URI of the request names.
 #[derive(Debug, Clone)]
 struct Tunnel {
-    /// The port in the URI.
-    port: Option<u16>,
+    /// The host and the port in the URI, `None` when nobody dissects the segments.
+    to: Option<crate::http::Authority>,
     /// The port and the direction of the first segment with data.
     first: Option<(u16, usize)>,
     conv: Box<Conv>,
@@ -1331,7 +1331,7 @@ impl Flows {
                 plan,
                 &mut ann,
             );
-            conv.open_tunnel(seg.compat, &[]);
+            conv.open_tunnel(seg.compat, 0);
         }
         if prefs.desegment && payload.is_some_and(|p| !p.is_empty()) {
             conv.note_joined(dir, &mut ann);
@@ -1401,9 +1401,9 @@ impl Conv {
         self.tls(seg, dir, (frame, payload), prefs.desegment, plan, ann);
     }
 
-    /// Opens the tunnel if the segment just read granted a CONNECT request. `outer`: the ports of
-    /// the tunnels the segment came through.
-    fn open_tunnel(&mut self, compat: Compat, outer: &[u16]) {
+    /// Opens the tunnel if the segment just read granted a CONNECT request. `depth`: how many
+    /// tunnels the segment came through.
+    fn open_tunnel(&mut self, compat: Compat, depth: usize) {
         let stream = self.stream;
         let Some(web) = self.web.as_deref_mut() else {
             return;
@@ -1413,11 +1413,7 @@ impl Conv {
         };
         web.stash = <[Vec<_>; 2]>::default();
         web.tunnel = Some(Tunnel {
-            // tshark 4.6.4 runs in circles inside a tunnel to a port it came through already, and
-            // gives the segment up ("Dissector bug", no fields).
-            port: grant
-                .port
-                .filter(|p| outer.len() < MAX_NESTED && !outer.contains(p)),
+            to: grant.to.filter(|_| depth < MAX_NESTED),
             first: None,
             conv: Box::new(Self::new(stream, compat)),
         });
@@ -1448,13 +1444,21 @@ impl Conv {
         let bytes = payload.or(whole).unwrap_or(&[]);
         let mut conv = self;
         let (mut sport, mut dport) = (seg.sport, seg.dport);
-        let mut passed: Vec<u16> = Vec::new();
+        let mut passed: Vec<(u16, u64)> = Vec::new();
         let (tunnel, port) = loop {
             let http_bound = conv.http_bound;
             let Some(tunnel) = conv.web.as_deref_mut().and_then(|w| w.tunnel.as_mut()) else {
                 return;
             };
-            let Some(port) = tunnel.port else {
+            // (the reply sent again is not the first segment in the tunnel)
+            let begins = tunnel.first.is_none() && !bytes.is_empty() && !ann.drop_payload;
+            if begins && tunnel.to.is_some_and(|to| passed.contains(&(sport, to.id))) {
+                // tshark 4.6.4 runs in circles inside a tunnel from the same port to the same host
+                // and port as one it came through already, and gives the segment up ("Dissector
+                // bug", no fields).
+                tunnel.to = None;
+            }
+            let Some(to) = tunnel.to else {
                 // No port to look at: nobody dissects the payload.
                 if !bytes.is_empty() {
                     ann.reasm = Some(Box::new(ReasmNote {
@@ -1465,21 +1469,21 @@ impl Conv {
                 return;
             };
             if tunnel.first.is_none() {
-                // (the reply sent again is not the first segment in the tunnel)
-                if bytes.is_empty() || ann.drop_payload {
+                if !begins {
                     return;
                 }
                 // To the port the proxy itself has: the conversation is the outer one, which the
                 // heuristic bound to HTTP.
-                tunnel.conv.http_bound = !nests && http_bound && dport == port;
+                tunnel.conv.http_bound = !nests && http_bound && dport == to.port;
             }
+            let port = to.port;
             let (other, first_dir) = *tunnel.first.get_or_insert((sport, dir));
             (sport, dport) = if dir == first_dir {
                 (other, port)
             } else {
                 (port, other)
             };
-            passed.push(port);
+            passed.push((other, to.id));
             if tunnel.conv.has_tunnel() {
                 conv = &mut tunnel.conv;
             } else {
@@ -1502,7 +1506,9 @@ impl Conv {
         // heuristic took the inner conversation (the segment it took it by is shown).
         if !nests && crate::http::owns(port) || bound && !waiting {
             if !bytes.is_empty() {
-                show(vec!["http", "data"], Vec::new(), Vec::new(), false);
+                let mut chain = vec!["http"; passed.len()];
+                chain.push("data");
+                show(chain, Vec::new(), Vec::new(), false);
             }
             return;
         }
@@ -1543,7 +1549,7 @@ impl Conv {
             // HTTP found by the heuristic takes the conversation from TLS that was found by it.
             tunnel.conv.tls.bound = false;
         }
-        tunnel.conv.open_tunnel(seg.compat, &passed);
+        tunnel.conv.open_tunnel(seg.compat, passed.len());
         if bytes.is_empty() && note.reasm.is_none() {
             return;
         }
@@ -1671,9 +1677,10 @@ impl Conv {
                 return;
             }
         }
-        // tshark 4.6 hands a spurious retransmission to no application protocol even without
-        // reassembly (4.2 and 4.4 do, observed).
-        let dropped = ann.drop_chain && (desegment || seg.compat.is_46());
+        // A segment the analysis marked is not dissected, whatever its bytes spell. tshark 4.6 hands
+        // a spurious retransmission to no application protocol even without reassembly (4.2 and 4.4
+        // do, observed).
+        let dropped = ann.drop_payload || ann.drop_chain && (desegment || seg.compat.is_46());
         if !desegment && dropped {
             ann.strip_http = true;
         }
@@ -1684,7 +1691,7 @@ impl Conv {
         if upgraded {
             ann.strip_http = true;
         }
-        self.http_upgraded |= seg.http_switch;
+        self.http_upgraded |= seg.http_switch && !dropped;
         if let Some(payload) = payload.filter(|_| desegment && !upgraded) {
             let input = crate::reasm::Input {
                 frame,
@@ -1770,7 +1777,7 @@ impl Conv {
                 }));
             }
         }
-        if !desegment && !upgraded {
+        if !desegment && !upgraded && !dropped {
             // tshark's heuristic bound the conversation to HTTP: from then on every segment goes
             // to HTTP, whether or not its own first line looks like a message.
             if let Some(payload) = payload
