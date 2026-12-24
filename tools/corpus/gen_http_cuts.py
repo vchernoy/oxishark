@@ -215,8 +215,9 @@ def connect(r, cap):
         send(1, r.choice(REPLIES), 0.15)
         kind = r.random()
         if shape == "nested":
-            other = r.choice([p for p in (443, 8443, 31001, 31002, 80, 8080, 22) if p != port])
-            conv.send(0, b"CONNECT i.example:%d HTTP/1.1\r\n\r\n" % other)
+            other = r.choice([443, 8443, 31001, 31002, 80, 8080, 22, port])
+            host = b"h" if r.random() < 0.2 else b"i"
+            conv.send(0, b"CONNECT %s.example:%d HTTP/1.1\r\n\r\n" % (host, other))
             conv.send(1, r.choice([status(200), status(204), status(403, b"Content-Length: 0")]))
         if kind < 0.5:
             for d, data in (

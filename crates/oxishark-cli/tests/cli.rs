@@ -1592,6 +1592,64 @@ fn io_phs_of_http_over_several_segments() {
     }
 }
 
+/// Segments of the client (sequence number, payload) and the expected lines.
+type LoosePhsCase<'a> = (&'a [(u32, &'a [u8])], &'a [&'a str]);
+
+/// The same with reassembly off (tshark 4.2.2, `corpus/tcp_cases`): what leaves the conversation HTTP
+/// for data that starts no message.
+#[test]
+fn io_phs_of_http_without_reassembly() {
+    let get: &[u8] = b"GET /a HTTP/1.1\r\n\r\n";
+    let late = 1 + u32::try_from(get.len()).unwrap();
+    let chunked: &[u8] = b"HTTP/1.1 200 X\r\nTransfer-Encoding: chunked\r\n\r\n0\r\nC";
+    let cases: [LoosePhsCase<'_>; 4] = [
+        (
+            &[(1, get), (late, b"abcdefgh"), (late + 8, b"ijklmnop")],
+            &["http 3"],
+        ),
+        // The request is out of order: nobody reads it.
+        (
+            &[(late, b"abcdefgh"), (1, get), (late + 8, b"ijklmnop")],
+            &[],
+        ),
+        // The packet is malformed at the last chunk: the byte behind it is no more data.
+        (&[(1, chunked)], &["http 1"]),
+        // Data behind a 1xx response counts.
+        (
+            &[(1, b"HTTP/1.1 100 X\r\n\r\nabc\r\n")],
+            &["http 1", "  http 1"],
+        ),
+    ];
+    for (segments, want) in cases {
+        let mut data = sample_pcap();
+        data.truncate(24);
+        for &(seq, payload) in segments {
+            let usec = u32::try_from(data.len()).unwrap();
+            data.extend(tcp_record(true, seq, 1, 0x18, payload, usec));
+        }
+        let args = [
+            "-r",
+            "-",
+            "-o",
+            "tcp.desegment_tcp_streams:FALSE",
+            "-q",
+            "-z",
+            "io,phs",
+        ];
+        let (code, out, err) = run(&args, &data);
+        assert_eq!(code, Some(0), "{err}");
+        let below: Vec<String> = out
+            .lines()
+            .filter_map(|l| l.strip_prefix("      "))
+            .map(|l| {
+                let (name, rest) = l.split_once("frames:").unwrap();
+                format!("{} {}", name.trim_end(), rest.split_once(' ').unwrap().0)
+            })
+            .collect();
+        assert_eq!(below, want);
+    }
+}
+
 /// A handshake, `AAAA`, `CCCC` after a four-byte hole, then a server ACK past the hole: the
 /// expected text is tshark 4.2.2's (`tools/oracle/follow_tcp.py`, "hole, ack 12").
 fn tcp_hole() -> Vec<u8> {

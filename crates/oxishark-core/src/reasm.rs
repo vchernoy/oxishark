@@ -14,7 +14,7 @@
 //! chunks are being read, and then at most [`MAX_HELD`] of them.
 
 use crate::dissect::{Compat, Fields};
-use crate::http::{self, Asked, Chunks, Extent, Need, Reply, WalkFrom};
+use crate::http::{self, Asked, Authority, Chunks, Extent, Need, Reply, WalkFrom};
 
 /// Field name and value pairs, as in [`Fields`].
 pub(crate) type Pairs = Vec<(&'static str, String)>;
@@ -222,10 +222,10 @@ impl Pending {
     }
 }
 
-/// The reply that grants a CONNECT request with this port in its URI.
+/// The reply that grants a CONNECT request with this in its URI.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Grant {
-    pub(crate) port: Option<u16>,
+    pub(crate) to: Option<Authority>,
 }
 
 /// What the dissector remembers of the requests of a connection: a HEAD request makes the next
@@ -276,7 +276,7 @@ impl Heads {
         self.seen = true;
         self.left = self.left.saturating_sub(1);
         self.granted = match std::mem::take(&mut self.asked) {
-            Asked::Connect(port) if ok => Some(Grant { port }),
+            Asked::Connect(to) if ok => Some(Grant { to }),
             _ => None,
         };
     }

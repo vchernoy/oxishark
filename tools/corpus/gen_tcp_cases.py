@@ -28,7 +28,8 @@ class Conv:
 
     def __init__(self, out, n, t):
         self.out, self.t = out, t
-        self.c, self.s = f"10.7.{n}.1", f"10.7.{n}.2"
+        net = f"10.{7 + n // 256}.{n % 256}"
+        self.c, self.s = f"{net}.1", f"{net}.2"
         self.cp, self.sp = 40000 + n, 80
         self.cseq, self.sseq = 1000, 5000  # next sequence numbers (the SYN takes one)
 
@@ -578,7 +579,9 @@ SIX = b"\r\na\r\n\r\nb\r\n0\r\n\r\n"
 SIZE_CASES = [
     _sent((OK[:9],), (OK[9:] + CHUNKED + END + ahead + size + SIX + NEXT,), (NEXT,))
     for size in (b"6", b"0x6", b"+6", b" 6", b"6g", b"6;x", b"100000006", b"-fffffffa", b"0x",
-                 b"", b"-1", b"80000001", b"ffffffffffffffffff", b"- 6", b"_6")
+                 b"", b"-1", b"80000001", b"ffffffffffffffffff", b"- 6", b"_6",
+                 b"ffffffff00000006", b"8000000000000006", b"7fffffff00000006",
+                 b"-8000000000000006", b"-7ffffffffffffffa")
     for ahead in (b"", b"1\r\na\r\n")
 ]  # fmt: skip
 # The line end behind a chunk's data and the ends of the body, each cut in front of the last bytes.
@@ -588,6 +591,14 @@ CHUNK_END_CASES = [
                  b"1\r\na\r\n\r\n\r\n", b"\r\n0\r\n\r\n", b"zz\r\nx", b"+1\r\na\r\n", b"0g\r\n\r\n",
                  b"1\r\na\r\nzz\r\n12", b"1\r\na\r\n0\r\n\n12", b"-1\r\n12")
 ]  # fmt: skip
+
+# A code that has no body takes the bytes of a length, but not when it says chunked too.
+NO_BODY_CASES = [
+    _sent((first + lines + END + body + NEXT,), (NEXT,))
+    for first in (NM, b"HTTP/1.1 204 N\r\n", b"HTTP/1.1 100 C\r\n")
+    for lines in (L4 + CHUNKED, CHUNKED + L4, L4)
+    for body in (b"", b"body")
+]
 
 # A 1xx response leaves the HEAD request to the next response (#304).
 INTERIM = b"HTTP/1.1 100 Continue\r\n\r\n"
@@ -660,6 +671,69 @@ CONNECT_CASES = [
 ]
 
 
+def late(first, *then):
+    """The first segment of the client comes behind its second one, so it is not dissected."""
+
+    def case(c):
+        c.handshake()
+        start = c.cseq
+        c.send(True, start + len(first), c.sseq, "PA", b"abcdefgh")
+        c.send(True, start, c.sseq, "PA", first)
+        c.cseq += len(first) + 8
+        for p in then:
+            if isinstance(p, tuple):
+                c.response(p[0])
+            else:
+                c.request(p)
+
+    return case
+
+
+def late_upgrade(c):
+    """The 101 comes behind the segment after it: the conversation stays HTTP."""
+    c.handshake()
+    c.request()
+    first = b"HTTP/1.1 101 S\r\nUpgrade: websocket\r\n\r\n"
+    c.send(False, c.sseq + len(first), c.cseq, "PA", NEXT)
+    c.send(False, c.sseq, c.cseq, "PA", first)
+    c.sseq += len(first) + len(NEXT)
+    c.response(NEXT)
+    c.request()
+
+
+# A message that is not dissected leaves no trace in the conversation.
+LATE_CASES = [
+    late(LINE_A + END, b"ijklmnop", (NEXT,), LINE_A + END),
+    late(HEAD, (OK + L4 + END,), (b"body",), (NEXT,)),
+    late(b"CONNECT h.example:443 HTTP/1.1\r\n\r\n", GRANT, TLS_HELLO, (TLS_DATA,), LINE_A + END),
+    late_upgrade,
+]
+
+
+def _again(n, to, *more):
+    """A tunnel to h<n>:31000, and one to `to` inside it.
+
+    Each case has a host name of its own: tshark mixes up the tunnels of several TCP connections to
+    the same host when the server speaks first.
+    """
+
+    def line(uri):
+        return b"CONNECT " + uri % n + b" HTTP/1.1\r\n\r\n"
+
+    more = [line(p) if isinstance(p, bytes) else p for p in more]
+    inside = (TLS_HELLO, (TLS_DATA,), LINE_A + END)
+    return _sent(line(b"h%d:31000"), GRANT, *more, line(to), GRANT, *inside)
+
+
+# tshark 4.6.4 goes in circles in a tunnel to a host and port it came through already.
+AGAIN = (b"h%d:31000", b"h%d:031000", b"i%d:31000", b"H%d:31000", b"h%d:31001", b"i%d:80")
+AGAIN_CASES = [
+    _again(n * len(AGAIN) + k, to, *more)
+    for n, more in enumerate(((), (b"i%d:31000", GRANT), ((TLS_DATA,),)))
+    for k, to in enumerate(AGAIN)
+]
+
+
 CASES = [
     spurious_one_segment,
     retransmitted_then_spurious,
@@ -709,8 +783,11 @@ CASES = [
     *MALFORMED_CASES,
     *SIZE_CASES,
     *CHUNK_END_CASES,
+    *NO_BODY_CASES,
     *HEAD_CASES,
     *CONNECT_CASES,
+    *LATE_CASES,
+    *AGAIN_CASES,
 ]
 
 
