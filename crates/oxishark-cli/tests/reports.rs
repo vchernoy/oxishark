@@ -67,7 +67,11 @@ fn reports_follow_the_profile_and_registry() {
                 | "dns.opt.zoneversion.soa"
                 | "dns.opt.zoneversion.version"
                 | "icmpv6.nd.ra.flag.s"
-                | "icmpv6.opt.prefix.flag.p" => version == "4.6",
+                | "icmpv6.opt.prefix.flag.p"
+                | "tls.stream"
+                | "x509af.subjectPublicKey.rsa"
+                | "x509af.subjectPublicKey.dsa"
+                | "pkix1explicit.oid" => version == "4.6",
                 "tcp.analysis.partial_ack" => matches!(version, "4.4" | "4.6"),
                 "dns.srv.instance"
                 | "dns.svcb.svcparam.dohpath"
@@ -79,7 +83,9 @@ fn reports_follow_the_profile_and_registry() {
                 "tls.handshake.extension" | "tls.handshake.legacy_version" => {
                     matches!(version, "4.4" | "4.6")
                 }
-                "tls.stream" => version == "4.6",
+                "x509ce.IPAddress.ipv4_mask"
+                | "x509ce.IPAddress.ipv6_mask"
+                | "x509ce.IPAddress.unknown" => matches!(version, "4.4" | "4.6"),
                 name if [
                     "trusted_ca.",
                     "extensions.psk.binder",
@@ -94,8 +100,25 @@ fn reports_follow_the_profile_and_registry() {
                 {
                     version == "4.6"
                 }
-                // The rows added for #567 were read from 4.2.2, 4.4.7 and 4.6.4 only.
-                name if version == "4.0" && name.starts_with("tls.") => names.contains(name),
+                // The rows added for #567 and #733 were read from 4.2.2, 4.4.7 and 4.6.4 only.
+                name if version == "4.0"
+                    && [
+                        "tls.",
+                        "x509",
+                        "ocsp.",
+                        "pkix",
+                        "pkcs1.",
+                        "ns_cert_exts.",
+                        "ns.cert.",
+                        "ber.",
+                    ]
+                    .iter()
+                    .any(|p| name.starts_with(p)) =>
+                {
+                    names.contains(name)
+                }
+                name if name.starts_with("pkcs1.") => version != "4.6",
+                name if name.starts_with("pkixalgs.") => version == "4.6",
                 _ => true,
             };
             assert_eq!(names.contains(name), present, "{version} {name}");

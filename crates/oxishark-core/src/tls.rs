@@ -539,21 +539,17 @@ fn handshake(
             node(out);
         }
         first = false;
-        match len {
-            Some(len) => {
-                message(d, at, at + 4 + len, st, from.dir, out)?;
-                at += 4 + len;
+        let Some(len) = len else {
+            if let Some(slot) = st.fragments.get_mut(side) {
+                *slot = Some(Box::new(Fragments {
+                    data: rest.to_vec(),
+                    frames: vec![from.frame],
+                }));
             }
-            None => {
-                if let Some(slot) = st.fragments.get_mut(side) {
-                    *slot = Some(Box::new(Fragments {
-                        data: rest.to_vec(),
-                        frames: vec![from.frame],
-                    }));
-                }
-                return Ok(());
-            }
-        }
+            return Ok(());
+        };
+        message(d, at, at + 4 + len, st, from.dir, out)?;
+        at += 4 + len;
     }
     Ok(())
 }

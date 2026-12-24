@@ -4094,8 +4094,47 @@ messages 4, 11 and 13 have their TLS 1.3 layout (`T certificate_request_context*
 Fixed DH: only `T yc*` of the client. PSK and RSA-PSK: `T hint*`, `T identity*` (and `T epms*`); 4.2 shows the hint only when nothing
 follows it. DHE-PSK and ECDHE-PSK: 4.2 shows nothing, 4.4 and 4.6 the hint and identity and then the DHE or ECDHE fields.
 
-Not modelled: the bytes of a stapled OCSP response (`ocsp.*`), extension 48 (`oid_filters`) beyond its lengths, QUIC transport parameters (57), EC-JPAKE, SSL 2
+Not modelled: extension 48 (`oid_filters`) beyond its lengths, QUIC transport parameters (57), EC-JPAKE, SSL 2
 records, and `_ws.malformed` for TLS.
+
+### X.509 certificates (#733)
+
+Input: `corpus/synthetic/tls_x509.pcap` (95 certificates: key algorithms, name attributes and string types, dates, every extension with
+fields), `tls_x509_bad.pcap` and `tls_ocsp.pcap` (`tools/corpus/gen_tls_x509.py`), and once the 115 certificates of a system's store. Command:
+`tshark -r tls_x509.pcap -T pdml` and `-T fields` with every field below. Same on 4.2.2, 4.4.7 and 4.6.4 unless it says otherwise.
+
+- `tls.handshake.certificate` is the DER element at the start of the certificate, header included, whatever the length before it says; if
+  the segment ends inside that element nothing more of the segment is shown.
+- An item without a value of its own ends in `_element` (`1` in `-T fields`); a `SEQUENCE OF` and a `SET OF` show how many elements they
+  have (`x509if.rdnSequence`, `x509af.extensions`, `x509ce.GeneralNames`), a `CHOICE` the number of the alternative (`x509af.notBefore` 0 for
+  `UTCTime` and 1 for `GeneralizedTime`, `x509ce.GeneralName` the tag number, `x509sat.DirectoryString` 0 teletex, 1 printable, 2 universal, 3
+  BMP, 4 UTF-8).
+- The issuer counts its names in `x509if.rdnSequence`, the subject in `x509af.rdnSequence`. The version is the number in the certificate (2 for
+  v3). `x509af.algorithm.id` comes three times: inner signature, key, outer signature.
+- `x509af.utcTime` is text, `2025-01-01 00:00:00 (UTC)`; the seconds are left out if the certificate has none and an offset is copied
+  (`(UTC+0130)`). One that does not decode is shown as it is up to 4.4 and not at all in 4.6. `x509af.generalizedTime` is an absolute time in the
+  format of the release.
+- Every bit string has `ber.bitstring.padding` before it, except the RSA key up to 4.4. Flags are `True` or `False` for all named bits.
+- Key parameters are in `pkcs1.*` up to 4.4 and `pkixalgs.*` in 4.6 (`modulus`, `publicExponent`, `namedCurve`, the numbers of an explicit
+  curve, RSASSA-PSS parameters). 4.6 adds `x509af.subjectPublicKey.rsa` and `.dsa`. The exponent is shown as a signed number of 32 bits.
+- The type of an attribute's value follows its object identifier. A country, a serial number, a telephone number is only shown as a
+  `PrintableString`, an e-mail address and a domain component only as an `IA5String`, a user id only as a `UTF8String`; the others are
+  `DirectoryString`. A value of another type, and an unknown attribute, shows only its `x509if.oid`. 2.5.4.97 is known from 4.4 on.
+- A `TeletexString` is read as ITU-T T.61: `0xe9` is `Ø`, an accent stands before its letter. Bytes above ASCII in the other one-byte types become
+  U+FFFD. Texts end at the first zero byte, the teletex one does not.
+- An address in a name is `x509ce.IPAddress.ipv4` or `.ipv6`; with a mask (8 or 32 bytes, name constraints) 4.2 shows nothing and later
+  releases add `.ipv4_mask` or `.ipv6_mask`. Other sizes are `x509ce.IPAddress.unknown` from 4.4 on.
+- The timestamps inside a certificate (1.3.6.1.4.1.11129.2.4.2) use the TLS fields `tls.sct.*` and `tls.handshake.sig_hash_*`, so these also appear
+  on Certificate messages.
+- A stapled response is dissected as `ocsp.*`; the certificates in it use the fields above and its extensions
+  `pkix1explicit.id` (`pkix1explicit.oid` in 4.6). The names in a CertificateRequest have `x509if.RDNSequence_item` and what is
+  below, without a count.
+- The protocols `x509af`, `x509ce` and so on never match as a display filter by themselves (`-Y x509af` shows no frame), their fields do.
+- oxishark leaves out: `ber.error.*` and `_ws.malformed`, Diffie-Hellman domain parameters, qualified certificate statements, Entrust's and
+  Microsoft's security identifier extensions, X.400 and EDI names. It reads certificates only when one of the fields is asked for.
+- Damaged certificates: with one or two random bytes changed in each of 2000 certificates, about 80% of the frames still agree in every
+  field. The rest differ in how much is shown behind the damage: tshark resumes, or gives up on the segment, by rules that depend on where
+  an element ends.
 
 ## TLS Certificate message (#567)
 

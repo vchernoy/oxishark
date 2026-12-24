@@ -47,6 +47,7 @@ enum Kex {
 }
 
 /// Observed with one `ServerHello`, `ServerKeyExchange` and `ClientKeyExchange` per suite.
+#[allow(clippy::too_many_lines)] // a table
 fn kex(suite: u16) -> Kex {
     match suite {
         0xc001..=0xc019
@@ -587,8 +588,6 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
             17513 if client => self.alps(at, end),
             17613 if client && self.compat.is_46() => self.alps(at, end),
             17613 if !self.compat.is_46() => self.unknown(at, end),
-            // the settings of a server are not shown
-            17513 | 17613 => Ok(end),
             18 if answer => self.timestamps(at, end),
             21 => {
                 self.put_bytes("tls.handshake.extensions_padding_data", at, end - at)?;
@@ -659,10 +658,10 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
             }
             // Known by name, and with nothing to show in this message.
             0 | 5 | 9 | 14 | 17..=20 | 22..=24 | 27 | 41..=43 | 46 | 49 | 53 | 54 => Ok(at),
-            // (QUIC's parameters have fields that are not read here)
-            57 | 65445 => Ok(end),
             65486 if client => self.encrypted_server_name(at, end),
-            65486 => Ok(end),
+            // (the settings of a server are not shown; QUIC's parameters, 57 and 65445, have fields
+            // that are not read here)
+            17513 | 17613 | 57 | 65445 | 65486 => Ok(end),
             _ => self.unknown(at, end),
         }
     }

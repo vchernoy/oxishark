@@ -153,11 +153,14 @@ impl<'d> Der<'d> {
     fn take(&mut self) -> Read<(u8, Self)> {
         let tag = self.tag().ok_or(Stop::Other)?;
         let first = *self.data.get(self.at + 1).ok_or(Stop::Cut)?;
-        if tag & 0x1f == 0x1f || first == 0x80 {
+        if tag & 0x1f == 0x1f || first == 0x80 && tag & 0x20 != 0 {
             return Err(Stop::Other);
         }
         let mut at = self.at + 2;
         let mut len = usize::from(first);
+        if first == 0x80 {
+            return Err(Stop::Cut);
+        }
         if first > 0x80 {
             let n = usize::from(first & 0x7f);
             let digits = self.data.get(at..at + n).ok_or(Stop::Cut)?;
@@ -168,11 +171,8 @@ impl<'d> Der<'d> {
                 .ok_or(Stop::Cut)?;
         }
         let end = at.checked_add(len).ok_or(Stop::Cut)?;
-        if end > self.data.len() {
+        if end > self.data.len().min(self.end + OVERLAP) {
             return Err(Stop::Cut);
-        }
-        if end > self.end + OVERLAP {
-            return Err(Stop::Other);
         }
         self.at = end;
         let data = self.data;
@@ -634,8 +634,9 @@ impl<'o, 's> Tree<'o, 's> {
 
     fn signed(&mut self, mut d: Der<'_>) -> Read<()> {
         if let Some(mut v) = d.maybe(0xa0)? {
-            if let Ok(v) = v.want(INTEGER) {
-                self.int("x509af.version", v);
+            match v.want(INTEGER) {
+                Ok(v) => self.int("x509af.version", v),
+                Err(stop) => part(Err(stop))?,
             }
         }
         if let Some(serial) = d.field(INTEGER)?.filter(|s| !s.is_empty()) {
@@ -1124,6 +1125,7 @@ impl<'o, 's> Tree<'o, 's> {
         self.extension_value(&id, Der::new(value.bytes()))
     }
 
+    #[allow(clippy::too_many_lines)] // one arm for each extension
     fn extension_value(&mut self, id: &str, mut d: Der<'_>) -> Read<()> {
         match id {
             "2.5.29.9" => {
