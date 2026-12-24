@@ -717,7 +717,7 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
                         return Ok(end);
                     };
                     self.node("tls.handshake.trusted_ca.key_dname");
-                    self.tree(s, Structure::Authority)?;
+                    self.tree(s, e, Structure::Authority)?;
                     at = e;
                 }
                 _ => {}
@@ -790,7 +790,7 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
         let Some((s, e)) = self.vector(len, at, end, Bounds(3, 1, 0xff_ffff))? else {
             return Ok(end);
         };
-        self.tree(s, Structure::Response)?;
+        self.tree(s, e, Structure::Response)?;
         Ok(e)
     }
 
@@ -1325,10 +1325,12 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
                 return Ok(());
             };
             // The bytes are those of the DER element there, whatever the length before it says.
-            let der = Der::element(self.d, s).ok_or(Cut)?;
+            let (der, whole) = Der::element(self.d, s, e, &mut self.st.over).ok_or(Cut)?;
             self.out
                 .put("tls.handshake.certificate", || bytes(der.bytes()));
-            self.tree(s, Structure::Certificate)?;
+            if whole && self.reads_trees() {
+                self.show(der, Structure::Certificate)?;
+            }
             at = e;
             if v13 {
                 at = self.extension_list(at, stop, In::Certificate)?;
@@ -1337,12 +1339,21 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
         Ok(())
     }
 
-    /// Reads the DER element at `at` into the fields of certificates, if one is asked for.
-    fn tree(&mut self, at: usize, what: Structure) -> Read<()> {
-        if self.st.alone || !self.out.wants_certificates() {
+    /// Whether the DER structures are read into the fields of certificates: only if one is asked for.
+    fn reads_trees(&self) -> bool {
+        !self.st.alone && self.out.wants_certificates()
+    }
+
+    /// Reads the DER element at the start of an entry from `at` to `end`, if its fields are asked for.
+    fn tree(&mut self, at: usize, end: usize, what: Structure) -> Read<()> {
+        if !self.reads_trees() {
             return Ok(());
         }
-        let der = Der::element(self.d, at).ok_or(Cut)?;
+        let (der, whole) = Der::element(self.d, at, end, &mut self.st.over).ok_or(Cut)?;
+        if whole { self.show(der, what) } else { Ok(()) }
+    }
+
+    fn show(&mut self, der: Der<'_>, what: Structure) -> Read<()> {
         if Tree::new(self.out, self.compat, timestamp_list).read(what, der) {
             Ok(())
         } else {
@@ -1397,7 +1408,7 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
                 return Ok(end);
             };
             self.node("tls.handshake.dname");
-            self.tree(s, Structure::Authority)?;
+            self.tree(s, e, Structure::Authority)?;
             at = e;
         }
         Ok(at)

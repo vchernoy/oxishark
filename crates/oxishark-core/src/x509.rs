@@ -103,6 +103,93 @@ fn part(result: Read<()>) -> Read<()> {
 /// the limit keeps the work on a hostile certificate linear.
 const OVERLAP: usize = 32;
 
+/// The first byte of the tag of the element at `at`, where its contents start, and their length,
+/// which is `None` when it is indefinite.
+fn header(data: &[u8], mut at: usize) -> Read<(u8, usize, Option<usize>)> {
+    let mut next = || {
+        let byte = data.get(at).copied().ok_or(Stop::Cut);
+        at += 1;
+        byte
+    };
+    let tag = next()?;
+    if tag & 0x1f == 0x1f {
+        while next()? & 0x80 != 0 {}
+    }
+    let len = match next()? {
+        0x80 if tag & 0x20 != 0 => None,
+        0x80 => return Err(Stop::Cut),
+        long @ 0x81.. => {
+            let mut len = 0usize;
+            for _ in 0..long & 0x7f {
+                let digit = usize::from(next()?);
+                len = len.checked_mul(256).ok_or(Stop::Cut)? + digit;
+            }
+            Some(len)
+        }
+        short => Some(usize::from(short)),
+    };
+    Ok((tag, at, len))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The elements looked at, for the tests that bound the work.
+    pub(crate) static STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// One element in the data.
+struct Element {
+    tag: u8,
+    body: (usize, usize),
+    /// Where the next one starts.
+    next: usize,
+}
+
+impl Element {
+    /// The element at `at`, which has to end before `limit`. One of indefinite length ends with two
+    /// zero bytes behind its elements.
+    fn at(data: &[u8], at: usize, limit: usize) -> Read<Self> {
+        #[cfg(test)]
+        STEPS.with(|n| n.set(n.get() + 1));
+        let (tag, start, len) = header(data, at)?;
+        let within = |start: usize, len: usize| {
+            start
+                .checked_add(len)
+                .filter(|&end| end <= limit)
+                .ok_or(Stop::Cut)
+        };
+        if let Some(len) = len {
+            let end = within(start, len)?;
+            return Ok(Self {
+                tag,
+                body: (start, end),
+                next: end,
+            });
+        }
+        let (mut at, mut open) = (start, 1usize);
+        loop {
+            let past = within(at, 2)?;
+            if data.get(at..past) == Some(&[0, 0]) {
+                open -= 1;
+                if open == 0 {
+                    return Ok(Self {
+                        tag,
+                        body: (start, at),
+                        next: past,
+                    });
+                }
+                at = past;
+                continue;
+            }
+            #[cfg(test)]
+            STEPS.with(|n| n.set(n.get() + 1));
+            let (_, start, len) = header(data, at)?;
+            open += usize::from(len.is_none());
+            at = within(start, len.unwrap_or(0))?;
+        }
+    }
+}
+
 /// The elements in a part of the data.
 #[derive(Clone, Copy)]
 pub(crate) struct Der<'d> {
@@ -120,19 +207,33 @@ impl<'d> Der<'d> {
         }
     }
 
-    /// The element at `at` alone, whatever it is; nothing if the data ends in it.
-    pub(crate) fn element(data: &'d [u8], at: usize) -> Option<Self> {
-        let mut one = Self {
-            data,
-            at,
-            end: data.len(),
+    /// The element at `at`, whatever it is; nothing if the data ends in it. It belongs to an entry
+    /// of a list that ends at `end`. `over` is how many bytes elements may still take behind the
+    /// ends of their entries: they are the bytes of the entries that follow, so a list of such
+    /// elements would take time and room by the square of its size. Without any left the element
+    /// ends with its entry, and the result says that it is not whole.
+    pub(crate) fn element(
+        data: &'d [u8],
+        at: usize,
+        end: usize,
+        over: &mut usize,
+    ) -> Option<(Self, bool)> {
+        let limit = data.len().min(end.saturating_add(*over));
+        let one = |end| Self { data, at, end };
+        if let Ok(element) = Element::at(data, at, limit) {
+            *over -= element.next.saturating_sub(end);
+            return Some((one(element.next), true));
+        }
+        // (the end of one of indefinite length is not looked for any further)
+        let there = match header(data, at) {
+            Ok((_, body, Some(len))) => body.checked_add(len).is_some_and(|e| e <= data.len()),
+            Ok((_, _, None)) => limit < data.len(),
+            Err(_) => false,
         };
-        let end = match one.take() {
-            Ok(_) => one.at,
-            Err(Stop::Other) if at < data.len() => data.len(),
-            Err(_) => return None,
-        };
-        Some(Self { data, at, end })
+        if there {
+            *over = 0;
+        }
+        there.then(|| (one(end), false))
     }
 
     pub(crate) fn bytes(self) -> &'d [u8] {
@@ -148,35 +249,17 @@ impl<'d> Der<'d> {
         self.data.get(self.at).copied().filter(|_| !self.is_empty())
     }
 
-    /// Takes the next element off: its tag and its contents. Tags of more than one byte and
-    /// indefinite lengths are not read.
+    /// Takes the next element off: its tag (the first byte of a longer one) and its contents.
     fn take(&mut self) -> Read<(u8, Self)> {
-        let tag = self.tag().ok_or(Stop::Other)?;
-        let first = *self.data.get(self.at + 1).ok_or(Stop::Cut)?;
-        if tag & 0x1f == 0x1f || first == 0x80 && tag & 0x20 != 0 {
+        if self.is_empty() {
             return Err(Stop::Other);
         }
-        let mut at = self.at + 2;
-        let mut len = usize::from(first);
-        if first == 0x80 {
-            return Err(Stop::Cut);
-        }
-        if first > 0x80 {
-            let n = usize::from(first & 0x7f);
-            let digits = self.data.get(at..at + n).ok_or(Stop::Cut)?;
-            at += n;
-            len = digits
-                .iter()
-                .try_fold(0usize, |v, &b| Some(v.checked_mul(256)? + usize::from(b)))
-                .ok_or(Stop::Cut)?;
-        }
-        let end = at.checked_add(len).ok_or(Stop::Cut)?;
-        if end > self.data.len().min(self.end + OVERLAP) {
-            return Err(Stop::Cut);
-        }
-        self.at = end;
+        let limit = self.data.len().min(self.end + OVERLAP);
+        let element = Element::at(self.data, self.at, limit)?;
+        self.at = element.next;
         let data = self.data;
-        Ok((tag, Self { data, at, end }))
+        let (at, end) = element.body;
+        Ok((element.tag, Self { data, at, end }))
     }
 
     /// The contents of an element that need not be there: nothing, and the cursor stays, if the
@@ -1481,7 +1564,7 @@ mod tests {
     fn read(d: &[u8], plan: &FieldPlan, compat: Compat) -> (bool, Vec<(&'static str, String)>) {
         let mut out = Vec::new();
         let mut sink = Sink::List(&mut out, plan);
-        let whole = Der::element(d, 0).is_none_or(|one| {
+        let whole = Der::element(d, 0, d.len(), &mut 0).is_none_or(|(one, _)| {
             Tree::new(&mut sink, compat, |_, _, _| {}).read(Structure::Certificate, one)
         });
         (whole, out)
@@ -1604,6 +1687,49 @@ mod tests {
         );
         let bytes: usize = v.iter().map(|f| f.1.len()).sum();
         assert!(bytes < 200_000, "{bytes}");
+    }
+
+    #[test]
+    fn elements_with_long_tags_and_of_indefinite_length() {
+        // The element, and the entry behind it that has to be left alone.
+        for one in [
+            &b"\x1f\x05\x02ab"[..],
+            b"\x3f\x81\x81\x81\x81\x81\x05\x02ab",
+            b"\x30\x80\x02\x01\x05\0\0",
+            b"\x30\x80\x30\x80\x02\x01\x05\0\0\0\0",
+            b"\x30\x85\0\0\0\0\x01a",
+        ] {
+            let data = [one, b"\0\x01\x02\0"].concat();
+            let mut over = 0;
+            let der = Der::element(&data, 0, one.len(), &mut over).expect("whole");
+            assert_eq!((der.0.bytes(), der.1), (one, true));
+        }
+        for cut in [
+            &b"\x30\x80\x30\x80\x02\x01\x05\0\0"[..],
+            b"\x30\x80\x02\x7f",
+            b"\x04\x80ab",
+            b"\x30\xffabc",
+            b"\x1f\x85",
+        ] {
+            assert!(
+                Der::element(cut, 0, cut.len(), &mut 100).is_none(),
+                "{cut:02x?}"
+            );
+        }
+    }
+
+    /// Elements that run past the ends of their entries do so for so many bytes in all.
+    #[test]
+    fn an_element_ends_with_its_entry_when_the_allowance_is_used_up() {
+        let data = b"\x04\x06\x04\x03\x04\x01ab";
+        let mut over = 7;
+        let mut at = |at| {
+            let der = Der::element(data, at, at + 2, &mut over);
+            (der.map(|(d, whole)| (d.bytes().len(), whole)), over)
+        };
+        assert_eq!(at(0), (Some((8, true)), 1));
+        assert_eq!(at(2), (Some((2, false)), 0));
+        assert_eq!(at(4), (Some((2, false)), 0));
     }
 
     #[test]

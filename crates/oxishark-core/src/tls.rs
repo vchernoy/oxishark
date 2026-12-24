@@ -54,6 +54,9 @@ pub(crate) struct State {
     /// A segment seen without its conversation. The fields of certificates need the conversation
     /// table anyway (see [`crate::depends_on_flows`]), so they are not read twice.
     pub(crate) alone: bool,
+    /// How many bytes DER elements of the segment being read may still take behind the ends of their
+    /// entries (see [`crate::x509::Der::element`]).
+    pub(crate) over: usize,
     /// The tshark release to follow.
     compat: Compat,
 }
@@ -327,6 +330,7 @@ pub(crate) struct Origin {
 /// Dissects the records of one segment.
 pub(crate) fn dissect(d: &[u8], st: &mut State, from: Origin, out: &mut Sink<'_>) {
     stream(st, out);
+    st.over = d.len();
     // Data that ends inside a field ends the dissection of the segment.
     let _ = records(d, st, from, out);
 }
@@ -1038,5 +1042,81 @@ mod tests {
         let v = list(&[0, 0, 2, 4, 3, 0, 0, 1, 4]);
         assert_eq!(get(&v, "tls.handshake.certificate_length"), ["2", "1"]);
         assert_eq!(get(&v, "tls.handshake.certificate"), ["0403000001"]);
+    }
+
+    /// Lists whose entries hold an element that says it goes on to the end of the data: the work and
+    /// the fields have to stay linear in the size of the segment.
+    #[test]
+    fn overlong_elements_in_lists_are_bounded() {
+        type Entry = Box<dyn Fn(usize) -> Vec<u8>>;
+        fn v24(b: &[u8]) -> Vec<u8> {
+            let len = u32::try_from(b.len()).unwrap().to_be_bytes();
+            [len.get(1..).unwrap(), b].concat()
+        }
+        fn v16(b: &[u8]) -> Vec<u8> {
+            [&u16::try_from(b.len()).unwrap().to_be_bytes(), b].concat()
+        }
+        const SIZE: usize = 60_000;
+        // A header with this tag that ends at the end of the data, `left` bytes on, and what follows.
+        fn to_end(tag: &[u8], left: usize, more: &[u8]) -> Vec<u8> {
+            let len = u32::try_from(left).unwrap().to_be_bytes();
+            [tag, &[0x84], &len, more].concat()
+        }
+        /// Entries until the data is full.
+        fn fill(entry: &Entry) -> Vec<u8> {
+            let size = entry(0).len();
+            let count = SIZE / size;
+            (1..=count)
+                .flat_map(|k| entry((count - k) * size))
+                .collect()
+        }
+        let bodies: [fn(usize) -> Vec<u8>; 7] = [
+            |_| b"\x1f".to_vec(),
+            |_| b"\x30\x80".to_vec(),
+            |_| b"\x30\x80\x04\x82\x01\0".to_vec(),
+            |left| to_end(b"\x04", left, b""),
+            |left| to_end(b"\x30", left + 2, b"\x31\x07"),
+            |left| to_end(b"\x3f\x05", left, b""),
+            |left| to_end(b"\x1f\x81\x81\x05", left + 2, b"\x30\x80"),
+        ];
+        let mut all = 0;
+        for (i, body) in bodies.into_iter().enumerate() {
+            let certificates: Entry = Box::new(move |left| v24(&body(left)));
+            let names: Entry = Box::new(move |left| v16(&body(left)));
+            let known: Entry = Box::new(move |left| [vec![2], v16(&body(left))].concat());
+            let messages: Entry = Box::new(move |left| {
+                let list = v24(&v24(&body(left)));
+                [vec![11], v24(&list)].concat()
+            });
+            let answers = [vec![2], v24(&fill(&certificates))].concat();
+            for (what, data) in [
+                (
+                    "certificates",
+                    record(22, &message(11, &v24(&fill(&certificates)))),
+                ),
+                ("messages", record(22, &fill(&messages))),
+                (
+                    "requests",
+                    record(
+                        22,
+                        &message(13, &[&b"\x01\x01\0\0"[..], &v16(&fill(&names))].concat()),
+                    ),
+                ),
+                ("authorities", hello_with(3, &v16(&fill(&known)))),
+                ("answers", record(22, &message(22, &answers))),
+            ] {
+                crate::x509::STEPS.with(|n| n.set(0));
+                let mut st = State::on_port(0, Compat::V46);
+                let fields = run(&data, true, &mut st, 0);
+                let room: usize = fields.iter().map(|f| f.1.len()).sum();
+                let steps = crate::x509::STEPS.with(std::cell::Cell::get);
+                assert!(room < 4 * SIZE, "{what} {i}: {room} bytes");
+                assert!(fields.len() < 2 * SIZE, "{what} {i}: {}", fields.len());
+                assert!(steps < SIZE, "{what} {i}: {steps} elements");
+                all += fields.len();
+            }
+        }
+        // Most of the lists are read to their last entry.
+        assert!(all > 400_000, "{all}");
     }
 }
