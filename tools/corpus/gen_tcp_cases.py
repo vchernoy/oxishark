@@ -10,6 +10,7 @@ Usage: gen_tcp_cases.py <outdir>
 """
 
 import os
+import struct
 import sys
 
 from scapy.all import IP, TCP, Ether, Raw
@@ -33,7 +34,8 @@ class Conv:
         self.cp, self.sp = 40000 + n, 80
         self.cseq, self.sseq = 1000, 5000  # next sequence numbers (the SYN takes one)
 
-    def send(self, from_client, seq, ack, flags, data=b""):
+    def send(self, from_client, seq, ack, flags, data=b"", kept=None):
+        """`kept`: the capture has only so many bytes of the data."""
         a, b = (self.c, self.s) if from_client else (self.s, self.c)
         pa, pb = (self.cp, self.sp) if from_client else (self.sp, self.cp)
         eth = Ether(
@@ -48,7 +50,13 @@ class Conv:
         )
         p.time = self.t
         self.t += 0.001
-        self.out.write(p)
+        if kept is None:
+            self.out.write(p)
+            return
+        raw = bytes(p)
+        sec = int(p.time)
+        usec = round((p.time - sec) * 1_000_000)
+        self.out.write_packet(raw[: 54 + kept], sec, usec, wirelen=len(raw))
 
     def handshake(self):
         self.send(True, self.cseq, 0, "S")
@@ -734,6 +742,166 @@ AGAIN_CASES = [
 ]
 
 
+def _dns(ident, answer, size):
+    """A DNS message with its length in front (`size` bytes of zeros after the question)."""
+    m = struct.pack(">HHHHHH", ident, 0x8180 if answer else 0x0100, 1, 0, 0, 0)
+    m += b"\x04h%03d\x04test\x00\x00\x01\x00\x01" % ident + bytes(size)
+    return struct.pack(">H", len(m)) + m
+
+
+# What the server sends in the loss cases: the first message has a body of a length that is given
+# up front, chunks, or runs to the FIN.
+BODY = b"0123456789" * 30
+LOSS_BLOBS = {
+    "length": b"HTTP/1.1 200 OK\r\nServer: x\r\nContent-Length: 300\r\n\r\n"
+    + BODY
+    + b"HTTP/1.1 404 N\r\nContent-Length: 100\r\n\r\n"
+    + BODY[:100],
+    "chunks": b"HTTP/1.1 200 OK\r\nServer: xyz\r\nTransfer-Encoding: chunked\r\n\r\n"
+    + b"".join(b"3c\r\n%s\r\n" % BODY[:60] for _ in range(5))
+    + b"0\r\n\r\nHTTP/1.1 404 N\r\nContent-Length: 50\r\n\r\n"
+    + BODY[:50],
+    "close": b"HTTP/1.1 200 OK\r\nServer: a.example.test\r\nConnection: close\r\n\r\n"
+    + BODY
+    + BODY,
+    "dns": b"".join(_dns(n, True, size) for n, size in enumerate((0, 150, 0, 200, 0))),
+}
+# The pieces the server's data is cut into: in the headers, in the body, in the next message.
+CUTS = (0, 30, 80, 180, 280, 330)
+# What is sent. A number is that piece; "a3" the client's ACK for all bytes in front of piece 3 ("a"
+# for all bytes), "ddd3" three of the same; "g" a pause; "k3" a keep-alive with the byte in front of
+# piece 3; "3-4" the pieces 3 and 4 in one segment, "3+9" piece 3 without its first 9 bytes, "3.20"
+# piece 3 of which the capture has 20 bytes; "F" the FIN, "5F" the piece with the FIN.
+LOSS_SCRIPTS = [
+    # An ACK captured in front of the data it acknowledges.
+    "a 0 1 2 3 4 5 F",
+    "a1 0 a2 1 a3 2 a4 3 a5 4 a 5 F",
+    "a 0-5 F",
+    "0 1 a 2 3 4 5 F",
+    "0 1 2 3 4 a 5F",
+    # Keep-alives in the middle of a message, and behind it.
+    "0 1 2 g k3 a3 g 3 4 5 F",
+    "0 g k1 a1 1 2 3 4 5 F",
+    "0 1 g k2 g k2 2 3 4 5 a g k6 a F",
+    # Sent again: at once, after the ACK, late, as a fast retransmission, cut in another way.
+    "0 1 1 2 3 4 5 F",
+    "0 1 a2 1 2 3 4 5 F",
+    "0 1 a2 0 2 3 4 5 F",
+    "0 1 2 a3 2 3 a4 3 4 5 a 5 F",
+    "0 1 2 g 1-2 3 4 5 F",
+    "0 1 2 g 2-3 4 5 F",
+    "0 1 2 a3 2-3 4 5 F",
+    "0 1 2 2+30 3 4 5 F",
+    "0 1 2 3 4 5 a 0-5 F",
+    "0 0 1 2 3 4 5 g 0-1 2 F",
+    "0-5 a ddd1 g 0-5 F",
+    # Out of order.
+    "1 0 2 3 4 5 F",
+    "0 2 1 3 4 5 F",
+    "0 1 3 2 4 5 F",
+    "0 1 2 4 3 5 F",
+    "0 1 2 3 5 4 F",
+    "0 1 5 4 3 2 F",
+    # Lost, and sent again later.
+    "0 2 g 1 3 4 5 F",
+    "0 1 3 ddd2 2 4 5 F",
+    "0 1 3 4 ddd2 g 2 5 F",
+    "0 1 3 4 5 ddd2 g 2 a F",
+    "0 1 3 4 5 a 2 F",
+    "1 2 3 ddd0 g 0 4 5 F",
+    # Lost for good.
+    "1 2 3 4 5 F",
+    "0 2 3 4 5 F",
+    "0 1 3 4 5 F",
+    "0 1 2 4 5 F",
+    "0 1 2 3 5 F",
+    "0 1 2 3 4 F",
+    "0 1 3-5 F",
+    "0 1 2 3-4 5F",
+    # Cut short by the capture.
+    "0-1 2.20 3 4 5 F",
+    "0 1.20 2 3 4 5 F",
+    "0-5.100 F",
+    "0 1 2 3 4.20 5 F",
+    "0 1 1.20 2 3 4 5 F",
+    # The FIN with data, and sent again.
+    "0 1 2 3 4 5F",
+    "0 1 2 3 4 5F a g 5F",
+    "0-1 2 F g 2F",
+]
+
+
+def loss(kind, script):
+    blob = LOSS_BLOBS[kind]
+    cuts = [*CUTS, len(blob)]
+
+    def case(c):
+        if kind == "dns":
+            c.sp = 53
+        c.handshake()
+        c.request(_dns(9, False, 0) if kind == "dns" else GET)
+        base, top = c.sseq, 0
+
+        def ack(k):
+            c.send(True, c.cseq, base + (cuts[int(k)] if k else len(blob)), "A")
+
+        for step in script.split():
+            if step == "g":
+                c.t += 0.4
+            elif step[0] == "a":
+                ack(step[1:])
+            elif step[0] == "d":
+                for _ in range(4):
+                    ack(step[3:])
+            elif step[0] == "k":
+                at = cuts[int(step[1:])] - 1
+                c.send(False, base + at, c.cseq, "A", blob[at : at + 1])
+            elif step == "F":
+                c.send(False, base + len(blob), c.cseq, "FA")
+            else:
+                fin = step.endswith("F")
+                piece, _, kept = step.rstrip("F").partition(".")
+                piece, _, skip = piece.partition("+")
+                first, _, last = piece.partition("-")
+                at, end = cuts[int(first)] + int(skip or 0), cuts[int(last or first) + 1]
+                flags = "FPA" if fin else "PA"
+                c.send(False, base + at, c.cseq, flags, blob[at:end], int(kept) if kept else None)
+                top = max(top, end)
+                c.sseq = base + top
+
+    return case
+
+
+LOSS_CASES = [loss(kind, script) for kind in LOSS_BLOBS for script in LOSS_SCRIPTS]
+
+
+# `Transfer-Encoding` values: what is shown as chunked, and what the reassembly waits for.
+def coding(value, length, body):
+    head = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: %s\r\n%s\r\n" % (value, length)
+    return [
+        _sent(LINE_A + END, (head + body,), (NEXT,)),
+        _sent(LINE_A + END, (head,), (body,), (NEXT,)),
+        _sent(LINE_A + END, (head[:30],), (head[30:] + body[:4],), (body[4:],), (NEXT,)),
+    ]
+
+
+CODINGS = (
+    b"Chunked",
+    b"CHUNKED",
+    b"chunkedx",
+    b"identity",
+    b"gzip",
+    b"gzip, chunked",
+    b"chunked, gzip",
+)
+CODING_CASES = [
+    case
+    for value in CODINGS
+    for length in (b"", b"Content-Length: 5\r\n")
+    for case in coding(value, length, b"5\r\nhello\r\n0\r\n\r\n")
+]
+
+
 CASES = [
     spurious_one_segment,
     retransmitted_then_spurious,
@@ -788,6 +956,8 @@ CASES = [
     *CONNECT_CASES,
     *LATE_CASES,
     *AGAIN_CASES,
+    *LOSS_CASES,
+    *CODING_CASES,
 ]
 
 

@@ -343,8 +343,8 @@ struct Unacked {
 /// What a direction of a DNS over TCP conversation carries over from one segment to the next.
 #[derive(Debug, Default, Clone)]
 struct DnsTcp {
-    /// Without reassembly: how far the last message that did not end in its segment reaches from
-    /// `start_seq`, the start of that segment.
+    /// How far the last message that did not end in its segment reaches from `start_seq`, the start
+    /// of that segment: without reassembly, or when the capture cut that segment short.
     need: usize,
     start_seq: u32,
     /// With reassembly: the messages that wait for bytes.
@@ -352,12 +352,17 @@ struct DnsTcp {
 }
 
 impl DnsTcp {
+    /// How many bytes from `seq` on belong to the message that ran past an earlier segment.
+    fn inside(&self, seq: u32) -> usize {
+        let into = seq.wrapping_sub(self.start_seq) as usize;
+        let inside = (1..self.need).contains(&into);
+        if inside { self.need - into } else { 0 }
+    }
+
     /// Reads a segment without reassembly and returns how much of it is the rest of the message
     /// that ran past an earlier one.
     fn read_alone(&mut self, seg: &TcpSeg, payload: &[u8], f: &mut Fields) -> usize {
-        let into = seg.seq.wrapping_sub(self.start_seq) as usize;
-        let inside = (1..self.need).contains(&into);
-        let skip = if inside { self.need - into } else { 0 };
+        let skip = self.inside(seg.seq);
         let size = payload.len();
         let left = crate::dns::dissect_tcp(payload, skip, size, seg.mdns, f);
         if left > 0 && skip < size {
@@ -372,7 +377,6 @@ impl DnsTcp {
 #[derive(Debug, Clone)]
 struct Dir {
     base_seq: u32,
-    base_set: bool,
     /// Window scale shift; -1 unknown, -2 not in use.
     scale: i16,
     /// Last window seen (as sent), `u32::MAX` before the first.
@@ -395,7 +399,6 @@ struct Dir {
     unacked: VecDeque<Unacked>,
     sack: Vec<(u32, u32)>,
     since_push: u32,
-    prev_push: bool,
     /// The HTTP message being reassembled in this direction.
     reasm: Option<Box<crate::reasm::Pending>>,
     /// The sequence range of the last message the reassembly put together from several segments.
@@ -423,6 +426,10 @@ impl Marks {
     const JOINED: u8 = 1 << 1;
     /// `Dir::top` is set.
     const SENT: u8 = 1 << 2;
+    /// `Dir::base_seq` is set.
+    const BASE: u8 = 1 << 3;
+    /// The last segment with data had the PSH flag.
+    const PUSHED: u8 = 1 << 4;
 
     fn has(self, mark: u8) -> bool {
         self.0 & mark != 0
@@ -441,7 +448,6 @@ impl Dir {
     fn new(compat: Compat) -> Self {
         Self {
             base_seq: 0,
-            base_set: false,
             scale: -1,
             window: u32::MAX,
             // 4.2 starts out trusting the bytes-in-flight figure, 4.6 waits for an ACK.
@@ -460,7 +466,6 @@ impl Dir {
             unacked: VecDeque::new(),
             sack: Vec::new(),
             since_push: 0,
-            prev_push: false,
             reasm: None,
             reasm_done: None,
             marks: Marks::default(),
@@ -641,14 +646,11 @@ pub struct Annotation {
     /// The protocols above TCP are not in the chain: `drop_payload`, or a window probe that waits
     /// for the rest of a message.
     drop_chain: bool,
-    /// The analysis flags of the segment (`flag::*`), 0 when the analysis is off.
-    ta_flags: u16,
     /// What the reassembly may do with the segment.
     role: Role,
-    /// The segment belongs to a message that was in the making.
+    /// Its data counts as handed to a dissector whatever the role: it belongs to a message that
+    /// was in the making, or starts behind all data handed over before (not said of a keep-alive).
     joined: bool,
-    /// It starts behind all data handed to a dissector before.
-    fresh: bool,
     /// What earlier segments change in the chain.
     loose: Loose,
     ta: TaOut,
@@ -751,6 +753,11 @@ fn add_wanted(f: &mut Fields, pairs: &[(&'static str, String)]) {
 }
 
 impl Annotation {
+    /// The analysis flags of the segment (`flag::*`), 0 when the analysis is off.
+    fn findings(&self) -> u16 {
+        if self.analyze { self.ta.flags } else { 0 }
+    }
+
     /// `tcp.stream`.
     #[must_use]
     pub fn stream_number(&self) -> u32 {
@@ -1312,7 +1319,7 @@ impl Flows {
         });
         // A SYN that cannot belong to the conversation seen so far starts a new one.
         let mut start_new = false;
-        let fwd_set = conv.dirs.get(dir).is_some_and(|d| d.base_set);
+        let fwd_set = conv.dirs.get(dir).is_some_and(|d| d.marks.has(Marks::BASE));
         if flags & (SYN | ACK) == SYN && fwd_set {
             let base = conv.dirs.get(dir).map_or(0, |d| d.base_seq);
             if seg.seq != base || conv.completeness & (COMPLETE_RST | COMPLETE_FIN) != 0 {
@@ -1387,7 +1394,7 @@ impl Flows {
             conv.open_tunnel(seg.compat, 0);
         }
         if let Some(len) = seg.seglen.filter(|&n| n > 0) {
-            if ann.role == Role::Plain || ann.fresh || ann.joined {
+            if ann.role == Role::Plain || ann.joined {
                 conv.pair(dir).0.sent(seg.seq.wrapping_add(len));
             }
         }
@@ -1454,7 +1461,7 @@ impl Conv {
             if ann.loose == Loose::Probe {
                 ann.loose = Loose::None;
             }
-            ann.drop_chain |= ann.ta_flags & flag::ZERO_WINDOW_PROBE != 0;
+            ann.drop_chain |= ann.findings() & flag::ZERO_WINDOW_PROBE != 0;
         }
         let pending = prefs.desegment && self.pair(dir).0.reasm.is_some();
         // The middle of a TLS record is not looked at by HTTP, whatever its bytes spell.
@@ -1468,7 +1475,7 @@ impl Conv {
                 ann,
             );
         }
-        self.dns(seg, dir, (frame, payload), prefs, plan, ann);
+        self.dns(seg, dir, (frame, payload, whole), prefs, plan, ann);
         if pending && ann.strip_http {
             // Nor is the middle of an HTTP message by TLS.
             if seg.tls.is_some() {
@@ -1609,7 +1616,11 @@ impl Conv {
         let mut note = Annotation {
             drop_payload: ann.drop_payload,
             drop_chain: ann.drop_chain,
-            ta_flags: ann.ta_flags,
+            analyze: ann.analyze,
+            ta: TaOut {
+                flags: ann.ta.flags,
+                ..TaOut::default()
+            },
             role: ann.role,
             ..Annotation::default()
         };
@@ -1934,7 +1945,7 @@ impl Conv {
             ann.tls = Some(Box::default());
             return;
         }
-        let mark = Mark::new(flagged, ann.ta_flags, seg.compat);
+        let mark = Mark::new(flagged, ann.findings(), seg.compat);
         let seen = self.tls.seen;
         let step = match self.pair(dir).0.tls.as_deref_mut().filter(|_| desegment) {
             Some(held) => held.feed((seg.seq, payload, frame), mark, seen),
@@ -2052,13 +2063,15 @@ impl Conv {
         &mut self,
         seg: &TcpSeg,
         dir: usize,
-        (frame, payload): (u32, Option<&[u8]>),
+        (frame, payload, whole): (u32, Option<&[u8]>, Option<&[u8]>),
         prefs: Prefs,
         plan: &FieldPlan,
         ann: &mut Annotation,
     ) {
         // An IP fragment has no known segment length: it is read on its own.
-        let Some(payload) = payload.filter(|p| seg.dns && !p.is_empty() && seg.seglen.is_some())
+        let Some(data) = payload
+            .or(whole)
+            .filter(|p| seg.dns && !p.is_empty() && seg.seglen.is_some())
         else {
             return;
         };
@@ -2066,30 +2079,32 @@ impl Conv {
         let st = fwd.dns.get_or_insert_with(Box::default);
         let mut scratch = crate::dissect::Fields::scratch_for(seg.compat, plan);
         let mut note = ReasmNote::default();
-        if prefs.desegment {
+        if payload.is_none() || !prefs.desegment {
+            if ann.drop_payload || !prefs.analyze {
+                return; // tshark carries the message over only with the sequence analysis on
+            }
+            // (a segment cut short by the capture is not reassembled either)
+            if st.read_alone(seg, data, &mut scratch) == 0 {
+                return;
+            }
+        } else {
+            let skip = st.inside(seg.seq).min(data.len());
             let input = crate::reasm::Input {
                 frame,
-                seq: seg.seq,
+                seq: seg.seq.wrapping_add(u32::try_from(skip).unwrap_or(0)),
                 fin: false,
-                payload,
+                payload: data.get(skip..).unwrap_or(&[]),
                 candidate: true,
                 role: ann.role,
                 keep: 0,
             };
             let o = st.held.feed(&input, seg.mdns, &mut scratch);
             ann.joined |= o.joined;
-            if !o.touched {
+            if !o.touched && skip == 0 {
                 return; // the plain dissection of the segment holds
             }
             note.tcp = o.tcp;
             note.show_flagged = ann.role == Role::Repeat;
-        } else {
-            if ann.drop_payload || !prefs.analyze {
-                return; // tshark carries the message over only with the sequence analysis on
-            }
-            if st.read_alone(seg, payload, &mut scratch) == 0 {
-                return;
-            }
         }
         note.txs = std::mem::take(&mut scratch.5.dns);
         note.dns = Some(scratch.0);
@@ -2170,17 +2185,17 @@ impl Conv {
         // length is known; 4.6 for any segment that is not an ICMP-quoted copy.
         if if v42 { seglen.is_some() } else { !s.in_error } {
             let (fwd, rev) = self.pair(dir);
-            if !fwd.base_set {
+            if !fwd.marks.has(Marks::BASE) {
                 fwd.base_seq = if flags & SYN != 0 {
                     s.seq
                 } else {
                     s.seq.wrapping_sub(1)
                 };
-                fwd.base_set = true;
+                fwd.marks.set(Marks::BASE, true);
             }
-            if !rev.base_set && flags & ACK != 0 {
+            if !rev.marks.has(Marks::BASE) && flags & ACK != 0 {
                 rev.base_seq = s.ack.wrapping_sub(1);
-                rev.base_set = true;
+                rev.marks.set(Marks::BASE, true);
             }
         }
         if let Some(len) = seglen {
@@ -2223,10 +2238,8 @@ impl Conv {
             show_analysis: false,
             drop_payload: false,
             drop_chain: false,
-            ta_flags: 0,
             role: Role::Plain,
             joined: false,
-            fresh: false,
             loose: Loose::None,
             ta: TaOut::default(),
             initial_rtt: 0,
@@ -2261,11 +2274,11 @@ impl Conv {
         } else {
             0
         };
-        out.ta_flags = found;
         let known = self.pair(dir).0.known(s.seq);
         if prefs.desegment {
             // (on 4.2 and 4.4 one out of order counts as read, a repeated one does not)
-            out.fresh = !known || found & flag::OUT_OF_ORDER != 0;
+            out.joined =
+                (!known || found & flag::OUT_OF_ORDER != 0) && found & flag::KEEP_ALIVE == 0;
             out.role = Role::of(found, known, s.compat);
             if s.cut && out.role == Role::Repeat {
                 // A segment cut short by the capture is left out of the reassembly: it is read
@@ -2695,12 +2708,12 @@ impl Conv {
             }
             let push = flags & PSH != 0;
             // After a PSH the count starts again from this segment.
-            me.since_push = if me.prev_push {
+            me.since_push = if me.marks.has(Marks::PUSHED) {
                 seglen
             } else {
                 me.since_push.wrapping_add(seglen)
             };
-            me.prev_push = push;
+            me.marks.set(Marks::PUSHED, push);
             let t = ta.get_or_insert_with(Ta::default);
             if flight > 0 && flight < 2_000_000_000 {
                 t.bytes_in_flight = flight - synfin;

@@ -677,11 +677,11 @@ fn a_spurious_retransmission_that_completes_a_body_shows_the_message() {
         (true, 0, at + 9, ACK, b""),
         (false, at, 0, ACK | PSH, b"abc"),
     ];
-    let r = run_acked_as(Compat::V42, &pk, names);
-    assert_eq!([row(&r[1]), row(&r[3])], [",,", "1,200,3"]);
-    // 4.6 shows neither the message nor its reassembly on a flagged segment.
-    let r = run_acked_as(Compat::V46, &pk, names);
-    assert_eq!(row(&r[3]), "1,,");
+    // (4.2.2, 4.4.7 and 4.6.4)
+    for compat in RELEASES {
+        let r = run_acked_as(compat, &pk, names);
+        assert_eq!([row(&r[1]), row(&r[3])], [",,", "1,200,3"], "{compat:?}");
+    }
 }
 
 /// What a chunked response with this body, cut inside its status line, and a second response behind

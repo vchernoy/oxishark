@@ -421,7 +421,7 @@ fn a_message_that_arrives_late_leaves_no_trace() {
             ];
             let r = run_at(compat, port, false, talk);
             assert_eq!(r, [",,,", ",,,", ",200,,", "GET,,,"], "{compat:?} {port}");
-            // No upgrade, with reassembly on neither.
+            // No upgrade either.
             for desegment in [true, false] {
                 let talk = &[
                     (CLIENT, 1, GET),
@@ -430,7 +430,15 @@ fn a_message_that_arrives_late_leaves_no_trace() {
                     (SERVER, 1 + u + len(REPLY), REPLY),
                 ];
                 let r = run_at(compat, port, desegment, talk);
-                assert_eq!(r, ["GET,,,", ",200,,", ",,,", ",200,,"], "{compat:?}");
+                // With reassembly 4.6 reads a segment that is out of order like any other
+                // (4.6.4): the upgrade is granted, and what follows is no longer HTTP.
+                let rest = if desegment && matches!(compat, Compat::V46 | Compat::V46Early) {
+                    [",101,,", ",,,"]
+                } else {
+                    [",,,", ",200,,"]
+                };
+                assert_eq!(r[..2], ["GET,,,", ",200,,"], "{compat:?}");
+                assert_eq!(r[2..], rest, "{compat:?} {desegment}");
             }
         }
     }
