@@ -66,6 +66,8 @@ oracle:
 	python3 tools/oracle/ssdp.py
 	python3 tools/oracle/reports.py
 	python3 tools/oracle/pipe_stop.py
+	@# Live capture on loopback; without the right to capture it is skipped, or fails with OXISHARK_REQUIRE_CAPTURE=1 (#51).
+	python3 tools/oracle/live.py
 	python3 tools/oracle/preferences.py
 	python3 tools/oracle/log_level.py
 	python3 -m unittest discover -s tools/oracle -p 'test_metrics.py'
@@ -141,6 +143,7 @@ oracle:
 	@# Statistics (-z conv,* and endpoints,*): the tables byte for byte, tshark vs oxishark (tools/oracle/stats.py).
 	@# IP defragmentation is off on both sides (not implemented, see docs/tshark-behaviour.md).
 	python3 tools/oracle/quoted.py
+	python3 tools/oracle/hierarchy.py
 	python3 tools/oracle/icmp_srt.py
 	python3 tools/oracle/icmp_pairs.py
 	python3 tools/oracle/run_all.py stats synthetic --min 100

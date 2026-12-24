@@ -536,3 +536,84 @@ pub(crate) fn name(
         .find(|e| (if dst { e.1 } else { e.2 }) & bit(compat) != 0)
         .map(|e| e.3)
 }
+
+/// Whether the protocol of a port waits for the rest of a message that a segment cuts.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Waits {
+    /// It never does, or what it waits for is modelled elsewhere (HTTP, DNS, TLS).
+    #[default]
+    No,
+    Maybe,
+    /// See [`Ssh`].
+    Ssh,
+}
+
+impl Waits {
+    /// Swept on 4.2.2, 4.4.7 and 4.6.4 with some 400 payloads and with random conversations of them
+    /// for every protocol of [`TCP`]: the ones here never left a segment to the reassembly.
+    pub(crate) fn of(name: &str) -> Self {
+        match name {
+            "ssh" => Self::Ssh,
+            "chargen" | "cvspserver" | "daytime" | "discard" | "echo" | "exec" | "ftp"
+            | "ftp-data" | "gopher" | "irc" | "lpd" | "msnms" | "nntp" | "ntp" | "pop"
+            | "rlogin" | "rsh" | "rsync" | "socks" | "telnet" | "time" | "vnc" => Self::No,
+            _ => Self::Maybe,
+        }
+    }
+}
+
+/// What one direction of an SSH connection waits for: from the identification line to the
+/// NEWKEYS message the packets are in clear and tshark puts them together, whatever length they
+/// claim; after it every segment is dissected on its own (4.2.2, 4.4.7 and 4.6.4).
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) enum Ssh {
+    #[default]
+    Start,
+    /// The bytes of a packet that are still to come (as many as fit the counter).
+    Clear(u16),
+    Encrypted,
+}
+
+impl Ssh {
+    pub(crate) fn waits(self) -> bool {
+        matches!(self, Self::Clear(1..))
+    }
+
+    /// Reads a segment. Returns whether its last byte is part of a packet of several segments.
+    pub(crate) fn feed(&mut self, mut d: &[u8]) -> bool {
+        if let Self::Start = self {
+            let line = d
+                .starts_with(b"SSH-")
+                .then(|| d.iter().position(|&b| b == b'\n'));
+            let Some(rest) = line.flatten().and_then(|end| d.get(end + 1..)) else {
+                return false;
+            };
+            (*self, d) = (Self::Clear(0), rest);
+        }
+        let Self::Clear(left) = *self else {
+            return false;
+        };
+        let later = d.get(usize::from(left)..);
+        let Some(mut rest) = later.filter(|rest| left == 0 || !rest.is_empty()) else {
+            *self = Self::Clear(left.saturating_sub(u16::try_from(d.len()).unwrap_or(u16::MAX)));
+            return true;
+        };
+        while !rest.is_empty() {
+            let end = match rest.first_chunk() {
+                Some(length) => u32::from_be_bytes(*length).saturating_add(4) as usize,
+                None => 4,
+            };
+            let Some(next) = rest.get(end..) else {
+                *self = Self::Clear(u16::try_from(end - rest.len()).unwrap_or(u16::MAX));
+                return true;
+            };
+            if rest.get(5) == Some(&21) {
+                *self = Self::Encrypted;
+                return false;
+            }
+            rest = next;
+        }
+        *self = Self::Clear(0);
+        false
+    }
+}

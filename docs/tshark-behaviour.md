@@ -484,7 +484,7 @@ observed, not necessarily its intent.
   - `0\r\n\r` at the end of a chunked body (a trailer line that is a lone CR): the message shows nothing at all, and the `\n` that
     follows completes nothing. The same for a finished trailer line without its LF (`0\r\nA: b\r`);
   - a chunk with missing data or a size that is too big, where nobody waits for it: behind a response to HEAD, in
-    header lines with no start line, and behind a size line that is not waited for (`+5\r\nab`);
+    header lines with no start line, behind a size line that is not waited for (`+5\r\nab`), and without reassembly;
   - **4.2.2 only**: a last chunk with at most one byte behind its size line, in the same places: `2\r\nab\r\nzz\r\n`, `0\r\n\n`, and `0\r\n\r`
     behind HEAD. 4.4.7 and 4.6.4 show `tcp.reassembled.length` there. oxishark does so from `Compat::V44` on;
   - data that ends right behind the method or in a header line with no colon yet, where nobody waits for the rest.
@@ -1119,14 +1119,31 @@ tunnel (GRE with protocol 0x6558) is a second hit; we do not dissect tunnels yet
   an exception. For an IPv4 header cut short inside its options see "Cut-short IPv4 headers with options" below.
   An IPv6 extension header cut short throws on every release. With a loose or strict source route the
   destination is the last address of the route, which is also the destination TCP and UDP see.
+- An IPv6 routing header with segments left changes the destination TCP, UDP and ICMPv6 see, not the one of the IP tables
+  (#671; 4.2.2, 4.4.7 and 4.6.4, `-z conv,udp`, `conv,tcp`, `endpoints,udp`, `udp.stream`; segments left 1, 2, 3 and 9): types 0 and 3 give the last address of the
+  header (type 3 with the prefix its shortened address leaves out taken from the destination before the header: `ipv6.dst`, or
+  what a routing header in front of it gave; what is too little for one more address
+  at its end is ignored, and with more padding and last address than data, `CmprI` 15 and a padding of 7 on 16 bytes, there is
+  no address), types 2 and 4 the first. Types 1,
+  5, 6, 43 and 253, no segments left and a header in an ICMPv6 quote keep `ipv6.dst`. `conv,ipv6`, `ipv6_dests,tree` and the
+  fields always show `ipv6.dst`.
+- A routing header that is too short for what it announces ends the packet: `eth:ipv6:_ws.malformed` in `io,phs`, no UDP
+  conversation (4.2.2, 4.4.7 and 4.6.4; `routing` in `tools/oracle/ipv6_extensions.py`, some 700 headers). With segments left or not: type 2 below 24 bytes; type 4 when
+  the segments up to its Last Entry do not fit (`Hdr Ext Len` 2 and Last Entry 1); type 3 of 16 bytes that leaves nothing out of its address.
+  Types 5 and 6 (RFC 9631, identifiers of 2 and 4 bytes from the fifth byte on) are read up to the one that Segments Left
+  counts to and up to one that is zero, whichever comes later: 8 bytes of type 5 fit segments left 1 and not 2, 40 bytes of type 6 not 9.
 - TCP: a conversation is a `tcp.stream`, so a reused port pair is two rows. **[4.2]** a segment reaches the tap only if
   its options were read without an exception, **[4.4, 4.6]** as soon as the header length is at least 20. A bogus
   header length never does.
 - UDP: once the checksum field was read and `udp.length` is at least 8 (or the packet is an IPv6 jumbogram).
-- A packet quoted inside an ICMP error is queued with the "error packet" flag, which tshark's conversation code mistakes
-  for "display filter ignored" (the two flags share a bit): the packet creates the row (and so fixes the order and the
-  direction of the conversation) and moves its start time, but is **not counted**. A row with no counted frames is
-  never printed.
+- A packet quoted inside an ICMP or ICMPv6 error is not a packet of its conversation (#649, #731). Observed on 4.2.2 with
+  `-q -z conv,udp`, `conv,ip`, `conv,ipv6` and the same `endpoints,*`, with and without a table filter and `-Y`: a probe at
+  second 5, the error that quotes it at second 9 and another probe at second 6 give start 5 and duration 1.0000. An error at
+  second 1 whose probe follows at second 5 leaves start 5, and if a datagram of other hosts at second 2 comes between them,
+  that one is listed first. If the error quotes the probe but the reply is the first packet of the conversation in the file,
+  the row runs from the replying host. A conversation or host that is only quoted has no row; an error quoted in an error
+  adds nothing either, and neither does a quote cut to 8 bytes of UDP or by the snapshot length. `tools/oracle/quoted.py` compares
+  these cases and seeded random captures of nested and cut quotes; 4.4.7 and 4.6.4 print the same rows.
 
 **IPv4 hierarchy entry (#265).** On TShark 4.0.17, 4.2.2, 4.2.6,
 4.4.19 and 4.6.10, `-q -z io,phs,frame.number==223` on
@@ -2305,10 +2322,10 @@ is the only item. After it is entered, `need > rep` adds `_ws.malformed`, else `
 | vlan tag | 2 | 4 |
 | ip | 1 | max(20, ihl*4) |
 | ipv6 | 0 | 40 |
-| tcp | 4 | 20 (+options) |
+| tcp | 4 | 20, 16 with a header length below 20 (see "The chain of single frames") |
 | udp | 4 | 6 to read length, then 8 for a valid length |
-| icmp | 6 | 8 |
-| icmpv6 | 0 | 8 |
+| icmp | 6 | 8, types 13 and 14: 20, types 17 and 18: 12 |
+| icmpv6 | 0 | 8, types 130 to 132: 24 |
 | arp | 2 | 8 + 2*(hln+pln) |
 | raw | 0 | 8 |
 | null | 4 | 4 |
@@ -2364,13 +2381,71 @@ swipe 53, nhrp 54, mipv6 62/135, clnp 80, vines_frp 83, eigrp 88, ospf 89, ax25 
 pim 103, lwl4 106, ipcomp 108, vrrp 112, pgm 113, l2tp 115, sctp 132, udplite 136, mpls 137, hip
 139, shim6 140, eth 143, ax4000 173, ncs 224 (4.6 also nsh 145, ple 147). Others are `data`.
 
-**TCP analysis and reassembly.** A retransmission, out-of-order, keep-alive, spurious
-retransmission or zero-window-probe frame has no application layer. The pending segments of a
-reassembled PDU show only `tcp`; the last one shows the message chain (`http`, then
-`data-text-lines` for a `text/*` body or `data` otherwise when the body came in separate
-segments), then `tcp.segments` (4.2 and 4.4), then any remaining messages. When the whole segment belongs to the message
-`tcp.segments` comes last, also with more messages in the segment (4.2.2, `corpus/http_cuts`); on a FIN with no data that ends a response
-`tcp.segments` comes first and `http` below it.
+**TCP analysis and reassembly.** A retransmission or out-of-order frame has no application layer, nor has a
+spurious retransmission. Up to 4.4 the latter is dissected with `-o tcp.desegment_tcp_streams:FALSE` (4.2.2 and 4.4.7: a `GET` sent
+again after its ACK is `tcp:http`, on port 5001 text is `tcp:data`; 4.6.4: `tcp`). A fast retransmission (three duplicate ACKs
+before it) is dissected up to 4.4. 4.6.4 does so only for one that completes a message; one that repeats what was
+seen shows no application layer and no fields of one, with reassembly on and off. oxishark follows that with reassembly off only. The pending segments of a reassembled PDU show only `tcp`; the last one shows the
+message chain (`http`, then `data-text-lines` for a `text/*` body or `data` otherwise when the body
+came in separate segments), then `tcp.segments` (4.2 and 4.4), then any remaining messages. When the
+whole segment belongs to the message `tcp.segments` comes last, also with more messages in the segment (4.2.2,
+`corpus/http_cuts`); on a FIN with no data that ends a response it comes first and `http` below it. See the
+next paragraph for probes.
+
+**The chain of single frames (#650, #658, #659).** Observed on 4.2.2, 4.4.7 and 4.6.4, with `-q -z io,phs,frame.number==N`
+per frame on hand-made captures; `python3 tools/oracle/hierarchy.py` compares about 5000 of them. The releases agree
+except where a version is named.
+- *Quotes in ICMP and ICMPv6 errors.* A quoted packet that ends before its lengths say
+  (`udp.length` 40 with the header alone) is no exception, in the tree or for `-Y _ws.malformed`. A quoted datagram still
+  shows its application protocol up to 4.4 (`icmp:dns`), **[4.6]** none (`icmp`); a quoted TCP segment shows none, although `http.*`, `dns.*` and
+  `tls.*` fields are there. A quote the capture cut keeps the frame out of the tap (as for `io,stat`); a protocol
+  number without a dissector needs only the IP header, UDP, ICMP and ESP eight bytes, TCP 20. What the others need was swept for all 256
+  numbers, with zeros and with real packets (4.2.2, 4.4.7, 4.6.4): most want the whole packet they announce; DCCP its data offset (9 bytes when that is
+  less than 12), OSPF all of version 2 and 3 and else 14, PIM all of version 2 and else 4, VRRP the 8 bytes of its header and the
+  addresses it counts, L2TPv3 4 of a data message, SCTP all chunks (16 when the first has length 0), IPComp 4, protocol 173 16 and
+  protocol 224 12. Not modelled: a PIM register (34), SCTP DATA **[4.4, 4.6]** (without the user data), EtherIP (16), UDP-Lite, the rest of random contents.
+- *Keep-alive probes.* The repeated byte is `data` on every port, but nothing when it belongs to a
+  message of several segments, finished or not. For HTTP, DNS, TLS and SSH that is known (SSH puts its packets together from the
+  identification line to NEWKEYS). Of the other protocols some never wait (FTP, Telnet, POP, IRC and more, `Waits::of` in `protoports.rs`);
+  for the rest, and behind a `101`, oxishark shows `tcp`, which is right while a message is
+  unfinished or came in pieces (SMTP on port 25: `EHLO`, ` a\r\n`, ACK, `\n` again) and wrong behind a whole one (`EHLO a\r\n`: tshark `tcp:data`).
+- *Zero window probes* are new data and go to the protocol of the port or the conversation. A protocol that waits for more
+  than one byte shows `tcp` (SMTP, MQTT); oxishark shows that for all protocols that may wait, some of which read the byte (SMB: `tcp:nbss`).
+- *Missing data is `_ws.unreassembled`* instead of `_ws.malformed` in a first IPv4 fragment (`-o ip.defragment:FALSE`)
+  once the IP header is complete, and above TCP whenever the segment is not put together with others: an IP
+  fragment, a segment the capture cut, or `-o tcp.desegment_tcp_streams:FALSE`. There it does not matter what is wrong: 47 bytes
+  of NTP on port 123, a DNS message that runs past the segment, one of 3 bytes and one with a reserved label all end so. `_ws.short` stays when the
+  read that fails ends inside the segment.
+- *DNS over TCP.* As over UDP the `dns` node needs the identifier and the flags (six bytes with the length). A malformed
+  message does not stop the next one in the segment: `dns:_ws.malformed:dns`; messages of 0 to 3 bytes are
+  `_ws.malformed` alone, one after the other (34,000 zero bytes to port 53: 17,000 nodes). When a segment completes a message whose length was known,
+  `tcp.segments` (4.2, 4.4) comes behind that message and before the next ones: `dns:tcp.segments:dns`; when only one byte of the length was there,
+  at the end. A name that reaches a reserved label or a pointer past the message is
+  an error also when the capture cuts the message later: `_ws.malformed` over UDP, `_ws.unreassembled` over TCP, where the segment is cut.
+- *NTP.* A header that ends early is `_ws.short` when the field that is cut ends inside the message, else `_ws.malformed` (over TCP see
+  above). The fields end at 1, 2, 3, 4, 8, 12, 16, 24, 32, 40 and 48; in mode 6 at 2, 4, 8, 10 and 12; in mode 7 at 2, 3 and 4.
+- *TCP header.* It is read up to bytes 8, 12, 13, 14, 16, 18 and 20. The first read that does not fit gives `_ws.malformed`
+  if it ends past the segment, else `_ws.short`: a segment of 10 bytes cut at 5 is short, cut at 9 malformed. With a header
+  length below 20 the reads stop at 16 (**[4.6]** at 14), without an exception. A header that ends in its options is an
+  exception only if an option needs the missing bytes. Of an unclaimed payload of two or three bytes one is enough for `data`; a
+  longer one needs four, else `_ws.short`. A segment with Riverbed's option 78 shows its payload as `data`.
+- *HTTP.* A segment on an HTTP port whose end was not captured ends in `_ws.short` if it starts with a printable byte, one blank line
+  (CRLF) in front of it aside; `\r\n\r\nHost: a`, `\nGET / HTTP/1.1` and `\tabc` show only `tcp`. Not modelled: a cut segment
+  that goes on behind a complete message (`http:http:_ws.short` for a `GET` and `abcd` cut by one byte), and `_ws.unreassembled` for a chunk
+  that runs past a cut segment (**[4.4, 4.6]**). Once a request (any method but NOTIFY, SUBSCRIBE and UNSUBSCRIBE) or a response was read in a conversation, on an HTTP port or by the heuristic, every later
+  segment with data is `http` in both directions (`00 01 02` too), except one that waits for the rest of a message. A message
+  counts from the segment that completes it: while a response waits for its body or for the FIN, what the other side sends shows
+  only `tcp`. Bytes that a complete message leaves of its segment are one more `http` node, unless they start another message that waits.
+  Several start lines in one header section are one node. A message that ends in an error (`0\r\n\r` behind the last chunk, see
+  "Malformed ends" above) is followed by `_ws.malformed`, or by `_ws.unreassembled` with `-o tcp.desegment_tcp_streams:FALSE`,
+  where that is also what a message cut by the end of its segment in the headers or in a chunk shows (`HTTP/1.1` alone). A
+  negative `Content-Length` adds no such node.
+- *802.1ad.* Two tags in a row are one `ieee8021ad` node, a third one starts another. `vlan` tags have a node each, up to
+  20 of them in a frame: the 21st has a node and no fields, and nothing behind it is read (expert info "Too many nested VLAN tags"). Not
+  modelled: more than 490 `ieee8021ad` tags, where 4.2.2 ends in `_ws.malformed` and 4.4.7 and 4.6.4 in `_ws.dissector_bug`.
+- An unknown EtherType of which nothing was captured adds nothing.
+- TCP ports 30013 and 30015 are `saphdb` for a payload of 14 bytes, or of 32 and more with zeros at offset 23 and 28 to 31;
+  any other payload is `data`.
 
 **Memory.** OxiShark accumulates counts per path in a tree, so memory depends on the number of
 distinct chains, not on the frames.
@@ -2386,8 +2461,14 @@ An unclaimed TCP payload in the quoted packet adds no `data` node.
 The unclaimed UDP control in `tools/oracle/quoted.py` adds `data` on
 4.0.17 through 4.4.19 but omits it on 4.6.10. Quoted ports remain visible.
 
-**Known differences** (each has an issue; the oracle counts the `io,phs` runs apart, by matching lines, with the floor per corpus in `PHS_MIN` of `tools/oracle/stats.py`):
-see the issues labelled `io,phs` linked from #199.
+**DNS over TCP without reassembly.** What a segment lacks of a message is looked up by sequence number, not in the order of the frames (4.2.2, 4.4.7 and 4.6.4,
+`-o tcp.desegment_tcp_streams:FALSE`): with the middle one of three segments lost, the last one is still `tcp` and the message
+behind it `tcp:dns`; the middle one sent later is `tcp`.
+
+**Known differences** (the oracle counts the `io,phs` runs apart, by matching lines, with the floor per corpus in `PHS_MIN` and,
+for 4.2, `PHS_MIN_42` of `tools/oracle/stats.py`): see the issues labelled `io,phs` linked from #199. Left on the generated
+captures with 4.2.2: LLC and STP behind an 802.3 length, exceptions inside OpenVPN, CLDAP and some NTP messages, a second
+`http` node for some messages with contradictory lengths, and HTTP conversations with lost segments.
 
 ## Offline file permissions (#59)
 
@@ -3058,7 +3139,8 @@ first byte, actual short messages and snapshot cuts.
 
 For UDP `-q -z io,phs,frame.number==N` on the same releases (#274), the
 first captured payload octet adds `ntp` to the chain. Messages shorter
-than the fixed header add `_ws.malformed`. A capture cut inside a complete
+than the fixed header add `_ws.malformed` (where the capture cut one, see
+"The chain of single frames" above). A capture cut inside a complete
 header adds `_ws.short`, without an `ntp` node when no payload byte was
 captured. With zero-filled bodies the minimum header sizes observed are
 48 bytes in modes 0–5, 12 in control mode (6) and 4 in private mode (7).
@@ -4238,3 +4320,99 @@ destination port 1-65535 for UDP, TCP and SCTP: the IANA registry lists x11 on t
 ircu on 6665-6669. tshark names only the two end ports of such a range: `Dst Port: x11 (6000)` and
 `x11 (6063)` for UDP and TCP, `ircu (6665)` and `ircu (6669)` for TCP only. Ports inside the range
 (6001, 6062, 6666-6668), the end ports on SCTP and UDP for ircu, and 6062 stay numeric (6064 is a separate registration, ndl-ahp-svc).
+
+## Live capture (#51)
+
+Observed with tshark and dumpcap 4.2.2 on Linux, as root, on `lo` and `eth0`, with UDP datagrams sent to one port and
+`-f "udp port N"`; `tools/oracle/live.py` repeats most of it. The script gives the same result with 4.4.7 and 4.6.4
+apart from what [differs between releases](#live-capture-differences-between-releases).
+
+**Messages.** All on standard error, after a warning about root:
+
+- `Capturing on 'Loopback: lo'` at the start; two interfaces are `'Loopback: lo' and 'any'`, standard input is `'-'`.
+- `N packets captured` (`1 packet captured`) at the end, also with `-q`. With `-Q` neither line is printed. With `-Y` the
+  number is that of the packets which pass the filter: `-c 5 -Y "frame.number==1"` says `1 packet captured`.
+- `N packets dropped from lo` before it, once per interface that lost packets. dumpcap reports the same as
+  `Packets received/dropped on interface 'Loopback: lo': 13/2 (...)`. On `lo` a lost packet counts twice.
+- A failure has dumpcap's text with `tshark:` in front (`There is no device named "nosuch".`, then
+  `(No such device exists)`), `0 packets captured`, and exit code 1. The header of `-E header=y` and the `[]` of `-T json`
+  are still printed, and `-w` leaves no file. A wrong interface number (`There is no interface with that adapter
+  index`) or `-y` name (`The specified data link type "NOPE" isn't valid`) comes before all other lines.
+- tshark exits with 255 and `Child dumpcap process died: Killed` when dumpcap is killed with SIGKILL, and with 0 when
+  dumpcap gets SIGTERM or SIGINT.
+
+**Options.**
+
+- `-i` takes the next argument as its value even when that starts with a dash (`-i -a`: no device named `-a`).
+- A first argument that is no option starts the capture filter, and everything after it belongs to it
+  (`udp port 9 -e frame.len` is one invalid filter). Together with `-f`: exit code 1.
+- `-f`, `-s` and so on before the first `-i` are the default for every interface; after an `-i` they belong to it
+  (`-i lo -i any -f X` filters only `any`). A filter at the end of the line applies to all interfaces.
+- `-a packets:N` is a second `-c`: the smaller number ends the capture, and of several `-a packets` the last one counts.
+  It works with `-r` too. `-a duration:` takes decimals; `x` counts as 0 and `5x` as 5.
+  With 4.2.2 and 4.6.4 `duration: 0.1`, `duration:0.1 ` (spaces), `duration:1:2` and `duration:0x1` end the capture after 0.1 s and 1 s,
+  and with `duration:inf` and `duration:nan` it still ran after 8 s. oxishark refuses all of these (`isn't a number`, exit code 1) and
+  takes `+1`, `.5`, `1.` and `1e0` as tshark does.
+- `-a filesize`, `-b filesize` and `-b files` are read as unsigned: `-1` "isn't a decimal number", 4294967295 is accepted
+  and 4294967296 "is too large (greater than -1)". The other numbers may have a sign and end at 2147483647.
+- `-b nametimenum:2` puts the time before the number in the names of the files (`x_20261224012849_00001.pcapng`). dumpcap's
+  `-h` does not list it.
+- Exit code 1 with a message of its own: `-2`; `-Y` with `-w`; `-w` in a format other than pcap and pcapng; `-a filesize`,
+  `-a files` or `-b` without `-w`; `-b` with `-w -`; `-b files` without another condition.
+- `-y` takes the names that libpcap knows without `DLT_`, in any case. With libpcap 1.10.4 those are 152 (`EN10MB`, `en10mb`, `DOCSIS`);
+  `NOPE`, `DLT_EN10MB`, `1` and an empty name give `The specified data link type "NOPE" isn't valid` and exit code 1, also
+  with `-r`, whether the file exists or not. oxishark has that list for `-r`; with `-i` it leaves the check to dumpcap.
+- With `-r`: `-i`, `-s`, `-p`, `-I`, `-B` and a valid `-y` are ignored, and so is an `-f` after an `-i`, which belongs to that
+  interface. An `-f` before the first `-i` or without any, `-L`, `-b`, `-a files` and `-a duration` give exit code 1.
+- `-r file -a filesize:N` is not ignored: tshark stops early. N counts bytes here, not kB, and is compared with the place
+  where a packet's record begins in the (decompressed) capture. The first record that begins at byte N or later is the last one read.
+  With 60-byte packets in a pcap file (records at 24, 100, 176, ...) `filesize:24` prints 1 packet, 25 to 100 print 2, 101 to 176
+  print 3 and 1000 prints 14, also from `.gz` and from standard input. The last of several values counts, `-Y` does not
+  matter, and with `-2 -R` only packets that the read filter keeps can be the last one. The same in 4.2.2, 4.4.7 and 4.6.4.
+- Without `-i` tshark captures on the first interface that is not loopback. oxishark asks for `-i` instead.
+- `-D` lists dumpcap's interfaces and then tshark's own extcap programs. `-L` lists the default interface without
+  `-i`; an interface that cannot be opened gives exit code 5.
+
+**End of the capture.** SIGINT, SIGTERM and SIGHUP end it with exit code 0, and all packets up to then are printed.
+SIGUSR1 kills tshark. When the reader of its output goes away, tshark notices at the next row, exits with code 2,
+and its dumpcap stays until the next packet that passes the capture filter; oxishark stops both at once. If
+the front end itself is killed with SIGKILL, dumpcap ends at its next packet for both programs.
+An interface that goes down during the capture ends nothing.
+
+- A SIGHUP that is ignored when tshark starts (`nohup`, `trap '' HUP`) stays ignored; SIGINT and SIGTERM end the
+  capture even when they were ignored.
+- dumpcap forgets a SIGTERM that arrives in a short moment of its start, and goes on capturing: 4 of 180 runs that got one signal
+  within 24 ms of their start. oxishark repeats the signal every 0.5 s until dumpcap has ended.
+- When nobody reads the output and the pipe is full, one SIGINT does not end tshark. A second one ends `-w -` with exit code 1
+  (`could not be closed: Interrupted system call`), and not a capture that prints rows. oxishark ends both at the second signal,
+  with exit code 2, and tables or logs that are printed after the capture at the third one.
+
+**Files.** With `-w` the Interface Statistics Block that dumpcap writes at the end is in the file, while `tshark -r file -w
+copy` drops it. The mode is 0600, or 0640 with `-g`. Files of `-b` are `name_00001_YYYYMMDDhhmmss.ext`.
+
+- `-F pcap` with several interfaces (`-i lo -i lo`) or with a pcapng capture on `-i -` writes pcapng without a word.
+- `-w` to a file that cannot be made prints `Capturing on ...`, `The file to which the capture would be saved ("no/such/dir")
+  could not be opened: No such file or directory.` and `0 packets captured`, and gives exit code 1. An existing file is replaced;
+  oxishark refuses that with the same words and exit code 2.
+- With `-r`, `-w no/such/dir` says `The path to the file "no/such/dir" doesn't exist.` with exit code 2 (4.2.2, 4.4.7) or 9 (4.6.4).
+
+**Time to the first row.** A single datagram on a quiet `lo` appears 120 ms after it was sent, in `tshark -l` as in
+`oxishark -l`; without `-l` oxishark adds its 200 ms output window.
+
+### Live capture: differences between releases
+
+Observed with 4.2.2, 4.4.7 and 4.6.4 on `lo`:
+
+| Command | 4.2.2 | 4.4.7 | 4.6.4 |
+| --- | --- | --- | --- |
+| `-F pcap -w x` | pcap with microseconds | pcap with nanoseconds (`nsecpcap`) | as 4.4.7 |
+| `-F nsecpcap -w x` | exit code 1, only pcap or pcapng | written | as 4.4.7 |
+| `-F snoop -w x` | `Live captures can only be saved in pcap or pcapng format.` | the same, then the list of the two formats | as 4.4.7 |
+| `-b bogus:1` | ignored (oxishark refuses it) | `Invalid or unknown -b arg "bogus"` | as 4.4.7 |
+| `-a files:0`, `-b packets:-1` and other wrong numbers | one line, what is wrong with the number | as 4.2.2 | a second line, `Invalid or unknown -a flag "files"` |
+| `-i -` | `Capturing on '-'` | `Capturing on 'Standard input'` | as 4.4.7 |
+| `dumpcap -P` | no message | `'-P' is deprecated; use '-F pcap' to set the output format to pcap.` tshark does not show it | as 4.4.7 |
+| `-w x.gz` | not compressed | `Writing to compressed output is not supported for live captures`, exit code 1 | gzip |
+
+oxishark asks dumpcap for the format, so `-F pcap` has the time stamps that the installed dumpcap writes. With the 4.4
+profile it writes `x.gz` with gzip, as with the 4.6 one, instead of refusing it.

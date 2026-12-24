@@ -3,7 +3,7 @@
 //! `-l` (flush after every printed packet, as tshark) is handled by the packet loop. This module
 //! adds the size-or-time window (`--flush-lines`, `--flush-interval`). The time trigger has to
 //! fire even when no more packets arrive, so a small timer thread flushes the shared buffer.
-use std::io::{self, BufWriter, Stdout, StdoutLock, Write};
+use std::io::{self, BufWriter, Write};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -20,14 +20,16 @@ pub(crate) struct Policy {
 }
 
 impl Policy {
-    /// The explicit options, or a time window for input that is not a regular file.
+    /// The explicit options, or a time window for input that is not a regular file. `None` is a
+    /// live capture.
     pub(crate) fn resolve(
         lines: Option<u64>,
         interval: Option<Duration>,
         line_buffered: bool,
-        input: &str,
+        input: Option<&str>,
     ) -> Self {
-        if lines.is_none() && interval.is_none() && !line_buffered && !regular_input(input) {
+        let regular = input.is_some_and(regular_input);
+        if lines.is_none() && interval.is_none() && !line_buffered && !regular {
             return Self {
                 lines: None,
                 interval: Some(DEFAULT_INTERVAL),
@@ -51,6 +53,8 @@ fn regular_input(path: &str) -> bool {
     #[cfg(not(unix))]
     false
 }
+
+type Stdout = Box<dyn Write + Send>;
 
 struct State {
     buf: BufWriter<Stdout>,
@@ -84,21 +88,19 @@ impl Shared {
 pub(crate) struct Out(Inner);
 
 enum Inner {
-    Plain(BufWriter<StdoutLock<'static>>),
+    Plain(BufWriter<Stdout>),
     Windowed { shared: Arc<Shared>, policy: Policy },
 }
 
 impl Out {
-    pub(crate) fn new(capacity: usize, policy: Policy) -> Self {
+    pub(crate) fn new(capacity: usize, policy: Policy, stdout: Stdout) -> Self {
+        let buf = BufWriter::with_capacity(capacity, stdout);
         if policy == Policy::default() {
-            return Self(Inner::Plain(BufWriter::with_capacity(
-                capacity,
-                io::stdout().lock(),
-            )));
+            return Self(Inner::Plain(buf));
         }
         let shared = Arc::new(Shared {
             state: Mutex::new(State {
-                buf: BufWriter::with_capacity(capacity, io::stdout()),
+                buf,
                 lines: 0,
                 since: None,
                 done: false,

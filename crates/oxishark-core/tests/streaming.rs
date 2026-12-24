@@ -940,3 +940,51 @@ fn interface_statistics_options_stay_inside_the_block() {
         }
     }
 }
+
+/// Where each record begins, also behind blocks that are no packets and however the bytes arrive.
+#[test]
+fn record_offsets_point_at_the_records() {
+    fn block(kind: u32, body: &[u8]) -> Vec<u8> {
+        let len = u32::try_from(12 + body.len()).unwrap().to_le_bytes();
+        [&kind.to_le_bytes(), &len[..], body, &len].concat()
+    }
+    let offsets = |bytes: &[u8], size: usize| {
+        let source = Pieces {
+            bytes,
+            sizes: &[size],
+            n: 0,
+            interrupt: false,
+        };
+        let mut reader = CaptureReader::new(source).unwrap();
+        assert_eq!(reader.record_offset(), None);
+        let mut all = Vec::new();
+        while reader.next_frame().unwrap().is_some() {
+            all.push(reader.record_offset().unwrap());
+        }
+        all
+    };
+    let pcap = classic(0, &[(1, &[0; 60]), (2, &[0; 14]), (3, &[0; 20])]);
+    let mut enhanced = vec![0; 20];
+    enhanced[12] = 4;
+    enhanced[16] = 4;
+    enhanced.extend([0; 4]);
+    let pcapng = [
+        block(
+            0x0a0d_0d0a,
+            &[&0x1a2b_3c4d_u32.to_le_bytes()[..], &[1, 0, 0, 0], &[255; 8]].concat(),
+        ),
+        block(1, &[1, 0, 0, 0, 0, 0, 0, 0]),
+        block(6, &enhanced),
+        block(4, &[0; 4]),
+        block(3, &[4, 0, 0, 0, 0, 0, 0, 0]),
+        block(6, &enhanced),
+    ]
+    .concat();
+    for size in [1, 7, 100_000] {
+        assert_eq!(offsets(&pcap, size), [24, 24 + 76, 24 + 76 + 30]);
+        assert_eq!(
+            offsets(&pcapng, size),
+            [48, 48 + 36 + 16, 48 + 36 + 16 + 20]
+        );
+    }
+}

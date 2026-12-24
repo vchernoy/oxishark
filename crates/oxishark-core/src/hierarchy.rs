@@ -119,10 +119,24 @@ impl Hierarchy {
             self.count(prefix.iter().copied().chain(["data"]), u64::from(bytes));
             return;
         }
-        // 4.6 has no tcp.segments pseudo-protocol.
-        let chain = fields.chain().iter().copied().filter(|name| {
-            *name != "tcp.segments" || !matches!(compat, Compat::V46 | Compat::V46Early)
+        // The payload of a TCP segment quoted in an ICMP error has fields, but no node here.
+        let quoted = fields
+            .segment()
+            .filter(|segment| segment.in_error)
+            .and_then(|segment| fields.chain().get(..segment.chain_at));
+        let v46 = compat.is_46();
+        // Nor has the one of a quoted UDP datagram on 4.6 (observed on 4.6.4 and, for `data`, 4.6.10).
+        let quoted = quoted.or_else(|| {
+            fields.5.udp.last().filter(|udp| v46 && udp.error)?;
+            let chain = fields.chain();
+            let icmp = chain
+                .iter()
+                .rposition(|p| matches!(*p, "icmp" | "icmpv6"))?;
+            chain.get(..=icmp)
         });
+        // 4.6 has no tcp.segments pseudo-protocol.
+        let chain = quoted.unwrap_or(fields.chain()).iter().copied();
+        let chain = chain.filter(|name| !v46 || *name != "tcp.segments");
         self.count(chain, u64::from(bytes));
     }
 
@@ -195,17 +209,19 @@ impl Hierarchy {
         if let Some((frames, bytes)) = frame {
             emit(0, "frame", frames, bytes);
         }
-        self.lines(0, usize::from(frame.is_some()), &mut emit);
-    }
-
-    fn lines(&self, at: usize, level: usize, emit: &mut impl FnMut(usize, &str, u64, u64)) {
-        let Some(node) = self.nodes.get(at) else {
-            return;
-        };
-        for &c in &node.children {
-            if let Some(child) = self.nodes.get(c) {
-                emit(level, child.name, child.frames, child.bytes);
-                self.lines(c, level + 1, emit);
+        // A frame can hold tens of thousands of layers, too many for a recursion. Each entry is the
+        // children of one node that are still to come.
+        let children = |at: usize| self.nodes.get(at).map_or(&[][..], |n| &n.children).iter();
+        let top = usize::from(frame.is_some());
+        let mut open = vec![children(0)];
+        while let Some(rest) = open.last_mut() {
+            let Some(&at) = rest.next() else {
+                open.pop();
+                continue;
+            };
+            if let Some(node) = self.nodes.get(at) {
+                emit(top + open.len() - 1, node.name, node.frames, node.bytes);
+                open.push(children(at));
             }
         }
     }
