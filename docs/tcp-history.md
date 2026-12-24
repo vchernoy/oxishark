@@ -89,9 +89,8 @@ Everything read from the packet alone stays the same: `frame.*`, addresses, port
 - **UDP conversations** (`udp.stream`): about a million, fixed.
 - **Unfinished IP fragments** (IPv4 and IPv6): 4,096 datagrams, 32 MiB or 524,288 fragments, fixed. The datagrams
   started first are dropped; one that alone holds over 1 MiB or 65,536 fragments goes before them.
-- **One HTTP message:** it is given up when its headers or a single chunk are longer than 256 KiB
-  ([#810](https://github.com/vchernoy/oxishark/issues/810)), and `tcp.segment` lists at most 65,536
-  segments. Both are fixed.
+- **One HTTP message:** it is given up when its headers are longer than 256 KiB, and `tcp.segment`
+  lists at most 65,536 segments. Both are fixed. A body or a chunk may have any length.
 
 The web page uses the default limits and does not show the counter.
 

@@ -274,6 +274,8 @@ pub struct TcpSeg {
     /// The HTTP in the payload handed the conversation to another protocol (HTTP/2 or an
     /// upgrade the HTTP dissector does not follow).
     pub(crate) http_switch: bool,
+    /// The requests and responses the plain dissection read in the payload.
+    pub(crate) http_read: crate::http::Read,
     /// The capture ends before the end of the payload (snaplen).
     pub(crate) cut: bool,
     /// Where the payload lies: while dissecting its address, afterwards its offset in the frame.
@@ -373,9 +375,6 @@ struct Dir {
     prev_push: bool,
     /// The HTTP message being reassembled in this direction.
     reasm: Option<Box<crate::reasm::Pending>>,
-    /// Messages left waiting behind it (a segment past a hole began another one).
-    /// Messages waiting behind a hole (boxed: most conversations have none).
-    reasm_stash: Option<Box<crate::reasm::Stash>>,
     /// The sequence range of the last message the reassembly put together from several segments.
     reasm_done: Option<(u32, u32)>,
     /// Reassembly on: `AllJoyn` took a segment of this direction (port 9955), and keeps it.
@@ -413,7 +412,6 @@ impl Dir {
             since_push: 0,
             prev_push: false,
             reasm: None,
-            reasm_stash: None,
             reasm_done: None,
             alljoyn: false,
             dns: None,
@@ -436,8 +434,8 @@ struct Conv {
     stream: u32,
     dirs: [Dir; 2],
     completeness: u8,
-    /// The HTTP requests not answered yet (which were HEAD ones).
-    heads: crate::reasm::Heads,
+    /// What HTTP remembers, once a segment gave it something.
+    web: Option<Box<Web>>,
     /// What TLS has learned from the records so far.
     tls: crate::tls::State,
     /// tshark's heuristic took the conversation for HTTP: every segment of it goes to HTTP.
@@ -449,6 +447,33 @@ struct Conv {
     last_syn_ts: Ns,
     /// The frame that last touched the conversation (for eviction).
     last_frame: u32,
+}
+
+/// What HTTP remembers of a conversation.
+#[derive(Debug, Clone, Default)]
+struct Web {
+    /// The requests and how the next responses are read.
+    heads: crate::reasm::Heads,
+    /// Messages left waiting behind the one in the making, by direction.
+    stash: [Vec<crate::reasm::Pending>; 2],
+    /// A CONNECT request was granted: what the segments carry since.
+    tunnel: Option<Tunnel>,
+}
+
+/// The most CONNECT tunnels inside one another that are followed (see
+/// [`Conv::tunnelled`]). tshark 4.6.4 goes on up to its limit of 500 layers.
+const MAX_NESTED: usize = 16;
+
+/// The inside of a CONNECT tunnel (#304). Observed: tshark dissects its segments as those
+/// of a conversation of its own, between the port the first of them comes from and the host and
+/// port the URI of the request names.
+#[derive(Debug, Clone)]
+struct Tunnel {
+    /// The host and the port in the URI, `None` when nobody dissects the segments.
+    to: Option<crate::http::Authority>,
+    /// The port and the direction of the first segment with data.
+    first: Option<(u16, usize)>,
+    conv: Box<Conv>,
 }
 
 /// The two ends of a conversation, smaller end first: both directions share one key.
@@ -550,9 +575,8 @@ pub struct Annotation {
     drop_chain: bool,
     /// The analysis flags of the segment (`flag::*`), 0 when the analysis is off.
     ta_flags: u16,
-    /// The conversation is HTTP's by the heuristic and this segment has a payload that no message
-    /// of the reassembly covers: tshark still shows it as `http`.
-    bound_chain: bool,
+    /// What data that starts no message adds to the chain.
+    loose: Loose,
     ta: TaOut,
     initial_rtt: Ns,
     /// The segment took part in an HTTP message that spans segments: the HTTP fields of its own
@@ -584,14 +608,29 @@ struct ReasmNote {
     /// The DNS request and response matching of a TCP frame.
     pairs: Vec<crate::dns_match::Match>,
     /// The segment is flagged by the analysis, yet its fields stay (DNS on tshark 4.6.10, TLS on
-    /// tshark 4.6).
+    /// tshark 4.6, an HTTP body completed by a spurious retransmission).
     show_flagged: bool,
+    /// The segment is inside a CONNECT tunnel: nothing of the plain dissection above TCP stays.
+    tunnel: bool,
     /// The protocols of the messages, as the chain shows them. They replace those of the plain
     /// dissection, also when empty: a segment that only waits for the rest shows none above TCP.
     chain: Vec<&'static str>,
     /// The note was made for `pairs` alone: the frame took no part in a reassembly, and the
     /// protocols and fields of the plain dissection stay.
     only_pairs: bool,
+}
+
+/// Data in an HTTP conversation that starts no message and is `http` to tshark all the same.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Loose {
+    #[default]
+    None,
+    /// The conversation is HTTP's by the heuristic and no message of the reassembly covers the
+    /// payload: `http` is all there is.
+    Only,
+    /// Without reassembly: the payload ends in such data, in a conversation that had a message:
+    /// one more layer.
+    Tail,
 }
 
 /// The part of [`Ta`] that is shown.
@@ -675,7 +714,8 @@ impl Annotation {
             .segment()
             .map_or(f.11.len(), |s| s.chain_at)
             .min(f.11.len());
-        if self.bound_chain && !self.drop_chain {
+        let tunnel = reasm.is_some_and(|r| r.tunnel);
+        if self.loose == Loose::Only && !self.drop_chain {
             f.11.truncate(chain_at);
             f.11.push("http");
         } else if self.drop_chain || self.strip_http || reasm.is_some() {
@@ -689,8 +729,11 @@ impl Annotation {
                 *last = "tls";
             }
         }
+        if self.loose == Loose::Tail && !self.drop_chain {
+            f.11.push("http");
+        }
         let show_flagged = reasm.is_some_and(|r| r.show_flagged);
-        if self.drop_payload {
+        if self.drop_payload || tunnel {
             f.0.truncate(at);
         } else if reasm.is_some_and(|r| r.dns.is_some()) {
             let mut i = 0;
@@ -718,7 +761,7 @@ impl Annotation {
             });
             add_wanted(f, t);
         }
-        if let Some(r) = reasm.filter(|_| !self.drop_payload) {
+        if let Some(r) = reasm.filter(|r| !self.drop_payload || r.show_flagged) {
             add_wanted(f, &r.http);
         }
         if !self.drop_payload {
@@ -896,6 +939,8 @@ pub struct Flows {
 /// export when the table is asked to (`Flows::tap_http`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct HttpInput {
+    /// How many CONNECT tunnels the segment is inside of: each is a conversation of its own.
+    pub(crate) tunnel: u8,
     pub(crate) seq: u32,
     pub(crate) fin: bool,
     pub(crate) payload: Vec<u8>,
@@ -1164,6 +1209,7 @@ impl Flows {
         f
     }
 
+    #[allow(clippy::too_many_lines)]
     fn process(
         &mut self,
         frame_no: u64,
@@ -1248,19 +1294,26 @@ impl Flows {
             None
         };
         let plan = &self.plan;
-        // The middle of a TLS record is not looked at by HTTP, whatever its bytes spell.
-        if !(prefs.desegment && conv.tls_waits(seg, dir, payload)) {
-            conv.http(
+        if conv.has_tunnel() {
+            conv.tunnelled(
                 seg,
                 dir,
-                (frame, payload),
-                (prefs.desegment, tap),
+                (frame, payload, whole),
+                (prefs, tap),
                 plan,
                 &mut ann,
             );
+        } else {
+            conv.payload(
+                seg,
+                dir,
+                (frame, payload, whole),
+                (prefs, tap),
+                plan,
+                &mut ann,
+            );
+            conv.open_tunnel(seg.compat, 0);
         }
-        conv.dns(seg, dir, (frame, payload, whole), prefs, plan, &mut ann);
-        conv.tls(seg, dir, (frame, payload), prefs.desegment, plan, &mut ann);
         let after = conv.dirs.iter().map(|d| d.unacked.len()).sum::<usize>();
         let after_reasm = conv.reasm_size();
         self.segments = (self.segments + after).saturating_sub(before);
@@ -1276,6 +1329,231 @@ impl Flows {
 }
 
 impl Conv {
+    /// What the application protocols make of the payload of a segment.
+    fn payload(
+        &mut self,
+        seg: &TcpSeg,
+        dir: usize,
+        (frame, payload, whole): (u32, Option<&[u8]>, Option<&[u8]>),
+        (prefs, tap): (Prefs, Option<&mut Option<HttpInput>>),
+        plan: &FieldPlan,
+        ann: &mut Annotation,
+    ) {
+        let pending = prefs.desegment && self.pair(dir).0.reasm.is_some();
+        // The middle of a TLS record is not looked at by HTTP, whatever its bytes spell.
+        if !(prefs.desegment && self.tls_waits(seg, dir, payload)) {
+            self.http(
+                seg,
+                dir,
+                (frame, payload),
+                (prefs.desegment, tap),
+                plan,
+                ann,
+            );
+        }
+        self.dns(seg, dir, (frame, payload, whole), prefs, plan, ann);
+        if pending && ann.strip_http {
+            // Nor is the middle of an HTTP message by TLS.
+            if seg.tls.is_some() {
+                ann.tls = Some(Box::default());
+            }
+            return;
+        }
+        self.tls(seg, dir, (frame, payload), prefs.desegment, plan, ann);
+    }
+
+    /// Opens the tunnel if the segment just read granted a CONNECT request. `depth`: how many
+    /// tunnels the segment came through.
+    fn open_tunnel(&mut self, compat: Compat, depth: usize) {
+        let stream = self.stream;
+        let Some(web) = self.web.as_deref_mut() else {
+            return;
+        };
+        let Some(grant) = web.heads.tunnel() else {
+            return;
+        };
+        web.stash = <[Vec<_>; 2]>::default();
+        web.tunnel = Some(Tunnel {
+            to: grant.to.filter(|_| depth < MAX_NESTED),
+            first: None,
+            conv: Box::new(Self::new(stream, compat)),
+        });
+        for d in &mut self.dirs {
+            d.reasm = None;
+        }
+    }
+
+    /// Whether a CONNECT request was granted.
+    fn has_tunnel(&self) -> bool {
+        self.web.as_ref().is_some_and(|w| w.tunnel.is_some())
+    }
+
+    /// A segment inside a CONNECT tunnel: its payload is read as if it had gone to the port of
+    /// the request, by a conversation of its own. Up to 4.4 tshark does not read HTTP inside HTTP,
+    /// 4.6 does, tunnels inside tunnels included (observed on 4.2.2, 4.4.7 and 4.6.4).
+    #[allow(clippy::too_many_lines)]
+    fn tunnelled(
+        &mut self,
+        seg: &TcpSeg,
+        dir: usize,
+        (frame, payload, whole): (u32, Option<&[u8]>, Option<&[u8]>),
+        (prefs, mut tap): (Prefs, Option<&mut Option<HttpInput>>),
+        plan: &FieldPlan,
+        ann: &mut Annotation,
+    ) {
+        let nests = seg.compat.is_46();
+        let bytes = payload.or(whole).unwrap_or(&[]);
+        let mut conv = self;
+        let (mut sport, mut dport) = (seg.sport, seg.dport);
+        let mut passed: Vec<(u16, u64)> = Vec::new();
+        let (tunnel, port) = loop {
+            let http_bound = conv.http_bound;
+            let Some(tunnel) = conv.web.as_deref_mut().and_then(|w| w.tunnel.as_mut()) else {
+                return;
+            };
+            // (the reply sent again is not the first segment in the tunnel)
+            let begins = tunnel.first.is_none() && !bytes.is_empty() && !ann.drop_payload;
+            if begins && tunnel.to.is_some_and(|to| passed.contains(&(sport, to.id))) {
+                // tshark 4.6.4 runs in circles inside a tunnel from the same port to the same host
+                // and port as one it came through already, and gives the segment up ("Dissector
+                // bug", no fields).
+                tunnel.to = None;
+            }
+            let Some(to) = tunnel.to else {
+                // No port to look at: nobody dissects the payload.
+                if !bytes.is_empty() {
+                    ann.reasm = Some(Box::new(ReasmNote {
+                        tunnel: true,
+                        ..ReasmNote::default()
+                    }));
+                }
+                return;
+            };
+            if tunnel.first.is_none() {
+                if !begins {
+                    return;
+                }
+                // To the port the proxy itself has: the conversation is the outer one, which the
+                // heuristic bound to HTTP.
+                tunnel.conv.http_bound = !nests && http_bound && dport == to.port;
+            }
+            let port = to.port;
+            let (other, first_dir) = *tunnel.first.get_or_insert((sport, dir));
+            (sport, dport) = if dir == first_dir {
+                (other, port)
+            } else {
+                (port, other)
+            };
+            passed.push((other, to.id));
+            if tunnel.conv.has_tunnel() {
+                conv = &mut tunnel.conv;
+            } else {
+                break (tunnel, port);
+            }
+        };
+        let mut show = |chain: Vec<&'static str>, tcp, fields, show_flagged| {
+            ann.tls = Some(Box::new(fields));
+            ann.reasm = Some(Box::new(ReasmNote {
+                tcp,
+                chain,
+                show_flagged,
+                tunnel: true,
+                ..ReasmNote::default()
+            }));
+        };
+        let bound = !nests && tunnel.conv.http_bound;
+        let waiting = prefs.desegment && tunnel.conv.pair(dir).0.reasm.is_some();
+        // tshark does not read HTTP inside HTTP: not on a port of its own, and not once the
+        // heuristic took the inner conversation (the segment it took it by is shown).
+        if !nests && crate::http::owns(port) || bound && !waiting {
+            if !bytes.is_empty() {
+                let mut chain = vec!["http"; passed.len()];
+                chain.push("data");
+                show(chain, Vec::new(), Vec::new(), false);
+            }
+            return;
+        }
+        let inner = TcpSeg {
+            src: seg.src,
+            dst: seg.dst,
+            sport,
+            dport,
+            seq: seg.seq,
+            ack: seg.ack,
+            flags: seg.flags,
+            seglen: seg.seglen,
+            compat: seg.compat,
+            ..TcpSeg::default()
+        };
+        let mut f = crate::dissect::tunnelled(bytes, inner, seg.compat, plan);
+        let Some(inner) = f.segment().cloned() else {
+            return;
+        };
+        let mut note = Annotation {
+            drop_payload: ann.drop_payload,
+            drop_chain: ann.drop_chain,
+            ta_flags: ann.ta_flags,
+            ..Annotation::default()
+        };
+        tunnel.conv.payload(
+            &inner,
+            dir,
+            (frame, payload, whole),
+            (prefs, tap.as_deref_mut().filter(|_| !bound)),
+            plan,
+            &mut note,
+        );
+        if let Some(Some(input)) = tap {
+            input.tunnel = u8::try_from(passed.len()).unwrap_or(u8::MAX);
+        }
+        if nests && tunnel.conv.http_bound {
+            // HTTP found by the heuristic takes the conversation from TLS that was found by it.
+            tunnel.conv.tls.bound = false;
+        }
+        tunnel.conv.open_tunnel(seg.compat, passed.len());
+        if bytes.is_empty() && note.reasm.is_none() {
+            return;
+        }
+        let show_flagged = note.reasm.as_ref().is_some_and(|r| r.show_flagged);
+        note.apply(&mut f);
+        let (mut tcp, mut fields) = (Vec::new(), Vec::new());
+        for pair in std::mem::take(&mut f.0) {
+            if !pair.0.starts_with("tcp.") {
+                fields.push(pair);
+            } else if pair.0 != "tcp.stream" {
+                tcp.push(pair);
+            }
+        }
+        let mut chain = vec!["http"; passed.len()];
+        if bound {
+            fields.clear();
+            if !tcp.is_empty() {
+                chain.extend(["data", "tcp.segments"]);
+                tunnel.conv.pair(dir).0.reasm = None;
+            }
+        } else {
+            // What is behind the end of a reassembly comes through the tunnels anew.
+            for part in std::mem::take(&mut f.11) {
+                if chain.last() == Some(&"tcp.segments") {
+                    chain.extend(std::iter::repeat_n("http", passed.len()));
+                }
+                chain.push(part);
+            }
+        }
+        show(chain, tcp, fields, show_flagged);
+    }
+
+    /// The messages of a segment read without reassembly. Returns whether the conversation has
+    /// had any by now.
+    fn note_messages(&mut self, read: crate::http::Read) -> bool {
+        if self.web.is_none() && !read.any_message() {
+            return false;
+        }
+        let heads = &mut self.web.get_or_insert_with(Default::default).heads;
+        heads.note(read);
+        heads.seen
+    }
+
     /// What the conversation's HTTP state adds to a segment: the reassembly (`desegment`), the
     /// HTTP fields of a segment the heuristic would not take once it has bound the conversation,
     /// and the end of HTTP after an upgrade.
@@ -1358,16 +1636,21 @@ impl Conv {
                 return;
             }
         }
-        // tshark 4.6 hands a spurious retransmission to no application protocol even without
-        // reassembly (4.2 and 4.4 do, observed).
-        if !desegment && ann.drop_chain && matches!(seg.compat, Compat::V46 | Compat::V46Early) {
+        // A segment the analysis marked is not dissected, whatever its bytes spell. tshark 4.6 hands
+        // a spurious retransmission to no application protocol even without reassembly (4.2 and 4.4
+        // do, observed).
+        let dropped = ann.drop_payload || ann.drop_chain && (desegment || seg.compat.is_46());
+        if !desegment && dropped {
             ann.strip_http = true;
         }
+        // The heuristic binds the conversation, but does not see a segment that is not dissected
+        // (observed: a 200 to CONNECT sent again after the first TLS record in the tunnel).
+        let binds = !dropped && crate::http::by_heuristic(seg.sport, seg.dport);
         let upgraded = self.http_upgraded;
         if upgraded {
             ann.strip_http = true;
         }
-        self.http_upgraded |= seg.http_switch;
+        self.http_upgraded |= seg.http_switch && !dropped;
         if let Some(payload) = payload.filter(|_| desegment && !upgraded) {
             let input = crate::reasm::Input {
                 frame,
@@ -1382,6 +1665,7 @@ impl Conv {
             };
             if let Some(tap) = tap {
                 *tap = Some(HttpInput {
+                    tunnel: 0,
                     seq: input.seq,
                     fin: input.fin,
                     payload: input.payload.to_vec(),
@@ -1390,41 +1674,53 @@ impl Conv {
                     ta: input.ta,
                 });
             }
-            let mut heads = self.heads;
-            let (fwd, _) = self.pair(dir);
-            let o = crate::reasm::feed(
-                &mut fwd.reasm,
-                &mut fwd.reasm_stash.get_or_insert_with(Default::default).0,
-                &mut fwd.reasm_done,
-                &input,
-                (seg.compat, plan),
-                &mut heads,
-            );
-            self.heads = heads;
+            let o = if input.candidate || self.web.is_some() {
+                let mut web = self.web.take().unwrap_or_default();
+                let Web { heads, stash, .. } = &mut *web;
+                let [a, b] = stash;
+                let (fwd, _) = self.pair(dir);
+                let o = crate::reasm::feed(
+                    &mut fwd.reasm,
+                    if dir == 0 { a } else { b },
+                    &mut fwd.reasm_done,
+                    &input,
+                    (seg.compat, plan),
+                    heads,
+                );
+                self.web = Some(web);
+                o
+            } else {
+                // No message was ever begun: the segment belongs to none.
+                crate::reasm::Outcome::default()
+            };
             if ann.drop_chain && !o.touched {
                 ann.strip_http = true;
             }
             // A segment that does not look like HTTP by itself, in a conversation the heuristic
             // bound to HTTP: the plain dissection saw no message in it, the reassembly did.
             let found_in_bound = (!candidate || rest_at.is_some()) && o.found;
-            self.http_bound |= candidate && crate::http::by_heuristic(seg.sport, seg.dport);
-            ann.bound_chain = !o.touched
+            self.http_bound |= binds && candidate;
+            let only = !o.touched
                 && !found_in_bound
                 && payload.first().is_some_and(|b| {
                     (0x20..0x7f).contains(b) || matches!(b, b'\r' | b'\n' | b'\t')
                 })
                 && !candidate
                 && self.http_bound;
+            if only {
+                ann.loose = Loose::Only;
+            }
             if o.touched || found_in_bound {
                 ann.strip_http = true;
-                if !o.tcp.is_empty() || !o.http.is_empty() || o.found {
+                if !o.tcp.is_empty() || !o.http.is_empty() || !o.chain.is_empty() || o.found {
                     ann.reasm = Some(Box::new(ReasmNote {
                         tcp: o.tcp,
                         http: o.http,
                         dns: None,
                         txs: Vec::new(),
                         pairs: Vec::new(),
-                        show_flagged: false,
+                        show_flagged: o.show_flagged,
+                        tunnel: false,
                         chain: o.chain,
                         only_pairs: false,
                     }));
@@ -1446,7 +1742,7 @@ impl Conv {
                 }));
             }
         }
-        if !desegment && !upgraded {
+        if !desegment && !upgraded && !dropped {
             // tshark's heuristic bound the conversation to HTTP: from then on every segment goes
             // to HTTP, whether or not its own first line looks like a message.
             if let Some(payload) = payload
@@ -1455,9 +1751,25 @@ impl Conv {
                 let mut scratch = crate::dissect::Fields::scratch_for(seg.compat, plan);
                 crate::http::dissect(payload, false, false, &mut scratch);
                 self.http_upgraded |= scratch.7.switched;
+                let seen = self.note_messages(scratch.7.read);
                 ann.bound_http = scratch.0;
+                let mut chain = scratch.11;
+                if scratch.7.read.rest && seen {
+                    chain.push("http");
+                }
+                if !chain.is_empty() && ann.reasm.is_none() {
+                    ann.reasm = Some(Box::new(ReasmNote {
+                        chain,
+                        ..ReasmNote::default()
+                    }));
+                }
+            } else if candidate {
+                let seen = self.note_messages(seg.http_read);
+                if seg.http_read.rest && seen {
+                    ann.loose = Loose::Tail;
+                }
             }
-            self.http_bound |= candidate && crate::http::by_heuristic(seg.sport, seg.dport);
+            self.http_bound |= binds && candidate;
         }
     }
 
@@ -1730,7 +2042,7 @@ impl Conv {
             stream,
             dirs: [Dir::new(compat), Dir::new(compat)],
             completeness: 0,
-            heads: crate::reasm::Heads::default(),
+            web: None,
             tls: crate::tls::State::on_port(
                 0,
                 !compat.is_40_or_42() && compat != Compat::V44,
@@ -1751,11 +2063,18 @@ impl Conv {
             .map(|d| {
                 d.reasm.as_deref().map_or(0, crate::reasm::Pending::size)
                     + d.tls.as_deref().map_or(0, crate::tls_reasm::Held::size)
-                    + d.reasm_stash.as_deref().map_or(0, |s| {
-                        s.0.iter().map(crate::reasm::Pending::size).sum::<usize>()
-                    })
             })
-            .sum()
+            .sum::<usize>()
+            + self.web.as_deref().map_or(0, |w| {
+                w.stash
+                    .iter()
+                    .flatten()
+                    .map(crate::reasm::Pending::size)
+                    .sum::<usize>()
+                    + w.tunnel
+                        .as_ref()
+                        .map_or(0, |t| size_of::<Self>() + t.conv.reasm_size())
+            })
     }
 
     /// Splits the two directions into (this segment's, the other one's).
@@ -1843,7 +2162,7 @@ impl Conv {
             drop_payload: false,
             drop_chain: false,
             ta_flags: 0,
-            bound_chain: false,
+            loose: Loose::None,
             ta: TaOut::default(),
             initial_rtt: 0,
             strip_http: false,
