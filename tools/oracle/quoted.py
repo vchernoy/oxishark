@@ -1,9 +1,11 @@
-"""Compare io,stat per frame for partial IPv6 and UDP quotes (#176)."""
+"""Statistics of ICMP and ICMPv6 errors that quote a packet: `io,stat` per frame for partial quotes
+(#176), `io,phs`, and the conversation and endpoint tables (#649, #731)."""
 
 import os
+import random
 import struct
 import subprocess
-from ipaddress import IPv6Address
+from ipaddress import IPv4Address, IPv6Address
 from pathlib import Path
 
 import tshark_table
@@ -78,8 +80,108 @@ def hierarchy():
     print(f"ICMP hierarchy: {len(packets)} exact tables and quoted ports")
 
 
+GLOBAL = struct.pack("<IHHIIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1)
+TABLES = [
+    f"{kind},{proto}" for kind in ("conv", "endpoints") for proto in ("udp", "ip", "ipv6", "tcp")
+]
+
+
+def packet(v6, src, dst, protocol, content):
+    """An IP packet between hosts number `src` and `dst`."""
+    if v6:
+        ends = b"".join(IPv6Address(f"2001:db8::{h}").packed for h in (src, dst))
+        return struct.pack(">IHBB", 6 << 28, len(content), protocol, 64) + ends + content
+    ends = b"".join(IPv4Address(f"192.0.2.{h}").packed for h in (src, dst))
+    head = struct.pack(">BBHHHBBH", 0x45, 0, 20 + len(content), 1, 0, 64, protocol, 0)
+    return head + ends + content
+
+
+def datagram(v6, src, dst, sport, dport, size=32):
+    udp = struct.pack(">HHHH", sport, dport, 8 + size, 0)
+    return packet(v6, src, dst, 17, udp + bytes(size))
+
+
+def error(v6, src, dst, quote, kind=None):
+    """An ICMP (time exceeded unless `kind` says otherwise) or ICMPv6 error."""
+    kind = (3 if v6 else 11) if kind is None else kind
+    return packet(v6, src, dst, 58 if v6 else 1, bytes([kind]) + bytes(7) + quote)
+
+
+def capture(items):
+    """`(second, packet, captured bytes of the packet or None)` in this order, on Ethernet."""
+    data = bytearray(GLOBAL)
+    for second, content, captured in items:
+        ethertype = b"\x86\xdd" if content[0] >> 4 == 6 else b"\x08\x00"
+        frame = bytes(12) + ethertype + content
+        cut = frame if captured is None else frame[: 14 + captured]
+        data.extend(struct.pack("<IIII", 1000 + second, 0, len(cut), len(frame)) + cut)
+    return bytes(data)
+
+
+def conversation_cases():
+    """An error before, between and after the packets it quotes, in both directions."""
+    for v6 in (False, True):
+        probe = datagram(v6, 1, 2, 40100, 33434)
+        reply = datagram(v6, 2, 1, 33434, 40100)
+        other = datagram(v6, 5, 6, 1, 2)
+        late = error(v6, 3, 1, probe)
+        nested = error(v6, 4, 3, late)
+        start = (0, other, None)
+        yield [start, (2, probe, None), (5, late, None)]
+        yield [start, (1, late, None), (5, probe, None), (6, probe, None)]
+        yield [start, (1, late, None), (2, other, None), (5, reply, None), (6, probe, None)]
+        yield [start, (5, probe, None), (9, late, None), (6, reply, None)]
+        yield [start, (9, late, None), (5, probe, None)]
+        yield [(0, late, None), (3, nested, None), (7, probe, None)]
+        yield [start, (3, late, None), (4, late, None)]
+        # Only the header and eight bytes are quoted; the quote is cut by the snapshot length.
+        short = error(v6, 3, 1, probe[: (40 if v6 else 20) + 8])
+        yield [start, (2, probe, None), (5, short, None), (6, late, 60), (7, nested, 100)]
+
+
+def random_conversations(seed):
+    """Datagrams, segments and errors that quote each other between three hosts."""
+    rng = random.Random(seed)
+
+    def make(depth, v6):
+        src, dst = rng.sample((1, 2, 3), 2)
+        choice = rng.random()
+        if depth < 3 and choice < 0.45:
+            quote = make(depth + 1, v6)
+            cut = rng.choice((None, None, 28, 48, rng.randrange(1, len(quote) + 1)))
+            kinds = (1, 2, 3, 4) if v6 else (3, 4, 5, 11, 12)
+            return error(v6, src, dst, quote[:cut], rng.choice(kinds))
+        ports = rng.choice((1000, 1001)), rng.choice((2000, 2001))
+        if choice < 0.85:
+            return datagram(v6, src, dst, *ports, size=rng.choice((0, 4, 32)))
+        tcp = struct.pack(">HHIIHHHH", *ports, 1, 1, 0x5010, 4096, 0, 0)
+        return packet(v6, src, dst, 6, tcp)
+
+    second = 10
+    for _ in range(40):
+        second += rng.choice((1, 1, 2, -1))
+        content = make(0, rng.random() < 0.5)
+        yield second, content, rng.randrange(20, len(content)) if rng.random() < 0.2 else None
+
+
+def conversations():
+    captures = [*conversation_cases(), *(random_conversations(seed) for seed in range(20))]
+    filters = ("", ",udp", ",frame.number > 2", ",icmp || icmpv6")
+    count = 0
+    for number, data in enumerate(map(capture, captures)):
+        for suffix in filters:
+            args = ["-n", "-q", "-r", "-", *(x for t in TABLES for x in ("-z", t + suffix))]
+            want = subprocess.check_output(["tshark", *args], input=data)
+            got = subprocess.check_output([CLI, *args], input=data, env=tshark_table.our_env())
+            if want != got or not want:
+                raise SystemExit(f"conversation tables differ: capture {number}, filter {suffix!r}")
+            count += len(TABLES)
+    print(f"Quoted packets in {count} conversation and endpoint tables")
+
+
 def check():
     hierarchy()
+    conversations()
     data = bytearray(struct.pack("<IHHIIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
     for second, (quoted, count) in enumerate(samples(), 1):
         outer = bytes(12) + b"\x86\xdd" + header(8 + len(quoted), 58) + b"\x02" + bytes(7)

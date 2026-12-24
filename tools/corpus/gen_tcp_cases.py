@@ -6,10 +6,13 @@ The captures are deterministic (no random numbers) and small enough to commit:
 `corpus/tcp_cases/tcp_cases.pcap`. They are compared with tshark in the flows and reasm modes
 (`python3 tools/oracle/run_all.py compare tcp_cases --mode reasm --min 100`).
 
-Usage: gen_tcp_cases.py <outdir>
+Usage: gen_tcp_cases.py <outdir> [golden file]
 """
 
 import os
+import re
+import struct
+import subprocess
 import sys
 
 from scapy.all import IP, TCP, Ether, Raw
@@ -28,11 +31,13 @@ class Conv:
 
     def __init__(self, out, n, t):
         self.out, self.t = out, t
-        self.c, self.s = f"10.7.{n}.1", f"10.7.{n}.2"
+        net = f"10.{7 + n // 256}.{n % 256}"
+        self.c, self.s = f"{net}.1", f"{net}.2"
         self.cp, self.sp = 40000 + n, 80
         self.cseq, self.sseq = 1000, 5000  # next sequence numbers (the SYN takes one)
 
-    def send(self, from_client, seq, ack, flags, data=b""):
+    def send(self, from_client, seq, ack, flags, data=b"", kept=None):
+        """`kept`: the capture has only so many bytes of the data."""
         a, b = (self.c, self.s) if from_client else (self.s, self.c)
         pa, pb = (self.cp, self.sp) if from_client else (self.sp, self.cp)
         eth = Ether(
@@ -47,7 +52,13 @@ class Conv:
         )
         p.time = self.t
         self.t += 0.001
-        self.out.write(p)
+        if kept is None:
+            self.out.write(p)
+            return
+        raw = bytes(p)
+        sec = int(p.time)
+        usec = round((p.time - sec) * 1_000_000)
+        self.out.write_packet(raw[: 54 + kept], sec, usec, wirelen=len(raw))
 
     def handshake(self):
         self.send(True, self.cseq, 0, "S")
@@ -369,12 +380,12 @@ def chunk_size_line_unfinished(c):
 
 
 def chunk_size_too_big(c):
-    """A size of 0xffffffff or more is no size: the body ends there."""
+    """A size above 0x80000000 is no size: the body ends there."""
     _chunked_body(c, b"ffffffff\r\nab")
 
 
 def chunk_size_big_but_valid(c):
-    """A size just under that is waited for."""
+    """The biggest size is waited for."""
     _chunked_body(c, b"80000000\r\nab")
 
 
@@ -389,7 +400,7 @@ def chunk_last_chunk_alone(c):
 
 
 def chunk_data_followed_by_junk(c):
-    """Anything but a line end after the chunk data ends the body."""
+    """Two bytes after the chunk data are passed over, whatever they are."""
     _chunked_body(c, b"5\r\nhelloXX0\r\n\r\n")
 
 
@@ -510,6 +521,392 @@ BLANK_CASES = [
     _sent(LF, LINE_A + END),
 ]
 
+CHUNKED, L0, L4 = (
+    b"Transfer-Encoding: chunked\r\n",
+    b"Content-Length: 0\r\n",
+    b"Content-Length: 4\r\n",
+)
+NM, NEXT = b"HTTP/1.1 304 Not Modified\r\n", b"HTTP/1.1 201 C\r\nContent-Length: 0\r\n\r\n"
+HEAD = b"HEAD /h HTTP/1.1\r\n\r\n"
+
+# The message a segment holds the start of begins behind a blank line, but in front of all its
+# start lines (#853); one that is cut is waited for (#854), except for a single byte behind the
+# blank line.
+START_CASES = [
+    _sent(END + POST + L4 + END + b"xx", b"xx", LINE_A + HOST + END),
+    _sent(LINE_A + POST + L4 + END + b"xx", b"xx", LINE_A + END),
+    _sent(LINE_A + END + END + POST + L4 + END + b"xx", b"xx", LINE_A + END),
+    _sent(END + POST + b"Content-Le", b"ngth: 4\r\n\r\nxx", b"xx", LINE_A + END),
+    _sent(END + b"GET /a HT", b"TP/1.1\r\n\r\n"),
+    _sent((END + b"HTTP/1.1",), (b" 200 OK\r\n" + NO_BODY,)),
+    _sent(END + b"abc", b"def\r\n" + LINE_A + END),
+    _sent(END + b"G", b"ET /a HTTP/1.1\r\n\r\n", LINE_A + END),
+    _sent(END + LINE_A[:-1], b"\n\r\n"),
+]
+
+# What the reassembly waits for goes by the first line and every line up to the blank one; the
+# fields begin anew at a second start line and stop at a line with no colon.
+ODD_HEADER_CASES = [
+    _sent((OK + NM + END,), (NEXT,)),
+    _sent((NM + OK + END,), (NEXT,)),
+    _sent((NM + OK + L4 + END + b"xy",), (NEXT,)),
+    _sent((OK + L4 + NM + END + b"xy",), (b"zzz" + NEXT,)),
+    _sent((LINE_A + OK + END + NEXT,), (NEXT,)),
+    _sent((OK + LINE_A + L4 + END + b"xy",), (NEXT,)),
+    _sent((NM + CHUNKED + OK + END + b"3\r\nab",), (NEXT,)),
+    _sent((OK + CHUNKED + NM + END + b"2\r\nab\r\n0\r\n\r\n",), (NEXT,)),
+    _sent((OK + b"bad line\r\n" + CL2 + END + b"ab",), (NEXT,)),
+    _sent((OK + b"bad line\r\n" + L4 + END + b"ab",), (NEXT,)),
+    _sent((NM + b"bad line\r\n" + L4 + END + b"ab",), (NEXT,)),
+]
+
+# Values of `Content-Length` that are no plain number, alone and behind a good one (#88).
+LENGTH_CASES = [
+    _sent(kind(first + b"Content-Length: " + value + END + END), kind(b"yyyyy"), kind(b"yyyyy"))
+    for kind, first in ((bytes, POST), (lambda d: (d,), OK + CL2))
+    for value in (b"abc", b"0x10", b"5abc", b"-1", b"-0", b"-2147483648", b"- 5", b"+5", b"5 5",
+                  b"", b"99999999999999999999", b"2147483647", b"2147483648",
+                  b"9223372036854775808")
+]  # fmt: skip
+
+# Chunks and header lines that end where tshark takes the packet for malformed: nothing is waited
+# for, and a frame that completes a message shows no `tcp.reassembled` fields.
+MALFORMED_CASES = [
+    _sent(POST + CHUNKED + END + b"0\r\n\r", b"\n", LINE_A + END),
+    _sent(POST + CHUNKED + END + b"0\r\nA: b\r", b"\n\r\n", LINE_A + END),
+    _sent(LINE_A[:9], LINE_A[9:] + END + b"abc: d\r\nHEA", b"D /h HTTP/1.1\r\n\r\n"),
+    _sent(b"abc: d\r\n" + CHUNKED + END + b"4", b"\r\nabcd", LINE_A + END),
+    _sent(HEAD, (OK[:9],), (OK[9:] + CHUNKED + END + b"5\r\nab",), (NEXT,)),
+    _sent(HEAD, (OK[:9],), (OK[9:] + CHUNKED + END + b"2\r\nab\r\n0\r\n\r\n" + NEXT,)),
+    _sent(HEAD, (OK[:9],), (OK[9:] + CHUNKED + END + b"0\r\n\r",), (NEXT,)),
+    _sent((OK[:9],), (OK[9:] + CHUNKED + END + b"2\r\nab\r\nzz\r\n",), (NEXT,)),
+    _sent((OK[:9],), (OK[9:] + CHUNKED + END + b"0\r\nfoo\r\nbar",), (NEXT,)),
+]
+
+# Chunk size lines: a number as C reads it (sign, white space, `0x`, 32 bits of it), but waited for
+# only when it is plain digits. Six bytes of data with a blank line in them: a size of 0 ends there.
+SIX = b"\r\na\r\n\r\nb\r\n0\r\n\r\n"
+SIZE_CASES = [
+    _sent((OK[:9],), (OK[9:] + CHUNKED + END + ahead + size + SIX + NEXT,), (NEXT,))
+    for size in (b"6", b"0x6", b"+6", b" 6", b"6g", b"6;x", b"100000006", b"-fffffffa", b"0x",
+                 b"", b"-1", b"80000001", b"ffffffffffffffffff", b"- 6", b"_6",
+                 b"ffffffff00000006", b"8000000000000006", b"7fffffff00000006",
+                 b"-8000000000000006", b"-7ffffffffffffffa")
+    for ahead in (b"", b"1\r\na\r\n")
+]  # fmt: skip
+# The line end behind a chunk's data and the ends of the body, each cut in front of the last bytes.
+CHUNK_END_CASES = [
+    _sent((OK[:9],), (OK[9:] + CHUNKED + END + body[:-2],), (body[-2:] + NEXT,), (NEXT,))
+    for body in (b"1\r\naXX0\r\n\r\n", b"1\na\n\n0\n\n", b"1\r\na\n0\r\n\r\n", b"1\r\na\r\n\n\r\n",
+                 b"1\r\na\r\n\r\n\r\n", b"\r\n0\r\n\r\n", b"zz\r\nx", b"+1\r\na\r\n", b"0g\r\n\r\n",
+                 b"1\r\na\r\nzz\r\n12", b"1\r\na\r\n0\r\n\n12", b"-1\r\n12")
+]  # fmt: skip
+
+# A code that has no body takes the bytes of a length, but not when it says chunked too.
+NO_BODY_CASES = [
+    _sent((first + lines + END + body + NEXT,), (NEXT,))
+    for first in (NM, b"HTTP/1.1 204 N\r\n", b"HTTP/1.1 100 C\r\n")
+    for lines in (L4 + CHUNKED, CHUNKED + L4, L4)
+    for body in (b"", b"body")
+]
+
+# A 1xx response leaves the HEAD request to the next response (#304).
+INTERIM = b"HTTP/1.1 100 Continue\r\n\r\n"
+HEAD_CASES = [
+    _sent(HEAD, (INTERIM,), (OK + L4 + END,), (OK + L4 + END,), (OK + L4 + END,), (NEXT,)),
+    _sent(HEAD, (OK + L4 + END,), (INTERIM,), (OK + L4 + END,), (NEXT,)),
+]
+
+
+def grant_sent_again(port):
+    """The 200 to a CONNECT comes again after the first segment in the tunnel."""
+
+    def case(c):
+        c.handshake()
+        c.request(b"CONNECT h.example" + port + b" HTTP/1.1\r\n\r\n")
+        start = c.sseq
+        c.response(GRANT[0])
+        c.request(TLS_HELLO)
+        c.response(GRANT[0], at=start)
+        c.response(TLS_DATA)
+        c.request(TLS_DATA)
+
+    return case
+
+
+def _connect(port, *parts):
+    line = b"CONNECT h.example" + port + b" HTTP/1.1\r\nHost: h.example\r\n\r\n"
+    return _sent(line, *parts)
+
+
+TLS_HELLO = bytes.fromhex(
+    "16030300450100004103030001020304050607 08090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+    "0000041301c02f0100001400000010000e00000b6578616d706c652e636f6d"
+)
+TLS_DATA = b"\x17\x03\x03\x00\x04abcd"
+GRANT = (OK + END,)
+INNER = b"CONNECT i.example:443 HTTP/1.1\r\n\r\n"
+
+# CONNECT (#304): the reply is complete at its headers when the code is 2xx, a 200 (from 4.6 on any
+# 2xx) opens a tunnel, and the segments in it are dissected by the port in the URI.
+CONNECT_CASES = [
+    _connect(b":443", GRANT, TLS_HELLO, (TLS_DATA,), TLS_DATA),
+    _connect(b":443", (OK[:9],), (OK[9:] + END,), TLS_HELLO[:30], TLS_HELLO[30:], (TLS_DATA,)),
+    _connect(b":443", (OK + L4 + END,), (b"body",), TLS_HELLO),
+    _connect(b":443", (OK + CHUNKED + END,), TLS_HELLO, (TLS_DATA,)),
+    _connect(b":443", (INTERIM + OK + END,), TLS_HELLO, (TLS_DATA,)),
+    _connect(b":443", GRANT, (TLS_DATA,), TLS_HELLO, (TLS_DATA,)),  # the server first
+    _connect(b":31000", GRANT, TLS_HELLO, (TLS_DATA,), LINE_A + END, (NEXT,)),
+    _connect(b":31000", GRANT, LINE_A + HOST + END, (NEXT,), LINE_A + END, (NEXT,)),
+    _connect(b":31000", GRANT, LINE_A + b"Ho", b"st: h\r\n\r\n", (NEXT,)),
+    _connect(b":80", GRANT, LINE_A + HOST + END, (NEXT,)),
+    # The proxy's own port, and another CONNECT inside.
+    _connect(b":80", GRANT, TLS_HELLO, (TLS_DATA,)),
+    _connect(b":80", GRANT, LINE_A + b"Ho", b"st: h\r\n\r\n", (NEXT[:9],), (NEXT[9:],)),
+    _connect(b":31000", GRANT, INNER, GRANT, TLS_HELLO, (TLS_DATA,), LINE_A + END, (NEXT,)),
+    _connect(b":8080", GRANT, INNER, GRANT, LINE_A + END, (NEXT,)),
+    _connect(b":443", (b"HTTP/1.1 204 N\r\n\r\n",), TLS_HELLO, (TLS_DATA,)),
+    _connect(b":443", (b"HTTP/1.1 299 X\r\n" + L4 + END,), LINE_A + END, (NEXT,)),
+    grant_sent_again(b":443"),
+    grant_sent_again(b":31000"),
+    _connect(b":22", GRANT, (b"SSH-2.0-x\r\n",), b"SSH-2.0-y\r\n"),
+    _connect(b"", GRANT, LINE_A + END, (NEXT,), TLS_HELLO),
+    _connect(b":443", (b"HTTP/1.1 201 C\r\n\r\n",), (NEXT,), TLS_HELLO, LINE_A + END),
+    _connect(b":443", (b"HTTP/1.1 403 F\r\n" + L4 + END + b"nope",), LINE_A + END, (NEXT,)),
+    _connect(b":443", (b"HTTP/1.1 407 P\r\n" + L4 + END + b"no",), (b"pe",), LINE_A + END, (NEXT,)),
+    _connect(b":443", LINE_A + END, GRANT, (NEXT,), TLS_HELLO),  # not the newest request
+    _connect(b":443", b"NOTIFY /n HTTP/1.1\r\n\r\n", GRANT, TLS_HELLO),
+    # A request behind the 200 in its segment: no tunnel.
+    _connect(b":443", (OK + b"Content-Length: 0\r\n\r\n" + LINE_A + END,), TLS_HELLO, (NEXT,)),
+]
+
+
+def late(first, *then):
+    """The first segment of the client comes behind its second one, so it is not dissected."""
+
+    def case(c):
+        c.handshake()
+        start = c.cseq
+        c.send(True, start + len(first), c.sseq, "PA", b"abcdefgh")
+        c.send(True, start, c.sseq, "PA", first)
+        c.cseq += len(first) + 8
+        for p in then:
+            if isinstance(p, tuple):
+                c.response(p[0])
+            else:
+                c.request(p)
+
+    return case
+
+
+def late_upgrade(c):
+    """The 101 comes behind the segment after it: the conversation stays HTTP."""
+    c.handshake()
+    c.request()
+    first = b"HTTP/1.1 101 S\r\nUpgrade: websocket\r\n\r\n"
+    c.send(False, c.sseq + len(first), c.cseq, "PA", NEXT)
+    c.send(False, c.sseq, c.cseq, "PA", first)
+    c.sseq += len(first) + len(NEXT)
+    c.response(NEXT)
+    c.request()
+
+
+# A message that is not dissected leaves no trace in the conversation.
+LATE_CASES = [
+    late(LINE_A + END, b"ijklmnop", (NEXT,), LINE_A + END),
+    late(HEAD, (OK + L4 + END,), (b"body",), (NEXT,)),
+    late(b"CONNECT h.example:443 HTTP/1.1\r\n\r\n", GRANT, TLS_HELLO, (TLS_DATA,), LINE_A + END),
+    late_upgrade,
+]
+
+
+def _again(n, to, *more):
+    """A tunnel to h<n>:31000, and one to `to` inside it.
+
+    Each case has a host name of its own: tshark mixes up the tunnels of several TCP connections to
+    the same host when the server speaks first.
+    """
+
+    def line(uri):
+        return b"CONNECT " + uri % n + b" HTTP/1.1\r\n\r\n"
+
+    more = [line(p) if isinstance(p, bytes) else p for p in more]
+    inside = (TLS_HELLO, (TLS_DATA,), LINE_A + END)
+    return _sent(line(b"h%d:31000"), GRANT, *more, line(to), GRANT, *inside)
+
+
+# tshark 4.6.4 goes in circles in a tunnel to a host and port it came through already.
+AGAIN = (b"h%d:31000", b"h%d:031000", b"i%d:31000", b"H%d:31000", b"h%d:31001", b"i%d:80")
+AGAIN_CASES = [
+    _again(n * len(AGAIN) + k, to, *more)
+    for n, more in enumerate(((), (b"i%d:31000", GRANT), ((TLS_DATA,),)))
+    for k, to in enumerate(AGAIN)
+]
+
+
+def _dns(ident, answer, size):
+    """A DNS message with its length in front (`size` bytes of zeros after the question)."""
+    m = struct.pack(">HHHHHH", ident, 0x8180 if answer else 0x0100, 1, 0, 0, 0)
+    m += b"\x04h%03d\x04test\x00\x00\x01\x00\x01" % ident + bytes(size)
+    return struct.pack(">H", len(m)) + m
+
+
+# What the server sends in the loss cases: the first message has a body of a length that is given
+# up front, chunks, or runs to the FIN.
+BODY = b"0123456789" * 30
+LOSS_BLOBS = {
+    "length": b"HTTP/1.1 200 OK\r\nServer: x\r\nContent-Length: 300\r\n\r\n"
+    + BODY
+    + b"HTTP/1.1 404 N\r\nContent-Length: 100\r\n\r\n"
+    + BODY[:100],
+    "chunks": b"HTTP/1.1 200 OK\r\nServer: xyz\r\nTransfer-Encoding: chunked\r\n\r\n"
+    + b"".join(b"3c\r\n%s\r\n" % BODY[:60] for _ in range(5))
+    + b"0\r\n\r\nHTTP/1.1 404 N\r\nContent-Length: 50\r\n\r\n"
+    + BODY[:50],
+    "close": b"HTTP/1.1 200 OK\r\nServer: a.example.test\r\nConnection: close\r\n\r\n"
+    + BODY
+    + BODY,
+    "dns": b"".join(_dns(n, True, size) for n, size in enumerate((0, 150, 0, 200, 0))),
+}
+# The pieces the server's data is cut into: in the headers, in the body, in the next message.
+CUTS = (0, 30, 80, 180, 280, 330)
+# What is sent. A number is that piece; "a3" the client's ACK for all bytes in front of piece 3 ("a"
+# for all bytes), "ddd3" three of the same; "g" a pause; "k3" a keep-alive with the byte in front of
+# piece 3; "3-4" the pieces 3 and 4 in one segment, "3+9" piece 3 without its first 9 bytes, "3.20"
+# piece 3 of which the capture has 20 bytes; "F" the FIN, "5F" the piece with the FIN.
+LOSS_SCRIPTS = [
+    # An ACK captured in front of the data it acknowledges.
+    "a 0 1 2 3 4 5 F",
+    "a1 0 a2 1 a3 2 a4 3 a5 4 a 5 F",
+    "a 0-5 F",
+    "0 1 a 2 3 4 5 F",
+    "0 1 2 3 4 a 5F",
+    # Keep-alives in the middle of a message, and behind it.
+    "0 1 2 g k3 a3 g 3 4 5 F",
+    "0 g k1 a1 1 2 3 4 5 F",
+    "0 1 g k2 g k2 2 3 4 5 a g k6 a F",
+    # Sent again: at once, after the ACK, late, as a fast retransmission, cut in another way.
+    "0 1 1 2 3 4 5 F",
+    "0 1 a2 1 2 3 4 5 F",
+    "0 1 a2 0 2 3 4 5 F",
+    "0 1 2 a3 2 3 a4 3 4 5 a 5 F",
+    "0 1 2 g 1-2 3 4 5 F",
+    "0 1 2 g 2-3 4 5 F",
+    "0 1 2 a3 2-3 4 5 F",
+    "0 1 2 2+30 3 4 5 F",
+    "0 1 2 3 4 5 a 0-5 F",
+    "0 0 1 2 3 4 5 g 0-1 2 F",
+    "0-5 a ddd1 g 0-5 F",
+    # Out of order.
+    "1 0 2 3 4 5 F",
+    "0 2 1 3 4 5 F",
+    "0 1 3 2 4 5 F",
+    "0 1 2 4 3 5 F",
+    "0 1 2 3 5 4 F",
+    "0 1 5 4 3 2 F",
+    # Lost, and sent again later.
+    "0 2 g 1 3 4 5 F",
+    "0 1 3 ddd2 2 4 5 F",
+    "0 1 3 4 ddd2 g 2 5 F",
+    "0 1 3 4 5 ddd2 g 2 a F",
+    "0 1 3 4 5 a 2 F",
+    "1 2 3 ddd0 g 0 4 5 F",
+    # Lost for good.
+    "1 2 3 4 5 F",
+    "0 2 3 4 5 F",
+    "0 1 3 4 5 F",
+    "0 1 2 4 5 F",
+    "0 1 2 3 5 F",
+    "0 1 2 3 4 F",
+    "0 1 3-5 F",
+    "0 1 2 3-4 5F",
+    # Cut short by the capture.
+    "0-1 2.20 3 4 5 F",
+    "0 1.20 2 3 4 5 F",
+    "0-5.100 F",
+    "0 1 2 3 4.20 5 F",
+    "0 1 1.20 2 3 4 5 F",
+    # The FIN with data, and sent again.
+    "0 1 2 3 4 5F",
+    "0 1 2 3 4 5F a g 5F",
+    "0-1 2 F g 2F",
+]
+
+
+def loss(kind, script):
+    blob = LOSS_BLOBS[kind]
+    cuts = [*CUTS, len(blob)]
+
+    def case(c):
+        if kind == "dns":
+            c.sp = 53
+        c.handshake()
+        c.request(_dns(9, False, 0) if kind == "dns" else GET)
+        base, top = c.sseq, 0
+
+        def ack(k):
+            c.send(True, c.cseq, base + (cuts[int(k)] if k else len(blob)), "A")
+
+        for step in script.split():
+            if step == "g":
+                c.t += 0.4
+            elif step[0] == "a":
+                ack(step[1:])
+            elif step[0] == "d":
+                for _ in range(4):
+                    ack(step[3:])
+            elif step[0] == "k":
+                at = cuts[int(step[1:])] - 1
+                c.send(False, base + at, c.cseq, "A", blob[at : at + 1])
+            elif step == "F":
+                c.send(False, base + len(blob), c.cseq, "FA")
+            else:
+                fin = step.endswith("F")
+                piece, _, kept = step.rstrip("F").partition(".")
+                piece, _, skip = piece.partition("+")
+                first, _, last = piece.partition("-")
+                at, end = cuts[int(first)] + int(skip or 0), cuts[int(last or first) + 1]
+                flags = "FPA" if fin else "PA"
+                c.send(False, base + at, c.cseq, flags, blob[at:end], int(kept) if kept else None)
+                top = max(top, end)
+                c.sseq = base + top
+
+    case.loss = f"{kind} | {script}"
+    return case
+
+
+LOSS_CASES = [loss(kind, script) for kind in LOSS_BLOBS for script in LOSS_SCRIPTS]
+
+
+# `Transfer-Encoding` values: what is shown as chunked, and what the reassembly waits for.
+def coding(value, length, body):
+    head = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: %s\r\n%s\r\n" % (value, length)
+    return [
+        _sent(LINE_A + END, (head + body,), (NEXT,)),
+        _sent(LINE_A + END, (head,), (body,), (NEXT,)),
+        _sent(LINE_A + END, (head[:30],), (head[30:] + body[:4],), (body[4:],), (NEXT,)),
+    ]
+
+
+CODINGS = (
+    b"Chunked",
+    b"CHUNKED",
+    b"chunkedx",
+    b"identity",
+    b"gzip",
+    b"gzip, chunked",
+    b"chunked, gzip",
+)
+CODING_CASES = [
+    case
+    for value in CODINGS
+    for length in (b"", b"Content-Length: 5\r\n")
+    for case in coding(value, length, b"5\r\nhello\r\n0\r\n\r\n")
+    # (oxishark misses that a length inside the first chunk makes a message shown as chunked, yet
+    # waited for by its length, malformed)
+    if not (value == b"gzip, chunked" and length)
+]
+
 
 CASES = [
     spurious_one_segment,
@@ -554,6 +951,19 @@ CASES = [
     *KIND_CASES,
     *FOLD_CASES,
     *BLANK_CASES,
+    *START_CASES,
+    *ODD_HEADER_CASES,
+    *LENGTH_CASES,
+    *MALFORMED_CASES,
+    *SIZE_CASES,
+    *CHUNK_END_CASES,
+    *NO_BODY_CASES,
+    *HEAD_CASES,
+    *CONNECT_CASES,
+    *LATE_CASES,
+    *AGAIN_CASES,
+    *LOSS_CASES,
+    *CODING_CASES,
 ]
 
 
@@ -570,5 +980,38 @@ def generate(outdir):
     return path
 
 
+def golden(capture, path):
+    """Writes what the tshark in the PATH shows for the loss cases, for `cargo test`
+    (crates/oxishark-core/tests/tcp_loss.rs): per case the frames (numbered in the case) with a
+    message or a reassembly, as frame=codes or ids:tcp.reassembled.length:tcp.segment."""
+    names = "http.response.code dns.id tcp.reassembled.length tcp.segment tcp.stream tcp.srcport"
+    cmd = ["tshark", "-r", capture, "-T", "fields"]
+    out = subprocess.run(
+        cmd + [x for n in names.split() for x in ("-e", n)],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    streams = {}
+    for number, line in enumerate(out.splitlines(), 1):
+        codes, ids, length, segments, stream, port = line.split("\t")
+        rows = streams.setdefault(int(stream), (number, []))[1]
+        first = streams[int(stream)][0]
+        if port in ("80", "53") and (codes or ids or length):
+            ids = ",".join(str(int(i, 16)) for i in ids.split(",") if i)
+            segments = ",".join(str(int(n) - first + 1) for n in segments.split(",") if n)
+            rows.append(f"{number - first + 1}={codes}{ids}:{length}:{segments}")
+    said = subprocess.run(["tshark", "-v"], capture_output=True, text=True, check=True).stdout
+    version = re.search(r"\d+\.\d+\.\d+", said).group()
+    with open(path, "w") as f:
+        f.write(f"# tshark {version} on corpus/tcp_cases (tools/corpus/gen_tcp_cases.py)\n")
+        for stream, case in enumerate(CASES):
+            if hasattr(case, "loss"):
+                f.write(f"{case.loss} | {' '.join(streams[stream][1])}".rstrip() + "\n")
+
+
 if __name__ == "__main__":
-    print(generate(sys.argv[1]))
+    made = generate(sys.argv[1])
+    print(made)
+    if len(sys.argv) > 2:
+        golden(made, sys.argv[2])

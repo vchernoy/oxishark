@@ -136,9 +136,9 @@ fn a_lost_segment_leaves_its_record_waiting_and_the_next_ones_are_read() {
 #[test]
 fn a_late_segment_completes_the_record_it_belongs_to() {
     let segments = [(0, 40), (80, 110), (40, 80), (110, 150)];
-    // The older releases do not read the late segment, 4.6 does.
+    // The older releases do not read the late segment (only the reassembly shows), 4.6 does.
     for (compat, late) in [
-        (Compat::V42, "  1,3,2"),
+        (Compat::V42, "tcp.segments  1,3,2"),
         (Compat::V46Early, "tls:tcp.segments 100 1,3,2"),
     ] {
         assert_eq!(

@@ -25,19 +25,18 @@ mod decode;
 pub mod names;
 
 use crate::capture::Frame;
-use crate::dissect::{Compat, Fields};
-use crate::flow::{Addr, Flows, Limits, Prefs, flag};
-use crate::http::{self, Extent, Need};
+use crate::dissect::{Compat, FieldPlan, Fields};
+use crate::flow::{Addr, Flows, Limits, Prefs};
+use crate::http::{self, Extent, Need, Reply};
 use crate::note::Note;
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use crate::reasm::{self, Heads, Input, Pending};
+use std::collections::{HashMap, VecDeque};
 
 /// The largest message kept, in bytes; a bigger one is given up (and counted, see
 /// [`HttpObjects::dropped`]).
 pub const MAX_MESSAGE: usize = 256 << 20;
 /// The most conversations followed at once; frames of further ones are ignored (and counted).
 pub const MAX_CONVERSATIONS: usize = 1 << 20;
-/// Messages left waiting per direction behind a newer one (a segment after a hole begins another).
-const MAX_STASH: usize = 8;
 
 /// One exported object.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,89 +58,13 @@ pub struct HttpObject {
 struct Request {
     uri: Vec<u8>,
     host: Vec<u8>,
-    /// A CONNECT request: a 2xx response to it opens a tunnel.
-    connect: bool,
 }
 
-/// A message being put together from several segments.
-#[derive(Debug, Clone)]
-#[allow(clippy::struct_excessive_bools)]
-struct Message {
-    /// Sequence number of its first byte.
-    start: u32,
-    /// The bytes received in order from the start.
-    data: Vec<u8>,
-    /// Segments that came early, by offset from the start.
-    early: BTreeMap<usize, Vec<u8>>,
-    /// End of the highest byte received.
-    top: usize,
-    need: Need,
-    /// A response to a HEAD request (no body).
-    head: bool,
-    response: bool,
-    /// The headers were completed by a segment after the first one.
-    late: bool,
-    /// Data came after the segment that completed the headers.
-    later_data: bool,
-    /// The headers are read and the body is chunked: where the chunks that are surely complete end.
-    chunks: Option<usize>,
-}
-
-impl Message {
-    fn held(&self) -> usize {
-        self.data.len() + self.early.values().map(Vec::len).sum::<usize>()
-    }
-
-    /// Whether a segment of `len` bytes at offset `rel` belongs to it (as in the reassembly of the
-    /// HTTP fields, `reasm.rs`).
-    fn takes(&self, rel: i64, len: usize) -> bool {
-        if rel == 0 {
-            return matches!(self.need, Need::OneMore | Need::Chunks) && len > self.data.len();
-        }
-        let Ok(rel) = usize::try_from(rel) else {
-            return false;
-        };
-        match self.need {
-            Need::Fin(_) => true,
-            Need::Bytes(total) => rel < total,
-            Need::OneMore | Need::Chunks => rel <= self.top,
-        }
-    }
-
-    fn add(&mut self, off: usize, bytes: &[u8]) {
-        let end = off + bytes.len();
-        self.top = self.top.max(end);
-        let contig = self.data.len();
-        if end <= contig {
-            return;
-        }
-        if off > contig {
-            let slot = self.early.entry(off).or_default();
-            if slot.len() < bytes.len() {
-                *slot = bytes.to_vec();
-            }
-            return;
-        }
-        self.data
-            .extend_from_slice(bytes.get(contig - off..).unwrap_or_default());
-        while let Some((&o, _)) = self.early.first_key_value() {
-            if o > self.data.len() {
-                break;
-            }
-            let piece = self.early.remove(&o).unwrap_or_default();
-            if let Some(new) = piece.get(self.data.len() - o..) {
-                self.data.extend_from_slice(new);
-            }
-        }
-    }
-}
-
-/// One direction of a conversation.
+/// One direction of a conversation: the state of [`reasm::feed`].
 #[derive(Debug, Clone, Default)]
 struct Dir {
-    pending: Option<Box<Message>>,
-    stash: Vec<Message>,
-    /// The sequence numbers of the last message put together from several segments.
+    pending: Option<Box<Pending>>,
+    stash: Vec<Pending>,
     done: Option<(u32, u32)>,
 }
 
@@ -153,16 +76,19 @@ struct Shared {
     /// The request of the last message read in frame `info_frame`.
     info: Option<Request>,
     info_frame: u64,
-    /// Responses still to be read as answers to a HEAD request (see `reasm::Heads`).
-    heads: u8,
+    /// How the responses are read (see `reasm::Heads`).
+    heads: Heads,
     /// The conversation went over to another protocol (HTTP/2, an upgrade).
     switched: bool,
 }
 
 impl Shared {
-    fn note_method(&mut self, method: &[u8]) {
-        if !matches!(method, b"NOTIFY" | b"SUBSCRIBE" | b"UNSUBSCRIBE") {
-            self.heads = if method == b"HEAD" { 2 } else { 0 };
+    /// How a message that starts like `d` is read, if it is a response.
+    fn reply(&self, response: bool) -> Reply {
+        if response {
+            self.heads.front()
+        } else {
+            Reply::Plain
         }
     }
 
@@ -179,22 +105,6 @@ struct Conv {
     shared: Shared,
 }
 
-/// A segment as the exporter sees it.
-#[allow(clippy::struct_excessive_bools)]
-struct Segment<'a> {
-    frame: u64,
-    seq: u32,
-    fin: bool,
-    payload: &'a [u8],
-    candidate: bool,
-    /// The sequence analysis marked it a retransmission, out of order, a keep-alive or a zero
-    /// window probe: it counts only inside a message in the making, and a message it completes is
-    /// not read (observed, as in the reassembly of the HTTP fields).
-    flagged: bool,
-    /// The analysis marked it a spurious retransmission.
-    spurious: bool,
-}
-
 /// Whether `d` starts a response.
 fn is_response(d: &[u8]) -> bool {
     d.starts_with(b"HTTP/") || d.starts_with(b"ICY")
@@ -207,10 +117,13 @@ fn is_response(d: &[u8]) -> bool {
 pub struct HttpObjects {
     /// The sequence analysis and the conversation numbers (`tcp.stream`).
     flows: Flows,
-    convs: HashMap<u32, Conv>,
+    /// By `tcp.stream`, and how many CONNECT tunnels the segments are inside of.
+    convs: HashMap<(u32, u8), Conv>,
     /// HTTP over UDP (SSDP): the request matching of each pair of endpoints.
     udp: HashMap<(Addr, u16, Addr, u16), Shared>,
     ready: VecDeque<HttpObject>,
+    /// No field is wanted, only the messages.
+    plan: FieldPlan,
     compat: Compat,
     dropped: u64,
     max_message: usize,
@@ -233,6 +146,7 @@ impl HttpObjects {
             convs: HashMap::new(),
             udp: HashMap::new(),
             ready: VecDeque::new(),
+            plan: FieldPlan::new(std::iter::empty()),
             compat,
             dropped: 0,
             max_message,
@@ -273,7 +187,7 @@ impl HttpObjects {
         let Some(input) = self.flows.take_http_input() else {
             return;
         };
-        let stream = ann.stream_number();
+        let stream = (ann.stream_number(), input.tunnel);
         if !self.convs.contains_key(&stream) && self.convs.len() >= MAX_CONVERSATIONS {
             self.dropped += 1;
             return;
@@ -284,24 +198,51 @@ impl HttpObjects {
         if conv.shared.switched {
             return;
         }
-        let input = Segment {
-            frame: fr.number,
+        if input.alone {
+            let mut out = Out {
+                ready: &mut self.ready,
+                compat: self.compat,
+            };
+            let mut rest = &input.payload[..];
+            while !rest.is_empty() && !conv.shared.switched {
+                let end = out.alone(&mut conv.shared, rest, fr.number, true);
+                rest = rest.get(end.max(1)..).unwrap_or_default();
+            }
+            return;
+        }
+        let input = Input {
+            frame: 0, // (only for the fields)
             seq: input.seq,
             fin: input.fin,
             payload: &input.payload,
             candidate: input.candidate,
-            flagged: input.flagged,
-            spurious: input.ta & flag::SPURIOUS_RETRANSMISSION != 0,
+            role: input.role,
+            keep: self.max_message,
         };
         let mut out = Out {
             ready: &mut self.ready,
             compat: self.compat,
-            dropped: &mut self.dropped,
-            max_message: self.max_message,
         };
         let Conv { dirs, shared, .. } = conv;
         if let Some(dir) = dirs.get_mut(d) {
-            out.feed(dir, shared, &input);
+            let mode = (self.compat, &self.plan);
+            let heads = &mut shared.heads;
+            let (slot, stash, done) = (&mut dir.pending, &mut dir.stash, &mut dir.done);
+            let o = reasm::feed(slot, stash, done, &input, mode, heads);
+            self.dropped += o.too_big;
+            for t in o.taken {
+                if shared.switched {
+                    break;
+                }
+                if t.message {
+                    out.message(shared, &t.data, fr.number, (t.reply, t.lost));
+                } else {
+                    // The HTTP/2 connection preface too is an object (observed), then the
+                    // conversation is HTTP/2's.
+                    out.continuation(shared, &t.data, fr.number);
+                }
+                shared.switched |= t.switched;
+            }
         }
     }
 }
@@ -326,29 +267,8 @@ impl HttpObjects {
         let mut out = Out {
             ready: &mut self.ready,
             compat: self.compat,
-            dropped: &mut self.dropped,
-            max_message: self.max_message,
         };
-        let mut tmp = Fields::scratch(self.compat);
-        let response = is_response(payload.trim_ascii_start());
-        let head = response && sh.heads > 0;
-        let (ext, start) = http::extent(payload, head, &mut tmp);
-        let end = match ext {
-            Extent::NotMessage => {
-                out.continuation(sh, payload, fr.number);
-                return;
-            }
-            Extent::Complete(e) | Extent::More(Need::Bytes(e)) => e.min(payload.len()),
-            Extent::More(_) => payload.len(),
-        };
-        if response {
-            sh.heads = sh.heads.saturating_sub(1);
-        }
-        let m = payload.get(start..end).unwrap_or_default();
-        if let Some(method) = request_method(m) {
-            sh.note_method(method);
-        }
-        out.message(sh, m, fr.number, (head, payload.get(end..)));
+        out.alone(sh, payload, fr.number, false);
     }
 }
 
@@ -356,324 +276,52 @@ impl HttpObjects {
 struct Out<'a> {
     ready: &'a mut VecDeque<HttpObject>,
     compat: Compat,
-    dropped: &'a mut u64,
-    max_message: usize,
 }
 
 impl Out<'_> {
-    /// One segment of a direction (the reassembly of `reasm::feed`, keeping the bytes).
-    #[allow(clippy::too_many_lines)]
-    fn feed(&mut self, dir: &mut Dir, sh: &mut Shared, i: &Segment<'_>) {
-        let ends_body = i.fin
-            && dir
-                .pending
-                .as_ref()
-                .is_some_and(|p| matches!(p.need, Need::Fin(_)));
-        if i.payload.is_empty() && !ends_body {
-            return;
-        }
-        #[allow(clippy::cast_possible_wrap)]
-        let rel_of = |p: &Message| i64::from(i.seq.wrapping_sub(p.start) as i32);
-        if !dir
-            .pending
-            .as_ref()
-            .is_some_and(|p| p.takes(rel_of(p), i.payload.len()))
-        {
-            if let Some(k) = dir
-                .stash
-                .iter()
-                .rposition(|p| p.takes(rel_of(p), i.payload.len()))
-            {
-                let back = dir.stash.remove(k);
-                if let Some(old) = dir.pending.replace(Box::new(back)) {
-                    dir.stash.push(*old);
-                }
+    /// Reads the first message of data that is not reassembled, and returns where it ends. `cut`: the
+    /// capture has only the start of the data.
+    fn alone(&mut self, sh: &mut Shared, payload: &[u8], frame: u64, cut: bool) -> usize {
+        let mut tmp = Fields::scratch(self.compat);
+        let response = is_response(payload.trim_ascii_start());
+        let reply = sh.reply(response);
+        let (ext, start, line) = http::extent(payload, reply, &mut tmp);
+        let end = match ext {
+            Extent::NotMessage => {
+                self.continuation(sh, payload, frame);
+                return payload.len();
             }
-        }
-        let rel = dir.pending.as_ref().map(|p| rel_of(p));
-        let joins = dir
-            .pending
-            .as_ref()
-            .zip(rel)
-            .is_some_and(|(p, r)| p.takes(r, i.payload.len()));
-        if !joins {
-            if rel.is_some_and(|r| r < 0) || i.flagged {
-                return;
-            }
-            if let Some(old) = dir
-                .pending
-                .take()
-                .filter(|p| !matches!(p.need, Need::Fin(_)))
-            {
-                if dir.stash.len() >= MAX_STASH {
-                    dir.stash.remove(0);
-                }
-                dir.stash.push(*old);
-            }
-            // A segment (one the analysis did not flag, so a one-byte overlap) that starts inside
-            // the last message put together from several segments: its first bytes belong to
-            // that message, the rest is read as the start of the next (as `reasm::feed`).
-            let (mut payload, mut seq) = (i.payload, i.seq);
-            #[allow(clippy::cast_possible_wrap)]
-            if let Some((start, end)) = dir.done {
-                let from_start = i.seq.wrapping_sub(start) as i32;
-                let to_end = end.wrapping_sub(i.seq) as i32;
-                if let Some(over) = usize::try_from(to_end)
-                    .ok()
-                    .filter(|&n| from_start >= 0 && n > 0)
-                {
-                    let cut = over.min(payload.len());
-                    payload = payload.get(cut..).unwrap_or_default();
-                    seq = seq.wrapping_add(u32::try_from(cut).unwrap_or(0));
-                }
-            }
-            if i.candidate {
-                self.scan(dir, sh, payload, seq, i.frame, i.fin);
-            }
-            return;
-        }
-        let Some(mut p) = dir.pending.take() else {
-            return;
+            Extent::Complete(e) => e.min(payload.len()),
+            Extent::More(Need::Bytes(e)) => start.saturating_add(e).min(payload.len()),
+            Extent::More(_) => payload.len(),
         };
-        let off = usize::try_from(i.seq.wrapping_sub(p.start)).unwrap_or(0);
-        let contig_before = p.data.len();
-        // Where a message put together here ends, for a segment that overlaps it later.
-        let start = p.start;
-        let forget = i.flagged && self.compat.is_46();
-        let ended = |dir: &mut Dir, len: usize| {
-            // tshark 4.6 puts the message together at a flagged segment too, but forgets it.
-            dir.done =
-                (!forget).then(|| (start, start.wrapping_add(u32::try_from(len).unwrap_or(0))));
+        sh.heads.note(tmp.7.read);
+        let chunks = tmp.7.body > 0;
+        let cut_short = match ext {
+            // The headers or a chunk do not end here.
+            Extent::More(Need::OneMore | Need::Chunks) => true,
+            // Chunks are not looked at then (4.2.2; 4.4.7 and 4.6.4 read them).
+            _ => chunks && self.compat.is_40_or_42(),
         };
-        p.add(off, i.payload);
-        if p.held() > self.max_message {
-            *self.dropped += 1;
-            return;
+        if cut && cut_short {
+            let (first, _) = http::line(payload, 0).unwrap_or_default();
+            let message = response || http::method(first).is_some() || first.contains(&b':');
+            if !message && payload.len() > 1 {
+                self.continuation(sh, payload, frame);
+            }
+            return payload.len();
         }
-        let mut length = None;
-        match p.need {
-            Need::Bytes(total) => {
-                if p.data.len() >= total {
-                    length = Some(total);
-                }
-            }
-            Need::Fin(_) => {
-                p.later_data |= !i.payload.is_empty();
-                if i.fin {
-                    if p.late && !p.later_data {
-                        // Observed: the headers came in a later segment and no data after it:
-                        // the FIN does not end the message.
-                        return;
-                    }
-                    if p.data.len() >= p.top {
-                        length = Some(p.top);
-                    }
-                }
-            }
-            Need::OneMore | Need::Chunks
-                if i.flagged && !i.spurious && p.data.len() > contig_before =>
-            {
-                // A flagged segment is no subdissector's: the message ends here, unread.
-                return;
-            }
-            Need::OneMore | Need::Chunks if p.data.len() > contig_before => {
-                if let Some(from) = p.chunks {
-                    if let (e, true) = http::chunked_end(&p.data, from) {
-                        ended(dir, p.data.len());
-                        if i.flagged {
-                            return;
-                        }
-                        // The message ends at `e`; what follows in the bytes held is read again.
-                        let data = std::mem::take(&mut p.data);
-                        if p.response {
-                            sh.heads = sh.heads.saturating_sub(1);
-                        }
-                        if let Some(m) = request_method(&data) {
-                            sh.note_method(m);
-                        }
-                        let m = data.get(..e).unwrap_or_default();
-                        if self.message(sh, m, i.frame, (p.head, data.get(e..))) {
-                            return;
-                        }
-                        let rest = data.get(e..).unwrap_or_default();
-                        let at = p.start.wrapping_add(u32::try_from(e).unwrap_or(0));
-                        self.scan(dir, sh, rest, at, i.frame, false);
-                        return;
-                    }
-                    p.chunks = Some(http::chunk_checkpoint(&p.data, from));
-                } else if let Some((start, end)) = tunnel(sh, &p.data, self.compat) {
-                    if !i.flagged {
-                        let m = p.data.get(start..end).unwrap_or_default();
-                        self.message(sh, m, i.frame, (false, None));
-                        sh.switched = true;
-                    }
-                    return;
-                } else {
-                    let mut tmp = Fields::scratch(self.compat);
-                    p.response = is_response(p.data.trim_ascii_start());
-                    p.head = p.response && sh.heads > 0;
-                    match http::extent(&p.data, p.head, &mut tmp).0 {
-                        Extent::Complete(_) | Extent::NotMessage => {
-                            // The whole segment joined: read the bytes held again.
-                            ended(dir, p.data.len());
-                            if !i.flagged {
-                                self.scan(dir, sh, &p.data, p.start, i.frame, false);
-                            }
-                            return;
-                        }
-                        Extent::More(Need::Chunks) if tmp.7.body > 0 => {
-                            p.chunks = Some(http::chunk_checkpoint(&p.data, tmp.7.body));
-                        }
-                        // A flagged segment is not read by HTTP: it learns no length.
-                        Extent::More(_) if i.flagged => {}
-                        Extent::More(Need::OneMore | Need::Chunks) => {}
-                        Extent::More(n) => {
-                            p.need = n;
-                            p.late = true;
-                            if p.response {
-                                sh.heads = sh.heads.saturating_sub(1);
-                            }
-                            if let Some(m) = request_method(&p.data) {
-                                sh.note_method(m);
-                            }
-                            match n {
-                                Need::Bytes(total) if p.data.len() >= total => {
-                                    length = Some(total);
-                                }
-                                Need::Fin(_) if i.fin && p.data.len() >= p.top => {
-                                    length = Some(p.top);
-                                }
-                                _ => {}
-                            }
-                        }
-                    }
-                }
-            }
-            Need::OneMore | Need::Chunks => {}
-        }
-        let Some(length) = length else {
-            dir.pending = Some(p);
-            return;
-        };
-        ended(dir, length);
-        if i.flagged && !i.spurious {
-            // Put together, but not read: no object, and nothing after it in this segment. A
-            // spurious retransmission that completes the message is read (observed).
-            return;
-        }
-        let off_end = length.saturating_sub(off).min(i.payload.len());
-        let m = p.data.get(..length).unwrap_or(&p.data);
-        let stop = self.message(sh, m, i.frame, (p.head, i.payload.get(off_end..)));
-        if i.flagged || stop {
-            return;
-        }
-        // The rest of this segment begins the next message.
-        let cut = length.saturating_sub(off).min(i.payload.len());
-        let rest = i.payload.get(cut..).unwrap_or_default();
-        let seq = i.seq.wrapping_add(u32::try_from(cut).unwrap_or(0));
-        self.scan(dir, sh, rest, seq, i.frame, i.fin);
-    }
-
-    /// Reads the messages in `data` (first byte at sequence number `seq`): each complete one is
-    /// taken, one that is cut short becomes the direction's pending message (as `reasm::scan`).
-    fn scan(
-        &mut self,
-        dir: &mut Dir,
-        sh: &mut Shared,
-        data: &[u8],
-        seq: u32,
-        frame: u64,
-        fin: bool,
-    ) {
-        let mut off = 0usize;
-        while let Some(rest) = data.get(off..).filter(|r| !r.is_empty()) {
-            if sh.switched {
-                return;
-            }
-            if let Some((start, end)) = tunnel(sh, rest, self.compat) {
-                self.message(
-                    sh,
-                    rest.get(start..end).unwrap_or_default(),
-                    frame,
-                    (false, None),
-                );
-                sh.switched = true;
-                return;
-            }
-            let mut tmp = Fields::scratch(self.compat);
-            let response = is_response(rest.trim_ascii_start());
-            let head = response && sh.heads > 0;
-            let (ext, start) = http::extent(rest, head, &mut tmp);
-            let at = |end: usize| rest.get(start..end).unwrap_or_default();
-            match ext {
-                Extent::NotMessage => {
-                    // The HTTP/2 connection preface too is an object (observed), then the
-                    // conversation is HTTP/2's.
-                    self.continuation(sh, rest, frame);
-                    sh.switched |= tmp.7.switched;
-                    return;
-                }
-                Extent::Complete(e) => {
-                    if response {
-                        sh.heads = sh.heads.saturating_sub(1);
-                    }
-                    if let Some(m) = request_method(at(e)) {
-                        sh.note_method(m);
-                    }
-                    if self.message(sh, at(e), frame, (head, rest.get(e..))) {
-                        return;
-                    }
-                    sh.switched |= tmp.7.switched;
-                    off += e.max(1);
-                }
-                Extent::More(Need::Fin(_)) if fin => {
-                    if response {
-                        sh.heads = sh.heads.saturating_sub(1);
-                    }
-                    if let Some(m) = request_method(at(rest.len())) {
-                        sh.note_method(m);
-                    }
-                    self.message(sh, at(rest.len()), frame, (head, None));
-                    return;
-                }
-                Extent::More(need) => {
-                    if !matches!(need, Need::OneMore | Need::Chunks) {
-                        if response {
-                            sh.heads = sh.heads.saturating_sub(1);
-                        }
-                        if let Some(m) = request_method(at(rest.len())) {
-                            sh.note_method(m);
-                        }
-                    }
-                    let tail = at(rest.len());
-                    if tail.len() > self.max_message {
-                        *self.dropped += 1;
-                        return;
-                    }
-                    let begin = off.saturating_add(start);
-                    dir.pending = Some(Box::new(Message {
-                        start: seq.wrapping_add(u32::try_from(begin).unwrap_or(0)),
-                        data: tail.to_vec(),
-                        early: BTreeMap::new(),
-                        top: tail.len(),
-                        need,
-                        head,
-                        response,
-                        late: false,
-                        later_data: false,
-                        chunks: None,
-                    }));
-                    return;
-                }
-            }
-        }
+        let m = payload.get(line..end).unwrap_or_default();
+        self.message(sh, m, frame, (reply, tmp.7.lost));
+        end
     }
 
     /// Data that starts no message: after one CRLF, if it starts with one, an object when it
-    /// starts with a printable ASCII byte (observed: a bare LF in front is not skipped here).
+    /// starts with a printable ASCII byte and has more than one (observed: a bare LF in front is not
+    /// skipped here).
     fn continuation(&mut self, sh: &Shared, data: &[u8], frame: u64) {
         let data = data.strip_prefix(b"\r\n").unwrap_or(data);
-        if !data.first().is_some_and(|c| (0x20..0x7f).contains(c)) {
+        if data.len() < 2 || !data.first().is_some_and(|c| (0x20..0x7f).contains(c)) {
             return;
         }
         let (name, host) = match sh.info(frame) {
@@ -692,37 +340,37 @@ impl Out<'_> {
     /// One complete message (from its first line): updates the request matching, and its body,
     /// if any, becomes an object.
     ///
-    /// `head`: the message is a response to a HEAD request; `tail`, the bytes after it in the
-    /// segment. Returns whether those are not read: a response to HEAD that says it is chunked has
-    /// no body for the reassembly, but tshark still walks chunks in the bytes after it. When they
-    /// end in a last chunk, they are its body (an object, even an empty one) and are used up; when
-    /// they do not, the packet is malformed and nothing more is read (observed).
-    fn message(
-        &mut self,
-        sh: &mut Shared,
-        m: &[u8],
-        frame: u64,
-        (head, tail): (bool, Option<&[u8]>),
-    ) -> bool {
+    /// `reply`: the request a response answers. One to a HEAD request that says it is chunked has
+    /// no body for the reassembly, but tshark still walks chunks in the bytes after it (they are
+    /// in `m`): they are its body, an object even when it is empty (observed). `lost`: the chunks
+    /// run past the end of the data, the packet is malformed and has no object.
+    fn message(&mut self, sh: &mut Shared, m: &[u8], frame: u64, (reply, lost): (Reply, bool)) {
         let mut parsed = Parsed::new(m, self.compat);
+        if sh.info_frame != frame {
+            sh.info = None;
+            sh.info_frame = frame;
+        }
         // NOTIFY and its kin are not tracked: no response takes them, and their own bodies are
-        // named like those of messages with no request (observed).
+        // named like those of messages with no request (observed). Behind another request in the
+        // same frame they take its place, though (4.2.2 and 4.6.4).
         if matches!(
             request_method(m),
             Some(b"NOTIFY" | b"SUBSCRIBE" | b"UNSUBSCRIBE")
         ) {
+            if let (Kind::Request(uri), Some(info)) = (&parsed.kind, &mut sh.info) {
+                info.uri.clone_from(uri);
+                info.host.clone_from(&parsed.host);
+                if let Some(slot) = &mut sh.slot {
+                    slot.clone_from(info);
+                }
+            }
             parsed.kind = Kind::Headers;
-        }
-        if sh.info_frame != frame {
-            sh.info = None;
-            sh.info_frame = frame;
         }
         match &parsed.kind {
             Kind::Request(uri) => {
                 let request = Request {
                     uri: uri.clone(),
                     host: parsed.host.clone(),
-                    connect: request_method(m) == Some(b"CONNECT"),
                 };
                 sh.info = Some(request.clone());
                 sh.slot = Some(request);
@@ -734,29 +382,23 @@ impl Out<'_> {
         // A body read as chunked is an object even when it holds no data (an empty file); any
         // other body only when it is not empty. A response to HEAD and the codes with no body
         // (1xx, 204, 304) are not read as chunked.
-        let mut stop = false;
-        if head && parsed.chunked {
-            match head_chunks(tail.unwrap_or_default()) {
-                Some(data) => parsed.body = data,
-                None => return true,
-            }
-            parsed.chunked = false;
-            stop = true;
-        }
-        let no_body = (head && !stop)
-            || matches!(parsed.kind, Kind::Response(c) if (100..200).contains(&c) || c == 204 || c == 304);
-        let chunked = parsed.chunked && !no_body;
-        if parsed.body.is_empty() && !chunked && !stop {
-            return false;
+        let no_body = matches!(parsed.kind, Kind::Response(c) if http::no_body(c));
+        let chunked =
+            parsed.chunked && !no_body && !(reply != Reply::Plain && parsed.body.is_empty());
+        if lost || parsed.packed || parsed.body.is_empty() && !chunked {
+            return;
         }
         let body = if chunked {
-            dechunk(&parsed.body)
+            http::dechunk(&parsed.body)
         } else {
             parsed.body
         };
+        if body.is_empty() && matches!(parsed.kind, Kind::Headers) {
+            return;
+        }
         let Some(data) = decode::decode(parsed.encoding.as_deref(), &body, self.compat.is_46())
         else {
-            return stop;
+            return;
         };
         let (name, host) = match (&parsed.kind, sh.info(frame)) {
             (Kind::Request(uri), _) => (names::from_uri(uri), parsed.host.clone()),
@@ -773,60 +415,6 @@ impl Out<'_> {
             name,
             data,
         });
-        stop
-    }
-}
-
-/// A 2xx response to a CONNECT request at the start of `d` (after one CRLF, as
-/// [`http::extent`] skips), with its headers complete: where it starts and where its headers end.
-/// The conversation is a tunnel from there on (observed: nothing after it is HTTP).
-fn tunnel(sh: &Shared, d: &[u8], compat: Compat) -> Option<(usize, usize)> {
-    if !sh.slot.as_ref().is_some_and(|r| r.connect) {
-        return None;
-    }
-    let start = if d.starts_with(b"\r\n") { 2 } else { 0 };
-    let (first, mut pos) = http::line(d, start)?;
-    if !is_response(first) {
-        return None;
-    }
-    let mut tmp = Fields::scratch(compat);
-    http::status_line(first, &mut tmp);
-    let code: u32 = tmp.get("http.response.code")?.parse().ok()?;
-    if !(200..300).contains(&code) {
-        return None;
-    }
-    loop {
-        let (text, next) = http::line(d, pos)?;
-        // A line cut short at the end of the data may go on in the next segment.
-        if next == d.len() && !d.ends_with(b"\n") {
-            return None;
-        }
-        pos = next;
-        if text.is_empty() {
-            return Some((start, pos));
-        }
-    }
-}
-
-/// The chunks tshark reads after a response to HEAD that says it is chunked: their data up to a
-/// chunk of size 0 (a size line with no hex digits counts as 0; what follows it is not needed), or
-/// `None` when a size line or a chunk's data runs past the end (a malformed packet).
-fn head_chunks(tail: &[u8]) -> Option<Vec<u8>> {
-    let mut out = Vec::new();
-    let mut pos = 0usize;
-    loop {
-        let (size_line, next) = http::line(tail, pos)?;
-        let size = size_line
-            .iter()
-            .map_while(|&c| char::from(c).to_digit(16))
-            .try_fold(0usize, |acc, v| {
-                acc.checked_mul(16)?.checked_add(v as usize)
-            })?;
-        if size == 0 {
-            return Some(out);
-        }
-        out.extend_from_slice(tail.get(next..next.checked_add(size)?)?);
-        pos = http::line(tail, next + size)?.1;
     }
 }
 
@@ -834,6 +422,25 @@ fn head_chunks(tail: &[u8]) -> Option<Vec<u8>> {
 fn request_method(m: &[u8]) -> Option<&[u8]> {
     let (first, _) = http::line(m, 0)?;
     http::method(first)
+}
+
+/// Whether a `Transfer-Encoding` value names a compression, which tshark does not undo: the message
+/// is no object then. The first item of the list that starts with a name it knows decides
+/// (24 values on 4.2.2, 4.4.7 and 4.6.4).
+fn packed(value: &[u8]) -> bool {
+    let codings: [(&[u8], bool); 6] = [
+        (b"gzip", true),
+        (b"x-gzip", true),
+        (b"deflate", true),
+        (b"compress", true),
+        (b"x-compress", true),
+        (b"identity", false),
+    ];
+    value
+        .split(|&c| c == b',')
+        .map(<[u8]>::trim_ascii_start)
+        .find_map(|item| codings.iter().find(|(name, _)| item.starts_with(name)))
+        .is_some_and(|&(_, packed)| packed)
 }
 
 #[derive(Debug)]
@@ -854,6 +461,8 @@ struct Parsed {
     content_type: Option<Vec<u8>>,
     encoding: Option<Vec<u8>>,
     chunked: bool,
+    /// See [`packed`].
+    packed: bool,
     body: Vec<u8>,
 }
 
@@ -865,6 +474,7 @@ impl Parsed {
             content_type: None,
             encoding: None,
             chunked: false,
+            packed: false,
             body: Vec::new(),
         };
         let Some((first, after)) = http::line(m, 0) else {
@@ -888,6 +498,7 @@ impl Parsed {
         loop {
             let Some((text, next)) = http::line(m, pos) else {
                 // No blank line: nothing after the headers.
+                parsed.chunked &= !matches!(parsed.kind, Kind::Headers);
                 return parsed;
             };
             if text.is_empty() {
@@ -895,6 +506,12 @@ impl Parsed {
                 break;
             }
             let Some(colon) = text.iter().position(|&c| c == b':') else {
+                let cut = next >= m.len() && m.last() != Some(&b'\n');
+                if cut && pos > 0 && matches!(parsed.kind, Kind::Headers) {
+                    // Headers with no start line: a last line that is cut short is no body.
+                    parsed.chunked = false;
+                    return parsed;
+                }
                 // Not a header: the body starts at this line.
                 break;
             };
@@ -914,45 +531,21 @@ impl Parsed {
             } else if name.eq_ignore_ascii_case(b"content-encoding") {
                 parsed.encoding = Some(value.to_vec());
             } else if name.eq_ignore_ascii_case(b"transfer-encoding") {
-                parsed.chunked |= value
-                    .to_ascii_lowercase()
-                    .windows(7)
-                    .any(|w| w == b"chunked");
+                parsed.chunked |= http::Coding::of(value) == http::Coding::Chunked;
+                parsed.packed |= packed(value);
             }
         }
         parsed.body = m.get(pos..).unwrap_or_default().to_vec();
+        // (headers alone, with no body behind them)
+        parsed.chunked &= !matches!(parsed.kind, Kind::Headers) || !parsed.body.is_empty();
         parsed
     }
-}
-
-/// The data of a chunked body: each chunk is a size line (leading hex digits; extensions are
-/// ignored), the data and a line end, up to a chunk of size 0 (or a size line with no digits).
-fn dechunk(body: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(body.len());
-    let mut pos = 0usize;
-    while let Some((size_line, next)) = http::line(body, pos) {
-        let size = size_line
-            .iter()
-            .map_while(|&c| char::from(c).to_digit(16))
-            .try_fold(0usize, |acc, v| {
-                acc.checked_mul(16)?.checked_add(v as usize)
-            });
-        let Some(size) = size.filter(|&n| n > 0) else {
-            break;
-        };
-        let end = next.saturating_add(size).min(body.len());
-        out.extend_from_slice(body.get(next..end).unwrap_or_default());
-        pos = match http::line(body, end) {
-            Some((_, after)) => after,
-            None => break,
-        };
-    }
-    out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::http::dechunk;
 
     #[test]
     fn chunked_bodies() {
@@ -968,7 +561,7 @@ mod tests {
     #[test]
     fn parsed_messages() {
         let m = b"POST /a?b HTTP/1.1\r\nHost: h:8080\r\nContent-Type: text/plain\r\n\
-            Transfer-Encoding: Chunked\r\nContent-Encoding: gzip\r\n\r\nBODY";
+            Transfer-Encoding: chunked\r\nContent-Encoding: gzip\r\n\r\nBODY";
         let p = Parsed::new(m, Compat::default());
         assert!(matches!(&p.kind, Kind::Request(u) if u == b"/a?b"));
         assert_eq!(p.host, b"h:8080");

@@ -444,6 +444,33 @@ def odd_lines(p: Ports) -> None:
     c.close()
 
 
+def cuts_and_tunnels(p: Ports) -> None:
+    """Messages cut behind a blank line (#853, #854), malformed chunks and what is posted
+    inside a CONNECT tunnel (#304)."""
+    head = b" HTTP/1.1\r\nHost: h.example\r\nContent-Length: 6\r\n\r\n"
+    c = p.conn()
+    c.send(0, b"\r\nPOST /blank" + head + b"abc")
+    c.send(0, b"def")
+    c.send(0, b"POST /after-blank" + head + b"ghijkl")
+    c.send(0, b"\r\nPOST /cut-line HT")
+    c.send(0, b"TP/1.1\r\nContent-Length: 2\r\n\r\nmn")
+    c.close()
+    chunked = b" HTTP/1.1\r\nHost: h.example\r\nTransfer-Encoding: chunked\r\n\r\n"
+    c = p.conn()
+    c.send(0, b"POST /lost-cr" + chunked + b"3\r\nabc\r\n0\r\n\r")
+    c.send(0, b"\n")
+    c.send(0, b"POST /no-size" + chunked + b"3\r\nabc\r\nzz\r\n")
+    c.close()
+    for port in (1, 80):
+        c = p.conn(sport=3128)
+        c.send(0, req("CONNECT", f"inner.example:{port}", H))
+        c.send(1, resp("200 OK", []))
+        c.send(0, b"POST /inside-%d" % port + head + b"inside")
+        c.send(1, ok(b"reply"))
+        c.send(0, b"POST /second-%d" % port + head + b"second")
+        c.close()
+
+
 def scenarios(cap: Capture) -> None:
     p = Ports(cap)
     names(p)
@@ -455,6 +482,7 @@ def scenarios(cap: Capture) -> None:
     switches(p)
     udp(cap)
     odd_lines(p)
+    cuts_and_tunnels(p)
 
 
 def main() -> None:

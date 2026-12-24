@@ -229,6 +229,11 @@ impl Held {
         self.waiting.push(Record::new(start, data, frame, seen));
     }
 
+    /// Whether any record waits for bytes.
+    pub(crate) fn waiting(&self) -> bool {
+        !self.waiting.is_empty()
+    }
+
     /// Whether a segment of `len` bytes is part of a waiting record.
     pub(crate) fn waits(&self, seq: u32, len: usize) -> bool {
         self.waiting

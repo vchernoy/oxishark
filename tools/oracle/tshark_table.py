@@ -88,6 +88,29 @@ def unescape(text):
     return "".join(out)
 
 
+def drop_copied_uris(row, requested):
+    """tshark 4.4 and 4.6 copy the URI of the request onto the response that answers it, as a
+    generated `http.request.uri` (a known difference, #64); 4.2 does not. It is not in the bytes of
+    the frame, so it is dropped from the reference: all of them in a frame with no request, and
+    otherwise one for each URI more than there are requests, always one that an earlier request of
+    the conversation had. `requested`: those, by `tcp.stream` (empty before the first row)."""
+    earlier = requested.setdefault(row.get("tcp.stream", ""), set())
+    methods = [m for m in row.get("http.request.method", "").split("|") if m]
+    if not methods:
+        if row.get("http.response.code") or row.get("http.response"):
+            row["http.request.uri"] = ""
+        return
+    uris, kept = row["http.request.uri"].split("|"), []
+    copies = len(uris) - len(methods)
+    for uri in uris:
+        if copies > 0 and uri in earlier:
+            copies -= 1
+            continue
+        kept.append(uri)
+        earlier.add(uri)
+    row["http.request.uri"] = "|".join(kept)
+
+
 def run(pcap, protocols=None, extra_opts=None):
     """Returns (columns, rows); rows is a list of field->string dicts ('' if absent)."""
     protocols = protocols or list(PROTOCOLS)
@@ -125,14 +148,12 @@ def run(pcap, protocols=None, extra_opts=None):
     header = lines[0].split("\t")
     assert header == cols, (header, cols)
     rows = []
+    requested = {}
     for ln in lines[1:]:
         vals = ln.split("\t")
         vals += [""] * (len(cols) - len(vals))
         row = dict(zip(cols, vals, strict=False))
-        # tshark 4.6 copies the matched request's URI onto response frames (a generated field);
-        # 4.2 does not. It is not in the bytes, so drop it from the reference.
-        if row.get("http.response.code") and not row.get("http.request.method"):
-            row["http.request.uri"] = ""
+        drop_copied_uris(row, requested)
         rows.append(row)
     return cols, rows
 

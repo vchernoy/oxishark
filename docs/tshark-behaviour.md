@@ -130,8 +130,7 @@ Rules found by cross-checking (all in `crates/oxishark-core/src/dissect.rs` with
     ends the message, with the remainder read as the next one. A length that announces more than the segment carries (issue #95; observed on 4.2.2, 4.4.19, 4.6.4 and 4.6.10 with
     `-T fields -e frame.number -e dns.id -e tcp.reassembled.length -e tcp.segment` on scapy captures of one flow with the messages
     cut at chosen places, and on 10 captures of 40 randomly segmented flows each; the cases are in `crates/oxishark-core/tests/dns_tcp.rs`).
-    Sequence numbers are not looked at (a gap or a repeated number changes nothing), only the order of the frames; a repeated or
-    reordered segment that tshark flags as such can still take part in a reassembly there, which we do not reproduce:
+    What lost, late and repeated segments do with reassembly on is the same as for HTTP: see "Lost, late and repeated segments" below.
     - **Reassembly off** (`-o tcp.desegment_tcp_streams:FALSE`), and only with `tcp.analyze_sequence_numbers` on (default;
       with it off every segment is read from its own first byte): the message is dissected as far as the segment goes (`dns.id`,
       no `dns.qry.name` if the question is cut), and the missing bytes are taken from the start of the next segments of the same
@@ -142,6 +141,9 @@ Rules found by cross-checking (all in `crates/oxishark-core/src/dissect.rs` with
       the one that began the message) and `tcp.segments`. Whole messages after it in the same frame are shown too; an unfinished one
       at its end begins a new reassembly that starts at this frame. When only one byte (half a length) was waiting, the
       reassembly takes the whole next segment and `tcp.reassembled.length` is the size of the one byte plus that segment.
+    - **A segment cut short by the capture** (snaplen) is not reassembled, it is read by itself; a message in it that is longer than
+      the segment covers the next segments, with reassembly on too: they show nothing up to its end (4.2.2, 4.4.7 and 4.6.4, 128
+      captures of five messages with one segment cut).
   - `dns.a` is taken from the first 4 bytes of data for any data length >= 1, and the record class must be IN (1; for
     mDNS the high bit of the class is ignored). Records with names in the data (NS, CNAME, SOA, PTR, MX, SRV, ...) and OPT
     are dissected: a name or option past the end of the message ends the parsing (tshark: "Malformed Packet"), and the other records
@@ -244,10 +246,10 @@ Rules found by cross-checking (all in `crates/oxishark-core/src/dissect.rs` with
     - data that ends in the method (`GET`, `GET `) or in a header line with no colon yet (`GET /a HTTP/1.1`, then `Ho`)
       shows the other fields and no kind; `GET /`, `Host:` and a finished line with no colon have it. This is what
       a request cut inside a header name looks like with reassembly off;
-    - with reassembly on, the segment that completes the message has the value, like the other fields. Known gap: a blank line
-      and then a start line that the segment cuts gives oxishark the value too early.
+    - with reassembly on, the segment that completes the message has the value, like the other fields.
   - Headers: the name is case-insensitive, with the colon immediately after the name (`Host :` and `Host\t:` do not match). `Host`
-    has spaces and tabs trimmed on the left. `Content-Length` only from digits (trailing spaces are fine), the last
+    has spaces and tabs trimmed on the left. `Content-Length` only from digits (a `+` in front and white space
+    with anything behind it are fine: `+5`, `5 5`, and also `-0`; `5abc`, `0x10`, `-1` and an empty value are not) up to 9223372036854775807; the last
     value wins, a bad value cancels the earlier one (and gives no field). A line starting with a space or tab
     is a continuation and no header itself (` Host: q` gives no `http.host`, `\tContent-Length: 2` no length). The header lines
     after it are read as usual, whether it follows the request line, the status line or another header, and also after two
@@ -261,12 +263,23 @@ Rules found by cross-checking (all in `crates/oxishark-core/src/dissect.rs` with
     complete message that starts with a lone LF or a lone CR shows no `http.*` field, whatever follows (`\nPOST /a HTTP/1.1`, `\nHTTP/1.1 200
     OK`, `\nHost: h`; #301), and the messages behind it in the same segment are not read either. The next segment is. The
     same with reassembly on, where such a segment does not start a reassembly (4.2.2, 41 cases on ports 80, 8080, 1900 and a
-    free one; the issue saw it on 4.4.19 and 4.6.10 too). Once the conversation is HTTP, 4.2.2 still counts such a segment as
-    `http` (`-Y http`, `-z io,phs`); oxishark does not, as for other segments without fields (#43). A line ends at the first
-    CR or LF.
-  - Body: 1xx/204/304 have none, whatever the headers say. Otherwise `Transfer-Encoding: chunked` takes precedence over
-    `Content-Length`: the chunk size is the leading hexadecimal digits (no digits means 0); after the zero chunk
-    come trailers up to an empty line, and an empty line instead of a size eats the remainder. Then `Content-Length` bytes.
+    free one; the issue saw it on 4.4.19 and 4.6.10 too). A line ends at the first CR or LF.
+  - Data that starts no message is still `http` in `-z io,phs` and for `-Y http`, without fields, when the payload goes to HTTP:
+    from the first segment of the conversation that held a request or a response on (a `NOTIFY` does not count), also behind a
+    message in the same segment (`http:http`), with reassembly on and off (#264; `corpus/http_cuts`). `-Y http` is not there yet
+    in oxishark for such a segment (#43).
+  - A segment the analysis calls a retransmission, out of order or a keep-alive is not dissected, with reassembly off too (a
+    spurious retransmission is, up to 4.4), and leaves no trace: `abcdefgh` at 28, `GET /a HTTP/1.1` at 1, `ijklmnop` at 36 with
+    `-o tcp.desegment_tcp_streams:FALSE` shows `tcp` on all three frames (port 80), and on port 5001 the heuristic does not take the
+    conversation. Nor does such a `101` with `Upgrade` or an HTTP/2 preface end HTTP, or a `CONNECT` or its 200 open a tunnel
+    (4.2.2, 4.4.7 and 4.6.4; `LATE_CASES` in `gen_tcp_cases.py`).
+  - Body: 1xx/204/304 have none, whatever the headers say, but a `Content-Length` on them takes the bytes that are there, unless the
+    headers say chunked too: `HTTP/1.1 304 X`, `Content-Length: 5`, `Transfer-Encoding: chunked`, blank line and a `201` in one segment
+    show `304,201` (4.2.2, 4.4.7 and 4.6.4, reassembly on and off; `NO_BODY_CASES` in `gen_tcp_cases.py`). Otherwise
+    `Transfer-Encoding: chunked` takes precedence over `Content-Length` (see "Chunk size lines" below for the sizes); after the zero chunk come trailers up to an empty line, and an
+    empty line in front of the first chunk eats the remainder. Chunk data that runs past the
+    segment, and up to 4.2 a last chunk with nothing behind its size line, make the packet malformed: the message keeps its fields and
+    nothing after it is read. Then `Content-Length` bytes.
     With no length: a request has no body; for a response, for a "foreign" message and for NOTIFY/SUBSCRIBE/UNSUBSCRIBE the body runs to the end of
     the data. The next message starts right after the body. In a truncated frame (`orig_len` greater than captured),
     a chunked body eats the remainder, and a request line cut off at a CR at the end of the data does not count as a message.
@@ -331,10 +344,10 @@ only after the analysis (the analysis is shown, the payload is not dissected). `
 analysis created a result for the segment; `initial_rtt` only then.
 **[4.6]** the analysis runs only if the window field is captured (16 bytes of TCP).
 
-**Subdissectors.** With the analysis on, a segment flagged retransmission (any kind, including fast and spurious),
-out-of-order or keep-alive is not handed to HTTP or DNS (preference `tcp.no_subdissector_on_error`, on by default): their fields are absent.
-HTTP leaves out every fast retransmission; other dissectors (TLS, SSH) still get one up to 4.4 and not in 4.6 (`frame.protocols` of
-`corpus/generated/flows_seed2.pcap`, frames 106 and 1911).
+**Subdissectors.** With the analysis on, a segment flagged retransmission, out-of-order or keep-alive is not handed to HTTP or DNS
+(preference `tcp.no_subdissector_on_error`, on by default): their fields are absent. That is the whole story with reassembly off
+(**[4.6]** a fast or spurious retransmission is dropped too, up to 4.4 it is read); with reassembly on it depends on the flag, the
+release and what was read before: see "Lost, late and repeated segments" below.
 A *spurious* retransmission (a segment entirely below the peer's last ACK) is different between releases
 (`corpus/tcp_cases`, `tools/corpus/gen_tcp_cases.py`, issue #349): with reassembly on (`tcp.desegment_tcp_streams:TRUE`) its
 `http.*` fields are absent on 4.2.2, 4.4.19 and 4.6.10; with reassembly off they are present on 4.2.2 and 4.4.19 and absent on
@@ -412,7 +425,7 @@ and switched off with `-o tcp.desegment_tcp_streams:FALSE` (the stage 0 and flow
 `tcp.reassembled.length`, `tcp.segment.count`, `tcp.segment`, `tcp.segments` and the `http.*` fields, on the generated
 HTTP conversations of `corpus/reasm/` (one request at a time, no loss, segments cut at the MSS or at random places;
 tshark 4.2.2 and 4.6.10; `tools/corpus/gen_reasm.py`). `corpus/reasm_edge/` (pipelined messages, loss, reordering,
-repeats, tiny segments) agrees on 99.97% of the cells; `make oracle` prints it, see "Known differences" below.
+repeats, tiny segments) agrees on 100% of the cells on 4.2.2, 4.4.7 and 4.6.4; `make oracle` checks it.
 
 **What is produced.** The frame that completes a message carries the message's fields (`http.*`) and
 `tcp.reassembled.length` (the bytes of the message), `tcp.segment.count`, `tcp.segment` (the frame numbers, one value
@@ -427,6 +440,25 @@ observed, not necessarily its intent.
 - The headers are cut (no blank line yet), or the last line is unterminated: one more segment is awaited, and the
   segment that completes the headers joins the message whole, so `tcp.reassembled.length` counts all bytes received in
   order up to its end.
+- **Where a message starts** (4.2.2, `corpus/tcp_cases` and `corpus/http_cuts`, #853, #854). One blank line (CRLF) in front of the first
+  line belongs to what came before: the bytes a `Content-Length` promises are counted from the end of the headers, and
+  `tcp.reassembled.length` leaves the blank line out. Example, port 80: `\r\nPOST /b HTTP/1.1\r\nContent-Length: 4\r\n\r\nxx`, then `xx`,
+  then a `GET`: the second frame shows the `POST`, the third the `GET`. Of several start lines in one header section
+  the message starts at the first one (its length counts all of them). When the segment cuts the start line behind the
+  blank line (`\r\nGET /a HT`, `\r\nHTTP/1.1`, or behind a complete message `...\r\n\r\n\r\nGET /a HT`), the line is waited for if its first
+  byte is printable ASCII and the segment with the rest shows the message; except when exactly one byte follows the blank
+  line (`\r\nG`, then `ET /a HTTP/1.1...`): it is not waited for and the second segment is read on its own.
+- **What is waited for and what is shown are read separately** (4.2.2, `corpus/tcp_cases`, `corpus/http_cuts`, #88, #853). What is waited for goes by the
+  first line only: it says whether the message is a request or a response and with which code. Every line up to the blank
+  one is a header line for this purpose, a second start line and a line with no colon included, and the last
+  `Content-Length` and any `Transfer-Encoding: chunked` among them count. The fields begin anew at every further start line
+  and stop at a line with no colon. So `HTTP/1.1 200 OK`, `HTTP/1.1 304 NM`, blank line in one segment runs to the FIN (the first line has a
+  body), and the other way round it is complete at the blank line. The rest of the segment behind the message is read by the last start line.
+- **Values of `Content-Length`** (4.2.2, `LENGTH_CASES` in `gen_tcp_cases.py`, #88). A value the fields accept and that is below 2147483648 is waited
+  for. Any other value counts as if the header were not there, unless a good value came before it: then a value that is no
+  number (`5 5` is none here) means a body of 0 bytes (as does `-0`, alone too), one from 2147483648 on or down to -2147483648 and below is a body that never
+  ends, and a negative one in between makes the packet malformed: it shows nothing, nothing is waited for and the next
+  segment is read on its own.
 - A chunked body waits for the last chunk (`0` and the trailer). With a `Content-Length` the body is waited for
   exactly; the length is then exact and bytes after it start a new message. A response without length runs to the
   FIN: the frame with the FIN completes it (a FIN that arrives when the headers were completed by a later segment and
@@ -434,15 +466,38 @@ observed, not necessarily its intent.
 - Observed on 4.2.2 (`corpus/tcp_cases`, #87): a request whose body is still missing (a `PUT` with `Content-Length: 400` and 100 bytes
   sent) is not yet the newest request: a `HEAD` before it still makes the next response bodyless. The request counts once its
   message is complete (the segments that finish its body).
-- Observed on 4.2.2 (`corpus/tcp_cases`, `chunk_*`, #88): where a chunked body ends, one request per stream, `-o tcp.desegment_tcp_streams:TRUE`:
-  a finished chunk size line that is no number (`zz`, `G`, an empty one at the start, `-1`, a size of `ffffffff` or more) ends the body
-  and the rest of the data belongs to it (a `GET` behind it is not read); the same line without its line end is waited for, as is a
-  size up to `80000000` with the data missing. After a chunk an empty size line ends the body there (a `GET` behind it is read). After the
-  chunk data anything but CRLF or LF ends the body (`5\r\nhelloXX0\r\n`), a lone CR at the end is waited for. After the last chunk (`0`)
-  one finished trailer line is enough, with no blank line; a blank line ends the body there; with nothing after `0\r\n` it waits.
+- **Chunk size lines** (4.2.2, 4.4.7 and 4.6.4 alike; `SIZE_CASES` and `CHUNK_END_CASES` in `gen_tcp_cases.py`, about 100 size lines and
+  100 ends of a body with a second response behind them, in one segment and in two, reassembly on and off; #88). Two readings of
+  one line, `HTTP/1.1 200 OK`, `Transfer-Encoding: chunked`, blank line, `<size line>`, data:
+  - *What is shown* takes the number C's `strtoll` reads in base 16: white space, a sign and `0x` may stand in front (` 6`, `+6`, `0x6`, `6g`
+    and `6;a=b` are 6), no digits are 0 (`zz`, `0x`, `_6`, `- 6`), a number that does not fit a signed 64-bit one is the greatest or the
+    least that does, and only the low 32 bits count (`100000006`, `7fffffff00000006` and `-fffffffa` are 6; `8000000000000006`,
+    `ffffffff00000006` and `ffffffffffffffffff` are ffffffff; `-8000000000000006` and `-10000000000000006` are 0). A size above 0x80000000 (`-1`, `80000001`) makes the packet malformed. Data with a blank line in
+    it tells 6 from 0: `a\r\n\r\nb`.
+  - *What is waited for* takes only digits, with `0x` or not, at most 80000000, and behind them the end of the line, a space, a tab, a semicolon
+    or a NUL. The missing data of `6`, `0x6`, `6 a` and `80000000` is waited for. Any other finished line (`+6`, ` 6`, `6g`, `zz`, `-0`, `100000006`,
+    `80000001`) completes the message there, whatever the data says. A size line without its line end is waited for.
+  - Two bytes after the data of a chunk are passed over, whatever they are: `5\r\nhelloXX0\r\n\r\n` and `5\nhello\n\n0\n\n` are read like the
+    correct body, `5\r\nhello\n0\r\n\r\n` loses its `0`. Both are waited for.
+  - An empty line in place of a size line completes the message. In front of the first chunk it takes the rest of the data. Behind a chunk the
+    rest is read as a new message, which may have one CRLF in front: `5\r\nhello\r\n\r\n` and a response in one segment show both.
+  - After the last chunk (`0`) one finished trailer line is enough, with no blank line; a blank line ends the body there; with nothing after
+    `0\r\n` it waits.
+- **Malformed ends** (`MALFORMED_CASES`, #88). A packet that tshark takes for malformed keeps the fields read so far, but the frame
+  shows no `tcp.reassembled.*` and no `tcp.segments`, and nothing behind that point is read or waited for:
+  - `0\r\n\r` at the end of a chunked body (a trailer line that is a lone CR): the message shows nothing at all, and the `\n` that
+    follows completes nothing. The same for a finished trailer line without its LF (`0\r\nA: b\r`);
+  - a chunk with missing data or a size that is too big, where nobody waits for it: behind a response to HEAD, in
+    header lines with no start line, behind a size line that is not waited for (`+5\r\nab`), and without reassembly;
+  - **4.2.2 only**: a last chunk with at most one byte behind its size line, in the same places: `2\r\nab\r\nzz\r\n`, `0\r\n\n`, and `0\r\n\r`
+    behind HEAD. 4.4.7 and 4.6.4 show `tcp.reassembled.length` there. oxishark does so from `Compat::V44` on;
+  - data that ends right behind the method or in a header line with no colon yet, where nobody waits for the rest.
+- **A chunk of any size** (4.2.2, #810). One chunk of 300 KB, 5 MB and 60 MB in a response, and several chunks of more than 256 KiB in a row, are one
+  message: `http.response.code`, `tcp.reassembled.length` and `tcp.segment.count` on the segment with the last chunk.
 - Observed on 4.2.2 (`corpus/tcp_cases`, `bad_line_*`, `length_*`, #88): a header line with no colon does not stop tshark from reading the
   headers that follow it: a `Transfer-Encoding: chunked` line before or after it makes the body chunked (a missing chunk is waited for, `0\r\n\r\n`
   completes the request), a `Content-Length` before it counts unless another one follows it (the last one wins).
+  Without a second one the body starts at the bad line for the fields, so nothing behind the message is read in that segment.
 - Observed on 4.2.2 (`corpus/tcp_cases`, #87): header lines with no request or status line (`User-Agent: ...` with a `Content-Length`
   bigger than the data, in the first segment seen of a stream) do not start a reassembly, with or without a blank line in front;
   the following segments show no reassembly fields.
@@ -457,37 +512,69 @@ observed, not necessarily its intent.
   so a second response in the same segment starts after them; with no length at all the rest of the segment belongs to it
   and a cut second response is never completed (`corpus/tcp_cases`, `head_reply_*`; found on `reasm_edge` frame 1052 of
   the #86 pipeline reproduction; 4.2.2, 4.4.19, 4.6.10). Not so for 1xx, 204 and 304, which keep ending at their headers.
+  A `1xx` response in front of the answer leaves the HEAD to the next one: `100 Continue` and then two responses with a
+  `Content-Length` are all complete at their headers, the one after them is not. Behind the first answer a `1xx` is one of the
+  two (4.2.2, `HEAD_CASES`; other versions not looked at). A response to HEAD that says it is chunked is complete at its headers, and the
+  chunks that follow in the same segment are its body; the message behind them is read.
 - Port 80 and the heuristic: on port 80 any unterminated first line is waited for. Elsewhere tshark's heuristic must
   recognise the first segment; once it did the conversation is bound to HTTP and every later segment of it goes to
-  the HTTP dissector, a partial first line included. Port 443 goes to TLS and behaves differently; it is not covered.
-- A segment that is flagged by the analysis as retransmission, out of order or keep-alive shows no `http.*`, but a
-  flagged segment that completes a message keeps its `tcp.reassembled.*` fields. A retransmission of the first segment
-  does not join the message unless it brings more bytes than are held (see below); one in the middle is listed in
-  `tcp.segment` and counted.
-- **Flagged segments and a message that waits for its headers** (issues #87, #93, #349; probes made with
-  `tools/corpus/gen_tcp_cases.py`, `retransmit_*` and `late_piece_completes`; 4.2.2, 4.4.19 and 4.6.10 alike unless noted).
-  A request is cut in pieces P0, P1, ... and the last one holds the blank line.
-  - A segment the analysis flags as retransmission, out of order or keep-alive (not a *spurious* retransmission) that joins such a
-    message with new bytes **completes** it, whatever the bytes hold: nobody dissects the segment, so nobody asks for one more.
-    The segment shows `tcp.reassembled.length` and `tcp.segment` but no `http.*` (**[4.2, 4.4]**; on **[4.6]** the message is
-    put together as well but no reassembly field is shown on the flagged frame). The bytes after the flagged segment are
-    not read as a message and no body is waited for. A flagged segment learns no length: a header block it completes
-    waits no `Content-Length` body.
-  - A spurious retransmission that joins is dissected like any segment: it completes the message only when the headers end in it.
-  - **The segment after a retransmission of a held segment is counted and listed twice** (`tcp.segment.count` grows by one,
-    the frame appears twice in `tcp.segment`) **and does not complete the message**, even when it holds the blank line; the
-    segment after it does. Exception: a segment of one byte is not doubled and completes. Seen when the retransmitted piece is
-    any but the first (a retransmission of the first piece is not listed at all). Where the retransmitted piece is the one
-    before the last, the message never completes (the last piece is the doubled one). 4.0.17 neither lists the retransmission nor
-    doubles anything.
-  - **A segment after a hole starts a message of its own and the one in the making stays waiting** (the analysis marks it
-    "previous segment not captured"): a later segment inside the first message (a spurious retransmission, the late piece)
+  the HTTP dissector, a partial first line included.
+- **Lost, late and repeated segments** (issues #87, #88, #93, #349, #728; HTTP and DNS over TCP with reassembly on; 4.2.2, 4.4.7 and
+  4.6.4, probes with one conversation per case, then thousands of random conversations; 188 of them are `LOSS_CASES` in
+  `tools/corpus/gen_tcp_cases.py`, and what tshark shows for those is in `crates/oxishark-core/tests/golden/tcp_loss_*.txt`).
+  **What a segment may do** follows from its analysis flag:
+
+  | Flag | up to 4.4 | 4.6 |
+  |---|---|---|
+  | none, only "previous segment not captured" or "ACKed unseen segment" | read | read |
+  | keep-alive | joins, not read | joins, not read |
+  | retransmission | joins, not read | read if new, else joins |
+  | out of order | joins, not read | read |
+  | fast retransmission | read | read if new, else joins |
+  | spurious retransmission | read if new, else joins | read if new, else joins |
+
+  - *read*: it joins the message in the making, or starts one of its own.
+  - *joins*: it is dissected only as part of a message in the making; what it completes is shown (`http.*` and `tcp.reassembled.*`),
+    what stands behind the message in the segment is not. Alone it shows nothing.
+  - *joins, not read*: with new bytes in order for a message that still waits for its headers or chunks it **completes** it, whatever
+    the bytes hold; the frame shows `tcp.reassembled.*` and no `http.*`, and no length is learned from it.
+  - *new*: no data at or behind its first byte was read before. So with the ACK captured in front of the data it acknowledges
+    (`ACK 336`, then `HTTP/1.1 200 OK ...` with bytes 0 to 336), tshark calls the data a spurious retransmission and still reads it. Only
+    what follows the end of the message in such a segment is lost. Up to 4.4 a segment out of order counts as read, a retransmission does not.
+  - A segment **cut short by the capture** (snaplen) and the **first fragment** of an IP datagram (`ip.defragment:FALSE`) are left out of
+    the reassembly: they are read alone, as with reassembly off, also when they are repeats. Chunks are walked in a cut segment from 4.4 on.
+
+  **Where a segment belongs.** The waiting message that begins last in front of the segment has it, or none does; the last message
+  put together counts among them, and a segment that begins inside that one is looked at again from its end on.
+  - At the very start of a waiting message, it joins only when it is longer than what the message is known to need: its whole length
+    if that is known, or more than one byte more than is held. Otherwise it shows nothing and is not counted.
+  - A segment after a hole starts a message of its own and the one in the making stays waiting: a later segment inside the first
     joins it, one past it joins the second.
-  - **A repeat of the first segment (same sequence number) that brings more bytes than the pending message holds joins it**
-    (flagged or not): 6 bytes pending, then the same sequence number with 47 bytes: `tcp.segment.count` 2, and `tcp.segment`
-    lists the first frame (the repeat too when its bytes agree with the held ones; not when they differ). A flagged one completes the
-    message with `tcp.reassembled.length` the longer length. Once complete, a further repeat is nothing. A repeat that is not longer
-    than what is held does not join (`corpus/generated/edge_seed2.pcap`, frames 1687 and 1707).
+  - A message whose length is known but that has a hole: the bytes of a segment behind the end of it are read as the next message at
+    once (unless the segment was sent again). Lost segments so hide one message, not the ones after it.
+
+  **A repeat in the middle of a message that waits for its headers or chunks** is counted and listed. From then on the message is
+  said to end one byte behind what is held, so **the next segment is counted and listed twice** (its first byte, and the rest) **and does
+  not complete the message**, even when it holds the end; the segment after it does. A segment of one byte is not doubled. Nothing of this
+  when only one segment is held, nor for a repeat of the first. A message of which the last piece is the doubled one is never shown.
+  A keep-alive that repeats the last byte of what is held is such a repeat; for a body of known length repeats change nothing.
+
+  **When the message behind the one just completed began in front of the current segment** (early data, or a doubled segment), no new
+  reassembly begins: the old one goes on, the next segments show the messages in it anew, without `tcp.reassembled.*`, until the end of
+  that next message is there. oxishark gives this up when more than 16 KiB are held.
+
+  **FIN.** A response that runs to the FIN whose headers were completed by a later segment, with no new data after that one, does not
+  end at the FIN. The layers of a message that a FIN ends come behind the reassembly's (`tcp.segments` in front of `http`), on 4.6 only when
+  the FIN has no data of its own.
+- **Protocols whose messages start with a length of four bytes** (SAP on ports 3200 and 40000, Kerberos on 88; 21 payloads, 4.2.2, 4.4.7 and
+  4.6.4): with reassembly on a first segment shorter than its first message shows no layer above `tcp`, so `GET /` on port 40000 shows nothing.
+- **Channels of RPC over HTTP** (#856; 4.2.2 and 4.6.4): `RPC_IN_DATA` and `RPC_OUT_DATA` requests with a `Content-Length` of 131072 or more
+  do not wait for their body, a `POST` with the same length does. `RPC_CONNECT` and `CCM_POST` are methods too.
+- **`Transfer-Encoding` values** (#87; 4.2.2, 4.4.7 and 4.6.4; 25 values with and without `Content-Length`, one to three segments). What is
+  shown and what is waited for go by different rules. The body is *shown* as chunked when an item of the comma-separated list starts with
+  `chunked` in lower case (`gzip, chunked`, `chunkedx`; not `Chunked`). The reassembly *waits* for the last chunk when the value starts with
+  `chunked` in any case, and otherwise for the `Content-Length` or the FIN. With any other `Transfer-Encoding` line the body that is shown
+  takes the rest of the data, whatever `Content-Length` says: `identity` with a length of 3 in front of 10 bytes shows one message.
 - **After a header line with no colon the reassembling dissector still waits for the blank line** (observed with synthetic
   captures, 4.2.2 and 4.6.10; without reassembly the line ends the headers at once, as above). `GET / HTTP/1.1\r\nHost: a\r\nbogus\r\n`
   in one segment is not complete; the segment that brings `\r\n` (or any line and then the blank line) completes it, and a request
@@ -516,7 +603,8 @@ observed, not necessarily its intent.
   two `Connection` headers change nothing (synthetic captures with each variation match).
 - **Spurious retransmissions and reassembly** (issue #556, same capture, frames 1301, 5124, ...): a segment the analysis
   calls a spurious retransmission (data that was acknowledged and is sent again) shows no `http.*` fields when TCP reassembly
-  is on, also when it holds a whole message (`http.response.code`, `http.content_length` empty). With reassembly off the
+  is on, also when it holds a whole message (`http.response.code`, `http.content_length` empty), unless the data is new or completes a
+  message (see "Lost, late and repeated segments"). With reassembly off the
   same frame shows them on 4.2.2 and 4.4.19; **[4.6]** (4.6.4 and 4.6.10) shows none there either. Seen for responses and requests, in one segment or several, and in the middle of a message in the
   making.
 - **A segment that overlaps the end of a finished message by one byte** (issue #202; identical on 4.2.2, 4.4.19 and 4.6.10; probe
@@ -535,22 +623,92 @@ observed, not necessarily its intent.
   the message: `tcp.segment.count` counts it, `tcp.segment` does not). Only the bytes held (headers, chunks) are compared:
   a conflicting overlap inside a `Content-Length` body is not noticed.
   Checked on `corpus/overlap` (`tools/corpus/gen_overlap.py`, 100% on 4.2.2 and 4.6.10 in `make oracle`; 4.4.19 agrees on the
-  `http.*` and `tcp.*reassembled*`/`tcp.segment*` cells). On 4.6.10 a *flagged* segment (overlap of two bytes or more) that completes
-  a message shows `http.*`, on 4.2.2 and 4.4.19 it does not; that part is #93 and stays out of the corpus.
+  `http.*` and `tcp.*reassembled*`/`tcp.segment*` cells). A *flagged* segment (overlap of two bytes or more) that completes a message
+  shows `http.*` on 4.6.10 and 4.6.4, on 4.2.2 and 4.4.19 it does not.
   A segment that starts with a line feed (a message cut between CR and LF, then repeated bytes) shows no `http.*`, whatever
   came before (#301).
 
 **Bounds.** A message in the making holds its bytes only while its headers or chunks are incomplete (at most 256 KiB
-per message, then it is given up and its segments show no `http.*`); a `Content-Length` or FIN-ended body keeps only
+per message, then it is given up and its segments show no `http.*`); a `Content-Length` or FIN-ended body and the data of
+a chunk that is longer than that keep only
 the offsets and the list of frame numbers (at most 65,536 listed, the count keeps going). All held bytes over all
 conversations are limited by `Limits::max_reasm_bytes` (64 MiB, `OXISHARK_MAX_REASM_BYTES`, 0 = no bound): past it the
 conversations seen longest ago are dropped. Numbers in `docs/benchmarks.md`.
 
-**Known differences** (all on `corpus/reasm_edge/`; each is one GitHub issue with a reproduction):
-pipelined messages: the part after the first complete message is handled differently by tshark (#86); loss,
-reordering and repeated segments: hole completion, head state and duplicate frame numbers in `tcp.segment` (#87); the
-random HTTP segments of `corpus/generated` with reassembly on (#88); flagged segments on `web/examples/bad.pcap` (#93); `tcp.reassembled_in` (#89); port 443 (#90);
-tshark 4.6.0 to 4.6.9 not verified here (#91).
+**Known differences**: `tcp.reassembled_in` (#89); the rules for lost, late and repeated segments were not checked on 4.6.10, which is
+taken to be like 4.6.4; `Transfer-Encoding: gzip, chunked` together with a `Content-Length` that ends inside a chunk (tshark: malformed,
+no `tcp.reassembled.*`). 
+A second chunked message that starts in the segment that ends a chunked one, when that one had taken more than one segment and at least
+one whole chunk was passed before the last of them (4.2.2, 4.4.7 and 4.6.4, 120 pairs of chunk sizes and cuts): tshark begins its walk over
+the second one's chunks too far behind, by as many bytes as the last chunk whose size line was there with the segment before stands behind the
+start of the first body. For chunks of 3 and 2 bytes that is 8, for 10 and 10 it is 15, for a single one 0 (no difference). When that is behind
+the data, the second message waits for the next segment, and both show there; when no size line is there, it is complete too early. oxishark
+shows it where it ends. Example: segments `<head>3\r\naaa\r\n2\r\nbb\r\n0\r` and `\n\r\n<head>0\r\n\r\n`, where `<head>` is a status line
+and `Transfer-Encoding: chunked`.
+
+**A port of TLS's against a port of HTTP's** (4.2.2, 4.4.7 and 4.6.4 alike, reassembly on and off, #304). The lower port is asked first, but a
+port of TLS's does not take text. `tshark -T fields -e http.request.method -e tls.handshake.type` on a client port of 443, 636, 993,
+4433, 8443 ... (28 ports) against a server port of 80, 591, 1900, 2869, 3128, 5985, 8080, 8088 ... (12 ports), one segment each way of a TLS handshake,
+a cut TLS header, binary junk, text or HTTP: 443 to 8080 shows the TLS handshake and also `GET`; 443 to 80 shows `GET` and no TLS, as 80 is
+the lower one. Such a pair is rare on the wire but is what a tunnel to 443 has when the proxy on 8080 speaks first.
+
+### CONNECT tunnels (#304)
+
+Observed on tshark 4.2.2, 4.4.7 and 4.6.4; 4.4.7 does what 4.2.2 does, and 4.6.4 differs where **[4.6]** says so. (4.6.10 was not at hand;
+oxishark follows 4.6.4 for all of 4.6.) The cases are `CONNECT_CASES` in
+`tools/corpus/gen_tcp_cases.py` and the random `connect_seed*` captures of `tools/corpus/gen_http_cuts.py` (`corpus/http_cuts`), compared with
+reassembly on and off. The proxy ports tried are 80, 443, 3128, 8080 and free ones; everything below holds for all of them unless noted.
+
+**The reply.** When the newest request is a `CONNECT`, a response with a `2xx` code is complete at its headers, whatever they
+promise: `CONNECT h:443 HTTP/1.1` and then `HTTP/1.1 200 OK`, blank line shows `http.response.code` 200 on the reply (with no rule
+like this the message, which has no length, would run to the FIN). Like HEAD this holds for two responses, and `NOTIFY` in between does
+not count. Any other code (`403`, `407`) has a body and waits for it as usual. A newer request, `GET` or `HEAD`, ends the state.
+
+**Which reply opens the tunnel.** Only code 200 (**[4.6]** any `2xx` code: 201, 202, 204, 205, 206, 226 and 299 tried), and only as the last final response of its segment; a `100` in front of
+it changes nothing, and a request line behind it in the same segment leaves the conversation HTTP. After any other code (up to 4.4 also `201`, `204`, `299`) the conversation stays HTTP: a `407`, a new `CONNECT` with credentials and its
+200 on the same connection open the tunnel at the second reply. What follows the headers of the 200 in the same segment is
+the reply's body as long as it promises none (`http:data`). From the next segment on, in both directions, the payload is in the tunnel.
+
+**The port.** What reads the tunnel goes by the port in the URI of the `CONNECT`, the digits behind the *first* colon: `h:443` is 443;
+`h:x`, `[::1]:443` and `http://h:443` count as 0. With no colon at all (`CONNECT h HTTP/1.1`) nothing reads the segments, and they
+are not even `http` in `-z io,phs`.
+
+**Who reads the payload.**
+- Up to 4.4, a port of HTTP's (80, 8080, 3128 ...): nobody. A `GET` in a tunnel to port 80 shows no fields, `frame.protocols` ends in `http:data`.
+- Any other port: the payload is dissected like a TCP segment between that port and the source port of the first segment in the
+  tunnel, a conversation of its own: the lower port first, then the higher one, then the heuristics. So `h:443` shows `tls.*`, `h:22` is
+  SSH, `h:53` DNS, and on a free port (`h:31001`) TLS and HTTP are found by their heuristics. The chain in `-z io,phs` is that of the inner dissector
+  below `http` (`eth:ip:tcp:http:tls`).
+- The *source port of the first segment* matters when the server speaks first: with a proxy on port 80 and `h:443` the ports are 80 and 443,
+  the lower one is HTTP's, and the TLS in the tunnel is not shown at all. With a proxy on 8080 it is (443 is lower).
+  Retransmissions and empty segments are not such a first segment.
+- Up to 4.4, HTTP found by the heuristic shows the message of that segment, and every later segment of the tunnel is `data`. A request cut
+  in two shows only `tcp.reassembled.*` on the second one. If the client speaks first and the port in the URI is the proxy's own port, everything
+  is `data` once the conversation outside went to HTTP by the heuristic.
+- **[4.6]** HTTP in a tunnel is read like any other HTTP: every message, on ports 80 and 8080, on the proxy's own port and
+  on free ones, also when it is cut into several segments (`eth:ethertype:ip:tcp:http:http`).
+- A `CONNECT` that is read inside a tunnel and granted opens a tunnel in the tunnel (**[4.6]** everywhere, up to 4.4 only where HTTP in
+  the tunnel is read at all, which takes a server that speaks first). Its segments are those of one more conversation, with the same rules.
+- **Circles.** To the host and port of a tunnel the segment came through already (`CONNECT h:31001` and in it `CONNECT h:31001`) 4.6.4
+  goes in circles until its limit of 500 layers and prints "Dissector bug, protocol HTTP"; the segments show nothing, and `-z follow,tcp` leaves some of their bytes out. What is compared is
+  the text in front of the first colon and the number behind it: `h:31001` and `h:031001` are the same, `x` is 0 (`h:x`, `h:0`),
+  bytes above 0x7f are all alike; `h:31001` in `i:31001`, `H:31001`, `h:31002` or `h:65536` in `h:0` are tunnels like any other
+  (proxy on 8080, `CONNECT p2:8080`, `CONNECT p3:8080`, `CONNECT www:443`, each with its 200, then TLS: every TLS record shows). The port of
+  the other end counts too, so there are no circles when the server speaks first in one of the two and the client in the other.
+  oxishark shows nothing in circles and more than 16 tunnels deep.
+- A 200 that is sent again after data went through the tunnel changes nothing (with reassembly off 4.2.2 and 4.4.7 dissect it, and on a free port
+  its heuristic can take the conversation inside: TLS is not shown any more).
+
+**Reassembly.** TLS records cut over several segments of the tunnel are put together as outside (`tcp.reassembled.*`), and a segment that
+arrives before the reply was seen is read as HTTP: a TLS record there shows nothing and is not read again later.
+
+`--export-objects` follows the same rules: HTTP in a tunnel is a file only where its fields are shown, and the `CONNECT` and its
+200 have none. `-z follow,http` is not supported by oxishark.
+
+Not modelled: protocols that put segments together themselves (SMTP, IRC, DNS over TCP) inside a tunnel; and two cases of a server that
+speaks first. A tunnel is known to tshark by the host and port in the URI and the port at the other end, which is then the proxy's: two TCP
+connections to one proxy with a tunnel to the same `h:31001` share what is known of it, a tunnel opened inside it included. And when the server speaks first in a tunnel and in the one inside it,
+some segments show other fields (4.2.2, 4.4.7 and 4.6.4: `h:443` inside `h:443`, proxy on 8080, shows TLS; oxishark nothing).
 
 ## Export objects: `--export-objects http,<dir>` (#50)
 
@@ -575,7 +733,7 @@ out-of-order segment or a keep-alive that completes a message puts it together w
 spurious retransmission, which is read. HTTP over UDP (SSDP, port 1900) is read one datagram at a time; a datagram
 the capture cut short gives nothing.
 
-**Bodies.** The chunked transfer coding is undone (sizes are the leading hex digits of the size line; extensions
+**Bodies.** The chunked transfer coding is undone (sizes as in "Chunk size lines" above; extensions
 and trailers are dropped). `Content-Encoding` `gzip`, `x-gzip` (the first member only, anything after it ignored, a
 missing trailer is fine), `deflate` (zlib-wrapped or raw), `br` and `identity` are undone, compared without case
 against the value as sent (`gzip ` with a trailing space is unknown). A stream cut short gives what it decoded so far
@@ -602,8 +760,8 @@ directory, including `.` and `..` and files that were there before, gets `(1)`, 
 (`big(1).html`, `a.tar(1).gz`, `(1).hidden`, `.(1).` for `..`), the name before the counter cut so that the whole stays
 within 255 bytes. So nothing is ever written outside the directory.
 
-**Conversations.** After a `CONNECT` and a `2xx` response the conversation is a tunnel (nothing after it is HTTP,
-#304); after a `101` with `Upgrade` or the HTTP/2 preface, likewise. A response to HEAD that says it is chunked has
+**Conversations.** After a `CONNECT` and a `200` the conversation is a tunnel (see "CONNECT tunnels" above for which HTTP in it is
+read); after a `101` with `Upgrade` or the HTTP/2 preface nothing is HTTP any more. A response to HEAD that says it is chunked has
 no body for the reassembly, but tshark walks chunks in the bytes after it: when they end in a chunk of size 0 they
 are its body (a file, empty with `JUNK\r\n` after it) and are used up; when a size line or a chunk runs past the
 segment, the packet is malformed and nothing more in it is read.
@@ -619,14 +777,21 @@ the same type is an error (exit 1).
 is chunked has no body (the next message starts after its headers); a response to HEAD with one of those codes and a
 `Content-Length` takes the bytes the length promises.
 
-**Known differences** (each its own issue): a segment cut short by the capture is not read (#718); a body dissector
-that throws (`image/png` that is no PNG) ends HTTP for the rest of the segment in tshark (#719); a direction whose
-first data segment comes after a gap is `data` in tshark (#720); on 4.6, an out-of-order or retransmitted segment
-with data not seen before is HTTP (and exported) where 4.2 leaves it as TCP (`bad.pcap`, `edge_seed100.pcap`; #728). On the repository captures and the cases above the
-files are identical, and on the seeded corpora of `gen_reasm.py`, `gen_overlap.py`, `gen_detect.py`,
-`gen_http_header.py` and `gen_tcp_cases.py` too; the differences looked at on `gen_http.py` and
-`gen_http_zeek.py --random` are cases of those three issues. tshark 4.4 and 4.6 were not checked by hand (CI compares
-with the tshark it installs).
+**Which messages are put together** follows the HTTP fields, lost, late and repeated segments included (the export uses the same
+reassembly, `reasm::feed`). Also observed (4.2.2, 4.4.7 and 4.6.4, #87):
+- a `Transfer-Encoding` that names a compression (`gzip`, `x-gzip`, `deflate`, `compress`, `x-compress` at the start of a list item, lower
+  case, with no `identity` in front of it) makes the message no file, whatever its body holds;
+- a `NOTIFY`, `SUBSCRIBE` or `UNSUBSCRIBE` behind another request in the same frame takes its place: the reply to the first is named after it;
+- header lines with no start line are no file, nor is a last line of them that is cut short, nor a single byte that starts no message;
+- a segment cut short by the capture is read by itself; it gives a file when the headers in it are whole and it does not end inside a
+  chunk; on 4.2 a chunked message in it is none.
+
+**Known differences** (each its own issue): a body dissector that throws (`image/png` that is no PNG) ends HTTP for the rest of the
+segment in tshark (#719); a direction whose first data segment comes after a gap is `data` in tshark (#720); `object124` of
+`edge_seed100.pcap` on 4.6 (#728); a size line that is no number at the start of a chunked body. On the repository captures and the cases
+above the files are identical, and on the seeded corpora of `gen_reasm.py` (one of 7,000 files differs), `gen_overlap.py`, `gen_detect.py`
+and `gen_http_header.py` too; the differences looked at on `gen_http.py` and `gen_http_zeek.py --random` are odd requests and cases of
+those issues.
 
 ## Application protocol detection (issue #32)
 
@@ -644,7 +809,9 @@ with it on the two seeds `make oracle` uses) and with probe captures that vary o
 - **The HTTP heuristic** needs no method. The first line of the segment (up to the first CR or LF; a CR that is the last byte does
   not count, the line must be terminated) is taken when it ends in `HTTP/1.` and one more character (any case, anything before it, but
   more than just that), or starts with `HTTP/1.` (any case). `FETCH /p HTTP/1.1`, `get / http/1.1`, `X HTTP/1.0`, `AHTTP/1.9` and
-  `http/1.1 200 OK` match; `HTTP/1.1` alone, `GET / HTTP/2.0`, `GET / HTTP/1.11`, `ICY 200 OK` and an empty first line do not. Whether
+  `http/1.1 200 OK` match; `HTTP/1.1` alone, `GET / HTTP/2.0`, `GET / HTTP/1.11` and `ICY 200 OK` do not. Behind an empty first line
+  (`\r\n...`) it is the end of the *segment* that counts: it matches when its last 8 bytes are `HTTP/1.` and one more character, so
+  `\r\nPOST /b HTTP/1.1` is taken and the same with its CRLF is not (4.2.2, #854). Whether
   the match leads to HTTP fields is the dissector's business (an unknown method gives none), but **the conversation is bound anyway**.
 - **A bound conversation**: every later segment of it goes to HTTP, whatever it looks like, so a segment of header lines only
   (`Host: a`, no request line) gives `http.host`. This holds with TCP reassembly off too (`Flows` keeps it; `oxishark table` without
@@ -676,8 +843,7 @@ with it on the two seeds `make oracle` uses) and with probe captures that vary o
     HTTP whatever 500 or 199 would take (client port 40002, port 199: `GET` then `DELETE` shows both methods, `DELETE` then `GET` shows only the second).
   Checked on `corpus/payload_ports` (`tools/corpus/gen_payload_ports.py`: eight seeds of 400 streams of one to three segments, methods of every first
   letter, lengths around 28, both roles, the other port free, HTTP's or owned; `make oracle`, 100% on 4.2.2 and 4.6.10 with and without
-  reassembly, and on 4.4.19 except two `tcp.analysis` fields the 4.4 profile does not fill). Left out: `CONNECT`, after which tshark treats the rest
-  of the stream with a 200 as a tunnel (oxishark does not).
+  reassembly, and on 4.4.19 except two `tcp.analysis` fields the 4.4 profile does not fill). `CONNECT` was added later (4.2.2 only, #304).
 - **HART-IP on TCP port 5094 takes binary segments from HTTP** (found with the oracle, identical on 4.2.2, 4.4.19, 4.6.4 and 4.6.10; #98).
   Only the effect on HTTP is modelled, not the HART-IP fields. The port counts when no lower port of the segment is HTTP's, DNS's or another
   dissector's (80 with 5094: HTTP first; 8080 or a free port with 5094: HART-IP first, and what it does not take goes on to HTTP). A message has an
@@ -786,6 +952,45 @@ for IPv4 under the `ipv6.` names, and the preference is `ipv6.defragment` (defau
   the outer one. tshark also reassembles the inner datagram once all of its fragments came; not done here.
 - `-2 -R` sees reassembled datagrams, also when it rejects their earlier fragments. A rejected fragment is listed in
   `ip.fragment` and `ipv6.fragment` under the number that the next accepted frame gets.
+
+### Datagrams that a rejected frame completes, with `-2 -R` (#774)
+
+Observed on 4.2.2, 4.4.7 and 4.6.4. Three UDP fragments of one datagram, the last
+one with another time to live, then its first fragment twice again; `-2 -R 'ip.ttl == 64' -T fields -e frame.number
+-e ip.fragment -e udp.srcport`:
+
+- The third accepted frame (the fourth packet) prints `3`, `1,2,3` and `5000`: the rejected frame that completed
+  the datagram had the number 3 too, and the frame that gets that number shows the datagram. The read filter itself
+  does not see this: `-R 'ip.fragment.count == 3 && ip.ttl == 64'` keeps nothing.
+- It shows only on an uncut, nonempty fragment with the same addresses, identification and (IPv4) protocol, whatever its offset.
+  An unfragmented packet with the same identification, or a fragment of another datagram, shows itself as usual.
+- Both frames must have the same number of protocol layers in front of the fragment, as `frame.protocols` counts them;
+  which ones they are does not matter. An IPv6 extension header counts 1, IP in IP 1, a VLAN tag 2 (`vlan` and
+  `ethertype`), GRE 2 (`gre` and the inner `ip`). Examples with a rejected frame that completes the datagram and an
+  accepted one that gets its number, the datagram is
+
+  | rejected | accepted | shown |
+  | --- | --- | --- |
+  | IPv6 | the same behind destination options | no |
+  | IPv6 with destination options | with hop-by-hop options instead, or IPv6 in IPv4 | yes |
+  | IPv6 with destination options | behind one VLAN tag | no |
+  | IPv6 with two extension headers | behind one VLAN tag, or in GRE | yes |
+  | IPv4 | IPv4 in GRE | no |
+  | IPv4 in GRE | IPv4 behind two more IPv4 headers | yes |
+  | IPv4 behind one VLAN tag | behind two tags with the same number | no |
+
+  The size of an extension header and IPv4 options change nothing. In a pcapng file with several link types,
+  `eth`, `sll` and SNAP count one more than `raw`, `ppp` and `null` (which have no `ethertype` or `llc`),
+  and radiotap counts four layers in front of IP (`radiotap:wlan_radio:wlan:llc`). Link type 228 (raw IPv4) with a
+  version 6 packet has `ip` in front of `ipv6` before 4.6, so it counts one more than `raw`.
+  This is about the frame that shows the datagram only: the fragments themselves may be behind different layers.
+- With several rejected completions before one accepted frame, only the last one with the same key counts, also when
+  just an earlier one has the right number of layers.
+- The accepted fragment also starts a new datagram. If that one completes later among the packets read, the frame
+  shows no datagram (its number then belongs to the later one).
+- For IPv6 the next header of the frame that shows the datagram names the protocol, not that of the frame that completed it.
+
+`crates/oxishark-cli/tests/two_pass.rs` has these cases and `tools/oracle/ip_defrag.py` a random comparison.
 
 ## IPv6 extension protocols directly inside IPv4 (#270)
 
@@ -954,14 +1159,31 @@ tunnel (GRE with protocol 0x6558) is a second hit; we do not dissect tunnels yet
   an exception. For an IPv4 header cut short inside its options see "Cut-short IPv4 headers with options" below.
   An IPv6 extension header cut short throws on every release. With a loose or strict source route the
   destination is the last address of the route, which is also the destination TCP and UDP see.
+- An IPv6 routing header with segments left changes the destination TCP, UDP and ICMPv6 see, not the one of the IP tables
+  (#671; 4.2.2, 4.4.7 and 4.6.4, `-z conv,udp`, `conv,tcp`, `endpoints,udp`, `udp.stream`; segments left 1, 2, 3 and 9): types 0 and 3 give the last address of the
+  header (type 3 with the prefix its shortened address leaves out taken from the destination before the header: `ipv6.dst`, or
+  what a routing header in front of it gave; what is too little for one more address
+  at its end is ignored, and with more padding and last address than data, `CmprI` 15 and a padding of 7 on 16 bytes, there is
+  no address), types 2 and 4 the first. Types 1,
+  5, 6, 43 and 253, no segments left and a header in an ICMPv6 quote keep `ipv6.dst`. `conv,ipv6`, `ipv6_dests,tree` and the
+  fields always show `ipv6.dst`.
+- A routing header that is too short for what it announces ends the packet: `eth:ipv6:_ws.malformed` in `io,phs`, no UDP
+  conversation (4.2.2, 4.4.7 and 4.6.4; `routing` in `tools/oracle/ipv6_extensions.py`, some 700 headers). With segments left or not: type 2 below 24 bytes; type 4 when
+  the segments up to its Last Entry do not fit (`Hdr Ext Len` 2 and Last Entry 1); type 3 of 16 bytes that leaves nothing out of its address.
+  Types 5 and 6 (RFC 9631, identifiers of 2 and 4 bytes from the fifth byte on) are read up to the one that Segments Left
+  counts to and up to one that is zero, whichever comes later: 8 bytes of type 5 fit segments left 1 and not 2, 40 bytes of type 6 not 9.
 - TCP: a conversation is a `tcp.stream`, so a reused port pair is two rows. **[4.2]** a segment reaches the tap only if
   its options were read without an exception, **[4.4, 4.6]** as soon as the header length is at least 20. A bogus
   header length never does.
 - UDP: once the checksum field was read and `udp.length` is at least 8 (or the packet is an IPv6 jumbogram).
-- A packet quoted inside an ICMP error is queued with the "error packet" flag, which tshark's conversation code mistakes
-  for "display filter ignored" (the two flags share a bit): the packet creates the row (and so fixes the order and the
-  direction of the conversation) and moves its start time, but is **not counted**. A row with no counted frames is
-  never printed.
+- A packet quoted inside an ICMP or ICMPv6 error is not a packet of its conversation (#649, #731). Observed on 4.2.2 with
+  `-q -z conv,udp`, `conv,ip`, `conv,ipv6` and the same `endpoints,*`, with and without a table filter and `-Y`: a probe at
+  second 5, the error that quotes it at second 9 and another probe at second 6 give start 5 and duration 1.0000. An error at
+  second 1 whose probe follows at second 5 leaves start 5, and if a datagram of other hosts at second 2 comes between them,
+  that one is listed first. If the error quotes the probe but the reply is the first packet of the conversation in the file,
+  the row runs from the replying host. A conversation or host that is only quoted has no row; an error quoted in an error
+  adds nothing either, and neither does a quote cut to 8 bytes of UDP or by the snapshot length. `tools/oracle/quoted.py` compares
+  these cases and seeded random captures of nested and cut quotes; 4.4.7 and 4.6.4 print the same rows.
 
 **IPv4 hierarchy entry (#265).** On TShark 4.0.17, 4.2.2, 4.2.6,
 4.4.19 and 4.6.10, `-q -z io,phs,frame.number==223` on
@@ -1321,7 +1543,9 @@ dissected frame; `-Y` runs an optimized evaluator that must give the same answer
   `-Y icmpv6` matches a complete 40-byte IPv6 header without any ICMPv6 bytes. This also
   holds after a complete destination options header containing a single PadN option
   (8 and 16 bytes tested), but not after the same length of Pad1 bytes. Other extension
-  chains and fieldless HTTP continuations remain outside this rule (#43).
+  chains remain outside this rule, and so do an HTTP segment that starts no message and a segment inside a CONNECT tunnel
+  that shows no `http.*` field (TLS, or data nobody reads): `-Y http` matches them in tshark and not in
+  oxishark, though `-z io,phs` counts them as `http` in both (#43, #264, #304).
 - **DNS-like protocol names:** the fields are always `dns.*`, but the bare name depends on the UDP ports: 53 is `dns`,
   5353 `mdns`, 5355 `llmnr`; when a datagram has two known ports the lower one wins. `llmnr` has no
   `dns.flags.recdesired/authoritative/recavail`; `rcode`, `authoritative`, `recavail` exist only in responses
@@ -2138,10 +2362,10 @@ is the only item. After it is entered, `need > rep` adds `_ws.malformed`, else `
 | vlan tag | 2 | 4 |
 | ip | 1 | max(20, ihl*4) |
 | ipv6 | 0 | 40 |
-| tcp | 4 | 20 (+options) |
+| tcp | 4 | 20, 16 with a header length below 20 (see "The chain of single frames") |
 | udp | 4 | 6 to read length, then 8 for a valid length |
-| icmp | 6 | 8 |
-| icmpv6 | 0 | 8 |
+| icmp | 6 | 8, types 13 and 14: 20, types 17 and 18: 12 |
+| icmpv6 | 0 | 8, types 130 to 132: 24 |
 | arp | 2 | 8 + 2*(hln+pln) |
 | raw | 0 | 8 |
 | null | 4 | 4 |
@@ -2197,11 +2421,71 @@ swipe 53, nhrp 54, mipv6 62/135, clnp 80, vines_frp 83, eigrp 88, ospf 89, ax25 
 pim 103, lwl4 106, ipcomp 108, vrrp 112, pgm 113, l2tp 115, sctp 132, udplite 136, mpls 137, hip
 139, shim6 140, eth 143, ax4000 173, ncs 224 (4.6 also nsh 145, ple 147). Others are `data`.
 
-**TCP analysis and reassembly.** A retransmission, out-of-order, keep-alive, spurious
-retransmission or zero-window-probe frame has no application layer. The pending segments of a
-reassembled PDU show only `tcp`; the last one shows the message chain (`http`, then
-`data-text-lines` for a `text/*` body or `data` otherwise when the body came in separate
-segments), then `tcp.segments` (4.2 and 4.4), then any remaining messages.
+**TCP analysis and reassembly.** A retransmission or out-of-order frame has no application layer, nor has a
+spurious retransmission. Up to 4.4 the latter is dissected with `-o tcp.desegment_tcp_streams:FALSE` (4.2.2 and 4.4.7: a `GET` sent
+again after its ACK is `tcp:http`, on port 5001 text is `tcp:data`; 4.6.4: `tcp`). A fast retransmission (three duplicate ACKs
+before it) is dissected up to 4.4. 4.6.4 does so only for one that completes a message; one that repeats what was
+seen shows no application layer and no fields of one, with reassembly on and off. oxishark follows that with reassembly off only. The pending segments of a reassembled PDU show only `tcp`; the last one shows the
+message chain (`http`, then `data-text-lines` for a `text/*` body or `data` otherwise when the body
+came in separate segments), then `tcp.segments` (4.2 and 4.4), then any remaining messages. When the
+whole segment belongs to the message `tcp.segments` comes last, also with more messages in the segment (4.2.2,
+`corpus/http_cuts`); on a FIN with no data that ends a response it comes first and `http` below it. See the
+next paragraph for probes.
+
+**The chain of single frames (#650, #658, #659).** Observed on 4.2.2, 4.4.7 and 4.6.4, with `-q -z io,phs,frame.number==N`
+per frame on hand-made captures; `python3 tools/oracle/hierarchy.py` compares about 5000 of them. The releases agree
+except where a version is named.
+- *Quotes in ICMP and ICMPv6 errors.* A quoted packet that ends before its lengths say
+  (`udp.length` 40 with the header alone) is no exception, in the tree or for `-Y _ws.malformed`. A quoted datagram still
+  shows its application protocol up to 4.4 (`icmp:dns`), **[4.6]** none (`icmp`); a quoted TCP segment shows none, although `http.*`, `dns.*` and
+  `tls.*` fields are there. A quote the capture cut keeps the frame out of the tap (as for `io,stat`); a protocol
+  number without a dissector needs only the IP header, UDP, ICMP and ESP eight bytes, TCP 20. What the others need was swept for all 256
+  numbers, with zeros and with real packets (4.2.2, 4.4.7, 4.6.4): most want the whole packet they announce; DCCP its data offset (9 bytes when that is
+  less than 12), OSPF all of version 2 and 3 and else 14, PIM all of version 2 and else 4, VRRP the 8 bytes of its header and the
+  addresses it counts, L2TPv3 4 of a data message, SCTP all chunks (16 when the first has length 0), IPComp 4, protocol 173 16 and
+  protocol 224 12. Not modelled: a PIM register (34), SCTP DATA **[4.4, 4.6]** (without the user data), EtherIP (16), UDP-Lite, the rest of random contents.
+- *Keep-alive probes.* The repeated byte is `data` on every port, but nothing when it belongs to a
+  message of several segments, finished or not. For HTTP, DNS, TLS and SSH that is known (SSH puts its packets together from the
+  identification line to NEWKEYS). Of the other protocols some never wait (FTP, Telnet, POP, IRC and more, `Waits::of` in `protoports.rs`);
+  for the rest, and behind a `101`, oxishark shows `tcp`, which is right while a message is
+  unfinished or came in pieces (SMTP on port 25: `EHLO`, ` a\r\n`, ACK, `\n` again) and wrong behind a whole one (`EHLO a\r\n`: tshark `tcp:data`).
+- *Zero window probes* are new data and go to the protocol of the port or the conversation. A protocol that waits for more
+  than one byte shows `tcp` (SMTP, MQTT); oxishark shows that for all protocols that may wait, some of which read the byte (SMB: `tcp:nbss`).
+- *Missing data is `_ws.unreassembled`* instead of `_ws.malformed` in a first IPv4 fragment (`-o ip.defragment:FALSE`)
+  once the IP header is complete, and above TCP whenever the segment is not put together with others: an IP
+  fragment, a segment the capture cut, or `-o tcp.desegment_tcp_streams:FALSE`. There it does not matter what is wrong: 47 bytes
+  of NTP on port 123, a DNS message that runs past the segment, one of 3 bytes and one with a reserved label all end so. `_ws.short` stays when the
+  read that fails ends inside the segment.
+- *DNS over TCP.* As over UDP the `dns` node needs the identifier and the flags (six bytes with the length). A malformed
+  message does not stop the next one in the segment: `dns:_ws.malformed:dns`; messages of 0 to 3 bytes are
+  `_ws.malformed` alone, one after the other (34,000 zero bytes to port 53: 17,000 nodes). When a segment completes a message whose length was known,
+  `tcp.segments` (4.2, 4.4) comes behind that message and before the next ones: `dns:tcp.segments:dns`; when only one byte of the length was there,
+  at the end. A name that reaches a reserved label or a pointer past the message is
+  an error also when the capture cuts the message later: `_ws.malformed` over UDP, `_ws.unreassembled` over TCP, where the segment is cut.
+- *NTP.* A header that ends early is `_ws.short` when the field that is cut ends inside the message, else `_ws.malformed` (over TCP see
+  above). The fields end at 1, 2, 3, 4, 8, 12, 16, 24, 32, 40 and 48; in mode 6 at 2, 4, 8, 10 and 12; in mode 7 at 2, 3 and 4.
+- *TCP header.* It is read up to bytes 8, 12, 13, 14, 16, 18 and 20. The first read that does not fit gives `_ws.malformed`
+  if it ends past the segment, else `_ws.short`: a segment of 10 bytes cut at 5 is short, cut at 9 malformed. With a header
+  length below 20 the reads stop at 16 (**[4.6]** at 14), without an exception. A header that ends in its options is an
+  exception only if an option needs the missing bytes. Of an unclaimed payload of two or three bytes one is enough for `data`; a
+  longer one needs four, else `_ws.short`. A segment with Riverbed's option 78 shows its payload as `data`.
+- *HTTP.* A segment on an HTTP port whose end was not captured ends in `_ws.short` if it starts with a printable byte, one blank line
+  (CRLF) in front of it aside; `\r\n\r\nHost: a`, `\nGET / HTTP/1.1` and `\tabc` show only `tcp`. Not modelled: a cut segment
+  that goes on behind a complete message (`http:http:_ws.short` for a `GET` and `abcd` cut by one byte), and `_ws.unreassembled` for a chunk
+  that runs past a cut segment (**[4.4, 4.6]**). Once a request (any method but NOTIFY, SUBSCRIBE and UNSUBSCRIBE) or a response was read in a conversation, on an HTTP port or by the heuristic, every later
+  segment with data is `http` in both directions (`00 01 02` too), except one that waits for the rest of a message. A message
+  counts from the segment that completes it: while a response waits for its body or for the FIN, what the other side sends shows
+  only `tcp`. Bytes that a complete message leaves of its segment are one more `http` node, unless they start another message that waits.
+  Several start lines in one header section are one node. A message that ends in an error (`0\r\n\r` behind the last chunk, see
+  "Malformed ends" above) is followed by `_ws.malformed`, or by `_ws.unreassembled` with `-o tcp.desegment_tcp_streams:FALSE`,
+  where that is also what a message cut by the end of its segment in the headers or in a chunk shows (`HTTP/1.1` alone). A
+  negative `Content-Length` adds no such node.
+- *802.1ad.* Two tags in a row are one `ieee8021ad` node, a third one starts another. `vlan` tags have a node each, up to
+  20 of them in a frame: the 21st has a node and no fields, and nothing behind it is read (expert info "Too many nested VLAN tags"). Not
+  modelled: more than 490 `ieee8021ad` tags, where 4.2.2 ends in `_ws.malformed` and 4.4.7 and 4.6.4 in `_ws.dissector_bug`.
+- An unknown EtherType of which nothing was captured adds nothing.
+- TCP ports 30013 and 30015 are `saphdb` for a payload of 14 bytes, or of 32 and more with zeros at offset 23 and 28 to 31;
+  any other payload is `data`.
 
 **Memory.** OxiShark accumulates counts per path in a tree, so memory depends on the number of
 distinct chains, not on the frames.
@@ -2217,8 +2501,14 @@ An unclaimed TCP payload in the quoted packet adds no `data` node.
 The unclaimed UDP control in `tools/oracle/quoted.py` adds `data` on
 4.0.17 through 4.4.19 but omits it on 4.6.10. Quoted ports remain visible.
 
-**Known differences** (each has an issue; the oracle counts the `io,phs` runs apart, by matching lines, with the floor per corpus in `PHS_MIN` of `tools/oracle/stats.py`):
-see the issues labelled `io,phs` linked from #199.
+**DNS over TCP without reassembly.** What a segment lacks of a message is looked up by sequence number, not in the order of the frames (4.2.2, 4.4.7 and 4.6.4,
+`-o tcp.desegment_tcp_streams:FALSE`): with the middle one of three segments lost, the last one is still `tcp` and the message
+behind it `tcp:dns`; the middle one sent later is `tcp`.
+
+**Known differences** (the oracle counts the `io,phs` runs apart, by matching lines, with the floor per corpus in `PHS_MIN` and,
+for 4.2, `PHS_MIN_42` of `tools/oracle/stats.py`): see the issues labelled `io,phs` linked from #199. Left on the generated
+captures with 4.2.2: LLC and STP behind an 802.3 length, exceptions inside OpenVPN, CLDAP and some NTP messages, a second
+`http` node for some messages with contradictory lengths, and HTTP conversations with lost segments.
 
 ## Offline file permissions (#59)
 
@@ -2860,7 +3150,8 @@ first byte, actual short messages and snapshot cuts.
 
 For UDP `-q -z io,phs,frame.number==N` on the same releases (#274), the
 first captured payload octet adds `ntp` to the chain. Messages shorter
-than the fixed header add `_ws.malformed`. A capture cut inside a complete
+than the fixed header add `_ws.malformed` (where the capture cut one, see
+"The chain of single frames" above). A capture cut inside a complete
 header adds `_ws.short`, without an `ntp` node when no payload byte was
 captured. With zero-filled bodies the minimum header sizes observed are
 48 bytes in modes 0–5, 12 in control mode (6) and 4 in private mode (7).
@@ -3596,6 +3887,11 @@ candidate as one plus the number retained so far. Standard input
 fails with status 2 on 4.0.17 and 3 on the newer versions.
 See `tools/oracle/read_filter.py` for classic and pcapng examples.
 
+`-c` counts the packets read, not the ones kept, but only a packet that the read filter keeps ends the reading (#832;
+observed on 4.2.2, 4.4.7 and 4.6.4). In `corpus/synthetic/ip_fragments.pcap` the packets 3, 6,
+7, 12, 15 and 17 pass `-R 'ip.flags.mf == 0'`. `-c` 1 to 3 prints one packet, 4 to 6 two, 7 three, 8 to 12 four, 13
+to 15 five: the reading ends with the first kept packet whose place in the file is N or later.
+
 ### Selected JSON and EK fields on the second pass (#53)
 
 With `-2 -nr docs/samples/dns_basic.pcap -R ipv6 -T json -e frame.number
@@ -3755,10 +4051,12 @@ preferences (reassembly and sequence analysis on).
 - A segment flagged as retransmission shows no `dns.*` fields. A retransmission that starts at the first byte of an unfinished
   message and runs at least one byte past the end of it completes the message: every version shows `tcp.reassembled.length` and
   `tcp.segment.*`. A retransmission that ends exactly at the end of the message shows no reassembly at all.
-- **[4.6.10]** such a completing retransmission also shows the `dns.*` fields of the message (the bytes held first win where they
-  overlap). **[4.2, 4.4]** do not. 4.6.0 to 4.6.9 are assumed to behave like 4.4 (not verified).
-- **[4.6.10]** a flagged segment cut short by the snapshot length (captured payload shorter than `tcp.len`) is dissected on its own
+- **[4.6]** (4.6.4 and 4.6.10) such a completing retransmission also shows the `dns.*` fields of the message (the bytes held first win where
+  they overlap), and what follows the message in it is not read (4.6.4: `-Y _ws.malformed` shows frame 38 only, not 8, 16, 24 and 32 with
+  eight stray bytes behind the message). **[4.2, 4.4]** do not show it.
+- **[4.6]** (4.6.4 and 4.6.10) a flagged segment cut short by the snapshot length (captured payload shorter than `tcp.len`) is dissected on its own
   captured bytes: `dns.id` and `dns.flags` appear when at least six payload bytes were captured. **[4.2, 4.4]** show nothing.
+- Every other case (loss, reordering, repeats in the middle, spurious retransmissions) follows "Lost, late and repeated segments" above.
 
 ## DNS record fields (observed with `corpus/synthetic/dns_records.pcap`, `tools/corpus/gen_dns_records.py`, and the generated DNS captures; tshark 4.0.17, 4.2.6, 4.4.19, 4.6.10)
 

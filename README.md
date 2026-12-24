@@ -65,8 +65,7 @@ oxishark -r reassembly.pcap -Y http.request.method -T fields -e frame.number -e 
 The GET request is cut into frames 4, 5 and 7. As in tshark, its HTTP fields appear on frame 7, the
 one that completes it. In the browser, the same capture is the sample **Split HTTP messages**.
 
-Limits of reassembly: with lost or reordered segments some cells still differ from tshark
-([#87](../../issues/87), [#88](../../issues/88)), the earlier segments do not point forward to the
+Limits of reassembly: the earlier segments do not point forward to the
 completing frame ([#89](../../issues/89)), and at most 64 MiB of waiting data is held
 ([details](docs/tshark-behaviour.md#tcp-reassembly-of-http-issue-31-step-3)). In a very large capture
 old conversations are forgotten: [how to notice it](docs/tcp-history.md).
@@ -106,8 +105,7 @@ How this is checked. Every change is compared with tshark in CI, and the results
 
 ### Planned next
 
-- **HTTP:** loss, reordering and odd segment sizes ([#87](../../issues/87), [#88](../../issues/88)),
-  `tcp.reassembled_in` ([#89](../../issues/89)).
+- **HTTP:** `tcp.reassembled_in` ([#89](../../issues/89)).
 - **TLS:** decryption with a key log file ([#49](../../issues/49)).
 - **Output:** the default summary lines for every protocol and `-V` trees ([#61](../../issues/61)), full JSON trees ([#77](../../issues/77)).
 - **Live capture** that starts an installed `dumpcap` or `tcpdump` ([#51](../../issues/51)). Until then, pipe their
@@ -316,9 +314,11 @@ referencing packet 1 use that origin, even in later sessions.
 
 `oxishark -2 -nr dns_basic.pcap -R 'udp.dstport == 53' -Y ipv6 -T fields -e frame.number`
 prints `2`. The read filter retains two requests. The display filter shows
-the second of them. `-c` limits the number retained before display filtering.
-Use an unchanged regular file. OxiShark scans it twice and keeps one bit
-per input packet (up to 134,217,728 packets, 16 MiB).
+the second of them. `-c N` stops the first pass at the first retained packet
+whose place in the file is N or later, as TShark 4.2.2, 4.4.7 and 4.6.4 do.
+Use an unchanged regular file. OxiShark scans it twice and keeps two bits
+per input packet (up to 134,217,728 packets, 32 MiB). IP fragments are
+reassembled in both passes, also those that `-R` rejects.
 
 For structured output, replace `-T fields` with `-T json` or `-T ek`
 and keep the explicit `-e` selectors. For example, `-2 -R ipv6 -T json
@@ -1068,7 +1068,7 @@ or address tree, for example `-z 'plen,tree,udp' -z 'ip_hosts,tree,frame.number 
 Each filter applies only to its own table.
 
 ### Known gaps
-- HTTP: TCP reassembly covers the common cases (see `docs/tshark-behaviour.md`; `tcp.reassembled_in` is not produced, [#89](../../issues/89); loss, reordering and random segment sizes differ in rare cases, [#87](../../issues/87), [#88](../../issues/88)); tshark "remembers" port guessing
+- HTTP: TCP reassembly covers what was tested, lost, late and repeated segments included (see `docs/tshark-behaviour.md`; `tcp.reassembled_in` is not produced, [#89](../../issues/89)); tshark "remembers" port guessing
   per stream, we do not; HTTP/2 is not dissected, and TLS is not decrypted ([#49](../../issues/49)), so HTTPS shows its handshake only. On fresh seeds of
   `gen_random` this affects a handful of cells.
 - Statistics: `-z conv,*` and `-z endpoints,*` for Ethernet, IP, IPv6, TCP and UDP, `-z io,stat,<interval>[,<filter>...]` (frames and bytes, `COUNT(field)field` for supported output fields, and numeric aggregates as described above), `-z ptype,tree`, `-z ipv6_ptype,tree`, `-z hosts`, `-z icmp,srt`, `-z icmpv6,srt`, `-z ip_hosts,tree`, `-z ipv6_hosts,tree`, `-z ip_srcdst,tree`, `-z ipv6_srcdst,tree`, `-z ip_ttl,tree`, `-z ipv6_hop,tree`, `-z dests,tree`, `-z ipv6_dests,tree` and `-z plen,tree`, `-z follow,tcp` and `-z follow,udp` (see below) and `-z io,phs` (known mismatches are filed under [#199](../../issues/199), see `docs/tshark-behaviour.md`) so far (`expert`, `follow` for TLS, HTTP, HTTP/2 and QUIC and the rest of ROADMAP step 11 are next, [#27](../../issues/27)); for IPv4 fragmentation see the limits below.

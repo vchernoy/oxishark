@@ -54,8 +54,7 @@ CAPTURES = [
 # capture -> issue.
 KNOWN = {
     "4.6.": {
-        # Out-of-order and retransmitted segments with new data are HTTP on 4.6.
-        "web/examples/bad.pcap": "#728",
+        # A flagged segment of six bytes behind a hole.
         "corpus/synthetic/edge_seed100.pcap": "#728",
     },
 }

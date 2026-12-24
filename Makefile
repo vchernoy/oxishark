@@ -105,12 +105,12 @@ oracle:
 	@if [ -d corpus/generated ]; then python3 tools/oracle/run_all.py compare generated --min 100; fi
 	@if [ -d corpus/generated ]; then python3 tools/oracle/run_all.py compare generated --mode flows --min 100; fi
 	@if [ -d corpus/generated ]; then python3 tools/oracle/run_all.py flags generated --min 100; fi
-	@# TCP reassembly (HTTP over several segments): gated on realistic conversations; the edge corpus
-	@# (pipelined messages, loss, reordering, tiny segments) and random HTTP segments are only reported,
-	@# their known differences are tracked in the issues named in docs/tshark-behaviour.md (#86, #87, #88, #93).
+	@# TCP reassembly (HTTP over several segments): realistic conversations, the edge corpus (pipelined
+	@# messages, loss, reordering, tiny segments) and random HTTP segments (#86, #87, #88, #93).
 	@if [ -d corpus/reasm ]; then python3 tools/oracle/run_all.py compare reasm --mode reasm --min 100; fi
-	@if [ -d corpus/reasm_edge ]; then echo "reasm_edge (reported, known differences: #86 #87 #93):"; python3 tools/oracle/run_all.py compare reasm_edge --mode reasm --min 99; fi
-	@if [ -d corpus/generated ]; then echo "random HTTP with reassembly (reported, #88):"; python3 tools/oracle/run_all.py compare generated --mode reasm --min 99; fi
+	@if [ -d corpus/reasm_edge ]; then python3 tools/oracle/run_all.py compare reasm_edge --mode reasm --min 100; fi
+	@# Of the random captures one TLS segment differs (a keep-alive probe with a byte that comes later).
+	@if [ -d corpus/generated ]; then python3 tools/oracle/run_all.py compare generated --mode reasm --min 99.99; fi
 	@# TLS records split over several segments, with reassembly (#566): frames, fields and hierarchy.
 	python3 tools/oracle/run_all.py compare tls_reasm --mode reasm --min 100
 	python3 tools/oracle/run_all.py compare tls_reasm --mode flows --min 100
@@ -135,9 +135,13 @@ oracle:
 	@# HTTP header ends and FIN placement, spurious retransmissions, chunked bodies of any size (#556, #557).
 	@if [ -d corpus/http_header ]; then python3 tools/oracle/run_all.py compare http_header --mode flows --min 100; fi
 	@if [ -d corpus/http_header ]; then python3 tools/oracle/run_all.py compare http_header --mode reasm --min 100; fi
+	@# HTTP streams cut into segments anywhere, and what is inside CONNECT tunnels (#853, #854, #304).
+	@if [ -d corpus/http_cuts ]; then python3 tools/oracle/run_all.py compare http_cuts --mode flows --min 100; fi
+	@if [ -d corpus/http_cuts ]; then python3 tools/oracle/run_all.py compare http_cuts --mode reasm --min 100; fi
 	@# Statistics (-z conv,* and endpoints,*): the tables byte for byte, tshark vs oxishark (tools/oracle/stats.py).
 	@# IP defragmentation is off on both sides (not implemented, see docs/tshark-behaviour.md).
 	python3 tools/oracle/quoted.py
+	python3 tools/oracle/hierarchy.py
 	python3 tools/oracle/icmp_srt.py
 	python3 tools/oracle/icmp_pairs.py
 	python3 tools/oracle/run_all.py stats synthetic --min 100

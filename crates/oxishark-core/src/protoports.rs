@@ -536,3 +536,126 @@ pub(crate) fn name(
         .find(|e| (if dst { e.1 } else { e.2 }) & bit(compat) != 0)
         .map(|e| e.3)
 }
+
+/// Whether the protocol of a port waits for the rest of a message that a segment cuts.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Waits {
+    /// It never does, or what it waits for is modelled elsewhere (HTTP, DNS, TLS).
+    #[default]
+    No,
+    Maybe,
+    /// A message starts with its length in these bits of four bytes: a segment that ends before the
+    /// first message does shows nothing (observed on 4.2.2, 4.4.7 and 4.6.4 with 21 payloads).
+    Length(u32),
+    /// See [`Ssh`].
+    Ssh,
+}
+
+impl Waits {
+    /// Swept on 4.2.2, 4.4.7 and 4.6.4 with some 400 payloads and with random conversations of them
+    /// for every protocol of [`TCP`]: the ones here never left a segment to the reassembly.
+    pub(crate) fn of(name: &str) -> Self {
+        match name {
+            "ssh" => Self::Ssh,
+            "sapni" => Self::Length(u32::MAX),
+            "kerberos" => Self::Length(u32::MAX >> 1),
+            "chargen" | "cvspserver" | "daytime" | "discard" | "echo" | "exec" | "ftp"
+            | "ftp-data" | "gopher" | "irc" | "lpd" | "msnms" | "nntp" | "ntp" | "pop"
+            | "rlogin" | "rsh" | "rsync" | "socks" | "telnet" | "time" | "vnc" => Self::No,
+            _ => Self::Maybe,
+        }
+    }
+
+    /// Whether the first message in `payload` goes on in a later segment.
+    pub(crate) fn cuts(self, payload: &[u8]) -> bool {
+        let Self::Length(bits) = self else {
+            return false;
+        };
+        payload.first_chunk().is_none_or(|length| {
+            let length = u32::from_be_bytes(*length) & bits;
+            // (SAP: this length is an error)
+            length != u32::MAX && length as usize > payload.len() - 4
+        })
+    }
+}
+
+/// What one direction of an SSH connection waits for: from the identification line to the
+/// NEWKEYS message the packets are in clear and tshark puts them together, whatever length they
+/// claim; after it every segment is dissected on its own (4.2.2, 4.4.7 and 4.6.4).
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) enum Ssh {
+    #[default]
+    Start,
+    /// The bytes of a packet that are still to come (as many as fit the counter).
+    Clear(u16),
+    Encrypted,
+}
+
+impl Ssh {
+    pub(crate) fn waits(self) -> bool {
+        matches!(self, Self::Clear(1..))
+    }
+
+    /// Reads a segment. Returns whether its last byte is part of a packet of several segments.
+    pub(crate) fn feed(&mut self, mut d: &[u8]) -> bool {
+        if let Self::Start = self {
+            let line = d
+                .starts_with(b"SSH-")
+                .then(|| d.iter().position(|&b| b == b'\n'));
+            let Some(rest) = line.flatten().and_then(|end| d.get(end + 1..)) else {
+                return false;
+            };
+            (*self, d) = (Self::Clear(0), rest);
+        }
+        let Self::Clear(left) = *self else {
+            return false;
+        };
+        let later = d.get(usize::from(left)..);
+        let Some(mut rest) = later.filter(|rest| left == 0 || !rest.is_empty()) else {
+            *self = Self::Clear(left.saturating_sub(u16::try_from(d.len()).unwrap_or(u16::MAX)));
+            return true;
+        };
+        while !rest.is_empty() {
+            let end = match rest.first_chunk() {
+                Some(length) => u32::from_be_bytes(*length).saturating_add(4) as usize,
+                None => 4,
+            };
+            let Some(next) = rest.get(end..) else {
+                *self = Self::Clear(u16::try_from(end - rest.len()).unwrap_or(u16::MAX));
+                return true;
+            };
+            if rest.get(5) == Some(&21) {
+                *self = Self::Encrypted;
+                return false;
+            }
+            rest = next;
+        }
+        *self = Self::Clear(0);
+        false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Waits;
+
+    #[test]
+    fn a_length_in_front_of_a_message_says_whether_it_goes_on() {
+        let sap = Waits::of("sapni");
+        let kerberos = Waits::of("kerberos");
+        for (payload, cut) in [
+            (&b"abc"[..], true),
+            (b"\0\0\0\x04abcd", false),
+            (b"\0\0\0\x05abcd", true),
+            (b"GET / HTTP/1.1\r\n\r\n", true),
+        ] {
+            assert_eq!(sap.cuts(payload), cut);
+            assert_eq!(kerberos.cuts(payload), cut);
+            assert!(!Waits::of("ftp").cuts(payload));
+        }
+        // Kerberos leaves out the top bit.
+        assert!(sap.cuts(b"\x80\0\0\x04abcd"));
+        assert!(!kerberos.cuts(b"\x80\0\0\x04abcd"));
+        assert!(!sap.cuts(b"\xff\xff\xff\xffabcd"));
+    }
+}

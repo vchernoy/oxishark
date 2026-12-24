@@ -80,12 +80,21 @@ PHS_CASES = [
     ["-Y", "udp", "-z", "io,phs"],
 ]
 PHS_MIN = {
-    "synthetic": 73.0,
+    "synthetic": 89.0,
     "loopback": 100.0,
-    "reasm": 59.0,
-    "reasm_edge": 40.0,
-    "generated": 28.0,
-    "detect": 13.0,
+    "reasm": 100.0,
+    "reasm_edge": 100.0,
+    "generated": 51.0,
+    "detect": 24.0,
+}
+# What 4.2 reaches (#650, #658, #659).
+PHS_MIN_42 = {
+    "synthetic": 93.0,
+    "loopback": 100.0,
+    "reasm": 100.0,
+    "reasm_edge": 100.0,
+    "generated": 75.0,
+    "detect": 27.0,
 }
 
 
@@ -305,7 +314,8 @@ def main(subdir, minimum):
         print(f"   {name}: {' '.join(args)[:90]}\n    {first_diff(e[1], g[1])}")
     if pct < minimum:
         sys.exit(f"FAIL: stats/{subdir} {pct:.2f}% < threshold {minimum}%")
-    phs_min = PHS_MIN.get(subdir, 100.0)
+    floors = PHS_MIN_42 if ver.startswith("4.2.") else PHS_MIN
+    phs_min = floors.get(subdir, 100.0)
     if phs_pct < phs_min:
         sys.exit(f"FAIL: stats/{subdir} io,phs {phs_pct:.2f}% < threshold {phs_min}%")
 

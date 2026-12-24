@@ -80,11 +80,7 @@ impl Table {
     /// The rows of the table as cells.
     #[must_use]
     pub fn data(&self, compat: Compat) -> TableData {
-        let mut order: Vec<&Row> = self
-            .rows
-            .iter()
-            .filter(|r| r.tx_frames + r.rx_frames > 0)
-            .collect();
+        let mut order: Vec<&Row> = self.rows.iter().collect();
         order.sort_by_key(|r| std::cmp::Reverse(r.tx_frames + r.rx_frames));
         let proto = self.spec.proto;
         let what = match self.spec.kind {
