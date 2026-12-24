@@ -119,8 +119,8 @@
 *|F|Message|dhcp.option.message|FT_STRINGZ|dhcp||0x0|Option 56: Option message
 *|F|Maximum DHCP Message Size|dhcp.option.dhcp_max_message_size|FT_UINT16|dhcp|BASE_DEC|0x0|Option 57: Maximum DHCP Message Size
 4.0|F|Renewal Time Value|dhcp.option.renewal_time_value|FT_UINT32|dhcp|BASE_DEC|0x0|Option 58: Renewal Time Value
-4.2,4.4,4.6|F|Renewal Time Value|dhcp.option.renewal_time_value|FT_UINT32|dhcp|BASE_CUSTOM|0x0|Option 58: Renewal Time Value
 4.0|F|Rebinding Time Value|dhcp.option.rebinding_time_value|FT_UINT32|dhcp|BASE_DEC|0x0|Option 59: Rebinding Time Value
+4.2,4.4,4.6|F|Renewal Time Value|dhcp.option.renewal_time_value|FT_UINT32|dhcp|BASE_CUSTOM|0x0|Option 58: Renewal Time Value
 4.2,4.4,4.6|F|Rebinding Time Value|dhcp.option.rebinding_time_value|FT_UINT32|dhcp|BASE_CUSTOM|0x0|Option 59: Rebinding Time Value
 *|F|Vendor class identifier|dhcp.option.vendor_class_id|FT_STRINGZ|dhcp||0x0|Option 60: Vendor class identifier
 *|F|Network Information Service+ Domain|dhcp.option.nis_plus_domain|FT_STRINGZ|dhcp||0x0|Option 64: Network Information Service+ Domain
@@ -196,8 +196,8 @@
 *|F|Time to live|dns.resp.ttl|FT_UINT32|dns|BASE_DEC|0x0|Response TTL
 *|F|Data length|dns.resp.len|FT_UINT16|dns|BASE_DEC|0x0|Response Length
 4.0|F|Address|dns.a|FT_IPv4|dns||0x0|Response Address
-4.2,4.4,4.6|F|Address|dns.a|FT_IPv4|dns||0x0|Response IPv4 Address
 4.0|F|MailBox Domaine|dns.mb|FT_STRING|dns||0x0|
+4.2,4.4,4.6|F|Address|dns.a|FT_IPv4|dns||0x0|Response IPv4 Address
 4.2,4.4,4.6|F|MailBox Domain|dns.mb|FT_STRING|dns||0x0|
 *|F|Mail Group member|dns.mg|FT_STRING|dns||0x0|
 4.0|F|Mail Rename domaine|dns.mr|FT_STRING|dns||0x0|
@@ -359,8 +359,8 @@
 *|F|Time since reference or first frame|frame.time_relative|FT_RELATIVE_TIME|frame||0x0|Time relative to time reference or first frame
 *|F|Frame Number|frame.number|FT_UINT32|frame|BASE_DEC|0x0|
 4.0,4.2,4.4|F|Frame length on the wire|frame.len|FT_UINT32|frame|BASE_DEC|0x0|
-4.6|F|Frame Length|frame.len|FT_UINT32|frame|BASE_DEC|0x0|Frame length on the wire
 4.0,4.2,4.4|F|Frame length stored into the capture file|frame.cap_len|FT_UINT32|frame|BASE_DEC|0x0|
+4.6|F|Frame Length|frame.len|FT_UINT32|frame|BASE_DEC|0x0|Frame length on the wire
 4.6|F|Capture Length|frame.cap_len|FT_UINT32|frame|BASE_DEC|0x0|Frame length stored into the capture file
 *|F|Section number|frame.section_number|FT_UINT32|frame|BASE_DEC|0x0|The number of the file section this frame is in
 *|F|Interface id|frame.interface_id|FT_UINT32|frame|BASE_DEC|0x0|
@@ -386,8 +386,8 @@
 *|P|Hypertext Transfer Protocol|http
 *|P|Simple Service Discovery Protocol|ssdp
 4.0,4.2|F|Response|http.response|FT_BOOLEAN|http|0|0x0|TRUE if HTTP response
-4.4,4.6|F|Response|http.response|FT_BOOLEAN|http|0|0x0|true if HTTP response
 4.0,4.2|F|Request|http.request|FT_BOOLEAN|http|0|0x0|TRUE if HTTP request
+4.4,4.6|F|Response|http.response|FT_BOOLEAN|http|0|0x0|true if HTTP response
 4.4,4.6|F|Request|http.request|FT_BOOLEAN|http|0|0x0|true if HTTP request
 *|F|Request Method|http.request.method|FT_STRING|http||0x0|HTTP Request Method
 *|F|Request URI|http.request.uri|FT_STRING|http||0x0|HTTP Request-URI
@@ -481,8 +481,8 @@
 *|F|Prf (Default Router Preference)|icmpv6.nd.ra.flag.prf|FT_UINT8|icmpv6|BASE_DEC|0x18|Indicates whether to prefer this router over other default routers
 4.0|F|Proxy|icmpv6.nd.ra.flag.p|FT_BOOLEAN|icmpv6|8|0x4|
 4.2,4.4,4.6|F|ND Proxy|icmpv6.nd.ra.flag.p|FT_BOOLEAN|icmpv6|8|0x4|Neighbor Discovery Proxy (Experimental - RFC4389)
-4.6|F|SNAC Router|icmpv6.nd.ra.flag.s|FT_BOOLEAN|icmpv6|8|0x2|Indicates whether the router operates as Stub Network Auto-Configuring (SNAC) router
 4.0,4.2,4.4|F|Reserved|icmpv6.nd.ra.flag.rsv|FT_UINT8|icmpv6|BASE_DEC|0x3|Must be Zero
+4.6|F|SNAC Router|icmpv6.nd.ra.flag.s|FT_BOOLEAN|icmpv6|8|0x2|Indicates whether the router operates as Stub Network Auto-Configuring (SNAC) router
 4.6|F|Reserved|icmpv6.nd.ra.flag.rsv|FT_UINT8|icmpv6|BASE_DEC|0x1|Must be Zero
 *|F|Router lifetime (s)|icmpv6.nd.ra.router_lifetime|FT_UINT16|icmpv6|BASE_DEC|0x0|The lifetime associated with the default router
 *|F|Reachable time (ms)|icmpv6.nd.ra.reachable_time|FT_UINT32|icmpv6|BASE_DEC|0x0|The time that a node assumes a neighbor is reachable after having received a reachability confirmation
@@ -507,13 +507,13 @@
 *|F|Prefix Length|icmpv6.opt.prefix.length|FT_UINT8|icmpv6|BASE_DEC|0x0|The number of leading bits in the Prefix that are valid
 *|F|Flag|icmpv6.opt.prefix.flag|FT_UINT8|icmpv6|BASE_HEX|0x0|
 4.0,4.2,4.4|F|On-link flag(L)|icmpv6.opt.prefix.flag.l|FT_BOOLEAN|icmpv6|8|0x80|When set, indicates that this prefix can be used for on-link determination
-4.6|F|On-link Flag (L)|icmpv6.opt.prefix.flag.l|FT_BOOLEAN|icmpv6|8|0x80|When set, indicates that this prefix can be used for on-link determination, and traffic to those destinations is sent directly (not via routers)
 4.0,4.2,4.4|F|Autonomous address-configuration flag(A)|icmpv6.opt.prefix.flag.a|FT_BOOLEAN|icmpv6|8|0x40|When set indicates that this prefix can be used for stateless address configuration
-4.6|F|Autonomous Address Configuration Flag (A)|icmpv6.opt.prefix.flag.a|FT_BOOLEAN|icmpv6|8|0x40|When set, indicates that this prefix can be used for stateless address configuration
 4.0,4.2,4.4|F|Router address flag(R)|icmpv6.opt.prefix.flag.r|FT_BOOLEAN|icmpv6|8|0x20|When set indicates that the Prefix field contains a complete IP address assigned to the sending router
+4.0,4.2,4.4|F|Reserved|icmpv6.opt.prefix.flag.reserved|FT_UINT8|icmpv6|BASE_DEC|0x1f|
+4.6|F|On-link Flag (L)|icmpv6.opt.prefix.flag.l|FT_BOOLEAN|icmpv6|8|0x80|When set, indicates that this prefix can be used for on-link determination, and traffic to those destinations is sent directly (not via routers)
+4.6|F|Autonomous Address Configuration Flag (A)|icmpv6.opt.prefix.flag.a|FT_BOOLEAN|icmpv6|8|0x40|When set, indicates that this prefix can be used for stateless address configuration
 4.6|F|Router Address Flag (R)|icmpv6.opt.prefix.flag.r|FT_BOOLEAN|icmpv6|8|0x20|When set, indicates that the Prefix field contains a complete IP address assigned to the sending router
 4.6|F|DHCPv6-PD Preferred Flag (P)|icmpv6.opt.prefix.flag.p|FT_BOOLEAN|icmpv6|8|0x10|When set, indicates that the network prefers that clients use Prefix Delegation (PD) instead of acquiring individual addresses via SLAAC or DHCPv6 address assignment.
-4.0,4.2,4.4|F|Reserved|icmpv6.opt.prefix.flag.reserved|FT_UINT8|icmpv6|BASE_DEC|0x1f|
 4.6|F|Reserved|icmpv6.opt.prefix.flag.reserved|FT_UINT8|icmpv6|BASE_DEC|0xf|
 *|F|Valid Lifetime|icmpv6.opt.prefix.valid_lifetime|FT_UINT32|icmpv6|BASE_DEC|0x0|The length of time in seconds that the prefix is valid for the purpose of on-link determination
 *|F|Preferred Lifetime|icmpv6.opt.prefix.preferred_lifetime|FT_UINT32|icmpv6|BASE_DEC|0x0|The length of time in seconds that addresses generated from the prefix via stateless address autoconfiguration remain preferred
@@ -702,8 +702,8 @@
 *|F|Mode|ntp.flags.mode|FT_UINT8|ntp|BASE_DEC|0x7|
 *|F|Peer Clock Stratum|ntp.stratum|FT_UINT8|ntp|BASE_DEC|0x0|
 4.0|F|Peer Polling Interval|ntp.ppoll|FT_UINT8|ntp|BASE_DEC|0x0|Maximum interval between successive messages
-4.2,4.4,4.6|F|Peer Polling Interval|ntp.ppoll|FT_INT8|ntp|BASE_DEC|0x0|Maximum interval between successive messages
 4.0|F|Peer Clock Precision|ntp.precision|FT_UINT8|ntp|BASE_DEC|0x0|The precision of the system clock
+4.2,4.4,4.6|F|Peer Polling Interval|ntp.ppoll|FT_INT8|ntp|BASE_DEC|0x0|Maximum interval between successive messages
 4.2,4.4,4.6|F|Peer Clock Precision|ntp.precision|FT_INT8|ntp|BASE_DEC|0x0|The precision of the system clock
 *|P|Null/Loopback|null
 *|F|Type|null.type|FT_UINT16|null|BASE_HEX|0x0|
@@ -748,8 +748,6 @@
 *|F|Source OSPF Router|ospf.srcrouter|FT_IPv4|ospf||0x0|
 *|F|Area ID|ospf.area_id|FT_IPv4|ospf||0x0|
 4.2,4.4|P|PKCS#1|pkcs-1
-4.2,4.4,4.6|P|PKIX1Explicit|pkix1explicit
-4.6|F|Object Id|pkix1explicit.oid|FT_OID|pkix1explicit||0x0|Object identifier Id
 4.2,4.4|F|HashAlgorithm|pkcs1.HashAlgorithm_element|FT_NONE|pkcs-1||0x0|
 4.2,4.4|F|RSASSA-PSS-params|pkcs1.RSASSA_PSS_params_element|FT_NONE|pkcs-1||0x0|
 4.2,4.4|F|ECParameters|pkcs1.ECParameters|FT_UINT32|pkcs-1|BASE_DEC|0x0|
@@ -772,6 +770,8 @@
 4.2,4.4|F|fieldType|pkcs1.fieldType|FT_OID|pkcs-1||0x0|
 4.2,4.4|F|a|pkcs1.a|FT_BYTES|pkcs-1||0x0|FieldElement
 4.2,4.4|F|b|pkcs1.b|FT_BYTES|pkcs-1||0x0|FieldElement
+4.2,4.4,4.6|P|PKIX1Explicit|pkix1explicit
+4.6|F|Object Id|pkix1explicit.oid|FT_OID|pkix1explicit||0x0|Object identifier Id
 4.2,4.4,4.6|F|DirectoryString|pkix1explicit.DirectoryString|FT_STRING|pkix1explicit||0x0|
 4.2,4.4,4.6|F|Features|pkix1explicit.Features|FT_UINT32|pkix1explicit|BASE_DEC|0x0|
 4.2,4.4,4.6|F|Extension|pkix1explicit.Extension_element|FT_NONE|pkix1explicit||0x0|
@@ -927,11 +927,11 @@
 4.2,4.4,4.6|F|Payload Length|tls.heartbeat_message.payload|FT_BYTES|tls||0x0|
 4.2,4.4,4.6|F|Payload Length|tls.heartbeat_message.padding|FT_BYTES|tls||0x0|
 *|F|Session ID Length|tls.handshake.session_id_length|FT_UINT16|tls|BASE_DEC|0x0|Length of session ID field
+4.0|F|Certificate Type|tls.handshake.cert_type|FT_UINT8|tls|BASE_DEC|0x0|
 4.2,4.4,4.6|F|TLS segment data|tls.segment.data|FT_BYTES|tls||0x0|The payload of a single TLS segment
 4.2,4.4,4.6|F|Handshake Fragment count|tls.handshake.fragment.count|FT_UINT32|tls|BASE_DEC|0x0|
 4.2,4.4,4.6|F|Handshake Fragment|tls.handshake.fragment|FT_FRAMENUM|tls||0x0|
 4.2,4.4,4.6|F|Reassembled Handshake Fragments|tls.handshake.fragments|FT_NONE|tls||0x0|
-4.0|F|Certificate Type|tls.handshake.cert_type|FT_UINT8|tls|BASE_DEC|0x0|
 *|F|Change Cipher Spec Message|tls.change_cipher_spec|FT_NONE|tls||0x0|Signals a change in cipher specifications
 *|F|Extensions Length|tls.handshake.extensions_length|FT_UINT16|tls|BASE_DEC|0x0|Length of hello extensions
 4.4,4.6|F|Extension|tls.handshake.extension|FT_NONE|tls||0x0|Hello extension
@@ -1180,10 +1180,10 @@
 *|F|Trailer|vlan.trailer|FT_BYTES|vlan||0x0|VLAN Trailer
 *|P|Virtual Router Redundancy Protocol|vrrp
 4.0,4.2|F|VRRP message version and type|vrrp.typever|FT_UINT8|vrrp|BASE_DEC|0x0|VRRP version and type
-4.4,4.6|F|VRRP message version and type|vrrp.typever|FT_UINT8|vrrp|BASE_DEC|0x0|
 4.0,4.2|F|VRRP protocol version|vrrp.version|FT_UINT8|vrrp|BASE_DEC|0xf0|VRRP version
-4.4,4.6|F|VRRP protocol version|vrrp.version|FT_UINT8|vrrp|BASE_DEC|0xf0|
 4.0,4.2|F|VRRP packet type|vrrp.type|FT_UINT8|vrrp|BASE_DEC|0xf|VRRP type
+4.4,4.6|F|VRRP message version and type|vrrp.typever|FT_UINT8|vrrp|BASE_DEC|0x0|
+4.4,4.6|F|VRRP protocol version|vrrp.version|FT_UINT8|vrrp|BASE_DEC|0xf0|
 4.4,4.6|F|VRRP packet type|vrrp.type|FT_UINT8|vrrp|BASE_DEC|0xf|
 *|F|Virtual Rtr ID|vrrp.virt_rtr_id|FT_UINT8|vrrp|BASE_DEC|0x0|Virtual router this packet is reporting status for
 *|F|Priority|vrrp.prio|FT_UINT8|vrrp|BASE_DEC|0x0|Sending VRRP router's priority for the virtual router
