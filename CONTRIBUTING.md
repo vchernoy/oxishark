@@ -58,5 +58,9 @@ When a crash is found:
 
 Next (not done): a differential mode against tshark on the same inputs.
 
-CI skips the heavy jobs for pull requests that change only Markdown files other than `README.md` and `docs/*.md`.
-Those two feed the static documentation pages (`tools/wasm/docs.mjs`, which also checks links), so a change to either, like any other change, runs the full CI.
+CI runs only the checks that a pull request can affect: `tools/ci/changes.py` maps the changed paths to groups of
+checks, and jobs outside those groups pass without doing anything. A path without a rule there (a new directory, a
+workflow, a lockfile, the shared crates, the corpus) runs everything, and so does every push to `main`. Markdown
+files other than `README.md` and `docs/**/*.md` run no heavy job; those feed the static documentation pages
+(`tools/wasm/docs.mjs`, which also checks links), so they run the build of the web bundle. When you add a rule, add
+an example to `tools/ci/test_changes.py`; `python3 tools/ci/test_changes.py --table` prints them all.

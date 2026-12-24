@@ -45,19 +45,58 @@ fn git(args: &[&str]) -> Option<String> {
     out.status.success().then(|| text.trim().to_owned())
 }
 
-/// What goes into the programs, relative to this crate: not tests, docs or tools.
+/// What goes into this program, relative to its crate: not tests, docs or tools, and not the
+/// crates of the workspace that it does not use (`oxishark-wasm`, the other program).
 fn sources() -> Vec<String> {
     let mut paths = vec!["../../Cargo.toml".to_owned(), "../../Cargo.lock".to_owned()];
-    for entry in std::fs::read_dir("..").into_iter().flatten().flatten() {
-        let krate = entry.file_name();
-        for part in ["Cargo.toml", "build.rs", "src"] {
-            let path = format!("../{}/{part}", krate.to_string_lossy());
+    let this = std::env::current_dir().unwrap_or_default();
+    let mut crates: Vec<String> = this
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .into_iter()
+        .collect();
+    let mut next = 0;
+    while let Some(name) = crates.get(next) {
+        let dir = format!("../{name}");
+        // `include_str!` reads the shell completions and the built-in rules.
+        for part in [
+            "Cargo.toml",
+            "build.rs",
+            "src",
+            "completions",
+            "rules/builtin.rules",
+        ] {
+            let path = format!("{dir}/{part}");
             if Path::new(&path).exists() {
                 paths.push(path);
             }
         }
+        let manifest = std::fs::read_to_string(format!("{dir}/Cargo.toml")).unwrap_or_default();
+        for used in workspace_dependencies(&manifest) {
+            if !crates.contains(&used) {
+                crates.push(used);
+            }
+        }
+        next += 1;
     }
     paths
+}
+
+/// The crates of this workspace that a manifest depends on (`name.workspace = true` or
+/// `name = { workspace = true, ... }`), development dependencies left out.
+fn workspace_dependencies(manifest: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    let mut inside = false;
+    for line in manifest.lines() {
+        if line.starts_with('[') {
+            inside = line.ends_with("dependencies]") && !line.contains("dev-dependencies");
+        }
+        let name = line.split(['.', ' ', '=']).next().unwrap_or_default();
+        if inside && Path::new(&format!("../{name}/Cargo.toml")).exists() && !name.is_empty() {
+            names.push(name.to_owned());
+        }
+    }
+    names
 }
 
 fn checkout() -> Option<String> {
@@ -71,12 +110,23 @@ fn checkout() -> Option<String> {
     let mut status = vec!["status", "--porcelain", "--untracked-files=no", "--"];
     status.extend(sources.iter().map(String::as_str));
     let modified = !git(&status)?.is_empty();
-    // Commits and checkouts append to logs/HEAD; the sources decide `-modified`.
-    for name in ["HEAD", "logs/HEAD"] {
-        if let Some(path) = git(&["rev-parse", "--git-path", name]) {
-            watch(&path);
+    // The commit: HEAD, and logs/HEAD, to which commits and checkouts append. Without reflogs
+    // (`core.logAllRefUpdates false`), the branch.
+    let git_path = |name: &str| git(&["rev-parse", "--git-path", name]);
+    for path in ["HEAD", "logs/HEAD"].into_iter().filter_map(git_path) {
+        watch(&path);
+    }
+    if !git_path("logs/HEAD").is_some_and(|path| Path::new(&path).exists()) {
+        if let Some(path) = git(&["symbolic-ref", "-q", "HEAD"]).and_then(|name| git_path(&name)) {
+            // A packed branch has no file of its own until the next commit makes one: watch the
+            // directory it will appear in (cargo looks at everything below a directory).
+            let file = Path::new(&path);
+            if let Some(found) = file.ancestors().find(|p| p.exists()).and_then(Path::to_str) {
+                watch(found);
+            }
         }
     }
+    // The sources decide `-modified`.
     for source in &sources {
         watch(source);
     }
