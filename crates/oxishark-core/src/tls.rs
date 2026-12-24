@@ -177,6 +177,19 @@ pub(crate) fn port_app(port: u16) -> Option<&'static str> {
     })
 }
 
+/// Whether TLS makes the field (certificates included).
+pub(crate) fn is_field(name: &str) -> bool {
+    name.starts_with("tls.") || crate::x509::is_field(name)
+}
+
+/// Whether a certificate can give the field: its own, and those of the certificate timestamps
+/// inside it.
+pub(crate) fn in_certificate(name: &str) -> bool {
+    name.starts_with("tls.sct.")
+        || name.starts_with("tls.handshake.sig_hash_")
+        || crate::x509::is_field(name)
+}
+
 /// Where the fields go: a frame's list (which keeps only the fields asked for), or a plain list.
 pub(crate) enum Sink<'a> {
     Frame(&'a mut Fields),
@@ -188,6 +201,14 @@ impl Sink<'_> {
         match self {
             Self::Frame(f) => f.wants(name),
             Self::List(_, plan) => plan.wants(name),
+        }
+    }
+
+    /// Whether a field of a certificate is asked for: only then are certificates read.
+    pub(crate) fn wants_certificates(&self) -> bool {
+        match self {
+            Self::Frame(f) => f.wants_certificates(),
+            Self::List(_, plan) => plan.wants_certificates(),
         }
     }
 
@@ -588,12 +609,12 @@ pub(crate) fn bytes(b: &[u8]) -> String {
 
 /// Seconds and nanoseconds since 1970 as tshark prints an absolute time in UTC (`Jul 21, 2054 12:52:00.000000000 UTC`,
 /// or `2054-07-21T12:52:00.000000000+0000` from 4.6).
-pub(crate) fn utc(secs: u64, nanos: u32, iso: bool) -> String {
+pub(crate) fn utc(secs: i64, nanos: u32, iso: bool) -> String {
     const MONTHS: [&str; 12] = [
         "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
     ];
-    let days = i64::try_from(secs / 86_400).unwrap_or_default();
-    let rem = secs % 86_400;
+    let days = secs.div_euclid(86_400);
+    let rem = secs.rem_euclid(86_400);
     // Civil date from days since 1970-01-01 (proleptic Gregorian).
     let z = days + 719_468;
     let era = z.div_euclid(146_097);

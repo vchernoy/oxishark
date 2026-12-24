@@ -714,7 +714,7 @@ impl Annotation {
             let mut i = 0;
             f.0.retain(|(name, _)| {
                 i += 1;
-                i <= at || !name.starts_with("tls.")
+                i <= at || !crate::tls::is_field(name)
             });
             add_wanted(f, t);
         }
@@ -855,7 +855,7 @@ pub fn depends_on_flows(name: &str) -> bool {
                 | "icmpv6.resp_in"
                 | "icmpv6.no_resp"
         )
-        || name.starts_with("tls.")
+        || crate::tls::is_field(name)
 }
 
 /// The conversation table.

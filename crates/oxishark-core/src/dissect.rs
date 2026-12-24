@@ -144,12 +144,16 @@ struct Selection {
     protocols: NameTable,
     /// One bit for each hash of `fields`: settles nearly every field that is not kept.
     bits: [u64; 64],
+    /// Whether `fields` has one that a certificate gives.
+    certificates: bool,
 }
 
 impl Selection {
     fn new(fields: NameTable, protocols: NameTable) -> Self {
         let mut bits = [0; 64];
+        let mut certificates = false;
         for name in fields.iter() {
+            certificates |= crate::tls::in_certificate(name);
             let hash = name_hash(name);
             if let Some(word) = bits.get_mut((hash >> 6 & 63) as usize) {
                 *word |= 1 << (hash & 63);
@@ -159,6 +163,7 @@ impl Selection {
             fields,
             protocols,
             bits,
+            certificates,
         }
     }
 
@@ -230,6 +235,11 @@ impl FieldPlan {
     pub(crate) fn wants(&self, name: &str) -> bool {
         let hash = name_hash(name);
         self.may_want(hash) && self.keeps(hash, name)
+    }
+
+    /// Whether certificates have to be read for the fields that are kept.
+    pub(crate) fn wants_certificates(&self) -> bool {
+        self.0.as_ref().is_none_or(|s| s.certificates)
     }
 
     /// Whether both are the same plan object (or keep everything).
@@ -877,6 +887,11 @@ impl Fields {
         if !self.thrown() {
             self.11.push(name);
         }
+    }
+
+    /// See [`FieldPlan::wants_certificates`].
+    pub(crate) fn wants_certificates(&self) -> bool {
+        self.8.wants_certificates()
     }
 
     /// Whether the field plan keeps field `name`.

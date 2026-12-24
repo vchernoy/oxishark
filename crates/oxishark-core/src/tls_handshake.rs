@@ -9,6 +9,7 @@
 use crate::dissect::Compat;
 use crate::tls::{Sink, State, be16, be24, bytes, hex, utc};
 use crate::tls_ja::{Hello, fingerprints};
+use crate::x509::Tree;
 
 /// The data ended inside a field: nothing more of the segment is shown.
 pub(crate) struct Cut;
@@ -447,7 +448,7 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
             let time = self.u32(at)?;
             let iso = self.compat.is_46();
             self.out
-                .put("tls.handshake.random_time", || utc(u64::from(time), 0, iso));
+                .put("tls.handshake.random_time", || utc(i64::from(time), 0, iso));
             self.put_bytes("tls.handshake.random_bytes", at + 4, 28)?;
         }
         Ok(())
@@ -1321,6 +1322,10 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
                 return Ok(());
             };
             self.put_bytes("tls.handshake.certificate", s, e - s)?;
+            if self.out.wants_certificates() {
+                let der = self.slice(s, e - s)?;
+                Tree::new(self.out, self.compat, timestamp_list).certificate(der);
+            }
             at = e;
             if v13 {
                 at = self.extension_list(at, stop, In::Certificate)?;
@@ -1624,11 +1629,18 @@ const HELLO_RETRY: [u8; 32] = [
     0xc2, 0xa2, 0x11, 0x16, 0x7a, 0xbb, 0x8c, 0x5e, 0x07, 0x9e, 0x09, 0xe2, 0xc8, 0xa8, 0x33, 0x9c,
 ];
 
+/// The signed certificate timestamps inside a certificate.
+fn timestamp_list(d: &[u8], compat: Compat, out: &mut Sink<'_>) {
+    let mut st = State::default();
+    let _ = Msg::new(d, &mut st, out, compat).timestamps(0, d.len());
+}
+
 /// Milliseconds since 1970 (RFC 6962) as tshark prints an absolute time.
 fn millis(ms: u64, iso: bool) -> String {
     #[allow(clippy::cast_possible_truncation)] // below 1000
     let rest = (ms % 1000) as u32;
-    let text = utc(ms / 1000, rest * 1_000_000, iso);
+    let secs = i64::try_from(ms / 1000).unwrap_or_default();
+    let text = utc(secs, rest * 1_000_000, iso);
     match text.strip_suffix("+0000") {
         Some(t) => format!("{t}Z"),
         None => text,

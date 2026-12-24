@@ -4776,6 +4776,97 @@
 *|V|ospf.msg|3|LS Request
 *|V|ospf.msg|4|LS Update
 *|V|ospf.msg|5|LS Acknowledge
+4.2,4.4|V|pkcs1.ECParameters|0|specifiedCurve
+4.2,4.4|V|pkcs1.ECParameters|1|namedCurve
+4.2,4.4|V|pkcs1.version|1|ecpVer1
+4.2,4.4,4.6|V|pkix1explicit.Features_item|0|server_name
+4.2,4.4,4.6|V|pkix1explicit.Features_item|1|max_fragment_length
+4.2,4.4,4.6|V|pkix1explicit.Features_item|2|client_certificate_url
+4.2,4.4,4.6|V|pkix1explicit.Features_item|3|trusted_ca_keys
+4.2,4.4,4.6|V|pkix1explicit.Features_item|4|truncated_hmac
+4.2,4.4,4.6|V|pkix1explicit.Features_item|5|status_request
+4.2,4.4,4.6|V|pkix1explicit.Features_item|6|user_mapping
+4.2,4.4,4.6|V|pkix1explicit.Features_item|7|client_authz
+4.2,4.4,4.6|V|pkix1explicit.Features_item|8|server_authz
+4.2,4.4,4.6|V|pkix1explicit.Features_item|9|cert_type
+4.2,4.4,4.6|V|pkix1explicit.Features_item|10|supported_groups
+4.2,4.4,4.6|V|pkix1explicit.Features_item|11|ec_point_formats
+4.2,4.4,4.6|V|pkix1explicit.Features_item|12|srp
+4.2,4.4,4.6|V|pkix1explicit.Features_item|13|signature_algorithms
+4.2,4.4,4.6|V|pkix1explicit.Features_item|14|use_srtp
+4.2,4.4,4.6|V|pkix1explicit.Features_item|15|heartbeat
+4.2,4.4,4.6|V|pkix1explicit.Features_item|16|application_layer_protocol_negotiation
+4.2,4.4,4.6|V|pkix1explicit.Features_item|17|status_request_v2
+4.2,4.4,4.6|V|pkix1explicit.Features_item|18|signed_certificate_timestamp
+4.2,4.4,4.6|V|pkix1explicit.Features_item|19|client_certificate_type
+4.2,4.4,4.6|V|pkix1explicit.Features_item|20|server_certificate_type
+4.2,4.4,4.6|V|pkix1explicit.Features_item|21|padding
+4.2,4.4,4.6|V|pkix1explicit.Features_item|22|encrypt_then_mac
+4.2,4.4,4.6|V|pkix1explicit.Features_item|23|extended_master_secret
+4.2,4.4,4.6|V|pkix1explicit.Features_item|24|token_binding
+4.2,4.4,4.6|V|pkix1explicit.Features_item|25|cached_info
+4.2,4.4,4.6|V|pkix1explicit.Features_item|27|compress_certificate
+4.2,4.4,4.6|V|pkix1explicit.Features_item|28|record_size_limit
+4.2,4.4,4.6|V|pkix1explicit.Features_item|34|delegated_credentials
+4.2,4.4,4.6|V|pkix1explicit.Features_item|35|session_ticket
+4.2,4.4,4.6|V|pkix1explicit.Features_item|40|Reserved (key_share)
+4.2,4.4,4.6|V|pkix1explicit.Features_item|41|pre_shared_key
+4.2,4.4,4.6|V|pkix1explicit.Features_item|42|early_data
+4.2,4.4,4.6|V|pkix1explicit.Features_item|43|supported_versions
+4.2,4.4,4.6|V|pkix1explicit.Features_item|44|cookie
+4.2,4.4,4.6|V|pkix1explicit.Features_item|45|psk_key_exchange_modes
+4.2,4.4,4.6|V|pkix1explicit.Features_item|46|Reserved (ticket_early_data_info)
+4.2,4.4,4.6|V|pkix1explicit.Features_item|47|certificate_authorities
+4.2,4.4,4.6|V|pkix1explicit.Features_item|48|oid_filters
+4.2,4.4,4.6|V|pkix1explicit.Features_item|49|post_handshake_auth
+4.2,4.4,4.6|V|pkix1explicit.Features_item|50|signature_algorithms_cert
+4.2,4.4,4.6|V|pkix1explicit.Features_item|51|key_share
+4.2,4.4,4.6|V|pkix1explicit.Features_item|52|transparency_info
+4.2,4.4,4.6|V|pkix1explicit.Features_item|53|connection_id (deprecated)
+4.2,4.4,4.6|V|pkix1explicit.Features_item|54|connection_id
+4.2,4.4,4.6|V|pkix1explicit.Features_item|55|external_id_hash
+4.2,4.4,4.6|V|pkix1explicit.Features_item|56|external_session_id
+4.2,4.4,4.6|V|pkix1explicit.Features_item|57|quic_transport_parameters
+4.2,4.4,4.6|V|pkix1explicit.Features_item|58|ticket_request
+4.2,4.4,4.6|V|pkix1explicit.Features_item|59|dnssec_chain
+4.2,4.4,4.6|V|pkix1explicit.Features_item|2570|Reserved (GREASE)
+4.2,4.4,4.6|V|pkix1explicit.Features_item|6682|Reserved (GREASE)
+4.2,4.4,4.6|V|pkix1explicit.Features_item|10794|Reserved (GREASE)
+4.2,4.4,4.6|V|pkix1explicit.Features_item|13172|next_protocol_negotiation
+4.2,4.4,4.6|V|pkix1explicit.Features_item|14906|Reserved (GREASE)
+4.2,4.4|V|pkix1explicit.Features_item|17513|application_settings
+4.6|V|pkix1explicit.Features_item|17513|application_settings_old
+4.6|V|pkix1explicit.Features_item|17613|application_settings
+4.2,4.4,4.6|V|pkix1explicit.Features_item|19018|Reserved (GREASE)
+4.2,4.4,4.6|V|pkix1explicit.Features_item|23130|Reserved (GREASE)
+4.2,4.4,4.6|V|pkix1explicit.Features_item|27242|Reserved (GREASE)
+4.2,4.4,4.6|V|pkix1explicit.Features_item|30031|channel_id_old
+4.2,4.4,4.6|V|pkix1explicit.Features_item|30032|channel_id
+4.2,4.4,4.6|V|pkix1explicit.Features_item|65281|renegotiation_info
+4.2,4.4,4.6|V|pkix1explicit.Features_item|31354|Reserved (GREASE)
+4.2,4.4,4.6|V|pkix1explicit.Features_item|35466|Reserved (GREASE)
+4.2,4.4,4.6|V|pkix1explicit.Features_item|39578|Reserved (GREASE)
+4.2,4.4,4.6|V|pkix1explicit.Features_item|43690|Reserved (GREASE)
+4.2,4.4,4.6|V|pkix1explicit.Features_item|47802|Reserved (GREASE)
+4.2,4.4,4.6|V|pkix1explicit.Features_item|51914|Reserved (GREASE)
+4.2,4.4,4.6|V|pkix1explicit.Features_item|56026|Reserved (GREASE)
+4.2,4.4,4.6|V|pkix1explicit.Features_item|60138|Reserved (GREASE)
+4.2,4.4,4.6|V|pkix1explicit.Features_item|64250|Reserved (GREASE)
+4.2,4.4,4.6|V|pkix1explicit.Features_item|65445|quic_transport_parameters (drafts version)
+4.2,4.4,4.6|V|pkix1explicit.Features_item|65486|encrypted_server_name
+4.2,4.4,4.6|V|pkix1explicit.Features_item|65037|encrypted_client_hello
+4.6|V|pkix1explicit.Features_item|64768|ech_outer_extensions
+4.2,4.4,4.6|V|pkix1implicit.explicitText|0|ia5String
+4.2,4.4,4.6|V|pkix1implicit.explicitText|1|visibleString
+4.2,4.4,4.6|V|pkix1implicit.explicitText|2|bmpString
+4.2,4.4,4.6|V|pkix1implicit.explicitText|3|utf8String
+4.2,4.4,4.6|V|pkix1implicit.organization|0|ia5String
+4.2,4.4,4.6|V|pkix1implicit.organization|1|visibleString
+4.2,4.4,4.6|V|pkix1implicit.organization|2|bmpString
+4.2,4.4,4.6|V|pkix1implicit.organization|3|utf8String
+4.6|V|pkixalgs.ECParameters|0|specifiedCurve
+4.6|V|pkixalgs.ECParameters|1|namedCurve
+4.6|V|pkixalgs.version|1|ecpVer1
 *|E|ppp.protocol|133|ppp_vals|[Binary Search]
 *|V|ppp.protocol|1|Padding Protocol
 *|V|ppp.protocol|3|ROHC small-CID
@@ -7688,3 +7779,52 @@
 *|V|vlan.etype|0xfff2|Cisco ACI ARP gleaning
 *|V|vlan.etype|0xf1c1|802.1CB Frame Replication and Elimination for Reliability
 *|V|vrrp.type|1|Advertisement
+4.2,4.4,4.6|V|x509af.version|0|v1
+4.2,4.4,4.6|V|x509af.version|1|v2
+4.2,4.4,4.6|V|x509af.version|2|v3
+4.2,4.2,4.4,4.4,4.6|V|x509af.issuer|0|rdnSequence
+4.2,4.4,4.6|V|x509af.subject|0|rdnSequence
+4.2,4.4,4.6|V|x509af.notBefore|0|utcTime
+4.2,4.4,4.6|V|x509af.notBefore|1|generalizedTime
+4.2,4.4,4.6|V|x509af.notAfter|0|utcTime
+4.2,4.4,4.6|V|x509af.notAfter|1|generalizedTime
+4.2,4.2,4.4,4.4|V|x509af.subject|0|baseCertificateID
+4.2,4.2,4.4,4.4|V|x509af.subject|1|subjectName
+4.2,4.2,4.4,4.4|V|x509af.subject|0|baseCertificateID
+4.2,4.2,4.4,4.4|V|x509af.subject|1|subjectName
+4.2,4.4,4.6|V|x509ce.GeneralName|0|otherName
+4.2,4.4,4.6|V|x509ce.GeneralName|1|rfc822Name
+4.2,4.4,4.6|V|x509ce.GeneralName|2|dNSName
+4.2,4.4,4.6|V|x509ce.GeneralName|3|x400Address
+4.2,4.4,4.6|V|x509ce.GeneralName|4|directoryName
+4.2,4.4,4.6|V|x509ce.GeneralName|5|ediPartyName
+4.2,4.4,4.6|V|x509ce.GeneralName|6|uniformResourceIdentifier
+4.2,4.4,4.6|V|x509ce.GeneralName|7|iPAddress
+4.2,4.4,4.6|V|x509ce.GeneralName|8|registeredID
+4.2,4.4,4.6|V|x509ce.directoryName|0|rdnSequence
+4.2,4.4,4.6|V|x509ce.base|0|otherName
+4.2,4.4,4.6|V|x509ce.base|1|rfc822Name
+4.2,4.4,4.6|V|x509ce.base|2|dNSName
+4.2,4.4,4.6|V|x509ce.base|3|x400Address
+4.2,4.4,4.6|V|x509ce.base|4|directoryName
+4.2,4.4,4.6|V|x509ce.base|5|ediPartyName
+4.2,4.4,4.6|V|x509ce.base|6|uniformResourceIdentifier
+4.2,4.4,4.6|V|x509ce.base|7|iPAddress
+4.2,4.4,4.6|V|x509ce.base|8|registeredID
+4.2,4.4,4.6|V|x509ce.distributionPoint|0|fullName
+4.2,4.4,4.6|V|x509ce.distributionPoint|1|nameRelativeToCRLIssuer
+4.2,4.2,4.2,4.4,4.4,4.4,4.6,4.6,4.6|V|x509sat.DirectoryString|0|teletexString
+4.2,4.2,4.2,4.4,4.4,4.4,4.6,4.6,4.6|V|x509sat.DirectoryString|1|printableString
+4.2,4.2,4.2,4.4,4.4,4.4,4.6,4.6,4.6|V|x509sat.DirectoryString|2|universalString
+4.2,4.2,4.2,4.4,4.4,4.4,4.6,4.6,4.6|V|x509sat.DirectoryString|3|bmpString
+4.2,4.2,4.2,4.4,4.4,4.4,4.6,4.6,4.6|V|x509sat.DirectoryString|4|uTF8String
+4.2,4.2,4.2,4.4,4.4,4.4,4.6,4.6,4.6|V|x509sat.DirectoryString|0|teletexString
+4.2,4.2,4.2,4.4,4.4,4.4,4.6,4.6,4.6|V|x509sat.DirectoryString|1|printableString
+4.2,4.2,4.2,4.4,4.4,4.4,4.6,4.6,4.6|V|x509sat.DirectoryString|2|universalString
+4.2,4.2,4.2,4.4,4.4,4.4,4.6,4.6,4.6|V|x509sat.DirectoryString|3|bmpString
+4.2,4.2,4.2,4.4,4.4,4.4,4.6,4.6,4.6|V|x509sat.DirectoryString|4|uTF8String
+4.2,4.2,4.2,4.4,4.4,4.4,4.6,4.6,4.6|V|x509sat.DirectoryString|0|teletexString
+4.2,4.2,4.2,4.4,4.4,4.4,4.6,4.6,4.6|V|x509sat.DirectoryString|1|printableString
+4.2,4.2,4.2,4.4,4.4,4.4,4.6,4.6,4.6|V|x509sat.DirectoryString|2|universalString
+4.2,4.2,4.2,4.4,4.4,4.4,4.6,4.6,4.6|V|x509sat.DirectoryString|3|bmpString
+4.2,4.2,4.2,4.4,4.4,4.4,4.6,4.6,4.6|V|x509sat.DirectoryString|4|uTF8String
