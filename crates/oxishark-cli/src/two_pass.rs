@@ -165,6 +165,11 @@ pub(super) fn scan(
         // `-c` counts the packets read, but only a packet that the filter keeps ends the reading
         // (observed, #832).
         enough = pass && o.count.is_some_and(|count| physical >= u64::from(count));
+        // The same holds for `-a filesize`, by where the record begins.
+        let at = reader.inner.record_offset();
+        enough |= pass
+            && o.stop_offset
+                .is_some_and(|stop| at.is_some_and(|at| at >= stop));
     }
     for record in flows.datagrams_shown_later() {
         keep.set(record, Verdict::PassedOn);

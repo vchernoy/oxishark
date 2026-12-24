@@ -1,6 +1,6 @@
 [package]
 name = "oxishark-input"
-description = "Capture input for oxishark tools: files, standard input, FIFOs, compressed captures, stop on signal"
+description = "Capture input for oxishark tools: files, standard input, FIFOs, compressed captures, stop on signal, live capture with dumpcap or tcpdump"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -19,4 +19,4 @@ workspace = true
 
 [target.'cfg(unix)'.dependencies]
 signal-hook = { version = "0.3.18", default-features = false, features = ["iterator"] }
-rustix = { version = "1", features = ["event", "fs"] }
+rustix = { version = "1", features = ["event", "fs", "pipe", "process"] }

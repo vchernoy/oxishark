@@ -780,6 +780,8 @@ pub struct ChunkParser {
     empty: bool,
     /// The frame `poll` last returned, as positions in `buf`.
     last: Option<(Head, Range<usize>)>,
+    /// Where the record of that frame begins in the input.
+    record: u64,
     /// Bytes the decoder asked for at the last `NeedInput`.
     wanted: usize,
 }
@@ -803,6 +805,7 @@ impl ChunkParser {
             warning: None,
             empty: false,
             last: None,
+            record: 0,
             wanted: 0,
         }
     }
@@ -921,6 +924,7 @@ impl ChunkParser {
                 } => {
                     self.last = Some((head, self.pos + data.start..self.pos + data.end));
                     self.pos += consumed;
+                    self.record = self.dec.offset.saturating_sub(consumed as u64);
                     return Ok(Poll::Frame);
                 }
                 Step::Warn(w) => {
@@ -1066,9 +1070,16 @@ pub struct CopyBlocks {
     recent: (u32, usize, u64),
     /// Bytes added to `statistics`, which are held until the end of the copy.
     statistics_len: usize,
+    all_statistics: bool,
 }
 
 impl CopyBlocks {
+    /// Keeps the statistics that follow the packets too, for a capture that is being made: the
+    /// file that dumpcap 4.2.2 writes has them at its end. A copy of that file loses them.
+    pub fn keep_all_statistics(&mut self) {
+        self.all_statistics = true;
+    }
+
     /// Bytes held.
     #[must_use]
     pub fn len(&self) -> usize {
@@ -1142,7 +1153,7 @@ impl CopyBlocks {
             // describe an interface at all.
             5 => {
                 let id = r.u32(block, 8)?;
-                if packets != self.recent.2
+                if (packets != self.recent.2 && !self.all_statistics)
                     || usize::try_from(id).is_ok_and(|id| id >= count)
                     || base.checked_add(id)? < self.recent.0
                 {
@@ -1824,6 +1835,19 @@ impl<R: Read> CaptureReader<R> {
     #[must_use]
     pub fn packets_before_metadata_error(&self) -> Option<u64> {
         matches!(self.p.dec.state, State::InvalidMetadata { .. }).then_some(self.p.dec.count)
+    }
+
+    /// Bytes that have been read from the source and not been returned yet.
+    #[must_use]
+    pub fn buffered(&self) -> usize {
+        self.p.end.saturating_sub(self.p.pos)
+    }
+
+    /// Where the record of the last frame began: bytes from the start of the (decompressed)
+    /// capture. `None` before the first frame.
+    #[must_use]
+    pub fn record_offset(&self) -> Option<u64> {
+        (self.p.dec.count > 0).then_some(self.p.record)
     }
 
     /// Number of packets read so far, whatever was selected of them.
