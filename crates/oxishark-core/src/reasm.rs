@@ -68,8 +68,11 @@ pub(crate) struct Pending {
     early: Vec<(usize, Vec<u8>)>,
     /// The frames that took part, by offset of their data (a repeated segment follows the first).
     frames: Vec<(usize, u32)>,
-    /// The segment after a retransmission of one already held is counted and listed twice.
-    twice: bool,
+    /// A segment after the first brought bytes, and the dissector asked for one more.
+    grown: bool,
+    /// Where the bytes held are put together and read again, when that is not the end of whatever
+    /// segment comes next (0).
+    until: usize,
     /// The headers' fields, once the headers are complete.
     fields: Pairs,
     /// The protocols of the headers, and the `Content-Type` kind (see `Switch::ctype`).
@@ -224,6 +227,118 @@ impl Pending {
             self.ahead.remove(at);
         }
         self.ahead.insert(at, (s, e));
+    }
+}
+
+/// What the bytes held of a message say after a segment joined it.
+#[derive(Debug, Clone, Copy)]
+enum Step {
+    /// The message is dropped.
+    GiveUp,
+    /// More is needed.
+    Wait,
+    /// The bytes held are read again from the start, or from this offset in `held` on when the
+    /// chunks before it were walked.
+    Whole(usize),
+    /// The message ends after this many bytes.
+    Ends(usize),
+}
+
+impl Pending {
+    /// Whether the end of a message whose headers are read is here.
+    fn ends(&self, fin: bool) -> Step {
+        match self.need {
+            Need::Bytes(total) if self.contig >= total => Step::Ends(total),
+            Need::Fin(_) if fin && self.contig >= self.top => Step::Ends(self.top),
+            _ => Step::Wait,
+        }
+    }
+
+    /// Reads the bytes held, after new ones came in order.
+    fn read(
+        &mut self,
+        muted: bool,
+        mode: Mode<'_>,
+        heads: &mut Heads,
+        out: &mut Outcome,
+        fin: bool,
+    ) -> Step {
+        if muted {
+            // The segment is no subdissector's: nobody asks for another one, the message ends here
+            // (observed: it shows the reassembly fields, no HTTP).
+            self.fields = Vec::new();
+            self.chain = Vec::new();
+            self.ctype = 0;
+            return Step::Ends(self.contig);
+        }
+        if self.chunked {
+            // The headers are read: walk the chunks, and let go of the ones passed.
+            let step = if self.skip > 0 {
+                Chunks::More
+            } else {
+                http::chunked_end(&self.held, 0, self.from)
+            };
+            return match step {
+                Chunks::End(walk) => {
+                    out.broken = walk.is_malformed(mode.0);
+                    Step::Whole(walk.end)
+                }
+                Chunks::More if self.shrink() => Step::Wait,
+                Chunks::More | Chunks::Broken => Step::GiveUp,
+            };
+        }
+        let mut tmp = scratch(mode);
+        // Whether it is a response (and so what the last request was) shows only once enough of the
+        // first line is here.
+        self.response = is_response(self.held.trim_ascii_start());
+        let reply = if self.response {
+            heads.front()
+        } else {
+            Reply::Plain
+        };
+        let extent = http::extent(&self.held, reply, &mut tmp).0;
+        self.asked = tmp.7.read.asked;
+        match extent {
+            Extent::Complete(_) | Extent::NotMessage => Step::Whole(0),
+            Extent::More(Need::Chunks) if tmp.7.body > 0 => {
+                // Headers done, body chunked: keep the headers' result, walk on.
+                self.chunked = true;
+                self.last = tmp.7.last;
+                self.ctype = tmp.7.ctype;
+                self.chain = tmp.11;
+                self.fields = tmp.0;
+                let body = tmp.7.body.min(self.held.len());
+                self.held.drain(..body);
+                self.base = body;
+                if self.shrink() {
+                    Step::Wait
+                } else {
+                    Step::GiveUp
+                }
+            }
+            Extent::More(Need::OneMore | Need::Chunks) => {
+                if self.held.len() > MAX_HELD {
+                    Step::GiveUp
+                } else {
+                    Step::Wait
+                }
+            }
+            Extent::More(Need::Nothing) => Step::GiveUp,
+            Extent::More(need) => {
+                self.need = need;
+                self.late = true;
+                if self.response {
+                    heads.pop(false);
+                }
+                self.ctype = tmp.7.ctype;
+                self.chain = tmp.11;
+                self.fields = tmp.0;
+                self.held = Vec::new();
+                self.early = Vec::new();
+                // (with the FIN in the segment that completes the headers the message ends there)
+                self.ends(fin)
+            }
+        }
     }
 }
 
@@ -512,7 +627,8 @@ fn scan(
                     frames: vec![(0, frame)],
                     ctype: tmp.7.ctype,
                     chain: if keep { Vec::new() } else { tmp.11 },
-                    twice: false,
+                    grown: false,
+                    until: 0,
                     fields: if keep { Vec::new() } else { tmp.0 },
                 }));
                 out.touched = true;
@@ -520,6 +636,14 @@ fn scan(
             }
         }
     }
+}
+
+/// Leaves a message waiting behind the one in the making.
+fn stash_away(stash: &mut Vec<Pending>, old: Pending) {
+    if stash.len() >= MAX_STASH {
+        stash.remove(0);
+    }
+    stash.push(old);
 }
 
 /// Feeds the next segment of a direction.
@@ -536,6 +660,7 @@ pub(crate) fn feed(
     let mut payload = i.payload;
     let mut seq = i.seq;
     let mut bound = i.candidate;
+    let mut behind: &[u8] = &[];
     // A segment with no data is not reassembled, except a FIN that ends a body.
     let ends_body = i.fin
         && slot
@@ -584,10 +709,7 @@ pub(crate) fn feed(
     }
     if !joins {
         if let Some(old) = slot.take().filter(|p| !matches!(p.need, Need::Fin(_))) {
-            if stash.len() >= MAX_STASH {
-                stash.remove(0);
-            }
-            stash.push(*old);
+            stash_away(stash, *old);
         }
         // A segment (one the analysis did not flag, so a one-byte overlap) that starts inside the
         // last message put together from several segments: its first byte is one more byte of
@@ -611,157 +733,78 @@ pub(crate) fn feed(
     if let Some(p) = slot.as_deref_mut() {
         out.touched = true;
         let off = usize::try_from(i.seq.wrapping_sub(p.start)).unwrap_or(0);
-        let before = p.contig;
-        let repeat = off + i.payload.len() <= p.contig;
-        if p.twice && i.role.alone() {
-            p.twice = false;
-            if i.payload.len() > 1 {
-                // The segment after a retransmission is counted twice and does not complete the
-                // message: the dissector is asked again by the segment after it (observed: not
-                // for a segment of one byte).
+        let top = p.top;
+        let mut step = Step::Wait;
+        match p.need {
+            Need::OneMore | Need::Chunks => {
+                let before = p.contig;
+                let len = i.payload.len();
+                if off <= before && before < p.until && p.until <= off + len {
+                    // The message is put together where it was said to end, inside the segment.
+                    let (head, tail) = i.payload.split_at(p.until - off);
+                    p.until = 0;
+                    p.add(off, head, i.frame);
+                    step = p.read(muted, mode, heads, &mut out, i.fin);
+                    if matches!(step, Step::Wait) && !tail.is_empty() {
+                        // The dissector asks for one more segment, and the rest of this one is it
+                        // (observed: the segment is counted and listed twice).
+                        p.add(p.contig, tail, i.frame);
+                        step = p.ends(i.fin);
+                    } else {
+                        behind = tail;
+                    }
+                } else {
+                    p.add(off, i.payload, i.frame);
+                    if p.contig > before && p.until <= p.contig {
+                        step = p.read(muted, mode, heads, &mut out, i.fin);
+                    } else if p.grown && p.until == 0 && off + len <= before {
+                        // Bytes that are there already: from then on the message is said to end at
+                        // the next byte (observed).
+                        p.until = before + 1;
+                    }
+                }
+                p.grown |= p.contig > before;
+            }
+            Need::Bytes(_) | Need::Fin(_) => {
                 p.add(off, i.payload, i.frame);
-                p.add(off, i.payload, i.frame);
+                p.later_data |= p.top > top;
+                if i.fin && p.late && !p.later_data && matches!(p.need, Need::Fin(_)) {
+                    // The headers were completed by a later segment and no new data came after it:
+                    // tshark does not end the message at the FIN.
+                    step = Step::GiveUp;
+                } else {
+                    step = p.ends(i.fin);
+                }
+            }
+            Need::Nothing => p.add(off, i.payload, i.frame),
+        }
+        let (length, again, walked) = match step {
+            Step::GiveUp => {
+                *slot = None;
                 return out;
             }
-        }
-        p.add(off, i.payload, i.frame);
-        if !i.role.alone() && repeat && matches!(p.need, Need::OneMore | Need::Chunks) {
-            p.twice = true;
-        }
-        // The length of the message, and the messages it holds (read again from the bytes held:
-        // when the dissector asked for "one more segment" the whole segment joins the message).
-        let mut whole: Option<usize> = None;
-        let mut again = false;
-        let mut walked = 0usize; // chunked: where the message ends in `held`
-        let mut end: Option<usize> = None;
-        match p.need {
-            Need::Bytes(total) => {
-                if p.contig >= total {
-                    end = Some(total);
+            Step::Wait => {
+                let Need::Bytes(total) = p.need else {
+                    return out;
+                };
+                if i.role != Role::Plain || off + i.payload.len() <= total {
+                    return out;
                 }
-            }
-            Need::Nothing => {}
-            Need::Fin(_) => {
-                // Data after the headers, a FIN segment's included (observed: it ends the message).
-                p.later_data |= !i.payload.is_empty();
-                if i.fin {
-                    if p.late && !p.later_data {
-                        // The headers were completed by a later segment and no data came after
-                        // it: tshark does not end the message at the FIN.
-                        *slot = None;
-                        return out;
-                    }
-                    if p.contig >= p.top {
-                        end = Some(p.top);
-                    }
+                // A piece of the message is missing, but its length is known: the bytes behind its
+                // end are read (observed on 4.2.2, 4.4.7 and 4.6.4).
+                if let Some(old) = slot.take() {
+                    stash_away(stash, *old);
                 }
+                let cut = total.saturating_sub(off);
+                payload = i.payload.get(cut..).unwrap_or(&[]);
+                seq = i.seq.wrapping_add(u32::try_from(cut).unwrap_or(0));
+                scan(slot, payload, seq, i.frame, mode, heads, &mut out, i.fin);
+                return out;
             }
-            Need::OneMore | Need::Chunks
-                if muted && p.contig > before =>
-            {
-                // A flagged segment is no subdissector's: nobody asks for another segment, the
-                // message ends here (observed: it shows the reassembly fields, no HTTP).
-                end = Some(p.contig);
-                p.fields = Vec::new();
-                p.chain = Vec::new();
-                p.ctype = 0;
-            }
-            Need::OneMore | Need::Chunks => {
-                if p.chunked && p.contig > before {
-                    // The headers are read: walk the chunks, and let go of the ones passed.
-                    let step = if p.skip > 0 {
-                        Chunks::More
-                    } else {
-                        http::chunked_end(&p.held, 0, p.from)
-                    };
-                    match step {
-                        Chunks::End(walk) => {
-                            whole = Some(p.contig);
-                            again = true;
-                            walked = walk.end;
-                            out.broken = walk.is_malformed(mode.0);
-                        }
-                        Chunks::More => {
-                            if !p.shrink() {
-                                *slot = None;
-                                return out;
-                            }
-                        }
-                        Chunks::Broken => {
-                            *slot = None;
-                            return out;
-                        }
-                    }
-                } else if p.contig > before {
-                    let mut tmp = scratch(mode);
-                    // Whether it is a response (and so what the last request was) shows only
-                    // once enough of the first line is here.
-                    p.response = is_response(p.held.trim_ascii_start());
-                    let reply = if p.response {
-                        heads.front()
-                    } else {
-                        Reply::Plain
-                    };
-                    let extent = http::extent(&p.held, reply, &mut tmp).0;
-                    p.asked = tmp.7.read.asked;
-                    match extent {
-                        Extent::Complete(_) | Extent::NotMessage => {
-                            whole = Some(p.contig);
-                            again = true;
-                        }
-                        Extent::More(Need::Chunks) if tmp.7.body > 0 => {
-                            // Headers done, body chunked: keep the headers' result, walk on.
-                            p.chunked = true;
-                            p.last = tmp.7.last;
-                            p.ctype = tmp.7.ctype;
-                            p.chain = tmp.11;
-                            p.fields = tmp.0;
-                            let body = tmp.7.body.min(p.held.len());
-                            p.held.drain(..body);
-                            p.base = body;
-                            if !p.shrink() {
-                                *slot = None;
-                                return out;
-                            }
-                        }
-                        Extent::More(Need::OneMore | Need::Chunks) => {
-                            if p.held.len() > MAX_HELD {
-                                *slot = None;
-                                return out;
-                            }
-                        }
-                        Extent::More(Need::Nothing) => {
-                            *slot = None;
-                            return out;
-                        }
-                        Extent::More(n) => {
-                            p.need = n;
-                            p.late = true;
-                            if p.response {
-                                heads.pop(false);
-                            }
-                            p.ctype = tmp.7.ctype;
-                            p.chain = tmp.11;
-                            p.fields = tmp.0;
-                            p.held = Vec::new();
-                            p.early = Vec::new();
-                            match n {
-                                Need::Bytes(total) if p.contig >= total => end = Some(total),
-                                // The FIN is in the segment that completes the headers: the
-                                // message ends here (observed: the segment is reassembled).
-                                Need::Fin(_) if i.fin && p.contig >= p.top => end = Some(p.top),
-                                _ => {}
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        if whole.is_none() && end.is_none() {
-            return out;
-        }
-        let Some(p) = slot.take() else { return out };
-        let length = whole.or(end).unwrap_or(p.contig);
+            Step::Ends(length) => (length, false, 0),
+            Step::Whole(walked) => (p.contig, true, walked),
+        };
+        let Some(mut p) = slot.take() else { return out };
         // (a flagged segment that completes the headers is not read)
         heads.seen |= p.response && !p.chain.is_empty();
         *done = Some((
@@ -827,13 +870,37 @@ pub(crate) fn feed(
                     &mut out,
                     i.fin,
                 );
-                out.end_of_joined();
-                return out;
+            } else {
+                scan(
+                    slot, &p.held, p.start, i.frame, mode, heads, &mut out, i.fin,
+                );
+                // The next message began before this segment did: the reassembly goes on with all
+                // the bytes held, and they are read anew with every segment (observed).
+                let next = slot.as_ref().map(|n| {
+                    let from = n.start.wrapping_sub(p.start);
+                    (usize::try_from(from).unwrap_or(usize::MAX), n.need)
+                });
+                if let Some((from, need)) = next.filter(|&(n, _)| {
+                    behind.is_empty()
+                        && n <= length.saturating_sub(i.payload.len())
+                        && p.held.len() <= MAX_HELD
+                }) {
+                    p.until = match need {
+                        Need::Bytes(total) => from.saturating_add(total),
+                        _ => 0,
+                    };
+                    p.need = Need::OneMore;
+                    out.tcp = Vec::new();
+                    *slot = Some(p);
+                    return out;
+                }
             }
-            scan(
-                slot, &p.held, p.start, i.frame, mode, heads, &mut out, i.fin,
-            );
             out.end_of_joined();
+            if i.role == Role::Plain && !behind.is_empty() {
+                let at = u32::try_from(length).unwrap_or(0);
+                seq = p.start.wrapping_add(at);
+                scan(slot, behind, seq, i.frame, mode, heads, &mut out, i.fin);
+            }
             return out;
         }
         heads.push(p.asked);
