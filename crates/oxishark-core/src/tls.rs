@@ -295,7 +295,7 @@ fn records(d: &[u8], st: &mut State, from: Origin, out: &mut Sink<'_>) -> Result
         // (4.4 and later also know the record type of a DTLS acknowledgement)
         let ack = ty == 26 && !st.compat.is_40_or_42() && (st.seen || version_ok(version));
         if !(record_ok(ty, version, st.seen) || ack) {
-            if st.seen {
+            if st.seen && !d.get(at..).is_some_and(is_text) {
                 out.put("tls.ignored_unknown_record", || "1".to_string());
             }
             return Ok(());
@@ -472,6 +472,10 @@ fn handshake(
         message(&held.data, 0, len, st, from.dir, out)?;
         first = false;
     } else if record.len() >= 16 {
+        if looks_encrypted(record) {
+            node(out);
+            return Ok(());
+        }
         if let Some(ccs) = st.ccs.get_mut(side).filter(|c| **c) {
             if !starts_hello(record) {
                 node(out);
@@ -506,6 +510,12 @@ fn handshake(
         }
     }
     Ok(())
+}
+
+/// Whether a record starts with no message tshark can believe in: an unknown type or a length of
+/// 64 KiB and more. (A shorter record is always read.)
+fn looks_encrypted(record: &[u8]) -> bool {
+    !record.first().is_some_and(|&t| known_handshake(t)) || record.get(1) != Some(&0)
 }
 
 /// Whether a record that may be encrypted starts with a whole hello in the clear.
@@ -553,11 +563,12 @@ pub(crate) fn bytes(b: &[u8]) -> String {
 
 /// Seconds and nanoseconds since 1970 as tshark prints an absolute time in UTC (`Jul 21, 2054 12:52:00.000000000 UTC`,
 /// or `2054-07-21T12:52:00.000000000+0000` from 4.6).
-pub(crate) fn utc(secs: u32, nanos: u32, iso: bool) -> String {
+pub(crate) fn utc(secs: u64, nanos: u32, iso: bool) -> String {
     const MONTHS: [&str; 12] = [
         "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
     ];
-    let (days, rem) = (i64::from(secs / 86_400), secs % 86_400);
+    let days = i64::try_from(secs / 86_400).unwrap_or_default();
+    let rem = secs % 86_400;
     // Civil date from days since 1970-01-01 (proleptic Gregorian).
     let z = days + 719_468;
     let era = z.div_euclid(146_097);

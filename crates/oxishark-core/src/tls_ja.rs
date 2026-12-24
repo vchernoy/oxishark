@@ -11,71 +11,21 @@ fn grease(v: u16) -> bool {
     v & 0x0f0f == 0x0a0a && v >> 8 == v & 0xff
 }
 
-fn be16(d: &[u8], at: usize) -> Option<u16> {
-    Some(u16::from_be_bytes([*d.get(at)?, *d.get(at + 1)?]))
-}
-
-/// What the fingerprints read from a hello body.
-#[derive(Default)]
-struct Hello<'a> {
-    version: u16,
-    ciphers: Vec<u16>,
-    exts: Vec<u16>,
+/// What the fingerprints read from a hello, collected while it is dissected.
+#[derive(Debug, Default)]
+pub(crate) struct Hello {
+    pub(crate) version: u16,
+    pub(crate) ciphers: Vec<u16>,
+    pub(crate) exts: Vec<u16>,
     /// One list per extension: tshark joins the lists of repeated extensions with a comma.
-    groups: Vec<Vec<u16>>,
-    formats: Vec<Vec<u8>>,
-    sigalgs: Vec<u16>,
-    versions: Vec<u16>,
-    alpn: Option<&'a [u8]>,
-    sni: bool,
-}
-
-fn u16s(d: &[u8]) -> Vec<u16> {
-    (0..d.len() / 2).filter_map(|i| be16(d, 2 * i)).collect()
-}
-
-fn parse(b: &[u8], server: bool) -> Option<Hello<'_>> {
-    let mut h = Hello {
-        version: be16(b, 0)?,
-        ..Hello::default()
-    };
-    let mut p = 35 + usize::from(*b.get(34)?);
-    if server {
-        h.ciphers.push(be16(b, p)?);
-        b.get(p + 2)?;
-        p += 3;
-    } else {
-        let n = usize::from(be16(b, p)?);
-        h.ciphers = u16s(b.get(p + 2..p + 2 + n)?);
-        p += 2 + n;
-        p += 1 + usize::from(*b.get(p)?);
-    }
-    // No extension list at all is a valid hello with no extensions.
-    let Some(n) = be16(b, p) else { return Some(h) };
-    let list = b.get(p + 2..)?;
-    let list = list.get(..usize::from(n)).unwrap_or(list);
-    let mut p = 0;
-    while let (Some(ty), Some(len)) = (be16(list, p), be16(list, p + 2)) {
-        let data = list.get(p + 4..p + 4 + usize::from(len))?;
-        h.exts.push(ty);
-        match ty {
-            0 => h.sni = true,
-            10 if !server => h.groups.push(u16s(data.get(2..).unwrap_or_default())),
-            11 if !server => h.formats.push(data.get(1..).unwrap_or_default().to_vec()),
-            13 if !server => h.sigalgs = u16s(data.get(2..).unwrap_or_default()),
-            16 if !server => {
-                // The first name of the list.
-                let names = data.get(2..).unwrap_or_default();
-                h.alpn = names
-                    .first()
-                    .map(|&l| names.get(1..1 + usize::from(l)).unwrap_or_default());
-            }
-            43 if !server => h.versions = u16s(data.get(1..).unwrap_or_default()),
-            _ => {}
-        }
-        p += 4 + usize::from(len);
-    }
-    Some(h)
+    pub(crate) groups: Vec<Vec<u16>>,
+    pub(crate) formats: Vec<Vec<u8>>,
+    pub(crate) sigalgs: Vec<u16>,
+    pub(crate) versions: Vec<u16>,
+    /// The first name.
+    pub(crate) alpn: Option<Vec<u8>>,
+    /// The list of extensions was cut: the JA3 string of a client ends before the groups.
+    pub(crate) cut: bool,
 }
 
 fn join<T: Copy + ToString>(v: impl Iterator<Item = T>) -> String {
@@ -124,14 +74,11 @@ fn alpn_code(alpn: Option<&[u8]>) -> String {
     }
 }
 
-/// The fields of a hello body: JA3 and JA4 of a `ClientHello`, JA3S of a `ServerHello`.
+/// The fields of a hello: JA3 and JA4 of a `ClientHello`, JA3S of a `ServerHello`.
 /// `level` is `Compat::ja_level`: 0 has no JA4, 2 and up hash an empty list to zeros, 3 drops GREASE
 /// from the signature algorithms.
 #[allow(clippy::many_single_char_names)]
-pub(crate) fn fingerprints(b: &[u8], server: bool, level: u8) -> Vec<(&'static str, String)> {
-    let Some(h) = parse(b, server) else {
-        return Vec::new();
-    };
+pub(crate) fn fingerprints(h: &Hello, server: bool, level: u8) -> Vec<(&'static str, String)> {
     let exts: Vec<u16> = h.exts.iter().copied().filter(|&e| !grease(e)).collect();
     let mut out = Vec::new();
     if server {
@@ -151,18 +98,22 @@ pub(crate) fn fingerprints(b: &[u8], server: bool, level: u8) -> Vec<(&'static s
         .iter()
         .map(|g| join(g.iter().filter(|&&g| !grease(g))))
         .collect();
-    let full = format!(
-        "{},{},{},{},{}",
-        h.version,
-        join(ciphers.iter()),
-        join(exts.iter()),
-        groups.join(","),
-        h.formats
-            .iter()
-            .map(|f| join(f.iter()))
-            .collect::<Vec<_>>()
-            .join(",")
-    );
+    let full = if h.cut {
+        format!("{},{},", h.version, join(ciphers.iter()))
+    } else {
+        format!(
+            "{},{},{},{},{}",
+            h.version,
+            join(ciphers.iter()),
+            join(exts.iter()),
+            groups.join(","),
+            h.formats
+                .iter()
+                .map(|f| join(f.iter()))
+                .collect::<Vec<_>>()
+                .join(",")
+        )
+    };
     // JA4: protocol, highest offered version, SNI, counts, first ALPN name.
     let top = h
         .versions
@@ -180,10 +131,10 @@ pub(crate) fn fingerprints(b: &[u8], server: bool, level: u8) -> Vec<(&'static s
         0x0200 => "s2",
         _ => "00",
     };
-    let alpn = alpn_code(h.alpn);
+    let alpn = alpn_code(h.alpn.as_deref());
     let a = format!(
         "t{ver}{}{:02}{:02}{alpn}",
-        if h.sni { 'd' } else { 'i' },
+        if h.exts.contains(&0) { 'd' } else { 'i' },
         ciphers.len().min(99),
         exts.len().min(99)
     );
@@ -245,11 +196,6 @@ mod tests {
         assert_eq!(short("1301,c02b", 3), "777cda164f4b");
         assert_eq!(short("", 1), "e3b0c44298fc");
         assert_eq!(short("", 2), "000000000000");
-    }
-
-    #[test]
-    fn truncated_hello_gives_nothing() {
-        assert_eq!(fingerprints(&[3, 3, 0, 0], false, 3).len(), 0);
     }
 
     #[test]
