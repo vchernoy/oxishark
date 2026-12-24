@@ -137,6 +137,9 @@ oracle:
 	@# HTTP header ends and FIN placement, spurious retransmissions, chunked bodies of any size (#556, #557).
 	@if [ -d corpus/http_header ]; then python3 tools/oracle/run_all.py compare http_header --mode flows --min 100; fi
 	@if [ -d corpus/http_header ]; then python3 tools/oracle/run_all.py compare http_header --mode reasm --min 100; fi
+	@# HTTP streams cut into segments anywhere, and what is inside CONNECT tunnels (#853, #854, #304).
+	@if [ -d corpus/http_cuts ]; then python3 tools/oracle/run_all.py compare http_cuts --mode flows --min 100; fi
+	@if [ -d corpus/http_cuts ]; then python3 tools/oracle/run_all.py compare http_cuts --mode reasm --min 100; fi
 	@# Statistics (-z conv,* and endpoints,*): the tables byte for byte, tshark vs oxishark (tools/oracle/stats.py).
 	@# IP defragmentation is off on both sides (not implemented, see docs/tshark-behaviour.md).
 	python3 tools/oracle/quoted.py

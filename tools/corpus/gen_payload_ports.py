@@ -4,8 +4,8 @@
 first letters of HTTP methods are B, C and D). Streams of one to three segments with requests of
 all kinds of methods (the first letter matters), of lengths around the limit, and responses;
 the port is the client's or the server's, the other port is free, HTTP's, or another dissector's.
-Every stream has its own port pair. No CONNECT: after it and a 200 the rest of the stream is a
-tunnel for tshark, which oxishark does not model.
+Every stream has its own port pair. A CONNECT names no port here, so nothing is dissected after
+its 200 (#304).
 Usage: gen_payload_ports.py <outdir> <seed>
 """
 
@@ -20,7 +20,7 @@ STREAMS = 400
 METHODS = [b"GET", b"POST", b"HEAD", b"PUT", b"DELETE", b"OPTIONS", b"TRACE", b"PATCH",
            b"BCOPY", b"BDELETE", b"BMOVE", b"BPROPFIND", b"CHECKIN", b"CHECKOUT", b"COPY", b"LOCK",
            b"MKCOL", b"MOVE", b"PROPFIND", b"SEARCH", b"UNLOCK", b"REPORT", b"NOTIFY", b"SUBSCRIBE",
-           b"M-SEARCH", b"BASELINE-CONTROL", b"LABEL", b"MERGE"]  # fmt: skip
+           b"M-SEARCH", b"BASELINE-CONTROL", b"LABEL", b"MERGE", b"CONNECT"]  # fmt: skip
 OTHER = [None, None, 80, 8080, 1900, 22, 12345, 40000]
 
 
