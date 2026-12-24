@@ -282,7 +282,7 @@ pub(crate) fn options(data: &[u8], f: &mut Fields) {
                     return;
                 };
                 let whole = match joined.iter().find(|(c, _)| *c == code) {
-                    Some((_, all)) if done.contains(&code) => None,
+                    Some(_) if done.contains(&code) => None,
                     Some((_, all)) => {
                         done.push(code);
                         Some(all.as_slice())
