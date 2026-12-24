@@ -1492,11 +1492,17 @@ impl Conv {
         if bound {
             fields.clear();
             if !tcp.is_empty() {
-                chain.push("data");
+                chain.extend(["data", "tcp.segments"]);
                 tunnel.conv.pair(dir).0.reasm = None;
             }
         } else {
-            chain.append(&mut f.11);
+            // What is behind the end of a reassembly comes through the tunnels anew.
+            for part in std::mem::take(&mut f.11) {
+                if chain.last() == Some(&"tcp.segments") {
+                    chain.extend(std::iter::repeat_n("http", passed.len()));
+                }
+                chain.push(part);
+            }
         }
         show(chain, tcp, fields, show_flagged);
     }
