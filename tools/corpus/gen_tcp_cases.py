@@ -425,6 +425,92 @@ def length_after_bad_line_wins(c):
     _bad_line(c, b"Content-Length: 10\r\nbad line\r\nContent-Length: 2\r\n\r\nab")
 
 
+def _sent(*parts):
+    """A case that sends `parts` in order: bytes from the client, `(bytes,)` from the server."""
+
+    def case(c):
+        c.handshake()
+        for p in parts:
+            if isinstance(p, tuple):
+                c.response(p[0])
+            else:
+                c.request(p)
+
+    return case
+
+
+LINE_A, LINE_B = b"GET /a HTTP/1.1\r\n", b"GET /b HTTP/1.1\r\n"
+HOST, OK, END = b"Host: h\r\n", b"HTTP/1.1 200 OK\r\n", b"\r\n"
+NO_BODY = b"Content-Length: 0\r\n\r\n"
+
+# Where `http.request` and `http.response` appear (#757): one kind per message, after its headers.
+# Not here, because oxishark reads the message differently with reassembly on (all http.* fields,
+# not only the kind): a status line behind a request line, and the reverse.
+KIND_CASES = [
+    _sent(LINE_A + HOST + END, (OK + NO_BODY,)),
+    _sent(LINE_A + END + LINE_B + END, (OK + NO_BODY + OK + NO_BODY,)),
+    _sent(LINE_A + HOST + LINE_B + END),  # one message with two request lines
+    _sent(HOST + LINE_A + END),
+    _sent(HOST + END),
+    _sent(LINE_A + b"NOTIFY /n HTTP/1.1\r\n" + END),
+    _sent(b"NOTIFY /n HTTP/1.1\r\n" + LINE_A + END),
+    _sent(b"SUBSCRIBE /n HTTP/1.1\r\n" + END),
+    _sent(b"UNSUBSCRIBE /n HTTP/1.1\r\n" + END),
+    _sent(b"M-SEARCH * HTTP/1.1\r\n" + END),
+    _sent((b"HTTP/1.1 2\r\n" + NO_BODY,)),
+    _sent((b"ICY 200 OK\r\n" + NO_BODY,)),
+    _sent((b"HTTP/\r\n" + NO_BODY,)),
+    # Cut in the start line, in a header name, behind its colon and in the body.
+    _sent(b"GET", b" /a HTTP/1.1\r\n\r\n"),
+    _sent(b"GET /a HT", b"TP/1.1\r\n\r\n"),
+    _sent((b"HTTP/1.1 20",), (b"0 OK\r\n" + NO_BODY,)),
+    _sent(LINE_A + b"Ho", b"st: h\r\n\r\n"),
+    _sent(LINE_A + b"Host:", b" h\r\n\r\n"),
+    _sent((OK + b"Conte",), (b"nt-Length: 0\r\n\r\n",)),
+    _sent(b"POST /a HTTP/1.1\r\nContent-Length: 4\r\n\r\nab", b"cd" + LINE_B + END),
+    _sent(LINE_A + b"bad line\r\n" + HOST + END),
+]
+
+CL2, FOLD = b"Content-Length: 2\r\n", b"\tfoo: 1\r\n"
+POST = b"POST /b HTTP/1.1\r\n"
+
+# The lines after a continuation line are headers like any others (#759).
+FOLD_CASES = [
+    _sent(LINE_A + FOLD + HOST + END),
+    _sent(LINE_A + b"  foo: 1\r\n" + FOLD + HOST + END),
+    _sent(LINE_A + HOST + FOLD + b"Host: i\r\n" + END),
+    _sent(LINE_A + b" Host: q\r\n" + END),  # no header itself
+    _sent(LINE_A + b"\tfoo\r\n" + HOST + END),  # no colon: ends the headers
+    _sent(POST + FOLD + CL2 + END + b"xx" + LINE_A + END),
+    _sent(POST + HOST + b"\tContent-Length: 2\r\n" + END + b"xx" + LINE_A + END),
+    _sent(POST + FOLD + b"Transfer-Encoding: chunked\r\n\r\n0\r\n\r\n" + LINE_A + END),
+    _sent(POST + CL2 + FOLD + HOST + END + b"x", b"x" + LINE_A + END),
+    _sent((OK + FOLD + NO_BODY + OK + NO_BODY,)),
+    _sent(HOST + FOLD + b"Host: i\r\n" + END),
+    _sent(LINE_A + FOLD, HOST + END),
+]
+
+LF = b"\n"
+# Only a CRLF is skipped in front of a message: what follows a lone line feed or a lone CR is no
+# HTTP (#301).
+BLANK_CASES = [
+    _sent(LF + LINE_A + HOST + END, LINE_B + END),
+    _sent(END + LINE_A + HOST + END),
+    _sent(b"\r" + LINE_A + END),
+    _sent(END + LF + LINE_A + END),
+    _sent(LF + CL2 + END + b"xx"),
+    _sent((LF + OK + NO_BODY,), (OK + NO_BODY,)),
+    _sent(LINE_A + END + LF + LINE_B + END + LINE_B + END, LINE_A + END),
+    _sent(POST + CL2 + END + b"xx" + LF + LINE_A + END),
+    _sent(POST + CL2 + END + b"x", b"x" + LF + LINE_A + END),
+    _sent(POST + CL2 + END + b"x", b"x", LF + LINE_A + END),
+    _sent(LF + POST + CL2 + END + b"x", b"x", LINE_A + END),
+    _sent(LF + POST + CL2 + END + b"x", LINE_A + END),
+    _sent(LF + LINE_A + b"Ho", b"st: h\r\n\r\n", LINE_B + END),
+    _sent(LF, LINE_A + END),
+]
+
+
 CASES = [
     spurious_one_segment,
     retransmitted_then_spurious,
@@ -465,6 +551,9 @@ CASES = [
     repeat_before_ack,
     repeat_of_old_segment_after_ack,
     repeat_of_old_segment_before_ack,
+    *KIND_CASES,
+    *FOLD_CASES,
+    *BLANK_CASES,
 ]
 
 

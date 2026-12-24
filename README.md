@@ -89,7 +89,7 @@ The released programs can be behind it; for changes made since the latest releas
 | First fields only | NTP, DHCPv6, SSDP, IGMP, OSPF, VRRP, SCTP, DCCP, MPLS, LLDP, AH, ESP |
 | tshark flags | `-r`, `-Y`, `-T fields\|json\|ek\|pdml` with `-e` and `-E`, `-c`, `-w` and `-F`, `-x`, `-d`, `-G`, `--export-objects http`, and `-z` for conversations, endpoints, I/O, address trees, following a stream (TCP and UDP) and the protocol hierarchy (partial, [#199](../../issues/199)). Choose columns with `-e`: plain `oxishark -r file` has no summary output yet |
 | Browser | the same dissectors and nearly all the same filters, offline, with statistics, connections and alerts |
-| Zeek-style logs | [`--ox-log`](#zeek-style-logs-in-the-same-run), and a second program, [`oxiwatch`](docs/oxiwatch.md), installed together with `oxishark` |
+| Zeek-style logs | [`--ox-log`](#zeek-style-logs-in-the-same-run), and a second program, [`oxiwatch`](docs/oxiwatch.md), installed together with `oxishark`. It is independent of the Zeek Project and not endorsed by it |
 
 How this is checked. Every change is compared with tshark in CI, and the results are published:
 
@@ -107,7 +107,7 @@ How this is checked. Every change is compared with tshark in CI, and the results
 ### Planned next
 
 - **HTTP:** loss, reordering and odd segment sizes ([#87](../../issues/87), [#88](../../issues/88)),
-  `tcp.reassembled_in` ([#89](../../issues/89)), the filters `http.request` and `http.response` ([#757](../../issues/757)).
+  `tcp.reassembled_in` ([#89](../../issues/89)).
 - **TLS:** the rest of the handshake ([#567](../../issues/567)), then decryption with a key log file ([#49](../../issues/49)).
 - **Output:** the default summary lines for every protocol and `-V` trees ([#61](../../issues/61)), full JSON trees ([#77](../../issues/77)).
 - **Live capture** that starts an installed `dumpcap` or `tcpdump` ([#51](../../issues/51)). Until then, pipe their
@@ -761,9 +761,10 @@ error. Packet bytes include the original payload, even when filtered.
 
 For Ethernet output, two pcap variants store microsecond timestamps
 and zero-filled extensions in each packet header. They drop comments
-and interface metadata. Use a regular file for TShark readback because
-the reader needs to seek. OxiShark reads both variants back,
-except a Red Hat 6.1 file with a single packet ([#669](../../issues/669)).
+and interface metadata. OxiShark reads both variants back. Use a regular
+file, not a pipe, for `rh6_1pcap`: it has the magic of plain pcap, and on a
+pipe both programs read it as plain pcap. TShark does not read `modpcap`
+from a pipe at all.
 
 | Output option | Bytes added per packet |
 | --- | ---: |
@@ -789,15 +790,19 @@ on input are included. When filtering, select an IPv4 field too. The 4.2
 profile ignores host files. External lookups are unavailable.
 
 For pcapng to pcapng, use `oxishark -r in.pcapng -Y udp -w out.pcapng`.
-Each section must start with one or more Interface Description Blocks,
-followed by Enhanced Packet Blocks. In the first section, Interface
-Statistics Blocks (ISBs) for known interfaces may also occur before
-the first packet. Only standard timestamp and counter options are
-supported. The output appends these ISBs in interface order after
-the selected packets. **Even an empty selection retains the original
-interface statistics, including counts for unselected traffic.**
-ISBs after packets or in subsequent sections remain unsupported.
-The headers and initial statistics together must fit in 16 MiB per section. The 4.4 and 4.6 profiles
+Packets must be in Enhanced Packet Blocks, and each further section must have
+an Interface Description Block. Like TShark, a copy keeps interface descriptions,
+name resolution and decryption secrets wherever they are, and Interface
+Statistics Blocks (ISBs) that come before the first packet after their
+interface is described, which move to the end. It leaves out later ISBs, such as
+those `dumpcap` writes after the last packet, and blocks of unknown types.
+**A copy of a file with TLS or other keys still holds the keys**, and
+**even an empty selection retains keys, names and the original
+interface statistics, including counts for unselected traffic.** Use
+`-F pcap` to keep the packets only. Custom Blocks, which TShark counts as
+packets, are refused.
+The blocks before the first packet must fit in 16 MiB, and so must each
+later block and all the interface statistics together. The 4.4 and 4.6 profiles
 combine sections of the same byte order into one output section when
 later section headers have no options. Filters see the original section
 and interface numbers. In the output, interface IDs count from zero
@@ -808,7 +813,9 @@ blocks with their comments, padding and options. Even an empty selection
 can disclose interface names and section metadata. The output section
 length is unknown. Repeat `--capture-comment` to append section comments.
 The header limit includes the new comments.
-A later unsupported block stops the copy. Discard partial output.
+An unsupported block before the first packet is refused without creating
+a file. A later one, or a damaged input, stops the copy with an error; the
+output then holds what was read before it, as with TShark.
 
 For pcapng to classic pcap, choose `-F pcap` or `-F nsecpcap`. The initial
 interfaces must share one link type. Ethernet (1), raw IP (101, 228, 229)
@@ -1062,7 +1069,7 @@ Each filter applies only to its own table.
 
 ### Known gaps
 - HTTP: TCP reassembly covers the common cases (see `docs/tshark-behaviour.md`; `tcp.reassembled_in` is not produced, [#89](../../issues/89); loss, reordering and random segment sizes differ in rare cases, [#87](../../issues/87), [#88](../../issues/88)); tshark "remembers" port guessing
-  per stream, we do not; headers after a line that starts with a tab directly below the request line are not shown ([#759](../../issues/759)); HTTP/2 is not dissected, and TLS is not decrypted ([#49](../../issues/49)), so HTTPS shows its handshake only. On fresh seeds of
+  per stream, we do not; HTTP/2 is not dissected, and TLS is not decrypted ([#49](../../issues/49)), so HTTPS shows its handshake only. On fresh seeds of
   `gen_random` this affects a handful of cells.
 - Statistics: `-z conv,*` and `-z endpoints,*` for Ethernet, IP, IPv6, TCP and UDP, `-z io,stat,<interval>[,<filter>...]` (frames and bytes, `COUNT(field)field` for supported output fields, and numeric aggregates as described above), `-z ptype,tree`, `-z ipv6_ptype,tree`, `-z hosts`, `-z icmp,srt`, `-z icmpv6,srt`, `-z ip_hosts,tree`, `-z ipv6_hosts,tree`, `-z ip_srcdst,tree`, `-z ipv6_srcdst,tree`, `-z ip_ttl,tree`, `-z ipv6_hop,tree`, `-z dests,tree`, `-z ipv6_dests,tree` and `-z plen,tree`, `-z follow,tcp` and `-z follow,udp` (see below) and `-z io,phs` (known mismatches are filed under [#199](../../issues/199), see `docs/tshark-behaviour.md`) so far (`expert`, `follow` for TLS, HTTP, HTTP/2 and QUIC and the rest of ROADMAP step 11 are next, [#27](../../issues/27)); for IPv4 fragmentation see the limits below.
 - `-q -z follow,tcp,ascii,0` (or `raw`, `hex`, `yaml`) prints the payload of

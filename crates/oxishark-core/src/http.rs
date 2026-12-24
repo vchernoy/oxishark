@@ -1,7 +1,7 @@
 //! `HTTP/1.x` messages inside one TCP segment (no stream reassembly, like tshark with
 //! `tcp.desegment_tcp_streams` off): request line, status code, `Host` and `Content-Length`.
 
-use crate::dissect::{Compat, Fields};
+use crate::dissect::{Compat, Fields, bool_text};
 
 /// The start of every HTTP/2 connection, sent in the clear (RFC 9113, section 3.4).
 const H2_MAGIC: &[u8] = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
@@ -234,6 +234,8 @@ enum End {
     Next(usize),
     /// A line that is no header, or the end of the data.
     Stop,
+    /// The data ends in a line that has neither a terminator nor a colon.
+    Cut,
     /// A line with no colon: the body starts at this offset (dissection stops reading headers).
     /// A reassembling dissector reads on to the blank line, and the second number is where the
     /// message ends for it (the blank line plus the last `Content-Length` after the bad line).
@@ -282,7 +284,7 @@ fn headers(
     desegment: bool,
     f: &mut Fields,
 ) -> (Option<u64>, bool, End) {
-    let (mut length, mut chunked, mut folded) = (None, false, false);
+    let (mut length, mut chunked) = (None, false);
     loop {
         let start = pos;
         let (text, next) = match first.take() {
@@ -300,9 +302,6 @@ fn headers(
         if is_start(text) {
             return (length, chunked, End::Next(start));
         }
-        if text.first().is_some_and(|c| *c == b' ' || *c == b'\t') {
-            folded = true; // tshark stops looking at headers after a folded line
-        }
         let Some(colon) = text.iter().position(|&c| c == b':') else {
             // Not a header: the headers end here and the body starts at this very line. With
             // reassembly the message is not complete before a blank line (observed).
@@ -318,11 +317,13 @@ fn headers(
                     None => (length, chunked, End::Stop),
                 };
             }
+            if next == start + text.len() {
+                return (length, chunked, End::Cut);
+            }
             return (length, chunked, End::Blank(start));
         };
-        if folded {
-            continue;
-        }
+        // A continuation line (it starts with a space or a tab) is no header of its own: the white
+        // space is part of its name. The lines after it are read as headers (observed, #759).
         let (name, value) = (text.get(..colon).unwrap_or(&[]), text.get(colon + 1..));
         let value = value.unwrap_or(&[]);
         let lead = value
@@ -544,10 +545,25 @@ fn message(
         headers(d, after_first, Some(first), desegment, f)
     };
     f.7.switched |= switching && f.7.upgrade;
+    // Observed (#757): tshark names the kind of a message after its headers, once per header
+    // section: a start line among the headers changes the kind (`End::Next`, the flag comes with
+    // that line), and `NOTIFY` and its like are neither. A message whose data ends in the method
+    // or in a header line with no colon yet gets no flag.
+    let in_method = method(first).is_some_and(|m| first.len() <= m.len() + 1);
+    let cut_short = matches!(end, End::Cut) || in_method && pos + first.len() == d.len();
+    if !cut_short && !matches!(end, End::Next(_)) {
+        if kind_response {
+            f.set("http.response", bool_text(true, f.compat()));
+        } else if kind_request && !notify {
+            f.set("http.request", bool_text(true, f.compat()));
+        }
+    }
     let body = match end {
         // Header lines with no request or status line before them are not waited for.
         End::Stop if desegment && !(kind_request || kind_response) => return Step::Done(d.len()),
         End::Stop => return Step::Incomplete(Need::OneMore),
+        // Only without reassembly: the body starts at that line and holds nothing else.
+        End::Cut => return Step::Done(d.len()),
         End::Next(at) => return Step::Next(at),
         // The message is not complete before the bytes the length after the bad line promises.
         End::Bogus(_, end) if end > d.len() => return Step::Done(end),
@@ -598,12 +614,11 @@ fn message(
     }
 }
 
-/// Skips one blank line in front of a message.
+/// Skips one blank line in front of a message. Only a CRLF: after a lone line feed (or a lone CR)
+/// tshark sees no message at all (observed, #301).
 fn skip_blank(d: &[u8], pos: usize) -> usize {
     if d.get(pos..).is_some_and(|r| r.starts_with(b"\r\n")) {
         pos + 2
-    } else if d.get(pos..).is_some_and(|r| r.starts_with(b"\n")) {
-        pos + 1
     } else {
         pos
     }

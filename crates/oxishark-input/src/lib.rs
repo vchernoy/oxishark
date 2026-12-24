@@ -11,20 +11,24 @@ mod snapshot;
 
 pub use snapshot::{SnapshotConfig, Stats};
 
+use oxishark_core::capture::CopyBlocks;
 use oxishark_core::{CaptureReader, Compat, OpenError};
 use std::io::Read;
+
+/// An opened input, and whether it is a pipe, socket or device rather than a regular file.
+type Input = (Box<dyn Read>, bool);
 
 /// Opens the input: a file, or the standard input for `-`. The capture is read from it in chunks
 /// (`CaptureReader`), never as a whole.
 ///
 /// # Errors
 /// A message for the user when the input cannot be opened.
-pub fn open_input(path: &str) -> Result<Box<dyn Read>, String> {
+fn open_input(path: &str) -> Result<Input, String> {
     if path == "-" {
         #[cfg(unix)]
         return pipe::reader(std::io::stdin().lock()).map_err(|e| read_error(path, &e));
         #[cfg(not(unix))]
-        return Ok(Box::new(std::io::stdin().lock()));
+        return Ok((Box::new(std::io::stdin().lock()), true));
     }
     match std::fs::metadata(path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -40,7 +44,7 @@ pub fn open_input(path: &str) -> Result<Box<dyn Read>, String> {
             #[cfg(unix)]
             return pipe::reader(f);
             #[cfg(not(unix))]
-            Ok(Box::new(f) as Box<dyn Read>)
+            Ok((Box::new(f) as Box<dyn Read>, false))
         })
         .map_err(|e| format!("The file \"{path}\" could not be opened: {e}."))
 }
@@ -62,6 +66,24 @@ enum End {
     /// Corrupt compressed data (bad data, failed CRC or checksum): the frames before it are kept,
     /// and the exit code is that of a damaged capture (tshark 4.6.4 gives 14, as for a cut record).
     Corrupt(String),
+    /// A signal stopped the reading of a pipe: the end of the capture, nothing to report.
+    #[cfg(unix)]
+    Stopped,
+}
+
+impl End {
+    /// The end of the capture that a read error means, or the error itself.
+    fn of(e: std::io::Error) -> std::io::Result<Self> {
+        #[cfg(unix)]
+        if matches!(e.get_ref(), Some(cause) if cause.is::<pipe::Stopped>()) {
+            return Ok(Self::Stopped);
+        }
+        match e.kind() {
+            std::io::ErrorKind::UnexpectedEof => Ok(Self::CutShort(e.to_string())),
+            std::io::ErrorKind::InvalidData => Ok(Self::Corrupt(e.to_string())),
+            _ => Err(e),
+        }
+    }
 }
 
 /// A capture being read: the frames before a compression problem are kept and the problem is a
@@ -107,6 +129,9 @@ impl Reader {
             oxishark_core::capture::RecordInfo<'_>,
         )>,
     > {
+        if self.end.is_some() {
+            return Ok(None);
+        }
         match self.inner.next_record() {
             Ok(Some((frame, info))) => {
                 if let Some(stats) = &self.stats {
@@ -114,18 +139,27 @@ impl Reader {
                 }
                 Ok(Some((frame, info)))
             }
-            #[cfg(unix)]
-            Err(e) if matches!(e.get_ref(), Some(cause) if cause.is::<pipe::Stopped>()) => Ok(None),
-            Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
-                self.end = Some(End::CutShort(e.to_string()));
+            Ok(None) => Ok(None),
+            Err(e) => {
+                self.end = Some(End::of(e)?);
                 Ok(None)
             }
-            Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
-                self.end = Some(End::Corrupt(e.to_string()));
-                Ok(None)
-            }
-            r => r,
         }
+    }
+
+    /// For a pcapng copy: takes the next block that is not a packet into `blocks`, see
+    /// [`CaptureReader::next_copy_block`]. `false` when a packet or the end comes next.
+    ///
+    /// # Errors
+    /// A block that cannot be copied, or a read error other than a cut-short or corrupt capture.
+    pub fn next_copy_block(&mut self, blocks: &mut CopyBlocks) -> std::io::Result<bool> {
+        if self.end.is_some() {
+            return Ok(false);
+        }
+        self.inner.next_copy_block(blocks).or_else(|e| {
+            self.end = Some(End::of(e)?);
+            Ok(false)
+        })
     }
 
     /// Whether the input held no bytes at all.
@@ -145,7 +179,7 @@ impl Reader {
     pub fn warning(&self) -> Option<&str> {
         self.inner.warning().or(match &self.end {
             Some(End::CutShort(w) | End::Corrupt(w)) => Some(w.as_str()),
-            None => None,
+            _ => None,
         })
     }
 
@@ -216,11 +250,25 @@ pub fn open_capture(
     read_only: bool,
     compat: Compat,
 ) -> Result<Reader, (String, OpenFailure)> {
-    let src = open_input(path).map_err(|e| (e, OpenFailure::Io))?;
-    decode_capture(path, read_only, src, compat)
+    let (src, sequential) = open_input(path).map_err(|e| (e, OpenFailure::Io))?;
+    decode(path, read_only, src, compat, sequential)
 }
 
-/// Decodes an already opened stream: decompression by magic, then the capture header.
+/// [`open_capture`] that recognises the variants of pcap on a pipe too, which tshark does not: on
+/// a pipe the first frame of a pcap capture waits until three records or the end have arrived.
+///
+/// # Errors
+/// The message and the kind of failure.
+pub fn open_capture_variants(
+    path: &str,
+    read_only: bool,
+    compat: Compat,
+) -> Result<Reader, (String, OpenFailure)> {
+    let (src, _) = open_input(path).map_err(|e| (e, OpenFailure::Io))?;
+    decode(path, read_only, src, compat, false)
+}
+
+/// Decodes an already opened file: decompression by magic, then the capture header.
 ///
 /// # Errors
 /// The message and the kind of failure.
@@ -229,6 +277,16 @@ pub fn decode_capture(
     read_only: bool,
     src: Box<dyn Read>,
     compat: Compat,
+) -> Result<Reader, (String, OpenFailure)> {
+    decode(path, read_only, src, compat, false)
+}
+
+fn decode(
+    path: &str,
+    read_only: bool,
+    src: Box<dyn Read>,
+    compat: Compat,
+    sequential: bool,
 ) -> Result<Reader, (String, OpenFailure)> {
     use oxishark_core::compress::Compression;
     let (kind, mut src) = if read_only {
@@ -241,7 +299,12 @@ pub fn decode_capture(
         src = Box::new(QuietZstdEnd(src));
     }
     let old_lz4 = read_only && kind == Compression::Lz4 && compat == Compat::V40;
-    let inner = CaptureReader::new(src).map_err(|e| match e {
+    let opened = if sequential {
+        CaptureReader::sequential(src)
+    } else {
+        CaptureReader::new(src)
+    };
+    let inner = opened.map_err(|e| match e {
         OpenError::Io(e) if old_lz4 && e.kind() == std::io::ErrorKind::InvalidData => {
             (read_error(path, &e), OpenFailure::Damaged)
         }
