@@ -934,12 +934,15 @@ impl ChunkParser {
 
     /// Single-interface output defaults while the capture is active. Snoop has
     /// no snapshot length. `TShark` writes 256 KiB and keeps microsecond precision.
+    /// It also writes 256 KiB for a classic pcap whose snapshot length is 0 (no limit): records
+    /// longer than the header says would make a Red Hat 6.1 copy unreadable.
     #[must_use]
     pub fn output_header(&self) -> Option<(u32, u32, bool)> {
         if matches!(self.dec.state, State::Snoop) {
-            Some((1, 262_144, false))
+            Some((1, MAX_RECORD, false))
         } else {
             self.pcap_header()
+                .map(|(link, snap, nanos)| (link, if snap == 0 { MAX_RECORD } else { snap }, nanos))
         }
     }
 

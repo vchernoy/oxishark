@@ -3,6 +3,8 @@ mod capgen;
 use capgen::Src;
 use libfuzzer_sys::fuzz_target;
 use oxishark_core::Fields;
+use oxishark_filter::ast::{Expr, Test};
+use oxishark_filter::value::Value;
 use oxishark_filter::{Filter, registry};
 use std::fmt::Write;
 use std::time::Instant;
@@ -161,6 +163,43 @@ impl G<'_> {
     }
 }
 
+/// The most steps the regex engine may take for `e` on one frame: for every `matches` test the
+/// program size times the bytes of the values, which is the documented bound of the engine.
+fn regex_steps(e: &Expr, number: u64, fields: &Fields) -> usize {
+    match e {
+        Expr::Not(x) => regex_steps(x, number, fields),
+        Expr::And(a, b) | Expr::Or(a, b) | Expr::Xor(a, b) => {
+            regex_steps(a, number, fields).saturating_add(regex_steps(b, number, fields))
+        }
+        Expr::Test(Test::Matches(d, re)) => {
+            let bytes = |v: &Value| if let Value::Str(s) = v { s.len() + 1 } else { 0 };
+            d.values(number, fields).iter().map(bytes).sum::<usize>().saturating_mul(re.program_len())
+        }
+        _ => 0,
+    }
+}
+
+/// Regex steps allowed for one frame. A step takes about 2 ns in a release build and up to 90 ns
+/// here (address sanitizer and a callback for every comparison), and each of the four frames is
+/// evaluated four times: at most 4 s at the bound, within the time limit of the target. An engine
+/// that needs more steps than its bound still fails.
+const MAX_STEPS: usize = 2_800_000;
+
+/// Shortens the values of a frame, and then drops fields, until the filter stays within
+/// [`MAX_STEPS`]: many patterns on many long values are slow without anything being wrong.
+fn limit_steps(f: &Filter, number: u64, fr: &mut Fields) {
+    while !fr.0.is_empty() && regex_steps(f.expr(), number, fr) > MAX_STEPS {
+        let longest = fr.0.iter().map(|(_, v)| v.len()).max().unwrap_or(0);
+        if longest > 64 {
+            for (_, v) in &mut fr.0 {
+                v.truncate(v.floor_char_boundary(longest / 2));
+            }
+        } else {
+            fr.0.truncate(fr.0.len() / 2);
+        }
+    }
+}
+
 // Structure-aware display filters: random field tests with nasty operands (huge sets, deep
 // nesting, catastrophic regexes, long and non-ASCII strings, escapes that make invalid UTF-8)
 // evaluated against frames that hold long values. The parser must not panic, every back end must
@@ -204,6 +243,7 @@ fuzz_target!(|data: &[u8]| {
                 }
             }
         }
+        limit_steps(&f, k as u64 + 2, &mut fr);
         frames.push(fr);
     }
     let closure = f.compile_closure();

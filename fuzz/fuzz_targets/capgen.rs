@@ -270,6 +270,26 @@ pub fn pcapng(s: &mut Src<'_>) -> Vec<u8> {
     out
 }
 
+/// One frame of [`read_plain`]: seconds, nanoseconds, original length, link type, data.
+pub type Row = (u64, u32, u32, u32, Vec<u8>);
+
+/// Reads a capture as from a pipe, where a file with the magic of plain pcap is plain pcap. From
+/// a regular file the first records decide between plain pcap and Red Hat 6.1, and a plain file
+/// with an unsound record (captured length above the original one, say) can pass for the other,
+/// for tshark too (#886). So this is the reader for output that is known to be plain.
+pub fn read_plain(data: &[u8]) -> Result<(Vec<Row>, Option<String>), String> {
+    let _ = read_capture(data);
+    let mut p = ChunkParser::sequential();
+    p.feed(data);
+    p.finish();
+    let mut rows = Vec::new();
+    while p.poll().map_err(|e| e.0)? == Poll::Frame {
+        let f = p.frame().expect("frame after Poll::Frame");
+        rows.push((f.ts_sec, f.ts_nsec, f.orig_len, f.linktype, f.data.to_vec()));
+    }
+    Ok((rows, p.warning().map(str::to_string)))
+}
+
 /// Every reader must agree: the whole-buffer reader, the push parser fed in pieces of `step`
 /// bytes (0 means all at once), and the `Read` based reader.
 pub fn agree(data: &[u8], step: usize) {

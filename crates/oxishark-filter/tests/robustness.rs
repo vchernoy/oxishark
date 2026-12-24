@@ -179,6 +179,35 @@ fn every_registered_field_parses_bare_and_compared() {
     }
 }
 
+/// The slow input of the `filter_struct` fuzz target (#886): several patterns with a large program
+/// over long and repeated values. There is no step budget to run out of, so every evaluator gives
+/// the exact answer.
+#[test]
+fn many_patterns_over_many_long_values() {
+    let field = "dns.naptr.flags";
+    let test = format!("{field} ~ \"(a?){{30}}a{{30}}\"");
+    let filter = Filter::parse(&vec![test; 7].join(" ^^ ")).unwrap();
+    let closure = filter.compile_closure();
+    let other = || vec!["é".repeat(83); 11];
+    let long = "é".repeat(10_000);
+    for (last, want) in [
+        (long.clone(), false),
+        (format!("{long}{}", "a".repeat(29)), false),
+        (format!("{long}{}", "a".repeat(30)), true),
+        ("a".repeat(20_000), true),
+    ] {
+        let mut fields = sample_fields();
+        fields.0.extend(other().into_iter().map(|v| (field, v)));
+        fields.0.push((field, last));
+        let start = std::time::Instant::now();
+        assert_eq!(filter.matches_reference(1, &fields), want);
+        assert_eq!(filter.matches(1, &fields), want);
+        assert_eq!(filter.matches_enum(1, &fields), want);
+        assert_eq!(closure.matches(1, &fields), want);
+        assert!(start.elapsed().as_secs() < 2, "{:?}", start.elapsed());
+    }
+}
+
 #[test]
 fn pathological_regexes_finish() {
     for pat in [
