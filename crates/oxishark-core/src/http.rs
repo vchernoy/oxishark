@@ -934,11 +934,7 @@ fn message(
     // a CONNECT request.
     let head_reply = kind_response && reply.no_body(code);
     let no_body = code.is_some_and(no_body);
-    let notify = kind_request
-        && matches!(
-            method(first),
-            Some(b"NOTIFY" | b"SUBSCRIBE" | b"UNSUBSCRIBE")
-        );
+    let notify = kind_request && untracked(first);
     if !(kind_request || kind_response || valid_header_start(first)) {
         // Observed: any first line that starts with `HTTP/` is taken for a reply, whatever
         // follows, but yields no field.
@@ -1008,6 +1004,12 @@ fn message(
         }
     };
     body_step(d, body, (cut, desegment), (kind, length, coding), f)
+}
+
+/// Whether the method is one of the event notifications, whose requests no response takes.
+fn untracked(first: &[u8]) -> bool {
+    let method = method(first);
+    matches!(method, Some(b"NOTIFY" | b"SUBSCRIBE" | b"UNSUBSCRIBE"))
 }
 
 /// Whether a request opens a channel of RPC over HTTP: it promises up to 2 GiB and stays open, and its
