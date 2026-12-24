@@ -109,10 +109,9 @@ impl Pending {
     /// Lets go of the bytes `chunked_end` need not see again. Returns whether what is left is not
     /// too much: of a big chunk only the length of its rest is kept (#810).
     fn shrink(&mut self) -> bool {
-        let line_end = match (self.from, self.held.as_slice()) {
-            (WalkFrom::DataEnd, [b'\r', b'\n', ..]) => 2,
-            (WalkFrom::DataEnd, [b'\n', ..]) => 1,
-            (WalkFrom::DataEnd, _) => return true, // nothing or a CR
+        let line_end = match (self.from, self.held.len()) {
+            (WalkFrom::DataEnd, 0 | 1) => return true,
+            (WalkFrom::DataEnd, _) => 2,
             _ => 0,
         };
         let passed = http::chunk_checkpoint(&self.held, line_end);
@@ -223,7 +222,7 @@ impl Pending {
     }
 }
 
-/// The 200 to a CONNECT request with this port in its URI.
+/// The reply that grants a CONNECT request with this port in its URI.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Grant {
     pub(crate) port: Option<u16>,
@@ -271,7 +270,8 @@ impl Heads {
         }
     }
 
-    /// A response (not a `1xx` one) was matched with the newest request. `ok`: its code is 200.
+    /// A response (not a `1xx` one) was matched with the newest request. `ok`: its code grants a
+    /// CONNECT request.
     pub(crate) fn pop(&mut self, ok: bool) {
         self.left = self.left.saturating_sub(1);
         self.granted = match std::mem::take(&mut self.asked) {

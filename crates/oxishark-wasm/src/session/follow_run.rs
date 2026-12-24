@@ -13,7 +13,8 @@
 //! The kept chunks hold at most [`MAX_KEPT`] bytes (past that the result says it is cut short),
 //! and segments waiting for a hole at most [`MAX_HELD`].
 
-use super::{NO_NOTE, Session, from_js, js_num};
+use super::notes::Stored;
+use super::{Session, from_js, js_num};
 use crate::push_json_str;
 use oxishark_core::dissect::FieldPlan;
 use oxishark_core::follow::{Chunk, Event, Mode, Proto, Segment, Target, TcpFollow, UdpFollow};
@@ -143,10 +144,9 @@ impl FollowRun {
         let Some(meta) = session.store.metas.get(i) else {
             return false;
         };
-        if meta.note == NO_NOTE {
-            return true;
-        }
-        match (self.target, session.store.notes.get(meta.note as usize)) {
+        let note = session.store.notes.get(meta.note);
+        match (self.target, note.and_then(Stored::segment)) {
+            (_, None) => true,
             (Target::Number(n), Some(note)) => note.stream_number() != n,
             _ => false,
         }
@@ -160,7 +160,8 @@ impl FollowRun {
                     .store
                     .metas
                     .get(i)
-                    .and_then(|m| session.store.notes.get(m.note as usize))
+                    .and_then(|m| session.store.notes.get(m.note))
+                    .and_then(Stored::segment)
                 else {
                     return;
                 };

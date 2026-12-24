@@ -40,11 +40,14 @@ pub(crate) struct UdpConvs {
 }
 
 /// The fields a UDP header gets from its conversation.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct Note {
     stream: u32,
-    /// Relative and delta time in nanoseconds, absent for a quoted header.
-    times: Option<(i64, i64)>,
+    /// The times are shown: not for a quoted header, nor for a datagram without data.
+    timed: bool,
+    /// Relative and delta time in nanoseconds.
+    relative: i64,
+    delta: i64,
 }
 
 impl UdpConvs {
@@ -71,17 +74,20 @@ impl UdpConvs {
         if h.quoted {
             return Note {
                 stream: conv.index,
-                times: None,
+                ..Note::default()
             };
         }
-        let times = (ts.saturating_sub(conv.first), ts.saturating_sub(conv.last));
+        let relative = ts.saturating_sub(conv.first);
+        let delta = ts.saturating_sub(conv.last);
         // A datagram whose times are not shown does not move the clock either.
         if h.timed {
             conv.last = ts;
         }
         Note {
             stream: conv.index,
-            times: h.timed.then_some(times),
+            timed: h.timed,
+            relative,
+            delta,
         }
     }
 }
@@ -100,9 +106,9 @@ impl Note {
                 .rposition(|(name, _)| name.starts_with("udp.") && *name != "udp.payload")
                 .map_or(f.0.len(), |i| i + 1);
         let mut out: Vec<(&'static str, String)> = vec![("udp.stream", self.stream.to_string())];
-        if let Some((relative, delta)) = self.times {
-            out.push(("udp.time_relative", time(relative)));
-            out.push(("udp.time_delta", time(delta)));
+        if self.timed {
+            out.push(("udp.time_relative", time(self.relative)));
+            out.push(("udp.time_delta", time(self.delta)));
         }
         let kept: Vec<_> = out
             .into_iter()

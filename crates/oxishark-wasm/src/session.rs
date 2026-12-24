@@ -13,10 +13,11 @@ mod save;
 
 use crate::summary::{FrameInfo, Need, Summary, resolve};
 use crate::{push_json_row, push_json_str};
+use notes::{Blocks, NoteRef, Notes};
 use oxishark_core::capture::PacketInterface;
 use oxishark_core::dissect::{Compat, FieldPlan, Fields};
 use oxishark_core::table::COLUMNS;
-use oxishark_core::{Annotation, ChunkParser, Flows, Frame, Limits, Poll, Prefs};
+use oxishark_core::{ChunkParser, Flows, Frame, Limits, Note, Poll, Prefs};
 use oxishark_filter::{ErrorKind, Filter};
 use std::fmt::Write as _;
 use wasm_bindgen::prelude::wasm_bindgen;
@@ -26,6 +27,7 @@ mod follow_run;
 mod legend;
 mod more_stats;
 pub(crate) mod names;
+mod notes;
 mod objects;
 mod packet;
 mod problems;
@@ -41,6 +43,10 @@ pub(crate) fn parse_filter(text: &str) -> Result<Filter, oxishark_filter::Filter
 
 /// Segment size of the frame arena; a larger frame gets a segment of its own.
 const SEGMENT: usize = if cfg!(test) { 200 } else { 1024 * 1024 };
+
+/// The smallest and the largest step in which the memory is grown ahead of its use.
+const GROW_MIN: usize = 512 * 1024;
+const GROW_MAX: usize = 32 * 1024 * 1024;
 
 /// A byte offset or count as a JS number: exact below 2^53, far above any file the page can hold.
 #[allow(clippy::cast_precision_loss)]
@@ -78,11 +84,9 @@ struct Meta {
     /// frames back to back.
     off: u64,
     len: u32,
-    /// Index into `Store::notes` of what the frame's TCP conversation adds, or `NO_NOTE`.
-    note: u32,
+    /// Where `Store::notes` has what the frame's conversation adds.
+    note: NoteRef,
 }
-
-const NO_NOTE: u32 = u32::MAX;
 
 impl Meta {
     fn info(&self) -> FrameInfo {
@@ -150,15 +154,16 @@ fn le32(b: &[u8], at: usize) -> Option<u32> {
 struct Store {
     packets: packet::Index,
     first_timed: Option<usize>,
-    metas: Vec<Meta>,
+    /// The frame count at which the memory is grown again (see [`Store::grow_ahead`]).
+    grow_at: usize,
+    metas: Blocks<Meta>,
     segs: Vec<Vec<u8>>,
     /// Spooled mode: the captured bytes not yet taken by the page.
     spool: Option<Spool>,
-    /// The conversation fields of the TCP frames, worked out once when the frame arrived (the
-    /// conversation state cannot be replayed for a single frame).
-    notes: Vec<Annotation>,
+    /// What the conversations add to the frames.
+    notes: Notes,
     /// What filters can use without dissecting the frame (see [`crate::summary`]): one per frame.
-    summaries: Vec<Summary>,
+    summaries: Blocks<Summary>,
     /// IPv6 address pairs the summaries point to.
     v6: Vec<[u8; 32]>,
     /// Frames passing the page's legend filters, counted as the frames are indexed.
@@ -179,7 +184,7 @@ impl Store {
         fr: &Frame<'_>,
         interface: PacketInterface,
         precision: Option<u8>,
-        note: Option<Annotation>,
+        note: Option<Note>,
         summary: Summary,
         packet: PacketMetadata,
     ) {
@@ -215,7 +220,15 @@ impl Store {
             .last()
             .is_some_and(|s| s.len() + fr.data.len() <= SEGMENT);
         if !fits {
-            self.segs.push(Vec::new());
+            // As for the index, only the first segment grows by copying. A huge frame may have the
+            // segment to itself, so it gets its own size.
+            let small = fr.data.len() <= SEGMENT / 4;
+            let room = if small && !self.segs.is_empty() {
+                SEGMENT
+            } else {
+                0
+            };
+            self.segs.push(Vec::with_capacity(room));
         }
         let seg = self.segs.len() - 1;
         let start = self.segs.last().map_or(0, Vec::len);
@@ -240,7 +253,7 @@ impl Store {
         off: u64,
         interface: PacketInterface,
         precision: Option<u8>,
-        note: Option<Annotation>,
+        note: Option<Note>,
         summary: Summary,
     ) {
         self.push_meta(fr, off, interface, precision, note, summary);
@@ -252,14 +265,14 @@ impl Store {
         off: u64,
         interface: PacketInterface,
         precision: Option<u8>,
-        note: Option<Annotation>,
+        note: Option<Note>,
         summary: Summary,
     ) {
+        if self.metas.len() >= self.grow_at {
+            self.grow_ahead();
+        }
         self.summaries.push(summary);
-        let note = note.map_or(NO_NOTE, |a| {
-            self.notes.push(a);
-            u32::try_from(self.notes.len() - 1).unwrap_or(NO_NOTE)
-        });
+        let note = self.notes.push(note);
         if self.first_timed.is_none() && precision != Some(NO_TIME) {
             self.first_timed = Some(self.metas.len());
         }
@@ -274,6 +287,33 @@ impl Store {
             len: fr.data.len() as u32,
             note,
         });
+    }
+
+    /// Makes room for the next eighth of the frames in one step. The index and the data grow in
+    /// small blocks, and each time the allocator asks for a few more pages the browser's own
+    /// garbage collector may run: hundreds of steps were a tenth of the time to open a capture (issue #804).
+    fn grow_ahead(&mut self) {
+        let frames = self.metas.len();
+        self.grow_at = frames + (frames / 8).max(1024);
+        let held = self.segs.len() * SEGMENT + self.index_bytes();
+        let ahead = held / 8;
+        if ahead >= GROW_MIN {
+            // Freed at once: the allocator keeps the pages and serves the next blocks from them.
+            // When there is not so much memory left, the blocks have to ask for themselves.
+            let mut room = Vec::<u8>::new();
+            let _ = room.try_reserve_exact(ahead.min(GROW_MAX));
+            drop(std::hint::black_box(room));
+        }
+    }
+
+    /// Bytes of the per-frame index.
+    fn index_bytes(&self) -> usize {
+        self.metas.bytes() + self.notes.bytes() + self.summary_bytes()
+    }
+
+    /// Bytes of the per-frame summaries, a part of it.
+    fn summary_bytes(&self) -> usize {
+        self.summaries.bytes() + self.v6.capacity() * size_of::<[u8; 32]>()
     }
 
     /// The fields of frame `i` (whose bytes are in `fr`): dissected, plus what its conversation
@@ -301,7 +341,7 @@ impl Store {
         if let Some(a) = self
             .metas
             .get(i)
-            .and_then(|m| self.notes.get(m.note as usize))
+            .and_then(|m| self.notes.get(m.note))
             .filter(|a| !(taps && a.is_datagram()))
         {
             a.apply(&mut f);
@@ -481,11 +521,6 @@ impl Session {
             digits_seen: None,
             time_digits: None,
         }
-    }
-
-    fn summary_bytes_inner(&self) -> u64 {
-        (self.store.summaries.capacity() * std::mem::size_of::<Summary>()
-            + self.store.v6.capacity() * std::mem::size_of::<[u8; 32]>()) as u64
     }
 
     /// The frame's final fields as the dissector gives them (conversation fields applied), the
@@ -1157,18 +1192,13 @@ impl Session {
     /// Bytes the index holds in Wasm memory: per-frame metadata, summaries, conversation notes.
     #[must_use]
     pub fn index_bytes(&self) -> f64 {
-        js_num(
-            (self.store.metas.capacity() * std::mem::size_of::<Meta>()
-                + self.store.notes.capacity() * std::mem::size_of::<Annotation>())
-                as u64
-                + self.summary_bytes_inner(),
-        )
+        js_num(self.store.index_bytes() as u64)
     }
 
     /// Bytes of the per-frame summaries (part of [`Session::index_bytes`]).
     #[must_use]
     pub fn summary_bytes(&self) -> f64 {
-        js_num(self.summary_bytes_inner())
+        js_num(self.store.summary_bytes() as u64)
     }
 
     /// Turns the use of the summaries on (the default) or off: off, every scan dissects every
@@ -1998,7 +2028,7 @@ mod tests {
             r.finish_restore(orig.warning.clone()).unwrap();
             assert_eq!(r.info_json(), orig.info_json(), "piece {piece}");
             assert_eq!(r.store.len(), orig.store.len());
-            for (a, b) in r.store.metas.iter().zip(&orig.store.metas) {
+            for (a, b) in r.store.metas.iter().zip(orig.store.metas.iter()) {
                 assert_eq!(
                     (a.interface, a.ts_sec, a.ts_nsec, a.orig_len),
                     (b.interface, b.ts_sec, b.ts_nsec, b.orig_len)
@@ -2202,7 +2232,7 @@ mod tests {
                 let _ = m;
                 let fr = s.store.frame(i).unwrap();
                 let f = s.store.fields(i, &fr);
-                let view = s.store.summaries[i].view(&[]);
+                let view = s.store.summaries.get(i).expect("a summary").view(&[]);
                 for p in oxishark_filter::registry::PROTOCOLS {
                     assert_eq!(
                         oxishark_filter::partial::View::protocol(&view, p),

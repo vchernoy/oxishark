@@ -369,12 +369,12 @@ def chunk_size_line_unfinished(c):
 
 
 def chunk_size_too_big(c):
-    """A size of 0xffffffff or more is no size: the body ends there."""
+    """A size above 0x80000000 is no size: the body ends there."""
     _chunked_body(c, b"ffffffff\r\nab")
 
 
 def chunk_size_big_but_valid(c):
-    """A size just under that is waited for."""
+    """The biggest size is waited for."""
     _chunked_body(c, b"80000000\r\nab")
 
 
@@ -389,7 +389,7 @@ def chunk_last_chunk_alone(c):
 
 
 def chunk_data_followed_by_junk(c):
-    """Anything but a line end after the chunk data ends the body."""
+    """Two bytes after the chunk data are passed over, whatever they are."""
     _chunked_body(c, b"5\r\nhelloXX0\r\n\r\n")
 
 
@@ -567,9 +567,27 @@ MALFORMED_CASES = [
     _sent(b"abc: d\r\n" + CHUNKED + END + b"4", b"\r\nabcd", LINE_A + END),
     _sent(HEAD, (OK[:9],), (OK[9:] + CHUNKED + END + b"5\r\nab",), (NEXT,)),
     _sent(HEAD, (OK[:9],), (OK[9:] + CHUNKED + END + b"2\r\nab\r\n0\r\n\r\n" + NEXT,)),
+    _sent(HEAD, (OK[:9],), (OK[9:] + CHUNKED + END + b"0\r\n\r",), (NEXT,)),
     _sent((OK[:9],), (OK[9:] + CHUNKED + END + b"2\r\nab\r\nzz\r\n",), (NEXT,)),
     _sent((OK[:9],), (OK[9:] + CHUNKED + END + b"0\r\nfoo\r\nbar",), (NEXT,)),
 ]
+
+# Chunk size lines: a number as C reads it (sign, white space, `0x`, 32 bits of it), but waited for
+# only when it is plain digits. Six bytes of data with a blank line in them: a size of 0 ends there.
+SIX = b"\r\na\r\n\r\nb\r\n0\r\n\r\n"
+SIZE_CASES = [
+    _sent((OK[:9],), (OK[9:] + CHUNKED + END + ahead + size + SIX + NEXT,), (NEXT,))
+    for size in (b"6", b"0x6", b"+6", b" 6", b"6g", b"6;x", b"100000006", b"-fffffffa", b"0x",
+                 b"", b"-1", b"80000001", b"ffffffffffffffffff", b"- 6", b"_6")
+    for ahead in (b"", b"1\r\na\r\n")
+]  # fmt: skip
+# The line end behind a chunk's data and the ends of the body, each cut in front of the last bytes.
+CHUNK_END_CASES = [
+    _sent((OK[:9],), (OK[9:] + CHUNKED + END + body[:-2],), (body[-2:] + NEXT,), (NEXT,))
+    for body in (b"1\r\naXX0\r\n\r\n", b"1\na\n\n0\n\n", b"1\r\na\n0\r\n\r\n", b"1\r\na\r\n\n\r\n",
+                 b"1\r\na\r\n\r\n\r\n", b"\r\n0\r\n\r\n", b"zz\r\nx", b"+1\r\na\r\n", b"0g\r\n\r\n",
+                 b"1\r\na\r\nzz\r\n12", b"1\r\na\r\n0\r\n\n12", b"-1\r\n12")
+]  # fmt: skip
 
 # A 1xx response leaves the HEAD request to the next response (#304).
 INTERIM = b"HTTP/1.1 100 Continue\r\n\r\n"
@@ -577,6 +595,22 @@ HEAD_CASES = [
     _sent(HEAD, (INTERIM,), (OK + L4 + END,), (OK + L4 + END,), (OK + L4 + END,), (NEXT,)),
     _sent(HEAD, (OK + L4 + END,), (INTERIM,), (OK + L4 + END,), (NEXT,)),
 ]
+
+
+def grant_sent_again(port):
+    """The 200 to a CONNECT comes again after the first segment in the tunnel."""
+
+    def case(c):
+        c.handshake()
+        c.request(b"CONNECT h.example" + port + b" HTTP/1.1\r\n\r\n")
+        start = c.sseq
+        c.response(GRANT[0])
+        c.request(TLS_HELLO)
+        c.response(GRANT[0], at=start)
+        c.response(TLS_DATA)
+        c.request(TLS_DATA)
+
+    return case
 
 
 def _connect(port, *parts):
@@ -590,9 +624,10 @@ TLS_HELLO = bytes.fromhex(
 )
 TLS_DATA = b"\x17\x03\x03\x00\x04abcd"
 GRANT = (OK + END,)
+INNER = b"CONNECT i.example:443 HTTP/1.1\r\n\r\n"
 
-# CONNECT (#304): the reply is complete at its headers when the code is 2xx, a 200 opens a tunnel,
-# and the segments in it are dissected by the port in the URI.
+# CONNECT (#304): the reply is complete at its headers when the code is 2xx, a 200 (from 4.6 on any
+# 2xx) opens a tunnel, and the segments in it are dissected by the port in the URI.
 CONNECT_CASES = [
     _connect(b":443", GRANT, TLS_HELLO, (TLS_DATA,), TLS_DATA),
     _connect(b":443", (OK[:9],), (OK[9:] + END,), TLS_HELLO[:30], TLS_HELLO[30:], (TLS_DATA,)),
@@ -604,6 +639,15 @@ CONNECT_CASES = [
     _connect(b":31000", GRANT, LINE_A + HOST + END, (NEXT,), LINE_A + END, (NEXT,)),
     _connect(b":31000", GRANT, LINE_A + b"Ho", b"st: h\r\n\r\n", (NEXT,)),
     _connect(b":80", GRANT, LINE_A + HOST + END, (NEXT,)),
+    # The proxy's own port, and another CONNECT inside.
+    _connect(b":80", GRANT, TLS_HELLO, (TLS_DATA,)),
+    _connect(b":80", GRANT, LINE_A + b"Ho", b"st: h\r\n\r\n", (NEXT[:9],), (NEXT[9:],)),
+    _connect(b":31000", GRANT, INNER, GRANT, TLS_HELLO, (TLS_DATA,), LINE_A + END, (NEXT,)),
+    _connect(b":8080", GRANT, INNER, GRANT, LINE_A + END, (NEXT,)),
+    _connect(b":443", (b"HTTP/1.1 204 N\r\n\r\n",), TLS_HELLO, (TLS_DATA,)),
+    _connect(b":443", (b"HTTP/1.1 299 X\r\n" + L4 + END,), LINE_A + END, (NEXT,)),
+    grant_sent_again(b":443"),
+    grant_sent_again(b":31000"),
     _connect(b":22", GRANT, (b"SSH-2.0-x\r\n",), b"SSH-2.0-y\r\n"),
     _connect(b"", GRANT, LINE_A + END, (NEXT,), TLS_HELLO),
     _connect(b":443", (b"HTTP/1.1 201 C\r\n\r\n",), (NEXT,), TLS_HELLO, LINE_A + END),
@@ -663,6 +707,8 @@ CASES = [
     *ODD_HEADER_CASES,
     *LENGTH_CASES,
     *MALFORMED_CASES,
+    *SIZE_CASES,
+    *CHUNK_END_CASES,
     *HEAD_CASES,
     *CONNECT_CASES,
 ]
