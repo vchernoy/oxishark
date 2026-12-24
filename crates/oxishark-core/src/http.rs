@@ -1016,8 +1016,9 @@ fn body_step(
     // A 1xx, 204 or 304 response has no body even when it says it is chunked (observed: the next
     // message starts right after its headers).
     if chunked && !matches!(kind, Body::None { waits: false }) {
-        if cut {
-            return Step::NotMessage; // the chunks cannot be walked to their end
+        if cut && f.compat().is_40_or_42() {
+            // The capture is cut short: the chunks are not walked, the body takes the rest.
+            return Step::Incomplete(Need::Chunks);
         }
         f.7.body = body;
         if !desegment {
@@ -1063,10 +1064,10 @@ pub(crate) fn dissect(d: &[u8], single: bool, cut: bool, f: &mut Fields) {
             f.7.switched = true;
             return;
         }
-        // A chunked body cut short by the capture is not walked: the body takes the rest.
         match message(d, pos, (cut, false, Reply::Plain), f) {
             Step::NotMessage => {
-                f.7.read.rest = !cut;
+                // (a single captured byte is not looked at)
+                f.7.read.rest = !cut || d.len() > 1;
                 return;
             }
             Step::Rest { .. } | Step::Incomplete(_) | Step::Odd => return,

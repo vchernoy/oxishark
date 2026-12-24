@@ -730,6 +730,13 @@ fn rel_time(ns: Ns) -> String {
     format!("{sign}{}.{:09}", a / 1_000_000_000, a % 1_000_000_000)
 }
 
+/// Adds the layer of the data behind the messages of a segment; that the capture ends in it is
+/// inside of it.
+fn add_tail(chain: &mut Vec<&'static str>) {
+    let short = chain.last() == Some(&"_ws.short");
+    chain.insert(chain.len() - usize::from(short), "http");
+}
+
 /// Appends the pairs the plan of `f` keeps.
 fn add_wanted(f: &mut Fields, pairs: &[(&'static str, String)]) {
     for (name, value) in pairs {
@@ -858,7 +865,7 @@ impl Annotation {
             }
         }
         if self.loose == Loose::Tail && !self.drop_chain {
-            f.11.push("http");
+            add_tail(&mut f.11);
         }
         if self.open && f.segment().is_some_and(|s| s.app) {
             f.unreassembled_from(chain_at);
@@ -1440,7 +1447,7 @@ impl Conv {
             self.http(
                 seg,
                 dir,
-                (frame, payload),
+                (frame, payload, whole),
                 (prefs.desegment, tap),
                 plan,
                 ann,
@@ -1658,7 +1665,7 @@ impl Conv {
         &mut self,
         seg: &TcpSeg,
         dir: usize,
-        (frame, payload): (u32, Option<&[u8]>),
+        (frame, payload, whole): (u32, Option<&[u8]>, Option<&[u8]>),
         (desegment, tap): (bool, Option<&mut Option<HttpInput>>),
         plan: &FieldPlan,
         ann: &mut Annotation,
@@ -1834,20 +1841,26 @@ impl Conv {
                 }));
             }
         }
-        if !desegment && !upgraded && !dropped {
+        // A segment the capture cut short is no part of a reassembly: it is read as without one.
+        if (!desegment || whole.is_some()) && !upgraded && !dropped {
             // tshark's heuristic bound the conversation to HTTP: from then on every segment goes
             // to HTTP, whether or not its own first line looks like a message.
             if let Some(payload) = payload
+                .or(whole)
                 .filter(|_| (self.http_bound && !candidate) || (rest_at.is_some() && candidate))
             {
                 let mut scratch = crate::dissect::Fields::scratch_for(seg.compat, plan);
-                crate::http::dissect(payload, false, false, &mut scratch);
+                crate::http::dissect(payload, false, seg.cut, &mut scratch);
+                let reported = seg.seglen.map_or(0, |n| n as usize);
+                if seg.cut && crate::dissect::reads_on(payload, reported) {
+                    scratch.exception(true);
+                }
                 self.http_upgraded |= scratch.7.switched;
                 let seen = self.note_messages(scratch.7.read);
                 ann.bound_http = scratch.0;
                 let mut chain = scratch.11;
                 if scratch.7.read.rest && seen {
-                    chain.push("http");
+                    add_tail(&mut chain);
                 }
                 if chain.is_empty() {
                     if !payload.is_empty() && ann.loose == Loose::None {
@@ -2301,6 +2314,11 @@ impl Conv {
         let known = self.pair(dir).0.sent(s.seq, seglen.unwrap_or(0));
         if prefs.desegment {
             out.role = Role::of(found, known, s.compat);
+            if s.cut && out.role == Role::Repeat {
+                // A segment cut short by the capture is left out of the reassembly: it is read
+                // whatever was seen before (observed on 4.2.2, 4.4.7 and 4.6.4).
+                out.role = Role::New;
+            }
             out.drop_payload = matches!(out.role, Role::Repeat | Role::Muted);
         } else {
             // A spurious retransmission loses its application fields on 4.6 only, and so does a

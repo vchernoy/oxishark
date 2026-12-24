@@ -818,8 +818,9 @@ pub(crate) fn feed(
         out.tcp
             .extend(p.frames.iter().map(|(_, n)| ("tcp.segment", n.to_string())));
         out.tcp.push(("tcp.segments", "1".to_string()));
-        // A FIN with no data shows the reassembly in front of the message it ends (observed).
-        let first = i.payload.is_empty();
+        // A FIN shows the reassembly in front of the message it ends, on 4.6 only one with no data
+        // (observed on 4.2.2, 4.4.7 and 4.6.4).
+        let first = i.payload.is_empty() || matches!(p.need, Need::Fin(_)) && !mode.0.is_46();
         if first {
             out.chain.push("tcp.segments");
         }

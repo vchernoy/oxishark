@@ -4441,7 +4441,7 @@ pub(crate) fn tunnelled(payload: &[u8], seg: TcpSeg, compat: Compat, plan: &Fiel
 /// Whether HTTP reads a segment on port 80 to its end, whatever it makes of its start: it does if
 /// the first byte is printable, behind one blank line if there is one (4.2.2, 4.4.7 and 4.6.4,
 /// thirteen starts in front of seven contents, cut in several places). `reported`: its length.
-fn reads_on(d: &[u8], reported: usize) -> bool {
+pub(crate) fn reads_on(d: &[u8], reported: usize) -> bool {
     let rest = match d {
         [] => return false,
         // (the blank line is looked for in four bytes and more)
