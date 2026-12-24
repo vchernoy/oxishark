@@ -3,7 +3,11 @@
 //! says what the steps mean), as recorded from tshark 4.2.2 and 4.6.4 in `golden/tcp_loss_*.txt`.
 //! 4.4.7 shows what 4.2.2 does.
 
-#![allow(clippy::unwrap_used)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::indexing_slicing,
+    clippy::many_single_char_names
+)]
 
 use oxishark_core::{Compat, Flows, Frame, Limits, Prefs};
 use std::fmt::Write;
@@ -109,7 +113,8 @@ impl Talk {
             .collect();
         let (codes, ids) = (all("http.response.code"), ids.join(","));
         let (length, segments) = (all("tcp.reassembled.length"), all("tcp.segment"));
-        if !client && !(codes.is_empty() && ids.is_empty() && length.is_empty()) {
+        let shows = ![&codes, &ids, &length].iter().all(|v| v.is_empty());
+        if !client && shows {
             let space = if self.seen.is_empty() { "" } else { " " };
             let n = self.frames;
             write!(self.seen, "{space}{n}={codes}{ids}:{length}:{segments}").unwrap();

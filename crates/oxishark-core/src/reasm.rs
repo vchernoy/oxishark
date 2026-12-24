@@ -8,7 +8,9 @@
 //! completes the message shows the fields of the whole message plus `tcp.reassembled.length`,
 //! `tcp.segment.count`, `tcp.segment` (every frame that took part) and `tcp.segments`.
 //!
-//! The state per direction is one [`Pending`] message at most. It does not keep a body it does
+//! The state per direction is the [`Pending`] message in the making and a few left waiting behind
+//! it (segments were lost or late; [`place`] finds the one a segment belongs to). What a segment
+//! that was sent again or came late may do is its [`Role`]. A message does not keep a body it does
 //! not need: once the headers are complete only a byte count (and the frame list) is kept, which
 //! is all `Content-Length` and "until FIN" need. Bytes are only held while the headers or the
 //! chunks are being read, and then at most [`MAX_HELD`] of them.
@@ -622,7 +624,7 @@ pub(crate) enum Role {
     Muted,
 }
 
-impl<'a> Input<'a> {
+impl Input<'_> {
     /// The segment without its first `n` bytes.
     fn after(self, n: usize) -> Self {
         Self {
@@ -1226,13 +1228,13 @@ fn feed_rest(
         role: rest.role.behind(),
         ..rest
     };
-    let more = feed(slot, stash, done, &rest, mode, heads);
-    out.tcp.extend(more.tcp);
-    out.http.extend(more.http);
-    out.chain.extend(more.chain);
-    out.found |= more.found;
-    out.taken.extend(more.taken);
-    out.too_big += more.too_big;
+    let tail = feed(slot, stash, done, &rest, mode, heads);
+    out.tcp.extend(tail.tcp);
+    out.http.extend(tail.http);
+    out.chain.extend(tail.chain);
+    out.found |= tail.found;
+    out.taken.extend(tail.taken);
+    out.too_big += tail.too_big;
 }
 
 /// The messages of DNS over TCP that wait for bytes, in one direction. Each has its length in front
@@ -1318,7 +1320,7 @@ impl DnsHeld {
         let muted = i.role == Role::Muted;
         let length = known.unwrap_or_else(|| match (p.held.first(), p.held.get(1)) {
             _ if muted => p.contig,
-            (Some(&a), Some(&b)) => p.contig.max(2 + usize::from(u16::from_be_bytes([a, b]))),
+            (Some(&hi), Some(&lo)) => p.contig.max(2 + usize::from(u16::from_be_bytes([hi, lo]))),
             _ => 2,
         });
         if p.contig >= 2 {
