@@ -10,8 +10,9 @@
 
 Left out, because tshark reads them in a way oxishark does not follow: a second chunked message
 behind the end of one in the same segment, a CONNECT inside a tunnel whose messages are cut or
-follow data of the server, SSH and something else in one conversation (4.6), and a tunnel to a port
-of a dissector that puts segments together itself (SMTP, DNS, IRC).
+follow data of the server, SSH and something else in one conversation (4.6), a tunnel to a port
+of a dissector that puts segments together itself (SMTP, DNS, IRC), and a tunnel inside one to the
+same host and port (4.6.4 stops with an error there; `AGAIN_CASES` in gen_tcp_cases.py has some).
 Usage: gen_http_cuts.py <outdir> <seed>
 """
 
@@ -219,8 +220,7 @@ def connect(r, cap):
         kind = r.random()
         if shape == "nested":
             other = r.choice([443, 8443, 31001, 31002, 80, 8080, 22, port])
-            host = b"h" if r.random() < 0.2 else b"i"
-            conv.send(0, b"CONNECT %s%d.example:%d HTTP/1.1\r\n\r\n" % (host, n, other))
+            conv.send(0, b"CONNECT i%d.example:%d HTTP/1.1\r\n\r\n" % (n, other))
             conv.send(1, r.choice([status(200), status(204), status(403, b"Content-Length: 0")]))
         if kind < 0.5:
             for d, data in (
