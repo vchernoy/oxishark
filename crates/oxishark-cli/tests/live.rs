@@ -1064,7 +1064,9 @@ fn a_second_signal_ends_a_run_whose_reader_has_stalled() {
     let log = fake.dir.join("conn.log");
     let logs = ["--ox-log", "conn", "--ox-log-dir", &fake.file("")];
     let rows = [&FIELDS[..], &["-eip.src"; 100], &logs].concat();
-    for args in [&rows[..], &["-w", "-"]] {
+    // The names of files that dumpcap prints pass through as they are.
+    let names = ["-w", "x", "-b", "packets:2", "-b", "printname:stdout"];
+    for args in [&rows[..], &["-w", "-"], &names] {
         let mut command = fake.command(&[&["-i", "lo"][..], args].concat());
         let mut child = command.env("OXISHARK_COMPAT", "4.6.4").spawn().unwrap();
         let rows = BufReader::new(child.stdout.take().unwrap());

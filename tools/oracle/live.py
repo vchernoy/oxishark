@@ -232,7 +232,10 @@ def main():
             ["-a", "files:1"],
             ["-a", "duration:1"],
             # Names of link types are checked even so.
-            *(["-y", name] for name in ("NOPE", "", "1", "DLT_EN10MB", "USER0", "en10mb", "DOCSIS")),
+            *(
+                ["-y", name]
+                for name in ("NOPE", "", "1", "DLT_EN10MB", "USER0", "en10mb", "DOCSIS")
+            ),
             ["-y", "NOPE", "-b", "packets:1"],
         ]:
             passed.append(same([*read, *args]))

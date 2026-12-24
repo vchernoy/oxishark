@@ -1178,7 +1178,8 @@ without a shell. If neither is installed, or the right is missing, the message s
   still an error.
 - When the reader of the output has stalled, another Ctrl+C at least half a second later ends the run without the rest of the
   output, with exit code 2: the second one for rows and `-w -`, the third one for what is printed at the end (`-z` tables with `-q`,
-  `--ox-log-dir -`), where the first one ends the capture. Log files of `--ox-log` are written all the same.
+  `--ox-log-dir -`), where the first one ends the capture. Log files of `--ox-log` are written all the
+  same, with the packets read so far.
 - `-F pcap` gives what the installed `dumpcap` writes: microseconds from 4.2, nanoseconds from 4.4 on, and pcapng for several interfaces.
 - `-a duration:` and `-b duration:` take plain numbers such as `10`, `0.5` or `1e3`. tshark also accepts `duration: 0.1` (a space), `1:2`,
   `5x`, `0x1`, `inf` and `nan`, which oxishark refuses.
