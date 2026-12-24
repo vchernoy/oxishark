@@ -98,3 +98,60 @@ fn ipv6_fragments_complete_on_the_last_frame_to_arrive() {
     assert_eq!(last.get("udp.length"), Some("3008"));
     assert_eq!(last.get("udp.stream"), Some("0"));
 }
+
+/// An Ethernet frame with a UDP fragment over IPv4.
+fn fragment(id: u16, offset: u16, more: bool, payload: &[u8]) -> Vec<u8> {
+    let total = u16::try_from(20 + payload.len()).expect("length");
+    let word = (offset / 8) | if more { 0x2000 } else { 0 };
+    let mut frame = vec![2; 12];
+    frame.extend([8, 0, 0x45, 0]);
+    for part in [total, id, word, 0x4011, 0] {
+        frame.extend(part.to_be_bytes());
+    }
+    frame.extend([10, 0, 0, 1, 10, 0, 0, 2]);
+    frame.extend(payload);
+    frame
+}
+
+/// 40 MB (then 600,000 tiny fragments) under one identification used to push out every other
+/// datagram, and the tiny ones to take minutes (#830).
+#[test]
+fn an_endless_datagram_costs_no_other_one() {
+    let mut udp = vec![0x13, 0x88, 0x17, 0x70, 0x07, 0xd8, 0, 0];
+    udp.resize(2008, 1);
+    let (head, tail) = udp.split_at(1000);
+    for (len, times) in [(60_000, 700), (8, 600_000)] {
+        let frames = [
+            (fragment(1, 0, true, head), 1),
+            (fragment(2, 8, true, &vec![0; len]), times),
+            (fragment(1, 1000, false, tail), 1),
+        ];
+        let mut flows = Flows::new(Prefs::default(), Limits::default());
+        flows.set_ip_defrag(true);
+        let mut number = 0;
+        let mut last = oxishark_core::Fields::default();
+        for (data, times) in &frames {
+            let mut fr = oxishark_core::Frame {
+                number,
+                ts_sec: 1,
+                ts_nsec: 0,
+                orig_len: u32::try_from(data.len()).expect("length"),
+                linktype: 1,
+                data,
+            };
+            // The bytes repeat: one dissection serves them all.
+            last = dissect_as(&fr, Compat::V42);
+            for left in (0..*times).rev() {
+                number += 1;
+                fr.number = number;
+                let note = flows.annotate(&fr, &last).expect("a fragment");
+                if left == 0 {
+                    note.apply(&mut last);
+                }
+            }
+        }
+        let pieces: Vec<_> = last.get_all("ip.fragment").collect();
+        assert_eq!(pieces, ["1", number.to_string().as_str()], "{len}");
+        assert_eq!(last.get("udp.srcport"), Some("5000"));
+    }
+}

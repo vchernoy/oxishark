@@ -4,48 +4,66 @@ use crate::{Reader, args::Options, filter};
 use oxishark_filter::Filter;
 use std::{fs::File, io::Seek, process::ExitCode};
 
-/// For every 64 records: the ones the read filter keeps, and the rejected IP fragments.
+/// The verdicts of the first pass.
 #[derive(Default)]
 pub(super) struct Selection {
+    /// Two bits for each record, in one pair of words for every 64 of them.
     records: Vec<[u64; 2]>,
-    /// `-a filesize` ended the first pass after this many kept records.
-    pub(super) stopped_after: Option<u64>,
+    /// How many are kept.
+    pub(super) kept: u64,
+}
+
+/// What the first pass found out about a record.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Verdict {
+    Rejected,
+    /// The read filter keeps it.
+    Kept,
+    /// A rejected IP fragment, whose datagram a later frame may complete.
+    Fragment,
+    /// A rejected IP fragment that completes a datagram which the next kept frame shows.
+    PassedOn,
 }
 
 impl Selection {
-    fn push(&mut self, number: u64, keep: bool, fragment: bool) -> Result<(), ExitCode> {
-        let bit = (number - 1) % 64;
-        if bit == 0 {
+    fn push(&mut self, number: u64, verdict: Verdict) -> Result<(), ExitCode> {
+        if (number - 1) % 64 == 0 {
             if self.records.len() >= 2_097_152 || self.records.try_reserve(1).is_err() {
                 eprintln!("oxishark: two-pass selection exceeds memory budget");
                 return Err(ExitCode::from(2));
             }
             self.records.push([0; 2]);
         }
-        if let Some([kept, fragments]) = self.records.last_mut() {
-            *kept |= u64::from(keep) << bit;
-            *fragments |= u64::from(fragment && !keep) << bit;
-        }
+        self.set(number, verdict);
+        self.kept += u64::from(verdict == Verdict::Kept);
         Ok(())
     }
 
-    fn bits(&self, number: u64) -> [bool; 2] {
-        let index = number - 1;
-        usize::try_from(index / 64)
-            .ok()
-            .and_then(|i| self.records.get(i))
-            .map_or([false; 2], |words| {
-                words.map(|word| word & (1 << (index % 64)) != 0)
-            })
+    fn set(&mut self, number: u64, verdict: Verdict) {
+        let bit = 1 << ((number - 1) % 64);
+        let words = usize::try_from((number - 1) / 64).ok();
+        if let Some([low, high]) = words.and_then(|at| self.records.get_mut(at)) {
+            if matches!(verdict, Verdict::Kept | Verdict::PassedOn) {
+                *low |= bit;
+            }
+            if matches!(verdict, Verdict::Fragment | Verdict::PassedOn) {
+                *high |= bit;
+            }
+        }
     }
 
-    pub(super) fn contains(&self, number: u64) -> bool {
-        self.bits(number)[0]
-    }
-
-    /// A record the read filter rejects, but whose datagram a later one may complete.
-    pub(super) fn is_rejected_fragment(&self, number: u64) -> bool {
-        self.bits(number)[1]
+    pub(super) fn verdict(&self, number: u64) -> Verdict {
+        let bit = 1 << ((number - 1) % 64);
+        let words = usize::try_from((number - 1) / 64).ok();
+        let [low, high] = words
+            .and_then(|at| self.records.get(at))
+            .map_or([false; 2], |words| words.map(|word| word & bit != 0));
+        match (low, high) {
+            (false, false) => Verdict::Rejected,
+            (true, false) => Verdict::Kept,
+            (false, true) => Verdict::Fragment,
+            (true, true) => Verdict::PassedOn,
+        }
     }
 }
 
@@ -108,14 +126,14 @@ pub(super) fn scan(
         crate::compat(),
         read.as_ref().is_some_and(crate::time_fields::needed),
     );
-    let mut accepted = 0;
-    while accepted < o.count.map_or(u64::MAX, u64::from) {
+    let mut enough = false;
+    while !enough {
         let Some((mut fr, info)) = reader.next_record().map_err(failure)? else {
             break;
         };
         let physical = fr.number;
         let mut fragment = false;
-        fr.number = accepted + 1;
+        fr.number = keep.kept + 1;
         if read.is_some() {
             plan.extract_record(&fr, crate::compat(), &mut fields, false, None, Some(&info));
             if let Some(note) = flows.defrag(&fr, &fields) {
@@ -137,17 +155,24 @@ pub(super) fn scan(
                 clock.reject_candidate();
             }
         }
-        keep.push(physical, pass, fragment)?;
-        accepted += u64::from(pass);
-        // Only a record that is kept can be the last one (observed).
+        let verdict = match (pass, fragment) {
+            (true, _) => Verdict::Kept,
+            (false, true) => Verdict::Fragment,
+            (false, false) => Verdict::Rejected,
+        };
+        keep.push(physical, verdict)?;
+        flows.defrag_verdict(physical, pass);
+        // `-c` counts the packets read, but only a packet that the filter keeps ends the reading
+        // (observed, #832).
+        enough = pass && o.count.is_some_and(|count| physical >= u64::from(count));
+        // The same holds for `-a filesize`, by where the record begins.
         let at = reader.inner.record_offset();
-        if pass
+        enough |= pass
             && o.stop_offset
-                .is_some_and(|stop| at.is_some_and(|at| at >= stop))
-        {
-            keep.stopped_after = Some(accepted);
-            break;
-        }
+                .is_some_and(|stop| at.is_some_and(|at| at >= stop));
+    }
+    for record in flows.datagrams_shown_later() {
+        keep.set(record, Verdict::PassedOn);
     }
     drop(reader);
     file.rewind().map_err(failure)?;

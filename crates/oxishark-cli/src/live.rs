@@ -9,7 +9,8 @@ const TOOL: &str = "oxishark";
 pub(crate) const NAME: &str = "the temporary capture file";
 
 /// The names for `-y` that libpcap 1.10.4 knows (`pcap_datalink_name_to_val`), which are the ones that
-/// tshark accepts. A newer libpcap may know more. A capture leaves the check to its program.
+/// tshark accepts, and `USER0` to `USER15`, which a newer libpcap knows too (seen with tshark 4.6.4 of
+/// Ubuntu 26.04). A capture leaves the check to its program.
 const LINK_TYPES: &str = "\
     A429 A653_ICM AOS APPLE_IP_OVER_IEEE1394 ARCNET ARCNET_LINUX ATM_CLIP ATM_RFC1483 ATSC_ALP \
     AX25_KISS BACNET_MS_TP BLUETOOTH_BREDR_BB BLUETOOTH_HCI_H4 BLUETOOTH_HCI_H4_WITH_PHDR \
@@ -29,6 +30,8 @@ const LINK_TYPES: &str = "\
     NORDIC_BLE NULL OPENFLOW OPENVIZSLA PFLOG PFSYNC PKTAP PPI PPP PPP_BSDOS PPP_ETHER PPP_PPPD \
     PPP_SERIAL PRISM_HEADER PROFIBUS_DL RAIF1 RAW RDS RTAC_SERIAL SCCP SCTP SDLC SITA SLIP \
     SLIP_BSDOS STANAG_5066_D_PDU SUNATM SYMANTEC_FIREWALL TI_LLN_SNIFFER USBPCAP USB_2_0 \
+    USER0 USER1 USER2 USER3 USER4 USER5 USER6 USER7 USER8 USER9 USER10 USER11 USER12 USER13 \
+    USER14 USER15 \
     USB_DARWIN USB_FREEBSD USB_LINUX USB_LINUX_MMAPPED VPP_DISPATCH VSOCK WATTSTOPPER_DLM WIHART \
     ZWAVE_R1_R2 ZWAVE_R3 Z_WAVE_SERIAL";
 

@@ -1027,6 +1027,32 @@ impl Flows {
         Some(Note::fragment(note, udp))
     }
 
+    /// First pass of a two-pass run: the read filter's verdict on the capture record `record`, for
+    /// the IP defragmentation. To be called for every record, after [`Flows::defrag`].
+    pub fn defrag_verdict(&mut self, record: u64, accepted: bool) {
+        if let Some(table) = &mut self.defrag {
+            table.verdict(record, accepted);
+        }
+    }
+
+    /// After the first pass: the rejected records that complete a datagram which an accepted frame
+    /// shows in the second pass.
+    pub fn datagrams_shown_later(&self) -> impl Iterator<Item = u64> {
+        self.defrag.iter().flat_map(|table| table.shown_later())
+    }
+
+    /// Second pass: feeds the IP defragmentation a frame that the read filter rejects. `fr` has the
+    /// number of the next accepted frame; `shown`: that one shows the datagram completed here.
+    pub fn defrag_rejected(&mut self, fr: &Frame<'_>, f: &Fields, shown: bool) {
+        if let (Some(table), Some(h)) = (
+            self.defrag.as_mut(),
+            crate::ipdefrag::outermost(f, self.defrag_on),
+        ) {
+            let number = u32::try_from(fr.number).unwrap_or(u32::MAX);
+            table.reject(number, fr.data, &h, shown);
+        }
+    }
+
     fn nanos(fr: &Frame<'_>) -> i64 {
         i64::try_from(fr.ts_sec)
             .unwrap_or(i64::MAX / 2_000_000_000)

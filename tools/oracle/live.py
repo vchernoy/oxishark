@@ -238,10 +238,7 @@ def main():
             ["-a", "files:1"],
             ["-a", "duration:1"],
             # Names of link types are checked even so.
-            *(
-                ["-y", name]
-                for name in ("NOPE", "", "1", "DLT_EN10MB", "USER0", "en10mb", "DOCSIS")
-            ),
+            *(["-y", name] for name in ("NOPE", "", "1", "DLT_EN10MB", "en10mb", "DOCSIS")),
             ["-y", "NOPE", "-b", "packets:1"],
         ]:
             passed.append(same([*read, *args], tshark=copy))
@@ -253,6 +250,8 @@ def main():
             for code, out, said in (run(tool, [*three, *stat]) for tool in ("tshark", CLI))
         ]
         passed.append(rows[0] == rows[1])
+        if not passed[-1]:
+            print(f"differs: {stat} {rows}")
         for data in (PCAP.read_bytes(), b"", b"this is not a capture"):
             passed.append(same(["-i", "-", *FIELDS], input=data))
         passed.append(same(["-i", "-", "-c", "2", *FIELDS], input=PCAP.read_bytes()))
@@ -288,10 +287,14 @@ def main():
                 print(*difflib.ndiff(*(list(map(str, f)) for f in files)), sep="\n")
 
     # tshark also lists its extcap programs, after the interfaces.
-    ours = run(CLI, ["-D"])[1].splitlines()
-    passed.append(bool(ours) and run("tshark", ["-D"])[1].splitlines()[: len(ours)] == ours)
+    ours, theirs = (run(tool, ["-D"])[1].splitlines() for tool in (CLI, "tshark"))
+    passed.append(bool(ours) and theirs[: len(ours)] == ours)
+    if not passed[-1]:
+        print(f"differs: -D\n  tshark   {theirs}\n  oxishark {ours}")
     left = subprocess.run(["pgrep", "-P", str(os.getpid())], capture_output=True, check=False)
     passed.append(len(left.stdout.split()) <= 1)  # pgrep itself
+    if not passed[-1]:
+        print(f"differs: processes left {left.stdout}")
     print(f"live capture: {sum(passed)}/{len(passed)} cases agree")
     return passed.count(False) != 0
 
