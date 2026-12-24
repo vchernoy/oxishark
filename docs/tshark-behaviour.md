@@ -4110,7 +4110,7 @@ Observed with 4.2.2, 4.4.7 and 4.6.4 on `lo`:
 | `-a files:0`, `-b packets:-1` and other wrong numbers | one line, what is wrong with the number | as 4.2.2 | a second line, `Invalid or unknown -a flag "files"` |
 | `-i -` | `Capturing on '-'` | `Capturing on 'Standard input'` | as 4.4.7 |
 | `dumpcap -P` | no message | `'-P' is deprecated; use '-F pcap' to set the output format to pcap.` tshark does not show it | as 4.4.7 |
-| `-w x.gz` | not compressed | `Writing to compressed output is not supported for live captures`, exit code 1 | not compressed |
+| `-w x.gz` | not compressed | `Writing to compressed output is not supported for live captures`, exit code 1 | gzip |
 
-oxishark asks dumpcap for the format, so `-F pcap` has the time stamps that the installed dumpcap writes. It does not
-refuse `-w x.gz` with the 4.4 profile.
+oxishark asks dumpcap for the format, so `-F pcap` has the time stamps that the installed dumpcap writes. With the 4.4
+profile it writes `x.gz` with gzip, as with the 4.6 one, instead of refusing it.
