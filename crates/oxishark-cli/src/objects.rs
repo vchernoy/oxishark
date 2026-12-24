@@ -4,16 +4,22 @@
 //! The directory is created (with its parents) when the first object is written, or at the end
 //! when there is none. Each object goes to a new file: a name that is taken (by an earlier object
 //! or by a file already in the directory) is numbered, and an existing file is never opened, so
-//! nothing outside the directory and nothing already in it is written.
+//! nothing outside the directory and nothing already in it is written. Past the last number tshark
+//! writes over the file with that number again and again; here only a file of this export is
+//! replaced.
 
 use oxishark_core::Frame;
 use oxishark_core::objects::{HttpObject, HttpObjects, names};
+use std::collections::HashMap;
 use std::fs::OpenOptions;
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
 /// The object types tshark lists for `--export-objects`.
 pub(crate) const TYPES: &[&str] = &["dicom", "ftp-data", "http", "imf", "smb", "tftp"];
+
+/// The most bytes of objects held back because more of the same name may follow.
+const MAX_HELD: usize = 16 << 20;
 
 /// A parsed `--export-objects` value.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,6 +35,12 @@ pub(crate) struct Export {
     dir: PathBuf,
     /// Whether the directory is there (`None` until it was first needed).
     ready: Option<bool>,
+    /// The newest object of each name whose numbers ran out, and their size: each takes the place of
+    /// the one before, so it is written only when no more of them are to be held.
+    last: HashMap<Vec<u8>, Vec<u8>>,
+    held: usize,
+    /// Objects not written because a file that was there before has the last number.
+    kept_out: u64,
 }
 
 /// A name as a path component.
@@ -60,6 +72,9 @@ impl Export {
             names: names::Names::new(),
             dir: PathBuf::from(&spec.dir),
             ready: None,
+            last: HashMap::new(),
+            held: 0,
+            kept_out: 0,
         }
     }
 
@@ -67,13 +82,20 @@ impl Export {
     pub(crate) fn frame(&mut self, fr: &Frame<'_>) {
         self.objects.frame(fr);
         while let Some(object) = self.objects.pop() {
-            self.write(&object);
+            self.write(object);
         }
     }
 
     /// Ends the export: creates the directory if no object did.
     pub(crate) fn finish(&mut self) {
         self.prepare();
+        self.replace();
+        if self.kept_out > 0 {
+            eprintln!(
+                "oxishark: {} HTTP objects were not written: all numbers of their names were taken by files already there",
+                self.kept_out
+            );
+        }
         let dropped = self.objects.dropped();
         if dropped > 0 {
             eprintln!(
@@ -101,14 +123,42 @@ impl Export {
         })
     }
 
-    fn write(&mut self, object: &HttpObject) {
+    /// Writes the objects held back over the ones of the same name.
+    fn replace(&mut self) {
+        self.held = 0;
+        for (name, data) in std::mem::take(&mut self.last) {
+            let path = self.dir.join(component(&name));
+            // (a new file each time: what is there now is not followed if it is a link)
+            let made = std::fs::remove_file(&path).and_then(|()| create(&path, &data));
+            if let Err(error) = made {
+                complain(&path, &error);
+            }
+        }
+    }
+
+    fn write(&mut self, object: HttpObject) {
         if !self.prepare() {
             return;
         }
         let dir = self.dir.clone();
         let exists = |name: &[u8]| dir.join(component(name)).symlink_metadata().is_ok();
+        let mut tried = None;
         for _ in 0..16 {
-            let name = self.names.unique(&object.name, exists);
+            let names::Unique { name, again } = self.names.unique(&object.name, exists);
+            if again {
+                self.held += name.len() + object.data.len();
+                if let Some(old) = self.last.insert(name.clone(), object.data) {
+                    self.held -= name.len() + old.len();
+                }
+                if self.held > MAX_HELD {
+                    self.replace();
+                }
+                return;
+            }
+            if tried.as_ref() == Some(&name) {
+                self.kept_out += 1;
+                return;
+            }
             if !names::is_safe(&name) {
                 return;
             }
@@ -116,18 +166,22 @@ impl Export {
             match create(&path, &object.data) {
                 Ok(()) => return,
                 // Someone made the file meanwhile: take the next name.
-                Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => tried = Some(name),
                 Err(error) => {
-                    eprintln!(
-                        "oxishark: cannot write export object \"{}\": {}",
-                        path.display(),
-                        reason(&error)
-                    );
+                    complain(&path, &error);
                     return;
                 }
             }
         }
     }
+}
+
+fn complain(path: &Path, error: &std::io::Error) {
+    eprintln!(
+        "oxishark: cannot write export object \"{}\": {}",
+        path.display(),
+        reason(error)
+    );
 }
 
 /// Writes a new file; an existing one (or a link) is an error, never overwritten.

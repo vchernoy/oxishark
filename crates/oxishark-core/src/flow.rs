@@ -343,8 +343,8 @@ struct Unacked {
 /// What a direction of a DNS over TCP conversation carries over from one segment to the next.
 #[derive(Debug, Default, Clone)]
 struct DnsTcp {
-    /// How far the last message that did not end in its segment reaches from `start_seq`, the start
-    /// of that segment: without reassembly, or when the capture cut that segment short.
+    /// Without reassembly: how far the last message that did not end in its segment reaches from
+    /// `start_seq`, the start of that segment.
     need: usize,
     start_seq: u32,
     /// With reassembly: the messages that wait for bytes.
@@ -364,10 +364,9 @@ impl DnsTcp {
     fn read_alone(&mut self, seg: &TcpSeg, payload: &[u8], f: &mut Fields) -> usize {
         let skip = self.inside(seg.seq);
         let size = payload.len();
-        let left = crate::dns::dissect_tcp(payload, skip, size, seg.mdns, f);
-        if left > 0 && skip < size {
+        if let Some((_, end)) = crate::dns::dissect_tcp(payload, skip, size, seg.mdns, f) {
             self.start_seq = seg.seq;
-            self.need = size + left;
+            self.need = end;
         }
         skip
     }
@@ -401,7 +400,8 @@ struct Dir {
     since_push: u32,
     /// The HTTP message being reassembled in this direction.
     reasm: Option<Box<crate::reasm::Pending>>,
-    /// The sequence range of the last message the reassembly put together from several segments.
+    /// The sequence range (see `Dir::relative`) of the last message the reassembly put together from
+    /// several segments.
     reasm_done: Option<(u32, u32)>,
     marks: Marks,
     /// The end of the data handed to a dissector so far (see `Dir::sent`).
@@ -477,6 +477,13 @@ impl Dir {
         }
     }
 
+    /// The sequence number tshark shows. The reassembly orders the segments by it, so what was sent
+    /// before the first byte seen (a capture that starts in the middle) counts as far behind
+    /// (observed).
+    fn relative(&self, seq: u32) -> u32 {
+        seq.wrapping_sub(self.base_seq)
+    }
+
     /// Whether data right in front of `seq` or past it was handed to a dissector before (observed:
     /// a segment sent again that starts exactly where the data ended counts as seen).
     fn known(&self, seq: u32) -> bool {
@@ -516,6 +523,8 @@ struct Conv {
     http_upgraded: bool,
     handshake_rtt: Ns,
     last_syn_ts: Ns,
+    /// [`Conv::reasm_size`] after the last segment.
+    held: usize,
     /// The frame that last touched the conversation (for eviction).
     last_frame: u32,
 }
@@ -1233,7 +1242,7 @@ impl Flows {
                 if !keep {
                     gone += 1;
                     released += c.dirs.iter().map(|d| d.unacked.len()).sum::<usize>();
-                    released_reasm += c.reasm_size();
+                    released_reasm += c.held;
                 }
                 keep
             });
@@ -1389,7 +1398,7 @@ impl Flows {
             }
         }
         let mut before = conv.dirs.iter().map(|d| d.unacked.len()).sum::<usize>();
-        let mut before_reasm = conv.reasm_size();
+        let mut before_reasm = conv.held;
         if start_new {
             // The old conversation (and its unacknowledged segments) is replaced.
             **conv = Conv::new(next_stream(), seg.compat);
@@ -1431,8 +1440,10 @@ impl Flows {
             );
             conv.open_tunnel(seg.compat, 0);
         }
-        if let Some(len) = seg.seglen.filter(|&n| n > 0) {
-            if ann.role == Role::Plain || ann.joined {
+        // (observed: what the capture cut short does not count as read)
+        let left_out = seg.cut && prefs.desegment;
+        if let Some(len) = seg.seglen.filter(|&n| n > 0 && !left_out) {
+            if ann.role == Role::Plain || ann.joined || ann.loose == Loose::Probe {
                 conv.pair(dir).0.sent(seg.seq.wrapping_add(len));
             }
         }
@@ -1441,6 +1452,7 @@ impl Flows {
         }
         let after = conv.dirs.iter().map(|d| d.unacked.len()).sum::<usize>();
         let after_reasm = conv.reasm_size();
+        conv.held = after_reasm;
         self.segments = (self.segments + after).saturating_sub(before);
         self.reasm_bytes = (self.reasm_bytes + after_reasm).saturating_sub(before_reasm);
         if self.map.len() > self.limits.max_flows
@@ -1462,9 +1474,10 @@ impl Conv {
         if ann.loose == Loose::Probe {
             // HTTP and DNS know which message has the byte; of the others only the last segment
             // with data is looked at.
+            let seq = d.relative(seg.seq);
             let inside = d
                 .reasm_done
-                .is_some_and(|(start, end)| ge(seg.seq, start) && lt(seg.seq, end));
+                .is_some_and(|(start, end)| seq >= start && lt(seq, end));
             if ann.joined || inside || !http && d.marks.has(Marks::JOINED) {
                 ann.loose = Loose::None;
             }
@@ -1575,6 +1588,7 @@ impl Conv {
     ) {
         let nests = seg.compat.is_46();
         let bytes = payload.or(whole).unwrap_or(&[]);
+        let base_seq = self.pair(dir).0.base_seq;
         let mut conv = self;
         let (mut sport, mut dport) = (seg.sport, seg.dport);
         let mut passed: Vec<(u16, u64)> = Vec::new();
@@ -1672,6 +1686,7 @@ impl Conv {
             role: ann.role,
             ..Annotation::default()
         };
+        tunnel.conv.pair(dir).0.base_seq = base_seq;
         tunnel.conv.payload(
             &inner,
             dir,
@@ -1842,7 +1857,7 @@ impl Conv {
         if let Some(payload) = payload.filter(|_| desegment && !upgraded) {
             let input = crate::reasm::Input {
                 frame,
-                seq,
+                seq: self.pair(dir).0.relative(seq),
                 fin: seg.flags & FIN != 0,
                 payload,
                 candidate: candidate || self.http_bound,
@@ -2190,6 +2205,7 @@ impl Conv {
             return;
         };
         let (fwd, _) = self.pair(dir);
+        let rel = fwd.relative(seg.seq);
         let st = fwd.dns.get_or_insert_with(Box::default);
         let mut scratch = crate::dissect::Fields::scratch_for(seg.compat, plan);
         let mut note = ReasmNote::default();
@@ -2197,24 +2213,32 @@ impl Conv {
             if ann.drop_payload || !prefs.analyze {
                 return; // tshark carries the message over only with the sequence analysis on
             }
-            // (a segment cut short by the capture is not reassembled either)
+            if prefs.desegment {
+                // A segment cut short by the capture is not reassembled: it is read from its first
+                // byte, whatever came before, and the plain dissection did that.
+                let size = seg.seglen.map_or(0, |n| n as usize);
+                let last = crate::dns::dissect_tcp(data, 0, data.len(), seg.mdns, &mut scratch);
+                if let Some((start, end)) = last.filter(|&(_, end)| end > size) {
+                    st.held.cut_short(rel, start, end);
+                }
+                return;
+            }
             if st.read_alone(seg, data, &mut scratch) == 0 {
                 return;
             }
         } else {
-            let skip = st.inside(seg.seq).min(data.len());
             let input = crate::reasm::Input {
                 frame,
-                seq: seg.seq.wrapping_add(u32::try_from(skip).unwrap_or(0)),
+                seq: rel,
                 fin: false,
-                payload: data.get(skip..).unwrap_or(&[]),
+                payload: data,
                 candidate: true,
                 role: ann.role,
                 keep: 0,
             };
             let o = st.held.feed(&input, seg.mdns, &mut scratch);
             ann.joined |= o.joined;
-            if !o.touched && skip == 0 {
+            if !o.touched {
                 return; // the plain dissection of the segment holds
             }
             note.tcp = o.tcp;
@@ -2237,12 +2261,17 @@ impl Conv {
             http_upgraded: false,
             handshake_rtt: 0,
             last_syn_ts: 0,
+            held: 0,
             last_frame: 0,
         }
     }
 
     /// Bytes the reassembly holds for this conversation.
     fn reasm_size(&self) -> usize {
+        let nothing = |d: &Dir| d.reasm.is_none() && d.tls.is_none() && d.dns.is_none();
+        if self.web.is_none() && self.dirs.iter().all(nothing) {
+            return 0;
+        }
         self.dirs
             .iter()
             .map(|d| {

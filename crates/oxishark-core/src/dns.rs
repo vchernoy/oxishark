@@ -747,12 +747,17 @@ fn parse(d: &[u8], (mdns, tcp): (bool, bool), f: &mut Fields) -> bool {
 /// several. The first `skip` bytes are the end of a message that began in an earlier segment of
 /// the same direction (they show nothing). A message whose length runs past the end of the
 /// segment is dissected as far as it goes. `wire`: the segment's length, which is more than `d`
-/// when the capture cut it. Returns the bytes of such a message that are still
-/// to come in the following segments (0 when the segment ends between messages or with a lone
-/// byte, which is dropped).
-pub(crate) fn dissect_tcp(d: &[u8], skip: usize, wire: usize, mdns: bool, f: &mut Fields) -> usize {
+/// when the capture cut it. Returns where such a message starts and where it ends (`None` when
+/// the segment ends between messages or with a lone byte, which is dropped).
+pub(crate) fn dissect_tcp(
+    d: &[u8],
+    skip: usize,
+    wire: usize,
+    mdns: bool,
+    f: &mut Fields,
+) -> Option<(usize, usize)> {
     if skip >= d.len() {
-        return skip - d.len();
+        return None;
     }
     let mut pos = skip;
     while let Some(len) = be16(d, pos) {
@@ -764,7 +769,7 @@ pub(crate) fn dissect_tcp(d: &[u8], skip: usize, wire: usize, mdns: bool, f: &mu
             f.16 = None;
         }
         if pos > d.len() {
-            return pos - d.len();
+            return Some((start - 2, pos));
         }
     }
     // The next length does not fit in the segment, or in what was captured of it.
@@ -777,7 +782,7 @@ pub(crate) fn dissect_tcp(d: &[u8], skip: usize, wire: usize, mdns: bool, f: &mu
             }
         });
     }
-    0
+    None
 }
 
 /// One message over TCP: `d` is what is there of its `len` bytes.

@@ -373,6 +373,94 @@ fn names_never_leave_the_directory() {
     fs::remove_dir_all(&dir).unwrap();
 }
 
+/// A capture of one client that sends these segments.
+fn sent(path: &Path, segments: &[&[u8]], places: &[u32]) {
+    let mut file = vec![0xd4, 0xc3, 0xb2, 0xa1, 2, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    file.extend([0, 0, 4, 0, 1, 0, 0, 0]);
+    for (n, (data, at)) in segments.iter().zip(places).enumerate() {
+        let len = u16::try_from(data.len() + 40).unwrap();
+        let mut p = vec![2, 0, 0, 0, 0, 2, 2, 0, 0, 0, 0, 1, 8, 0, 0x45, 0];
+        p.extend(len.to_be_bytes());
+        p.extend([0, 0, 0, 0, 64, 6, 0, 0, 10, 0, 0, 1, 10, 0, 0, 2]);
+        p.extend([0x9c, 0x40, 0, 80]);
+        p.extend((1000 + at).to_be_bytes());
+        p.extend([0, 0, 0, 1, 0x50, 0x18, 0x10, 0, 0, 0, 0, 0]);
+        p.extend(*data);
+        let size = u32::try_from(p.len()).unwrap().to_le_bytes();
+        let n = u32::try_from(n).unwrap();
+        file.extend((n / 1000).to_le_bytes());
+        file.extend((n % 1000 * 1000).to_le_bytes());
+        file.extend(size);
+        file.extend(size);
+        file.extend(p);
+    }
+    fs::write(path, file).unwrap();
+}
+
+/// tshark numbers up to 999, and writes every later object of the name over that file (4.2.2, 4.4.7
+/// and 4.6.4).
+#[test]
+fn the_last_number_is_used_again() {
+    let dir = scratch("last");
+    let posts: Vec<String> = (0..1005)
+        .map(|n| format!("POST /a.txt HTTP/1.1\r\nContent-Length: 4\r\n\r\n{n:04}"))
+        .chain(["POST /a.txt HTTP/1.1\r\nContent-Length: 1\r\n\r\nz".to_owned()])
+        .collect();
+    let mut at = 0;
+    let places: Vec<u32> = posts
+        .iter()
+        .map(|p| {
+            at += u32::try_from(p.len()).unwrap();
+            at - u32::try_from(p.len()).unwrap()
+        })
+        .collect();
+    let segments: Vec<&[u8]> = posts.iter().map(String::as_bytes).collect();
+    let capture = dir.join("capture.pcap");
+    sent(&capture, &segments, &places);
+    let out = dir.join("objects");
+    let (code, err) = export(&capture, &out);
+    assert_eq!((code, err.as_str()), (Some(0), ""));
+    assert_eq!(fs::read_dir(&out).unwrap().count(), 1000);
+    assert_eq!(fs::read(out.join("a(998).txt")).unwrap(), b"0998");
+    assert_eq!(fs::read(out.join("a(999).txt")).unwrap(), b"z");
+    // A file that another run left is not written over (tshark does that).
+    fs::remove_file(out.join("a(7).txt")).unwrap();
+    let (code, err) = export(&capture, &out);
+    assert_eq!(code, Some(0));
+    assert!(err.contains("1005 HTTP objects were not written"), "{err}");
+    assert_eq!(fs::read(out.join("a(7).txt")).unwrap(), b"0000");
+    assert_eq!(fs::read(out.join("a(999).txt")).unwrap(), b"z");
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Messages that are read anew with every segment are objects again each time, as in tshark. That
+/// took minutes for a thousand bytes.
+#[test]
+fn messages_read_again_and_again() {
+    let dir = scratch("again");
+    let mut stream = b"POST /a HTTP/1.1\r\nContent-Length: 1\r\n\r\nx".repeat(380);
+    let whole = u32::try_from(stream.len()).unwrap() + 5;
+    stream.extend(b"POST /b HTTP/1.1\r\nX: ");
+    stream.extend([b'y'; 150]);
+    let part = |from: u32, to: u32| &stream[from as usize..to as usize];
+    let mut segments = vec![part(0, 4), part(4, 8), part(4, 8), part(8, whole)];
+    let mut places = vec![0, 4, 4, 8];
+    for at in whole..u32::try_from(stream.len()).unwrap() {
+        segments.push(part(at, at + 1));
+        places.push(at);
+    }
+    let capture = dir.join("capture.pcap");
+    sent(&capture, &segments, &places);
+    let out = dir.join("objects");
+    let start = std::time::Instant::now();
+    let (code, err) = export(&capture, &out);
+    assert_eq!((code, err.as_str()), (Some(0), ""));
+    assert_eq!(fs::read_dir(&out).unwrap().count(), 1000);
+    let took = start.elapsed().as_secs();
+    assert!(took < 60, "{took} s"); // (0.1 s in a release build)
+    fs::remove_dir_all(&dir).unwrap();
+}
+
 #[test]
 fn bad_arguments() {
     let run = |value: &str| {
