@@ -1474,9 +1474,7 @@ impl Conv {
         if let Some(Some(input)) = tap {
             input.tunnel = u8::try_from(passed.len()).unwrap_or(u8::MAX);
         }
-        if nests {
-            tunnel.conv.open_tunnel(seg.compat, &passed);
-        }
+        tunnel.conv.open_tunnel(seg.compat, &passed);
         if bytes.is_empty() && note.reasm.is_none() {
             return;
         }
@@ -1598,9 +1596,13 @@ impl Conv {
         }
         // tshark 4.6 hands a spurious retransmission to no application protocol even without
         // reassembly (4.2 and 4.4 do, observed).
-        if !desegment && ann.drop_chain && matches!(seg.compat, Compat::V46 | Compat::V46Early) {
+        let dropped = ann.drop_chain && (desegment || seg.compat.is_46());
+        if !desegment && dropped {
             ann.strip_http = true;
         }
+        // The heuristic binds the conversation, but does not see a segment that is not dissected
+        // (observed: a 200 to CONNECT sent again after the first TLS record in the tunnel).
+        let binds = !dropped && crate::http::by_heuristic(seg.sport, seg.dport);
         let upgraded = self.http_upgraded;
         if upgraded {
             ann.strip_http = true;
@@ -1654,7 +1656,7 @@ impl Conv {
             // A segment that does not look like HTTP by itself, in a conversation the heuristic
             // bound to HTTP: the plain dissection saw no message in it, the reassembly did.
             let found_in_bound = (!candidate || rest_at.is_some()) && o.found;
-            self.http_bound |= candidate && crate::http::by_heuristic(seg.sport, seg.dport);
+            self.http_bound |= binds && candidate;
             let only = !o.touched
                 && !found_in_bound
                 && payload.first().is_some_and(|b| {
@@ -1724,7 +1726,7 @@ impl Conv {
                     ann.loose = Loose::Tail;
                 }
             }
-            self.http_bound |= candidate && crate::http::by_heuristic(seg.sport, seg.dport);
+            self.http_bound |= binds && candidate;
         }
     }
 
