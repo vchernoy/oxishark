@@ -141,6 +141,7 @@ oracle:
 	@# Statistics (-z conv,* and endpoints,*): the tables byte for byte, tshark vs oxishark (tools/oracle/stats.py).
 	@# IP defragmentation is off on both sides (not implemented, see docs/tshark-behaviour.md).
 	python3 tools/oracle/quoted.py
+	python3 tools/oracle/hierarchy.py
 	python3 tools/oracle/icmp_srt.py
 	python3 tools/oracle/icmp_pairs.py
 	python3 tools/oracle/run_all.py stats synthetic --min 100

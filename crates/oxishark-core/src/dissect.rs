@@ -8,6 +8,7 @@
 use crate::capture::Frame;
 use crate::flow::{Addr, TcpSeg};
 use crate::nametable::{NameTable, name_hash};
+use crate::protoports::Waits;
 use crate::text::{Text, hex_number};
 use std::sync::Arc;
 
@@ -373,6 +374,8 @@ pub struct Fields(
     Option<ArpOperation>,
     /// How many fields the plan left out: they still count for `tree_full`.
     usize,
+    /// A message that continues in later segments: how many of its bytes this one carries.
+    pub(crate) Option<usize>,
 );
 
 /// Operation shown for a complete ARP packet, including RFC 5227 cases.
@@ -628,7 +631,7 @@ impl HeaderPresence {
 }
 
 /// A packet queued for the IP taps. `error`: it is the copy quoted in an ICMP error, which the
-/// tables note (and so create a row for) but do not count.
+/// conversation and endpoint tables leave out.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct TapIp {
     pub(crate) ttl: u8,
@@ -810,6 +813,22 @@ impl Fields {
             .push(if short { "_ws.short" } else { "_ws.malformed" });
     }
 
+    /// Like [`Fields::exception`], for data that ends because the rest is in another segment or IP
+    /// fragment, which is not put together with this one.
+    pub(crate) fn unreassembled(&mut self) {
+        self.proto("_ws.unreassembled");
+    }
+
+    /// What is above TCP from the layer `at` on ran off its data, and no reassembly will bring the
+    /// rest: tshark calls that unreassembled whatever is wrong with the data.
+    pub(crate) fn unreassembled_from(&mut self, at: usize) {
+        for name in self.11.iter_mut().skip(at) {
+            if *name == "_ws.malformed" {
+                *name = "_ws.unreassembled";
+            }
+        }
+    }
+
     /// A dissector is called with `cap` captured and `rep` reported bytes. It shows up in the
     /// chain once `enter` bytes are captured, and throws when `need` bytes are not there: a
     /// malformed packet when the frame itself ends first, a short one when the capture does.
@@ -838,8 +857,21 @@ impl Fields {
     }
 
     /// Whether `need` bytes of the current layer are there; throws like [`Fields::layer`] if not.
-    pub(crate) fn check(&mut self, (cap, rep): (usize, usize), need: usize) -> bool {
-        if need > rep {
+    #[inline]
+    pub(crate) fn check(&mut self, sizes: (usize, usize), need: usize) -> bool {
+        (need <= sizes.0 && need <= sizes.1) || self.lacks(sizes, need)
+    }
+
+    /// [`Fields::check`] when a byte may be missing.
+    #[cold]
+    fn lacks(&mut self, (cap, rep): (usize, usize), need: usize) -> bool {
+        if self
+            .16
+            .is_some_and(|wire| need > wire && (wire < rep || cap < wire))
+        {
+            self.unreassembled();
+            false
+        } else if need > rep {
             self.exception(false);
             false
         } else if need > cap {
@@ -943,6 +975,7 @@ impl Fields {
             None,
             None,
             0,
+            None,
         )
     }
     pub(crate) fn segment(&self) -> Option<&TcpSeg> {
@@ -1788,22 +1821,36 @@ fn cooked_protocol(kind: u16, f: &mut Fields) {
 }
 
 fn eth_payload(d: &[u8], rem: usize, mut t: u16, mut off: usize, f: &mut Fields) {
+    let (mut alone, mut vlans) = (false, 0);
     while matches!(t, 0x8100 | 0x88a8 | 0x9100) {
         let (name, tci) = if t == 0x88a8 {
             ("ieee8021ad", "ieee8021ad.tci")
         } else {
             ("vlan", "vlan.tci")
         };
+        let left = (d.len().saturating_sub(off), rem.saturating_sub(off));
+        if name == "vlan" {
+            // tshark reads 20 VLAN tags, names the next one and stops (4.2.2, 4.4.7, 4.6.4).
+            if vlans == 20 {
+                let _ = f.layer(name, left, 2, 2);
+                return;
+            }
+            vlans += 1;
+        }
         // An 802.1ad tag matches a bare filter once two bytes of it are captured.
         if name == "ieee8021ad" && d.len() >= off + 2 {
             f.9.mark(HeaderPresence::AD);
         }
-        let _ = f.layer(
-            name,
-            (d.len().saturating_sub(off), rem.saturating_sub(off)),
-            2,
-            4,
-        );
+        if alone && t == 0x88a8 {
+            // Two 802.1ad tags in a row are one layer, a third one starts the next.
+            alone = false;
+            if !f.thrown() {
+                f.check(left, 4);
+            }
+        } else {
+            alone = t == 0x88a8;
+            let _ = f.layer(name, left, 2, 4);
+        }
         // The tag control information: priority, drop eligible and VLAN ID. A VLAN tag shows
         // them once these two bytes are captured; an 802.1ad tag only with its whole header.
         let inner = be16(d, off + 2);
@@ -1831,6 +1878,8 @@ fn eth_payload(d: &[u8], rem: usize, mut t: u16, mut off: usize, f: &mut Fields)
         0x0806 => arp(rest, rem, f),
         0x88cc | 0x8942 => lldp(rest, f),
         0x8847 | 0x8848 => mpls(rest, f),
+        // Nothing captured of an unknown payload is no exception here.
+        _ if rest.is_empty() && t > 1500 => {}
         _ => f.unclaimed(rest.len(), rem),
     }
 }
@@ -2635,14 +2684,22 @@ fn ipv4_layer<'a>(
         return None;
     }
     let whole = d.len() >= usize::from(raw_total?);
-    ipv4_upper(
+    let depth = f.11.len();
+    let next = ipv4_upper(
         proto,
         payload,
         reported,
         (whole, more_fragments, d.len() >= hl, whole_fragment),
         quoted,
         f,
-    )
+    );
+    // What a first fragment lacks is in the other fragments, unless the capture lost it.
+    if more_fragments && f.11.len() > depth {
+        if let Some(last) = f.11.last_mut().filter(|last| **last == "_ws.malformed") {
+            *last = "_ws.unreassembled";
+        }
+    }
+    next
 }
 
 /// What the payload of a reassembled datagram holds.
@@ -2717,7 +2774,7 @@ fn ipv4_upper<'a>(
             if more_fragments && whole {
                 f.5.pending_extension = Some(f.11.len());
             }
-            ipv4_extension(proto, payload, reported?, more_fragments, f);
+            ipv4_extension(proto, payload, reported?, f);
         }
         0 | 43 | 44 | 60 if quoted => {
             if proto == 44 {
@@ -2777,10 +2834,8 @@ fn ipv4_upper<'a>(
     None
 }
 
-// In IPv4 these headers have their own hierarchy nodes. A cut in
-// a first fragment is unreassembled only if the snapshot did not
-// end before the failing read.
-fn ipv4_extension(proto: u8, d: &[u8], reported: usize, more: bool, f: &mut Fields) {
+// In IPv4 these headers have their own hierarchy nodes.
+fn ipv4_extension(proto: u8, d: &[u8], reported: usize, f: &mut Fields) {
     let (name, enter) = match proto {
         0 => ("ipv6.hopopts", 2),
         43 => ("ipv6.routing", 0),
@@ -2814,12 +2869,6 @@ fn ipv4_extension(proto: u8, d: &[u8], reported: usize, more: bool, f: &mut Fiel
                 _ => {}
             }
         }
-    }
-    if let Some(last) =
-        f.11.last_mut()
-            .filter(|last| more && **last == "_ws.malformed")
-    {
-        *last = "_ws.unreassembled";
     }
 }
 
@@ -2913,6 +2962,66 @@ fn ipv6_ext_fields(nh: u8, h: &[u8], size: usize, f: &mut Fields) {
             _ => {}
         }
         pos += 2 + l;
+    }
+}
+
+/// How many bytes of a routing header `h` tshark reads; more than there are is an exception (swept
+/// on 4.2.2, 4.4.7 and 4.6.4 for lengths, segments left and contents).
+fn routing_need(h: &[u8]) -> usize {
+    let first = usize::from(byte(h, 4).unwrap_or(0));
+    match byte(h, 2) {
+        Some(2) => 24,
+        Some(3) => rpl_last(h).map_or(0, |(at, kept)| at + kept),
+        // RFC 8754: as many segments as the last entry says.
+        Some(4) => 8 + 16 * (first + 1),
+        // RFC 9631: 2 or 4 byte segment identifiers up to the current one, and up to a zero one.
+        Some(kind @ (5 | 6)) => {
+            let size = if kind == 5 { 2 } else { 4 };
+            let ids = h.get(4..).unwrap_or_default().chunks_exact(size);
+            let count = ids.take_while(|id| id.iter().any(|&b| b != 0)).count();
+            4 + size * (count.max(usize::from(byte(h, 3).unwrap_or(0))) + 1)
+        }
+        _ => 0,
+    }
+}
+
+/// Where the last address of a type 3 header lies and how many bytes of it are there (RFC 6554),
+/// if there is one. The addresses in front of the last one leave out another number of bytes.
+fn rpl_last(h: &[u8]) -> Option<(usize, usize)> {
+    let (shared, missing) = (byte(h, 4)? >> 4, byte(h, 4)? & 0x0f);
+    let (step, kept) = (16 - i32::from(shared), 16 - i32::from(missing));
+    let room = i32::try_from(h.len()).ok()? - 8;
+    // The rounding is towards zero: a header with too little room for the padding and the last
+    // address still has one if less than another address is missing.
+    let before = (room - i32::from(byte(h, 5)? >> 4) - kept) / step;
+    if room == 0 || before < 0 {
+        return None;
+    }
+    Some((
+        usize::try_from(8 + before * step).ok()?,
+        usize::try_from(kept).ok()?,
+    ))
+}
+
+/// The destination the transport protocols see behind a routing header `h` with segments left: the
+/// last address of types 0 and 3, the first one of types 2 and 4 (#671, observed on 4.2.2, 4.4.7
+/// and 4.6.4). `dst` is the destination in front of the header, which completes the shortened
+/// addresses of type 3.
+fn routing_hop(h: &[u8], dst: Addr) -> Option<Addr> {
+    let kind = byte(h, 2)?;
+    if byte(h, 3)? == 0 {
+        return None;
+    }
+    match kind {
+        0 => Addr::new(h.get(8..)?.chunks_exact(16).last()?),
+        2 | 4 => Addr::new(slice(h, 8, 16)?),
+        3 => {
+            let (at, kept) = rpl_last(h)?;
+            let mut full = dst.bytes().get(..16 - kept)?.to_vec();
+            full.extend(slice(h, at, kept)?);
+            Addr::new(&full)
+        }
+        _ => None,
     }
 }
 
@@ -3076,6 +3185,7 @@ fn ipv6_layer<'a>(
     let (mut off, mut ext) = (40usize, 0usize);
     let mut options_only = true;
     let mut first_fragment = false;
+    let mut hop = None;
     loop {
         let step = match nh {
             0 | 43 | 60 => {
@@ -3089,6 +3199,15 @@ fn ipv6_layer<'a>(
                 }
                 if !quoted && !f.check((end, claimed), off + size) {
                     return None;
+                }
+                if nh == 43 && !quoted {
+                    let header = d.get(off..off + size)?;
+                    if routing_need(header) > size {
+                        f.exception(false);
+                        return None;
+                    }
+                    let dst = hop.or_else(|| Addr::new(d.get(24..40)?));
+                    hop = dst.and_then(|dst| routing_hop(header, dst)).or(hop);
                 }
                 if !quoted
                     && matches!(nh, 0 | 60)
@@ -3154,6 +3273,11 @@ fn ipv6_layer<'a>(
     // An extension header cut short by the end of the capture throws before the tap.
     if off <= d.len() {
         f.tap_ip(quoted, byte(d, 7).unwrap_or_default());
+    }
+    // The IP tables keep the destination of the header; what the packet carries has the address of
+    // the routing header.
+    if let (Some(hop), Some((_, dst))) = (hop, f.3.as_mut()) {
+        *dst = hop;
     }
     let payload = d.get(off..end).unwrap_or(&[]);
     let reported = claimed.checked_sub(40 + ext);
@@ -3232,11 +3356,17 @@ fn ipv6_upper<'a>(
 /// The IP packet quoted by an ICMP error (tshark calls the `ip` dissector on it, which hands
 /// version 6 over to `ipv6`; any other version leaves only `ip.version`).
 fn quoted_packet(d: &[u8], rem: usize, v6_error: bool, f: &mut Fields) {
+    let depth = f.11.len();
     let is_v6 = byte(d, 0).is_some_and(|b| b >> 4 == 6);
     if is_v6 {
         ipv6(d, rem, true, f);
     } else if !v6_error {
         ipv4(d, rem, true, f);
+    }
+    // An error quotes the start of a packet, so its lengths may well point past the end. tshark
+    // ends the quoted packet there and does not call the frame malformed (#650).
+    if f.11.len() > depth && matches!(f.11.last(), Some(&("_ws.malformed" | "_ws.unreassembled"))) {
+        f.11.pop();
     }
 }
 
@@ -3247,12 +3377,18 @@ fn icmp(d: &[u8], reported: Option<usize>, context: (bool, bool), f: &mut Fields
     // yielding the type with the first byte (verified by truncating every length).
     if !quoted {
         let name = if v6 { "icmpv6" } else { "icmp" };
-        let _ = f.layer(
-            name,
-            (d.len(), reported.unwrap_or(d.len())),
-            if v6 { 0 } else { 6 },
-            8,
-        );
+        // Messages with a fixed body are read to its end.
+        let need = match (v6, byte(d, 0)) {
+            // (three times of four bytes, one after the other)
+            (false, Some(13 | 14)) => (d.len() / 4 * 4 + 4).clamp(12, 20),
+            (false, Some(17 | 18)) => 12,
+            (true, Some(130..=132)) => 24,
+            _ => 8,
+        };
+        let sizes = (d.len(), reported.unwrap_or(d.len()));
+        if f.layer(name, sizes, if v6 { 0 } else { 6 }, 8) {
+            f.check(sizes, need);
+        }
     }
     if d.len() < if v6 { 1 } else { 6 } {
         return;
@@ -3350,7 +3486,11 @@ fn quote_cut_short(
             if be16(quote, 6).is_some_and(|flags| flags & 0x1fff != 0) {
                 Some(header)
             } else {
-                quote.get(9).map(|&p| header + transport_min(p))
+                quote.get(9).map(|&p| {
+                    let body = quote.get(header..).unwrap_or_default();
+                    let sizes = (reported.saturating_sub(header), 4);
+                    header + transport_min(p, body, sizes, compat)
+                })
             }
         }
         None => return true,
@@ -3396,7 +3536,9 @@ fn quote_needed_v6(quote: &[u8], reported: usize, compat: Compat) -> Option<usiz
         next = *quote.get(at)?;
         at += 8;
     }
-    Some(at + transport_min(next))
+    let body = quote.get(at..).unwrap_or_default();
+    let sizes = (reported.saturating_sub(at), 16);
+    Some(at + transport_min(next, body, sizes, compat))
 }
 
 /// How many bytes of a UDP payload of `n` bytes (4 to 31) a quote must hold for tshark to count the
@@ -3443,14 +3585,46 @@ fn udp_payload_needed(
 }
 
 /// The bytes of a header tshark must see to dissect the protocol without an exception;
-/// `usize::MAX` for the protocols whose whole packet it wants (an approximation), 0 for one it has
-/// no dissector for.
-fn transport_min(proto: u8) -> usize {
+/// `usize::MAX / 2` for the protocols whose whole packet it wants (an approximation), 0 for one it
+/// has no dissector for (swept over every captured length for all 256 numbers on 4.2.2, 4.4.7 and
+/// 4.6.4; 145 and 147 have one from 4.6 on). `d`: what is there of the packet, `reported`: its
+/// length, `address`: the size of the addresses of its IP version.
+fn transport_min(
+    proto: u8,
+    d: &[u8],
+    (reported, address): (usize, usize),
+    compat: Compat,
+) -> usize {
+    const WHOLE: usize = usize::MAX / 2;
+    let first = byte(d, 0).unwrap_or(0);
     match proto {
         6 => 20,
-        17 | 1 | 58 => 8,
-        147.. => 0,
-        _ => usize::MAX / 2,
+        17 | 1 | 50 | 58 => 8,
+        // DCCP: the header, as long as its data offset says; one that is too small ends it.
+        33 => match byte(d, 4).map_or(0, |words| usize::from(words) * 4) {
+            0..=11 => 9,
+            end => end,
+        },
+        // OSPF and PIM: the whole packet of a known version.
+        89 if !matches!(first, 2 | 3) => 14,
+        103 if first >> 4 != 2 => 4,
+        108 => 4,
+        // VRRP: the addresses it counts.
+        112 => {
+            let count = usize::from(byte(d, 3).unwrap_or(0));
+            8 + count.min(reported.saturating_sub(8) / address) * address
+        }
+        // L2TPv3: the session ID of data, or a control message.
+        115 if be32(d, 0) != Some(0) => 4,
+        115 if byte(d, 4).is_none_or(|flags| flags & 0x80 == 0) => 18,
+        // SCTP: a chunk of no length ends the packet.
+        132 if be16(d, 14) == Some(0) => 16,
+        173 => 16,
+        224 => 12,
+        145 | 147 if compat.is_46() => WHOLE,
+        0 | 4 | 41 | 43 | 44 | 47 | 51 | 60 | 89 | 115 | 132 => WHOLE,
+        _ if IP_PROTOS.iter().any(|&(known, _)| known == proto) => WHOLE,
+        _ => 0,
     }
 }
 
@@ -3732,6 +3906,18 @@ fn ntp_udp(payload: &[u8], reported: usize, f: &mut Fields) {
         _ if reported >= 52 => reported,
         _ => 48,
     };
+    // A header that ends early is short or malformed by where the field ends that is cut (swept
+    // over every length for the three layouts on 4.2.2, 4.4.7 and 4.6.4).
+    let ends: &[usize] = match payload.first().map(|b| b & 7) {
+        Some(6) => &[2, 4, 8, 10, 12],
+        Some(7) => &[2, 3, 4],
+        _ => &[1, 2, 3, 4, 8, 12, 16, 24, 32, 40, 48],
+    };
+    let need = ends
+        .iter()
+        .copied()
+        .find(|&end| end > payload.len())
+        .unwrap_or(need);
     f.layer("ntp", (payload.len(), reported), 1, need);
     ntp_header(payload, f);
 }
@@ -3866,8 +4052,12 @@ fn dns_udp(payload: &[u8], name: &'static str, mdns: bool, f: &mut Fields) {
     }
 }
 
-/// The protocol the first port of a segment that has one selects, if a port selects any: a port
-/// that another dissector owns without a known name ends the search.
+/// Whether the dissector of ports 30013 and 30015 takes a payload: 14 bytes, or a header of 32 with
+/// zeros at 23 and from 28 on (swept byte by byte on 4.2.2).
+fn saphdb_takes(d: &[u8]) -> bool {
+    d.len() == 14 || (d.len() >= 32 && byte(d, 23) == Some(0) && be32(d, 28) == Some(0))
+}
+
 /// Hands a TCP payload to TLS; the flow table redoes this with the conversation's state.
 fn tls_payload(payload: &[u8], registered: bool, ports: (u16, u16), f: &mut Fields) {
     let app_port = [ports.0, ports.1]
@@ -3891,7 +4081,18 @@ fn tls_payload(payload: &[u8], registered: bool, ports: (u16, u16), f: &mut Fiel
     );
 }
 
-fn tcp_name(src: u16, dst: u16, compat: Compat, ntp: bool) -> Option<&'static str> {
+/// What a port says about the protocol of a payload.
+#[derive(PartialEq, Eq)]
+enum PortOwner {
+    Named(&'static str),
+    /// A dissector whose name was not observed.
+    Unnamed,
+    None,
+}
+
+/// The protocol the first port of a segment that has one selects, if a port selects any: a port
+/// that another dissector owns without a known name ends the search.
+fn tcp_name(src: u16, dst: u16, compat: Compat, ntp: bool) -> PortOwner {
     let order = if src < dst {
         [(src, false), (dst, true)]
     } else {
@@ -3902,13 +4103,13 @@ fn tcp_name(src: u16, dst: u16, compat: Compat, ntp: bool) -> Option<&'static st
             continue;
         }
         if let Some(name) = crate::protoports::name(crate::protoports::TCP, port, is_dst, compat) {
-            return Some(name);
+            return PortOwner::Named(name);
         }
         if crate::http::claimed(port, is_dst, compat) {
-            return None;
+            return PortOwner::Unnamed;
         }
     }
-    None
+    PortOwner::None
 }
 
 /// The SACK blocks (left edge, right edge) tshark has kept for a segment; four at most.
@@ -4047,7 +4248,7 @@ fn tcp_options(d: &[u8], hl: usize, f: &mut Fields) -> bool {
                     return false;
                 } else if kind == 78 && olen == 16 {
                     // Riverbed's option throws, but only in the check that follows the options:
-                    // the sequence analysis is still shown, the payload is not dissected.
+                    // the sequence analysis is still shown, the payload is only `data`.
                     if let Some(sg) = f.2.as_deref_mut() {
                         sg.late_throw = true;
                     }
@@ -4097,15 +4298,25 @@ fn mark_end(f: &mut Fields) {
 fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mut Fields) {
     if quote == Quote::No {
         let rep = reported.unwrap_or(d.len());
-        // A cut header still shows the fields it has; the exception is already in the chain.
-        if f.layer("tcp", (d.len(), rep), 4, 20) {
-            if let Some(hl) = byte(d, 12)
-                .map(|b| usize::from(b >> 4) * 4)
-                .filter(|h| *h >= 20)
-            {
-                let _ = f.check((d.len(), rep), hl);
-            }
-        }
+        // A cut header still shows the fields it has; the exception is already in the chain. A
+        // header length below 20 ends the dissection before the rest of the header is read, and
+        // one that is not all there is an exception only if an option needs the missing bytes.
+        let end = if byte(d, 12).is_some_and(|b| b >> 4 < 5) {
+            if f.compat().is_46() { 14 } else { 16 }
+        } else {
+            20
+        };
+        // Where the reads of the header end: the first one that does not fit tells a cut
+        // capture from a segment that is too short.
+        let need = if d.len() >= 20 {
+            end
+        } else {
+            [8, 12, 13, 14, 16, 18]
+                .into_iter()
+                .find(|&at| at > d.len())
+                .map_or(end, |at| at.min(end))
+        };
+        f.layer("tcp", (d.len(), rep), 4, need);
     }
     if let (Some(src), Some(dst)) = (be16(d, 0), be16(d, 2)) {
         f.set("tcp.srcport", src);
@@ -4211,6 +4422,10 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
     }
     mark_end(f);
     if f.segment().is_some_and(|sg| sg.late_throw) {
+        // The payload is there, for no application protocol.
+        if quote == Quote::No && d.len() > hl {
+            f.proto("data");
+        }
         return;
     }
     if let (Some(data), Some(sg)) = (d.get(hl..), f.2.as_deref_mut()) {
@@ -4225,7 +4440,11 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
         (be16(d, 0), be16(d, 2), d.get(hl..), reset)
     {
         let rep = reported.and_then(|r| r.checked_sub(hl));
+        let above = f.11.len();
         tcp_app(payload, (src, dst), rep, quote, f);
+        if fragmented || rep.is_some_and(|rep| rep > payload.len()) {
+            f.unreassembled_from(above);
+        }
     }
 }
 
@@ -4237,6 +4456,20 @@ pub(crate) fn tunnelled(payload: &[u8], seg: TcpSeg, compat: Compat, plan: &Fiel
     f.2 = Some(Box::new(seg));
     tcp_app(payload, ports, rep.map(|n| n as usize), Quote::No, &mut f);
     f
+}
+
+/// Whether HTTP reads a segment on port 80 to its end, whatever it makes of its start: it does if
+/// the first byte is printable, behind one blank line if there is one (4.2.2, 4.4.7 and 4.6.4,
+/// thirteen starts in front of seven contents, cut in several places). `reported`: its length.
+fn reads_on(d: &[u8], reported: usize) -> bool {
+    let rest = match d {
+        [] => return false,
+        // (the blank line is looked for in four bytes and more)
+        [_] if reported >= 4 => return true,
+        [b'\r', b'\n', rest @ ..] if reported >= 4 => rest,
+        _ => d,
+    };
+    rest.first().is_none_or(|b| matches!(b, 0x20..=0x7e))
 }
 
 /// The payload of a segment. `reported`: its length on the wire.
@@ -4275,18 +4508,21 @@ fn tcp_app(
     }
     if candidate {
         crate::http::dissect(payload, false, cut, f);
-
+        if cut && reads_on(payload, reported.unwrap_or(0)) {
+            f.exception(true);
+        }
         let read = f.7;
         if let Some(sg) = f.2.as_deref_mut() {
             sg.http_switch = read.switched;
             sg.http_read = read.read;
         }
     }
-    if owner == crate::http::Owner::Ntp {
-        ntp_header(payload, f);
+    if owner == crate::http::Owner::Ntp && !payload.is_empty() {
+        ntp_udp(payload, reported.unwrap_or(payload.len()), f);
     }
     if owner == crate::http::Owner::Dns {
-        crate::dns::dissect_tcp(payload, 0, [src, dst].contains(&5353), f);
+        let wire = reported.unwrap_or(payload.len());
+        crate::dns::dissect_tcp(payload, 0, wire, [src, dst].contains(&5353), f);
     }
     if matches!(
         owner,
@@ -4296,35 +4532,50 @@ fn tcp_app(
         let rep = reported.unwrap_or(payload.len());
         match owner {
             crate::http::Owner::Http2 => f.proto("http2"),
-            crate::http::Owner::Alljoyn => f.proto("ardp"),
+            crate::http::Owner::Alljoyn => {
+                f.proto("ardp");
+                if let Some(sg) = f.2.as_deref_mut() {
+                    sg.waits = Waits::Maybe;
+                }
+            }
             _ => match tcp_name(src, dst, f.compat(), ntp) {
-                Some("tls") if quote == Quote::No && crate::tls::is_text(payload) => {
+                PortOwner::Named("tls") if quote == Quote::No && crate::tls::is_text(payload) => {
                     // The flow table needs to know the port is TLS's: the bytes may be the
                     // middle of a record.
                     tls_payload(&[], true, (src, dst), f);
                     f.proto("data");
                 }
-                Some(name) => {
-                    f.proto(name);
+                PortOwner::Named(name) => {
+                    let takes = name != "saphdb" || saphdb_takes(payload);
+                    f.proto(if takes { name } else { "data" });
                     if name == "tls" {
                         tls_payload(payload, true, (src, dst), f);
+                    } else if let Some(sg) = f.2.as_deref_mut() {
+                        sg.waits = Waits::of(name);
                     }
                     // Observed: the SSH dissector wants more than four bytes.
                     if name == "ssh" && rep <= 4 {
                         f.exception(false);
                     }
                 }
-                None if payload.len() < rep.min(4) => f.exception(true),
+                // (one byte of two or three is `data` all the same)
+                _ if rep >= 4 && payload.len() < 4 => f.exception(true),
                 // An unclaimed payload inside an ICMP quote is not a hierarchy node.
-                None if quote != Quote::No => {}
-                None if owner == crate::http::Owner::Other && crate::tls::heuristic(payload) => {
+                _ if quote != Quote::No => {}
+                _ if owner == crate::http::Owner::Other && crate::tls::heuristic(payload) => {
                     f.proto("tls");
                     tls_payload(payload, false, (src, dst), f);
                 }
-                None => {
+                port => {
                     if owner == crate::http::Owner::Other {
                         if let Some(sg) = f.2.as_deref_mut() {
                             sg.tls_data = true;
+                        }
+                    }
+                    // (RDP is on no port table, its heuristic waits on 3389 only)
+                    if port == PortOwner::Unnamed || [src, dst].contains(&3389) {
+                        if let Some(sg) = f.2.as_deref_mut() {
+                            sg.waits = Waits::Maybe;
                         }
                     }
                     f.proto("data");

@@ -294,11 +294,15 @@ fn request_line(l: &[u8], truncated: bool, f: &mut Fields) -> bool {
 /// (spaces skipped), and a space among them (a code shorter than three digits) means no code field.
 pub(crate) fn status_line(l: &[u8], f: &mut Fields) -> Option<bool> {
     let code = status_code(l)?;
+    set_code(code, f);
+    Some(code.is_some_and(no_body))
+}
+
+fn set_code(code: Option<u32>, f: &mut Fields) {
     if let Some(code) = code {
         f.7.found = true;
         f.set("http.response.code", code);
     }
-    Some(code.is_some_and(no_body))
 }
 
 /// Whether a response with this code has no body.
@@ -487,7 +491,7 @@ fn awaited(d: &[u8], start: usize, reply: Reply) -> Option<(Need, usize)> {
     }
     if let Some(n) = length.get() {
         if length.negative {
-            return Some((Need::Nothing, body));
+            return Some((Need::Nothing, 0)); // hides the message, but is no exception
         }
         let end = body.saturating_add(usize::try_from(n).unwrap_or(usize::MAX));
         return (end > d.len()).then_some((Need::Bytes(end.saturating_sub(start)), body));
@@ -867,19 +871,17 @@ fn message(
     f.7.upgrade = false;
     f.7.ctype = 0;
     let fields_before = f.0.len();
-    let (kind_request, status) = (
-        request_line(first, pos + first.len() == d.len(), f),
-        status_line(first, f),
-    );
+    let kind_request = request_line(first, pos + first.len() == d.len(), f);
+    let status = status_code(first);
     let kind_response = status.is_some();
-    if kind_request || kind_response {
-        // (data that starts no message leaves what was read in front of it)
-        f.7.read.interim = status_code(first).is_some_and(|c| c.unwrap_or(0) < 200);
-    }
+    let code = status.flatten();
+    set_code(code, f);
+    // (data that starts no message leaves what was read in front of it)
+    let before = f.7.read.interim && !kind_request;
+    f.7.read.interim = status.map_or(before, |c| c.unwrap_or(0) < 200);
     let switching =
         f.0.get(fields_before)
             .is_some_and(|(n, v)| *n == "http.response.code" && v == "101");
-    let code = status_code(first).flatten();
     if kind_response && !f.7.read.interim {
         f.7.read.finals = f.7.read.finals.saturating_add(1);
         // The code that opens a tunnel: any 2xx on 4.6.4, only 200 on 4.2.2 and 4.4.7.
@@ -894,7 +896,7 @@ fn message(
     // A response to a HEAD request has no body whatever its headers say, nor has one that grants
     // a CONNECT request.
     let head_reply = kind_response && reply.no_body(code);
-    let no_body = status == Some(true);
+    let no_body = code.is_some_and(no_body);
     let notify = kind_request
         && matches!(
             method(first),
@@ -943,7 +945,13 @@ fn message(
             f.7.broken = true;
             return Step::Done(d.len());
         }
-        End::Next(at) => return Step::Next(at),
+        End::Next(at) => {
+            // One header section is one layer, however many start lines it has.
+            if f.11.last() == Some(&"http") {
+                f.11.pop();
+            }
+            return Step::Next(at);
+        }
         End::Odd => return Step::Odd,
         End::Blank(body) => body,
     };
@@ -1017,7 +1025,10 @@ fn body_step(
         }
         return match chunked_end(d, body, WalkFrom::Start) {
             Chunks::More => Step::Incomplete(Need::Chunks),
-            Chunks::Broken => Step::Incomplete(Need::Nothing),
+            Chunks::Broken => {
+                f.7.broken = true;
+                Step::Incomplete(Need::Nothing)
+            }
             Chunks::End(walk) => walked(walk, f),
         };
     }
@@ -1061,8 +1072,11 @@ pub(crate) fn dissect(d: &[u8], single: bool, cut: bool, f: &mut Fields) {
             Step::Rest { .. } | Step::Incomplete(_) | Step::Odd => return,
             Step::Next(at) => pos = at,
             Step::Done(end) => {
-                if single || f.7.broken {
+                if single {
                     return;
+                }
+                if f.7.broken {
+                    return f.exception(cut);
                 }
                 pos = end;
             }
@@ -1117,7 +1131,8 @@ pub(crate) fn extent(d: &[u8], reply: Reply, f: &mut Fields) -> (Extent, usize, 
             f.6.truncate(raw);
             f.7 = before;
             let need = awaited(d, start, reply);
-            if let Some((need @ (Need::OneMore | Need::Nothing), _)) = need {
+            if let Some((need @ (Need::OneMore | Need::Nothing), body)) = need {
+                f.7.broken = body > 0;
                 return (Extent::More(need), start, start);
             }
             f.7.differs = true;

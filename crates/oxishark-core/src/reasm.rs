@@ -240,8 +240,8 @@ pub(crate) struct Heads {
     left: u8,
     /// The newest request, until a response takes it.
     asked: Asked,
-    /// A request or a response was read: from then on data that starts no message is HTTP to
-    /// tshark too, with no field (observed on 4.2.2, #264).
+    /// A request or a response was read to its end: from then on data that starts no message is
+    /// HTTP to tshark too, with no field (observed on 4.2.2, 4.4.7 and 4.6.4, #264).
     pub(crate) seen: bool,
     /// The response read last opens a tunnel.
     granted: Option<Grant>,
@@ -273,7 +273,6 @@ impl Heads {
     /// A response (not a `1xx` one) was matched with the newest request. `ok`: its code grants a
     /// CONNECT request.
     pub(crate) fn pop(&mut self, ok: bool) {
-        self.seen = true;
         self.left = self.left.saturating_sub(1);
         self.granted = match std::mem::take(&mut self.asked) {
             Asked::Connect(to) if ok => Some(Grant { to }),
@@ -283,7 +282,7 @@ impl Heads {
 
     /// The messages read in `s` are complete.
     pub(crate) fn note(&mut self, s: http::Read) {
-        self.seen |= s.interim;
+        self.seen |= s.interim || s.finals > 0;
         if s.finals == 0 && s.interim && self.asked == Asked::Nothing {
             // A 1xx response leaves the request to the next one, but once a response has taken
             // the request it counts like any other.
@@ -338,11 +337,20 @@ pub(crate) struct Outcome {
 }
 
 impl Outcome {
+    /// The packet ends here with an exception.
+    fn malformed(&mut self) {
+        self.broken = true;
+        if self.chain.last() != Some(&"_ws.malformed") {
+            self.chain.push("_ws.malformed");
+        }
+    }
+
     /// The messages read from all the bytes held are done: the reassembly is shown behind them,
     /// or not at all when they turned out malformed.
     fn end_of_joined(&mut self) {
         if self.broken {
             self.tcp = Vec::new();
+            self.malformed();
         } else {
             self.chain.push("tcp.segments");
         }
@@ -399,7 +407,7 @@ fn scan(
                 out.touched |= tmp.7.differs;
                 out.http.extend(tmp.0);
                 if tmp.7.broken {
-                    out.broken = true;
+                    out.malformed();
                     break;
                 }
                 off += e.max(1);
@@ -407,6 +415,10 @@ fn scan(
             Extent::More(Need::Nothing) => {
                 out.touched = true;
                 out.broken = true;
+                // (not for a negative length, which hides the message without an exception)
+                if tmp.7.broken {
+                    out.malformed();
+                }
                 break;
             }
             // A response that runs to the FIN, and the FIN is in this very segment: it ends here.
@@ -702,6 +714,8 @@ pub(crate) fn feed(
             out.touched = true;
             return out;
         }
+        // (a flagged segment that completes the headers is not read)
+        heads.seen |= p.response && !p.chain.is_empty();
         *done = Some((
             p.start,
             p.start.wrapping_add(u32::try_from(length).unwrap_or(0)),
