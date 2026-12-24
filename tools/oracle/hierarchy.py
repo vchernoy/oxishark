@@ -146,7 +146,11 @@ def cuts():
                     frame = ethernet(ip(False, 1, 2, 6, segment, flags=fragment))
                     yield f"dns {size} cut {cut} fragment {fragment}", frame, 54 + cut
     # A message that is wrong in itself, whole in a segment that is not.
-    for content in (QUERY[:12] + b"\x80" + bytes(9), QUERY[:12] + b"\xc0\xf0" + bytes(4), QUERY[:7]):
+    for content in (
+        QUERY[:12] + b"\x80" + bytes(9),
+        QUERY[:12] + b"\xc0\xf0" + bytes(4),
+        QUERY[:7],
+    ):
         message = struct.pack(">H", len(content)) + content
         for rest in (b"", bytes(5), DNS):
             for fragment in (0, 0x2000):

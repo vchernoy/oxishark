@@ -73,7 +73,9 @@ def routing():
     kinds = [(kind, 0, 0) for kind in (0, 1, 2, 5, 6, 43, 253)]
     shortened = ((0x00, 0), (0x88, 0), (0x40, 0), (0x04, 4), (0xFF, 7), (0x3C, 5), (0xC3, 1))
     kinds.extend((3, compressed, pad << 4) for compressed, pad in shortened)
-    kinds.extend((3, compressed, pad << 4) for compressed, pad in ((0xF0, 0), (0xF0, 7), (0xC8, 12)))
+    kinds.extend(
+        (3, compressed, pad << 4) for compressed, pad in ((0xF0, 0), (0xF0, 7), (0xC8, 12))
+    )
     kinds.extend((4, last, 0) for last in (0, 1, 2, 255))
     kinds.append((6, 1, 0))
 

@@ -379,7 +379,7 @@ fn on_a_small_stack(f: impl FnOnce() + Send + 'static) {
 fn deep_chains_need_no_stack() {
     on_a_small_stack(|| {
         let mut table = Hierarchy::new(None);
-        table.add(&["vlan"; 300_000], 60);
+        table.add(&vec!["vlan"; 300_000], 60);
         table.add(&["vlan", "ip"], 40);
         let mut rows = Vec::new();
         table.visit(Compat::V42, false, |level, name, frames, bytes| {
@@ -400,7 +400,7 @@ fn deep_chains_need_no_stack() {
     });
     // A segment full of empty DNS messages has a layer for each.
     on_a_small_stack(|| {
-        let segment = tcp((40100, 53), 1, 1, 100, &[0; 34_000]);
+        let segment = tcp((40100, 53), 1, 1, 100, &vec![0; 34_000]);
         let packet = whole(ip(1, 2, 6, false, &segment));
         for (desegment, layer) in [(true, "_ws.malformed"), (false, "_ws.unreassembled")] {
             let chain =
@@ -528,7 +528,10 @@ fn a_bad_name_is_an_error_whatever_was_captured() {
         let size = u16::try_from(message.len() + 8).expect("small");
         let datagram = whole(ip(1, 2, 17, false, &udp(53, size, &message)));
         let whole_packet = datagram.0.len();
-        assert_eq!(chains(&[datagram.clone()]), ["ip:udp:dns:_ws.malformed"]);
+        assert_eq!(
+            chains(std::slice::from_ref(&datagram)),
+            ["ip:udp:dns:_ws.malformed"]
+        );
         // Cut behind the name, over UDP and TCP.
         let cut = (datagram.0, whole_packet - message.len() + at);
         assert_eq!(chains(&[cut]), ["ip:udp:dns:_ws.malformed"]);
