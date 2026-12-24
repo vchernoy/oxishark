@@ -4355,7 +4355,7 @@ in every `tls.*` field (`tls.stream` aside, which counts on from a conversation 
   each piece, `tls.handshake.fragment.count`, one more `tls.handshake` and the message, then the messages behind it. The header itself may
   be cut. Alerts and application data between the pieces do not matter.
 - After a ChangeCipherSpec of the same side a handshake record of 16 bytes and more is encrypted: an empty `tls.handshake`. A shorter one
-  is read. A record that starts with a whole ClientHello or ServerHello (version 0x0300 to 0x0304) is read too and ends the encrypted
+  is read. A record that starts with a whole ClientHello or ServerHello (version 0x0300 to 0x0304, message length below 1024) is read too and ends the encrypted
   state of that side. Without a ChangeCipherSpec, a record of 16 bytes and more whose first message has an unknown type or a length of
   64 KiB and more is taken for encrypted. An unknown message behind another one has no item.
 - The side is known from the ClientHello, before that from the port that belongs to TLS. On other ports both directions count as the client

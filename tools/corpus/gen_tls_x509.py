@@ -211,6 +211,15 @@ EXTENSIONS = [
     ext(MS + "21.1", integer(3)),
     ext(MS + "21.7", seq(oid("1.2.3.4"), integer(1), integer(2))),
     ext("1.2.3.4.5", b"abc"),
+    # A name of a type without fields (as in certificates of domain controllers) in front of others.
+    ext("2.5.29.17", seq(other(MS + "25.1", der(OCTETS, bytes(16))), dns("dc.example"))),
+    ext(
+        "1.3.6.1.5.5.7.1.1",
+        seq(
+            seq(oid("1.3.6.1.5.5.7.48.2"), other("1.2.3.4", NULL)),
+            seq(oid("1.3.6.1.5.5.7.48.1"), uri("http://ocsp/")),
+        ),
+    ),
 ]
 
 

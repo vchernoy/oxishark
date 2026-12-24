@@ -620,10 +620,11 @@ fn looks_encrypted(record: &[u8]) -> bool {
     !record.first().is_some_and(|&t| known_handshake(t)) || record.get(1) != Some(&0)
 }
 
-/// Whether a record that may be encrypted starts with a whole hello in the clear.
+/// Whether a record that may be encrypted starts with a whole hello in the clear. A message of 1024
+/// bytes and more is taken for encrypted data.
 fn starts_hello(record: &[u8]) -> bool {
     matches!(record.first(), Some(1 | 2))
-        && be24(record, 1).is_some_and(|n| 4 + n <= record.len())
+        && be24(record, 1).is_some_and(|n| n < 1024 && 4 + n <= record.len())
         && be16(record, 4).is_some_and(version_ok)
 }
 
@@ -741,6 +742,20 @@ mod tests {
         rec.extend(u16::try_from(hs.len()).unwrap().to_be_bytes());
         rec.extend(hs);
         rec
+    }
+
+    /// Behind a `ChangeCipherSpec` a hello is read only while its message is shorter than 1024 bytes.
+    #[test]
+    fn a_large_hello_may_be_encrypted_data() {
+        let hello = |ty: u8, n: usize| {
+            let mut d = vec![0; 4 + n];
+            d[..6].copy_from_slice(&[ty, 0, (n >> 8) as u8, n as u8, 3, 3]);
+            d
+        };
+        for ty in [1, 2] {
+            assert!(starts_hello(&hello(ty, 1023)));
+            assert!(!starts_hello(&hello(ty, 1024)));
+        }
     }
 
     #[test]

@@ -1192,7 +1192,8 @@ impl<'o, 's> Tree<'o, 's> {
             "1.3.6.1.4.1.311.20.2.3" => (UTF8, "x509sat.UTF8String"),
             "1.3.6.1.5.5.7.8.5" => (UTF8, "pkixqualified.XmppAddr"),
             "1.3.6.1.5.5.7.8.7" => (IA5, "pkixqualified.SRVName"),
-            _ => return Err(Stop::Other),
+            // Any other type is only named; the names behind it are read.
+            _ => return Ok(()),
         };
         let value = value.want(tag)?;
         self.out.put(name, || text(tag, value));
