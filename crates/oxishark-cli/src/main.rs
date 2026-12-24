@@ -843,6 +843,8 @@ fn stream(
     let track_udp = o.udp_fragments();
     let mut fragments = oxishark_core::stats::UdpFragments::default();
     let limit = o.count.map_or(u64::MAX, u64::from);
+    // The second pass ends with the last packet that the first one kept.
+    let limit = selection.map_or(limit, |keep| keep.kept);
     let mut out = flush::Out::new(OUT_BUF, o.flush_policy(path));
     let mut row = Vec::new();
     let mut matched: Vec<bool> = Vec::new();
@@ -878,24 +880,19 @@ fn stream(
                     if let Some(clock) = &mut times {
                         clock.observe_origin(&fr, info.precision.is_some());
                     }
-                    if !keep.contains(fr.number) {
-                        if keep.is_rejected_fragment(fr.number) {
-                            // It counts as the frame that would come next.
-                            fr.number = seen + 1;
-                            let plan = oxishark_core::dissect::FieldPlan::default();
-                            plan.extract_record(
-                                &fr,
-                                compat,
-                                &mut dissected,
-                                false,
-                                None,
-                                Some(&info),
-                            );
-                            flows.defrag(&fr, &dissected);
+                    let verdict = keep.verdict(fr.number);
+                    // A rejected frame counts as the one that would come next.
+                    fr.number = seen + 1;
+                    if verdict != two_pass::Verdict::Kept {
+                        if verdict != two_pass::Verdict::Rejected {
+                            let plan = oxishark_core::dissect::FieldPlan::new(std::iter::empty());
+                            let info = Some(&info);
+                            plan.extract_record(&fr, compat, &mut dissected, false, None, info);
+                            let shown = verdict == two_pass::Verdict::PassedOn;
+                            flows.defrag_rejected(&fr, &dissected, shown);
                         }
                         continue;
                     }
-                    fr.number = seen + 1;
                 }
                 if let Some(interval) = o.reset_count {
                     fr.number = seen % u64::from(interval) + 1;

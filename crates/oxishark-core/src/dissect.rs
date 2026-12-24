@@ -669,6 +669,9 @@ pub(crate) struct Taps {
     /// The UDP header of this frame, for the UDP conversation table.
     pub(crate) udp_hdr: Option<crate::udpconv::Header>,
     pub(crate) pending_extension: Option<usize>,
+    /// The layers so far that tshark counts but the protocol chain leaves out: `EtherType`, LLC
+    /// and the IPv6 extension headers (see [`Fields::depth`]).
+    pub(crate) unlisted: u16,
     /// Source and destination of every Ethernet header whose 14 bytes were captured.
     pub(crate) eth: Vec<(Addr, Addr)>,
     /// The frame is an ICMP error whose quoted packet the capture cut short: tshark's `io,stat` tap
@@ -877,6 +880,16 @@ impl Fields {
         if !self.thrown() {
             self.11.push(name);
         }
+    }
+
+    /// How many layers `frame.protocols` of tshark lists up to here (without `frame`).
+    fn depth(&self) -> usize {
+        self.11.len() + usize::from(self.5.unlisted)
+    }
+
+    /// Counts a layer that is not in the chain.
+    fn unlisted_layer(&mut self) {
+        self.5.unlisted = self.5.unlisted.saturating_add(1);
     }
 
     /// Whether the field plan keeps field `name`.
@@ -1155,6 +1168,8 @@ fn fill(frame: &Frame<'_>, f: &mut Fields, fcs: usize) {
         crate::text::seconds(frame.ts_sec, frame.ts_nsec)
     });
     let rem = frame.orig_len as usize;
+    // Behind these link headers there is a layer for the EtherType or LLC (radiotap lists its LLC).
+    f.5.unlisted = u16::from(matches!(frame.linktype, 1 | 113 | 276));
     match frame.linktype {
         0 | 108 => loopback(frame.data, rem, frame.linktype == 108, f),
         1 => ethernet(frame.data, rem, fcs, f),
@@ -1181,6 +1196,7 @@ fn fill(frame: &Frame<'_>, f: &mut Fields, fcs: usize) {
                 f.proto("raw");
                 ipv4(frame.data, rem, false, f);
             } else if version == Some(6) {
+                f.unlisted_layer(); // tshark's chain is `ip:ipv6`
                 ipv6(frame.data, rem, false, f);
             } else {
                 ipv4(frame.data, rem, false, f);
@@ -1803,6 +1819,7 @@ fn eth_payload(d: &[u8], rem: usize, mut t: u16, mut off: usize, f: &mut Fields)
                 _ => f.set_text("vlan.etype", || hex_number(inner, 4)),
             }
         }
+        f.unlisted_layer();
         t = inner;
         off += 4;
     }
@@ -2583,6 +2600,7 @@ fn ipv4_layer<'a>(
                 labels_len: f.labels_len(),
                 fields_len: f.0.len(),
                 chain_len: f.11.len(),
+                depth: f.depth(),
             };
             // A fragment the capture cut short takes no part: it is dissected as it stands.
             f.5.defrag[0] = (h.cap == h.rep).then(|| Box::new(h));
@@ -2987,6 +3005,7 @@ fn ipv6_fragment(
         labels_len: f.labels_len(),
         fields_len: f.0.len(),
         chain_len: f.11.len(),
+        depth: f.depth(),
     })
 }
 
@@ -3130,6 +3149,7 @@ fn ipv6_layer<'a>(
         nh = byte(d, off)?;
         off += step;
         ext += step;
+        f.unlisted_layer();
     }
     // An extension header cut short by the end of the capture throws before the tap.
     if off <= d.len() {

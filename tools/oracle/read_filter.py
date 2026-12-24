@@ -97,6 +97,11 @@ def check():
         [],
         ["-Ripv6", "-c1"],
         ["-R", "udp.dstport == 53", "-c2"],
+        # The count is of packets read, and a packet that passes the filter ends the reading (#832).
+        ["-Ripv6", "-c2"],
+        ["-Ripv6", "-c4"],
+        ["-Ripv6", "-c7", "-Y", "frame.number > 1"],
+        ["-R", "!ipv6", "-c3"],
         ["-R", "udp.dstport == 53", "-Yipv6"],
         ["-R", "frame.number > 1"],
         ["-R", "frame.number == 1"],
