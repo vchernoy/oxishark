@@ -28,6 +28,7 @@ use crate::capture::Frame;
 use crate::dissect::{Compat, FieldPlan, Fields, dissect_as};
 use crate::note::Note;
 use crate::protoports::Waits;
+use crate::reasm::Role;
 use crate::text::Text as _;
 use std::collections::{HashMap, VecDeque};
 use std::hash::{BuildHasherDefault, Hasher};
@@ -403,6 +404,8 @@ struct Dir {
     /// The sequence range of the last message the reassembly put together from several segments.
     reasm_done: Option<(u32, u32)>,
     marks: Marks,
+    /// The end of the data seen so far, dissected or not (see `Dir::sent`).
+    top: u32,
     ssh: crate::protoports::Ssh,
     /// DNS over TCP in this direction (see [`DnsTcp`]).
     dns: Option<Box<DnsTcp>>,
@@ -421,6 +424,8 @@ impl Marks {
     const ALLJOYN: u8 = 1;
     /// Reassembly on: the last segment with data is part of a message of several segments.
     const JOINED: u8 = 1 << 1;
+    /// `Dir::top` is set.
+    const SENT: u8 = 1 << 2;
 
     fn has(self, mark: u8) -> bool {
         self.0 & mark != 0
@@ -462,11 +467,23 @@ impl Dir {
             reasm: None,
             reasm_done: None,
             marks: Marks::default(),
+            top: 0,
             ssh: crate::protoports::Ssh::default(),
             dns: None,
             tls: None,
             hart: None,
         }
+    }
+
+    /// Notes `len` bytes of data at `seq`. Returns whether data past `seq` was seen before.
+    fn sent(&mut self, seq: u32, len: u32) -> bool {
+        let known = self.marks.has(Marks::SENT) && lt(seq, self.top);
+        let end = seq.wrapping_add(len);
+        if len > 0 && (!self.marks.has(Marks::SENT) || gt(end, self.top)) {
+            self.marks.set(Marks::SENT, true);
+            self.top = end;
+        }
+        known
     }
 }
 
@@ -626,6 +643,8 @@ pub struct Annotation {
     drop_chain: bool,
     /// The analysis flags of the segment (`flag::*`), 0 when the analysis is off.
     ta_flags: u16,
+    /// What the reassembly may do with the segment.
+    role: Role,
     /// What earlier segments change in the chain.
     loose: Loose,
     ta: TaOut,
@@ -1014,8 +1033,7 @@ pub(crate) struct HttpInput {
     pub(crate) fin: bool,
     pub(crate) payload: Vec<u8>,
     pub(crate) candidate: bool,
-    pub(crate) flagged: bool,
-    pub(crate) ta: u16,
+    pub(crate) role: Role,
 }
 
 impl Flows {
@@ -1570,6 +1588,7 @@ impl Conv {
             drop_payload: ann.drop_payload,
             drop_chain: ann.drop_chain,
             ta_flags: ann.ta_flags,
+            role: ann.role,
             ..Annotation::default()
         };
         tunnel.conv.payload(
@@ -1737,10 +1756,11 @@ impl Conv {
                 fin: seg.flags & FIN != 0,
                 payload,
                 candidate: candidate || self.http_bound,
-                // A spurious retransmission is no subdissector's either with reassembly on
-                // (observed; without it the application fields stay).
-                flagged: ann.drop_chain,
-                ta: ann.ta_flags,
+                role: if ann.drop_chain && matches!(ann.role, Role::Plain | Role::New) {
+                    Role::Muted // a window probe
+                } else {
+                    ann.role
+                },
             };
             if let Some(tap) = tap {
                 *tap = Some(HttpInput {
@@ -1749,8 +1769,7 @@ impl Conv {
                     fin: input.fin,
                     payload: input.payload.to_vec(),
                     candidate: input.candidate,
-                    flagged: input.flagged,
-                    ta: input.ta,
+                    role: input.role,
                 });
             }
             let o = if input.candidate || self.web.is_some() {
@@ -2243,6 +2262,7 @@ impl Conv {
             drop_payload: false,
             drop_chain: false,
             ta_flags: 0,
+            role: Role::Plain,
             loose: Loose::None,
             ta: TaOut::default(),
             initial_rtt: 0,
@@ -2272,23 +2292,25 @@ impl Conv {
             self.verify_window_scaling(flags & ACK != 0, dir);
         }
         out.show_analysis = true;
-        // A spurious retransmission loses its application fields on 4.6, and on 4.0 to 4.4 only
-        // with reassembly on (the same frame keeps `http.*` with `tcp.desegment_tcp_streams:FALSE`).
-        // So does a fast one on 4.6 without reassembly. (With it, 4.6.4 shows what such a segment
-        // completes and nothing of one that is a repetition; oxishark shows both.)
-        let mut dropped = flag::RETRANSMISSION | flag::OUT_OF_ORDER | flag::KEEP_ALIVE;
-        if s.compat.is_46() && !prefs.desegment {
-            dropped |= flag::FAST_RETRANSMISSION;
-        }
-        if prefs.desegment || s.compat.is_46() {
-            dropped |= flag::SPURIOUS_RETRANSMISSION;
-        }
-        out.drop_payload = prefs.analyze && ta.is_some_and(|t| t.flags & dropped != 0);
-        out.ta_flags = if prefs.analyze {
+        let found = if prefs.analyze {
             ta.map_or(0, |t| t.flags)
         } else {
             0
         };
+        out.ta_flags = found;
+        let known = self.pair(dir).0.sent(s.seq, seglen.unwrap_or(0));
+        if prefs.desegment {
+            out.role = Role::of(found, known, s.compat);
+            out.drop_payload = matches!(out.role, Role::Repeat | Role::Muted);
+        } else {
+            // A spurious retransmission loses its application fields on 4.6 only, and so does a
+            // fast one.
+            let mut dropped = flag::RETRANSMISSION | flag::OUT_OF_ORDER | flag::KEEP_ALIVE;
+            if s.compat.is_46() {
+                dropped |= flag::FAST_RETRANSMISSION | flag::SPURIOUS_RETRANSMISSION;
+            }
+            out.drop_payload = found & dropped != 0;
+        }
         out.drop_chain = out.drop_payload;
         if prefs.analyze
             && seglen.is_some_and(|n| n > 0)

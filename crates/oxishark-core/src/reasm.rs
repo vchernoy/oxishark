@@ -141,7 +141,12 @@ impl Pending {
         // waiting for its headers and the repeat brings more bytes than are held (observed: it
         // joins, and completes the message when the analysis flags it).
         if rel == 0 {
-            return matches!(self.need, Need::OneMore | Need::Chunks) && len > self.contig;
+            return match self.need {
+                Need::OneMore | Need::Chunks => len > self.contig,
+                // (past the end of the message: observed on 4.2.2, 4.4.7 and 4.6.4)
+                Need::Bytes(total) => len > total,
+                Need::Fin(_) | Need::Nothing => false,
+            };
         }
         if rel < 0 {
             return false;
@@ -300,6 +305,58 @@ impl Heads {
     }
 }
 
+/// What the reassembly may do with a segment, by what the sequence analysis found (observed on
+/// 4.2.2, 4.4.7 and 4.6.4, #87). `rest`: the bytes behind a message that ends in the segment.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Role {
+    /// Any segment: it joins a message in the making, or is read on its own.
+    #[default]
+    Plain,
+    /// Marked as sent again, yet its data is new (the ACK for it was captured first): read like any
+    /// other, but not its rest behind a message in the making.
+    New,
+    /// Sent again: it joins a message in the making and is read as part of it. It is not read on
+    /// its own, nor is its rest.
+    Repeat,
+    /// It joins a message in the making, and nothing dissects what it completes.
+    Muted,
+}
+
+impl Role {
+    /// `flags`: the findings of the analysis; `known`: data past the start of the segment was seen
+    /// before it.
+    pub(crate) fn of(flags: u16, known: bool, compat: Compat) -> Self {
+        use crate::flow::flag::{
+            FAST_RETRANSMISSION, KEEP_ALIVE, OUT_OF_ORDER, RETRANSMISSION, SPURIOUS_RETRANSMISSION,
+        };
+        let (muted, again) = if compat.is_46() {
+            (
+                KEEP_ALIVE,
+                RETRANSMISSION | FAST_RETRANSMISSION | SPURIOUS_RETRANSMISSION,
+            )
+        } else {
+            (
+                KEEP_ALIVE | RETRANSMISSION | OUT_OF_ORDER,
+                SPURIOUS_RETRANSMISSION,
+            )
+        };
+        if flags & muted != 0 {
+            Self::Muted
+        } else if flags & again == 0 {
+            Self::Plain
+        } else if known {
+            Self::Repeat
+        } else {
+            Self::New
+        }
+    }
+
+    /// Whether the segment is read when it belongs to no message in the making.
+    pub(crate) fn alone(self) -> bool {
+        matches!(self, Self::Plain | Self::New)
+    }
+}
+
 /// One TCP segment as the reassembly sees it.
 pub(crate) struct Input<'a> {
     pub frame: u32,
@@ -308,11 +365,7 @@ pub(crate) struct Input<'a> {
     pub payload: &'a [u8],
     /// The payload starts like HTTP to tshark (a port it owns, or its heuristic).
     pub candidate: bool,
-    /// The sequence analysis marked the segment a retransmission, out of order or a keep-alive:
-    /// it only counts when it falls inside a message in the making.
-    pub flagged: bool,
-    /// The analysis flags of the segment (`flow::flag`).
-    pub ta: u16,
+    pub role: Role,
 }
 
 /// What the reassembly says about a segment.
@@ -518,7 +571,13 @@ pub(crate) fn feed(
         .as_ref()
         .zip(rel)
         .is_some_and(|(p, r)| p.takes(r, i.payload.len()));
-    if rel.is_some_and(|r| r < 0) || (i.flagged && !joins) {
+    if rel == Some(0) && !joins {
+        // The first segment of the message again.
+        out.touched = true;
+        return out;
+    }
+    let muted = i.role == Role::Muted;
+    if rel.is_some_and(|r| r < 0) || (!i.role.alone() && !joins) {
         // Data from before the message (a repeat), or a segment the analysis marked as a repeat,
         // out of order or a keep-alive that does not belong to it: not dissected.
         return out;
@@ -554,7 +613,7 @@ pub(crate) fn feed(
         let off = usize::try_from(i.seq.wrapping_sub(p.start)).unwrap_or(0);
         let before = p.contig;
         let repeat = off + i.payload.len() <= p.contig;
-        if p.twice && !i.flagged {
+        if p.twice && i.role.alone() {
             p.twice = false;
             if i.payload.len() > 1 {
                 // The segment after a retransmission is counted twice and does not complete the
@@ -566,7 +625,7 @@ pub(crate) fn feed(
             }
         }
         p.add(off, i.payload, i.frame);
-        if i.flagged && repeat && matches!(p.need, Need::OneMore | Need::Chunks) {
+        if !i.role.alone() && repeat && matches!(p.need, Need::OneMore | Need::Chunks) {
             p.twice = true;
         }
         // The length of the message, and the messages it holds (read again from the bytes held:
@@ -598,9 +657,7 @@ pub(crate) fn feed(
                 }
             }
             Need::OneMore | Need::Chunks
-                if i.flagged
-                    && i.ta & crate::flow::flag::SPURIOUS_RETRANSMISSION == 0
-                    && p.contig > before =>
+                if muted && p.contig > before =>
             {
                 // A flagged segment is no subdissector's: nobody asks for another segment, the
                 // message ends here (observed: it shows the reassembly fields, no HTTP).
@@ -677,8 +734,6 @@ pub(crate) fn feed(
                             *slot = None;
                             return out;
                         }
-                        // A flagged segment is not dissected by HTTP: it learns no length.
-                        Extent::More(_) if i.flagged => {}
                         Extent::More(n) => {
                             p.need = n;
                             p.late = true;
@@ -707,13 +762,6 @@ pub(crate) fn feed(
         }
         let Some(p) = slot.take() else { return out };
         let length = whole.or(end).unwrap_or(p.contig);
-        if i.flagged && matches!(mode.0, Compat::V46 | Compat::V46Early) {
-            // 4.6 puts the message together at a flagged segment too but shows no reassembly
-            // fields there.
-            *done = None;
-            out.touched = true;
-            return out;
-        }
         // (a flagged segment that completes the headers is not read)
         heads.seen |= p.response && !p.chain.is_empty();
         *done = Some((
@@ -742,22 +790,16 @@ pub(crate) fn feed(
             }
         }
         // When the whole segment joined, the messages read from the bytes held come first.
-        if !first && (!again || i.flagged) {
+        if !first && (!again || muted) {
             out.chain.push("tcp.segments");
         }
         bound = true;
-        if i.flagged {
-            // A flagged segment is no subdissector's: the message ends here for the reassembly,
-            // nothing is read from it and no message is left waiting for its body. But a spurious
-            // retransmission that brings the last missing bytes of a body shows the message
-            // (observed on 4.2.2, #87).
-            if !again && i.ta & crate::flow::flag::SPURIOUS_RETRANSMISSION != 0 {
-                heads.push(p.asked);
-                out.http = p.fields;
-                out.show_flagged = true;
-            }
+        if muted {
+            // The segment is no subdissector's: the message ends here for the reassembly, nothing
+            // is read from it and no message is left waiting for its body.
             return out;
         }
+        out.show_flagged = !i.role.alone();
         if again {
             // The whole segment joined the message: what follows the first message in it is read
             // from the bytes held.
@@ -796,6 +838,9 @@ pub(crate) fn feed(
         }
         heads.push(p.asked);
         out.http = p.fields;
+        if i.role != Role::Plain {
+            return out; // (observed: the bytes behind the message are not read)
+        }
         let off = usize::try_from(i.seq.wrapping_sub(p.start)).unwrap_or(0);
         let cut = length.saturating_sub(off).min(i.payload.len());
         payload = i.payload.get(cut..).unwrap_or(&[]);

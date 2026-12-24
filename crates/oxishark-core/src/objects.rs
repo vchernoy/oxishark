@@ -26,10 +26,10 @@ pub mod names;
 
 use crate::capture::Frame;
 use crate::dissect::{Compat, Fields};
-use crate::flow::{Addr, Flows, Limits, Prefs, flag};
+use crate::flow::{Addr, Flows, Limits, Prefs};
 use crate::http::{self, Asked, Chunks, Extent, Need, Reply, WalkFrom};
 use crate::note::Note;
-use crate::reasm::Heads;
+use crate::reasm::{Heads, Role};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
 /// The largest message kept, in bytes; a bigger one is given up (and counted, see
@@ -101,7 +101,11 @@ impl Message {
     /// HTTP fields, `reasm.rs`).
     fn takes(&self, rel: i64, len: usize) -> bool {
         if rel == 0 {
-            return matches!(self.need, Need::OneMore | Need::Chunks) && len > self.data.len();
+            return match self.need {
+                Need::OneMore | Need::Chunks => len > self.data.len(),
+                Need::Bytes(total) => len > total,
+                Need::Fin(_) | Need::Nothing => false,
+            };
         }
         let Ok(rel) = usize::try_from(rel) else {
             return false;
@@ -196,12 +200,8 @@ struct Segment<'a> {
     fin: bool,
     payload: &'a [u8],
     candidate: bool,
-    /// The sequence analysis marked it a retransmission, out of order, a keep-alive or a zero
-    /// window probe: it counts only inside a message in the making, and a message it completes is
-    /// not read (observed, as in the reassembly of the HTTP fields).
-    flagged: bool,
-    /// The analysis marked it a spurious retransmission.
-    spurious: bool,
+    /// What may be read of it, by the findings of the sequence analysis.
+    role: Role,
 }
 
 /// Whether `d` starts a response.
@@ -300,8 +300,7 @@ impl HttpObjects {
             fin: input.fin,
             payload: &input.payload,
             candidate: input.candidate,
-            flagged: input.flagged,
-            spurious: input.ta & flag::SPURIOUS_RETRANSMISSION != 0,
+            role: input.role,
         };
         let mut out = Out {
             ready: &mut self.ready,
@@ -403,7 +402,7 @@ impl Out<'_> {
             .zip(rel)
             .is_some_and(|(p, r)| p.takes(r, i.payload.len()));
         if !joins {
-            if rel.is_some_and(|r| r < 0) || i.flagged {
+            if rel.is_some_and(|r| r <= 0) || !i.role.alone() {
                 return;
             }
             if let Some(old) = dir
@@ -445,11 +444,8 @@ impl Out<'_> {
         let contig_before = p.data.len();
         // Where a message put together here ends, for a segment that overlaps it later.
         let start = p.start;
-        let forget = i.flagged && self.compat.is_46();
         let ended = |dir: &mut Dir, len: usize| {
-            // tshark 4.6 puts the message together at a flagged segment too, but forgets it.
-            dir.done =
-                (!forget).then(|| (start, start.wrapping_add(u32::try_from(len).unwrap_or(0))));
+            dir.done = Some((start, start.wrapping_add(u32::try_from(len).unwrap_or(0))));
         };
         p.add(off, i.payload);
         if p.held() > self.max_message {
@@ -477,7 +473,7 @@ impl Out<'_> {
                 }
             }
             Need::OneMore | Need::Chunks
-                if i.flagged && !i.spurious && p.data.len() > contig_before =>
+                if i.role == Role::Muted && p.data.len() > contig_before =>
             {
                 // A flagged segment is no subdissector's: the message ends here, unread.
                 return;
@@ -491,9 +487,6 @@ impl Out<'_> {
                     if let Chunks::End(walk) = step {
                         let e = walk.end;
                         ended(dir, p.data.len());
-                        if i.flagged {
-                            return;
-                        }
                         // The message ends at `e`; what follows in the bytes held is read again.
                         let data = std::mem::take(&mut p.data);
                         if p.response {
@@ -525,17 +518,13 @@ impl Out<'_> {
                         Extent::Complete(_) | Extent::NotMessage => {
                             // The whole segment joined: read the bytes held again.
                             ended(dir, p.data.len());
-                            if !i.flagged {
-                                self.scan(dir, sh, &p.data, p.start, i.frame, false);
-                            }
+                            self.scan(dir, sh, &p.data, p.start, i.frame, false);
                             return;
                         }
                         Extent::More(Need::Chunks) if tmp.7.body > 0 => {
                             p.chunks = Some((tmp.7.body, WalkFrom::Start));
                         }
                         Extent::More(Need::Nothing) => return,
-                        // A flagged segment is not read by HTTP: it learns no length.
-                        Extent::More(_) if i.flagged => {}
                         Extent::More(Need::OneMore | Need::Chunks) => {}
                         Extent::More(n) => {
                             p.need = n;
@@ -564,14 +553,13 @@ impl Out<'_> {
             return;
         };
         ended(dir, length);
-        if i.flagged && !i.spurious {
-            // Put together, but not read: no object, and nothing after it in this segment. A
-            // spurious retransmission that completes the message is read (observed).
+        if i.role == Role::Muted {
+            // Put together, but not read: no object, and nothing after it in this segment.
             return;
         }
         let m = p.data.get(p.line..length).unwrap_or(&p.data);
         self.message(sh, m, i.frame, (p.reply, false));
-        if i.flagged {
+        if i.role != Role::Plain {
             return;
         }
         // The rest of this segment begins the next message.
