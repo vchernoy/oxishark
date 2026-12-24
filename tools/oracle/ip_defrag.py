@@ -263,6 +263,54 @@ def crowd(rnd):
     return frames
 
 
+def under(rnd, frame):
+    """The packet of a frame behind further layers: IPv6 extension headers and tunnels."""
+    v6 = frame[12:14] == b"\x86\xdd"
+    packet = frame[14:]
+    for _ in range(rnd.choice([0, 0, 1, 1, 2]) if v6 else 0):
+        # Hop-by-hop options, a routing header, destination options with four bytes of padding.
+        kind, rest = rnd.choice(
+            [(0, b"\1\4\0\0\0\0"), (43, b"\xfd\0\0\0\0\0"), (60, b"\1\4\0\0\0\0")]
+        )
+        length = struct.pack(">H", len(packet) - 32)
+        extension = bytes([packet[6], 0]) + rest
+        packet = packet[:4] + length + bytes([kind]) + packet[7:40] + extension + packet[40:]
+    for _ in range(rnd.choice([0, 0, 1, 2])):
+        outer = rnd.choice(["ip", "ipv6", "gre"])
+        if outer == "ipv6":
+            head = struct.pack(">IHBB", 0x60000000, len(packet), 41 if v6 else 4, 33)
+            packet = head + bytes(15) + b"\1" + bytes(15) + b"\2" + packet
+        else:
+            if outer == "gre":
+                packet = struct.pack(">HH", 0, 0x86DD if v6 else 0x800) + packet
+            protocol = 47 if outer == "gre" else 41 if v6 else 4
+            head = struct.pack(">BBHHHBB", 0x45, 0, 20 + len(packet), 5, 0, 33, protocol)
+            packet = head + bytes([0, 0, 10, 9, 0, 1, 10, 9, 0, 2]) + packet
+        v6 = outer == "ipv6"
+    return (b"\x86\xdd" if v6 else b"\x08\0") + packet
+
+
+def layered(rnd, v6):
+    """Fragments of two datagrams, some of which the read filter rejects, below a varying number of
+    layers (#774). The VLAN number is part of the key of an IPv4 datagram in tshark, not here: such
+    a capture has one tag or two on every frame."""
+    data = body(17, rnd.choice([8, 16]))
+    rejected = rnd.choice([0.3, 0.6, 0.8])
+    tags = rnd.choice([[0, 1, 2], [0], [0]]) if v6 else rnd.choice([[1, 2], [0], [0]])
+    frames = []
+    for _ in range(rnd.randint(4, 20)):
+        at = rnd.randrange(0, len(data), 8)
+        ident = rnd.choice([0x309, 0x309, 0x309, 0x30A])
+        frame = (fragment6 if v6 else fragment)(data[at : at + 8], at, at + 8 < len(data), ident)[0]
+        if rnd.random() < rejected:
+            hops = 21 if v6 else 22
+            frame = frame[:hops] + b"\x09" + frame[hops + 1 :]
+        tagged = b"\x81\0\0\5" * rnd.choice(tags)
+        frame = frame[:12] + tagged + under(rnd, frame)
+        frames.append((frame, len(frame)))
+    return frames
+
+
 READ_FILTERS = [
     None,
     "udp",
@@ -379,6 +427,13 @@ def check(count=300):
             if run_file("tshark", path, mode) != run_file(CLI, path, mode, env):
                 bad += 1
                 print(f"IP defragmentation differs: two-pass seed {seed} {options}")
+            with open(path, "wb") as handle:
+                handle.write(pcap(layered(rnd, bool(seed % 2))))
+            total += 1
+            mode = ["-2", "-R", "ip.ttl == 64 || ipv6.hlim == 64", *args]
+            if run_file("tshark", path, mode) != run_file(CLI, path, mode, env):
+                bad += 1
+                print(f"IP defragmentation differs: layers seed {seed}")
     if bad:
         raise SystemExit(f"{bad} of {total} IP defragmentation comparisons differ")
     print(f"IP defragmentation: {total} exact comparisons on {env['OXISHARK_COMPAT']}")

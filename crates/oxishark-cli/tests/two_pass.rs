@@ -1,5 +1,5 @@
-//! `-2 -R` with IP fragments and `-c`. The expected rows are what tshark 4.2.2 prints; the wider
-//! comparison is in `tools/oracle/ip_defrag.py` and `tools/oracle/read_filter.py`.
+//! `-2 -R` with IP fragments and `-c`. The expected rows are what tshark 4.2.2, 4.4.7 and 4.6.4
+//! print; the wider comparison is in `tools/oracle/ip_defrag.py` and `tools/oracle/read_filter.py`.
 
 #![allow(clippy::expect_used)]
 
@@ -56,17 +56,23 @@ fn the_count_ends_the_reading_at_a_kept_packet() {
     assert_eq!(udp, [1, 1, 1, 2, 2, 2, 3, 3]);
 }
 
-/// A capture of UDP fragments over IPv4: time to live (the filter keeps 64), identification,
-/// offset and "more fragments"; every fragment has 16 bytes.
-fn capture(name: &str, fragments: &[(u8, u8, u8, bool)]) -> String {
+/// An Ethernet frame with a UDP fragment of 16 bytes over IPv4: time to live (the filter keeps 64),
+/// identification, offset and "more fragments".
+fn fragment((ttl, id, offset, more): (u8, u8, u8, bool)) -> Vec<u8> {
+    let mut frame = vec![2; 12];
+    let word = if more { 0x20 } else { 0 };
+    frame.extend([8, 0, 0x45, 0, 0, 36, 0, id, word, offset / 8, ttl, 17]);
+    frame.extend([0, 0, 10, 0, 0, 1, 10, 0, 0, 2]);
+    frame.extend(UDP);
+    frame
+}
+
+const UDP: [u8; 16] = [0x13, 0x88, 0x17, 0x70, 0, 48, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8];
+
+fn capture(name: &str, frames: &[Vec<u8>]) -> String {
     let mut pcap = vec![0xd4, 0xc3, 0xb2, 0xa1, 2, 0, 4, 0];
     pcap.extend([0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0, 0, 1, 0, 0, 0]);
-    for &(ttl, id, offset, more) in fragments {
-        let mut frame = vec![2; 12];
-        let word = if more { 0x20 } else { 0 };
-        frame.extend([8, 0, 0x45, 0, 0, 36, 0, id, word, offset / 8, ttl, 17, 0, 0]);
-        frame.extend([10, 0, 0, 1, 10, 0, 0, 2]);
-        frame.extend([0x13, 0x88, 0x17, 0x70, 0, 48, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8]);
+    for frame in frames {
         let len = u32::try_from(frame.len()).expect("length").to_le_bytes();
         pcap.extend([0; 8]);
         pcap.extend(len);
@@ -84,7 +90,8 @@ fn a_fragment_with_the_number_of_a_rejected_last_one_shows_its_datagram() {
     let run = |name: &str, more: &[(u8, u8, u8, bool)]| {
         let mut fragments = vec![(64, 1, 0, true), (64, 1, 16, true), (9, 1, 32, false)];
         fragments.extend(more);
-        rows(&capture(name, &fragments), &["-R", "ip.ttl == 64"], &fields)
+        let frames = fragments.into_iter().map(fragment).collect::<Vec<_>>();
+        rows(&capture(name, &frames), &["-R", "ip.ttl == 64"], &fields)
     };
     // The third frame kept is number 3, as the rejected one that completes the datagram was.
     let first = (64, 1, 0, true);
@@ -109,4 +116,132 @@ fn a_fragment_with_the_number_of_a_rejected_last_one_shows_its_datagram() {
     );
     let whole = [first, (64, 1, 16, true), (64, 1, 32, false)];
     assert_eq!(run("later", &whole), ["1", "2", "3", "4", "5 3,4,5 5000"]);
+}
+
+/// The layers between Ethernet and the fragment.
+#[derive(Clone, Copy, Debug)]
+enum Under {
+    Nothing,
+    /// VLAN tags with the same number.
+    Tags(usize),
+    Gre,
+    /// Further IPv4 headers.
+    Ip(usize),
+    /// Extension headers: hop-by-hop, destination options (only for IPv6).
+    Hop,
+    Destination,
+    Both,
+}
+
+/// A fragment as in [`fragment`], over IPv4 or IPv6, below other layers.
+fn below(v6: bool, under: Under, (ttl, id, offset, more): (u8, u8, u8, bool)) -> Vec<u8> {
+    let extensions: &[u8] = match under {
+        Under::Hop => &[0],
+        Under::Destination => &[60],
+        Under::Both => &[0, 60],
+        _ => &[],
+    };
+    let mut kind: [u8; 2] = [8, 0];
+    let mut packet = fragment((ttl, id, offset, more)).split_off(14);
+    if v6 {
+        kind = [0x86, 0xdd];
+        let mut next = 44;
+        let mut rest = vec![17, 0, 0, offset | u8::from(more), 0, 0, 0, id];
+        rest.extend(UDP);
+        for header in extensions.iter().rev() {
+            rest.splice(0..0, [next, 0, 1, 4, 0, 0, 0, 0]);
+            next = *header;
+        }
+        let len = u8::try_from(rest.len()).expect("length");
+        packet = vec![0x60, 0, 0, 0, 0, len, next, ttl];
+        for host in [1, 2] {
+            packet.extend([0x20, 1, 0xd, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, host]);
+        }
+        packet.extend(rest);
+    }
+    let mut outer = |protocol: u8, packet: &mut Vec<u8>| {
+        let len = u8::try_from(20 + packet.len()).expect("length");
+        let head = [0x45, 0, 0, len, 0, 9, 0, 0, 33, protocol, 0, 0];
+        packet.splice(0..0, [10, 9, 0, 1, 10, 9, 0, 2]);
+        packet.splice(0..0, head);
+        kind = [8, 0];
+    };
+    match under {
+        Under::Gre => {
+            packet.splice(0..0, if v6 { [0, 0, 0x86, 0xdd] } else { [0, 0, 8, 0] });
+            outer(47, &mut packet);
+        }
+        Under::Ip(times) => {
+            for n in 0..times {
+                outer(if v6 && n == 0 { 41 } else { 4 }, &mut packet);
+            }
+        }
+        _ => {}
+    }
+    let mut frame = vec![2; 12];
+    if let Under::Tags(tags) = under {
+        frame.extend([0x81, 0, 0, 5].repeat(tags));
+    }
+    frame.extend(kind);
+    frame.extend(packet);
+    frame
+}
+
+/// The accepted frame shows the datagram only when it has as many layers as the rejected one.
+#[test]
+fn the_frame_that_shows_the_datagram_is_as_deep_as_the_rejected_one() {
+    use Under::{Both, Destination, Gre, Hop, Ip, Nothing, Tags};
+    let cases = [
+        (false, Nothing, Nothing, true),
+        (false, Nothing, Gre, false),
+        (false, Gre, Nothing, false),
+        (false, Gre, Gre, true),
+        (false, Gre, Ip(1), false),
+        (false, Gre, Ip(2), true),
+        (false, Nothing, Ip(1), false),
+        (false, Tags(1), Tags(1), true),
+        (false, Tags(1), Tags(2), false),
+        (true, Nothing, Nothing, true),
+        (true, Nothing, Destination, false),
+        (true, Destination, Nothing, false),
+        (true, Destination, Hop, true),
+        (true, Destination, Both, false),
+        (true, Destination, Ip(1), true),
+        (true, Destination, Tags(1), false),
+        (true, Both, Tags(1), true),
+        (true, Both, Gre, true),
+        (true, Gre, Tags(1), true),
+        (true, Nothing, Tags(1), false),
+        (true, Tags(2), Tags(1), false),
+    ];
+    let filter = ["-R", "ip.ttl == 64 || ipv6.hlim == 64"];
+    let fields = ["frame.number", "ip.fragment", "ipv6.fragment"];
+    let mut shown = Vec::new();
+    for (n, &(v6, rejected, accepted, _)) in cases.iter().enumerate() {
+        // One rejected frame, then the accepted one with the same number.
+        let frames = [
+            below(v6, rejected, (64, 1, 0, true)),
+            below(v6, rejected, (9, 1, 16, false)),
+            below(v6, accepted, (64, 1, 0, true)),
+        ];
+        let got = rows(&capture(&format!("deep{n}"), &frames), &filter, &fields);
+        assert_eq!(got.len(), 2);
+        shown.push((v6, rejected, accepted, got[1].contains("1,2")));
+    }
+    assert_eq!(format!("{shown:?}"), format!("{cases:?}"));
+
+    // Two datagrams completed before the accepted frame: only the last one counts.
+    let last = |name: &str, first: Under, second: Under, accepted: Under| {
+        let frames = [
+            below(false, Nothing, (9, 1, 0, true)),
+            below(false, Nothing, (64, 1, 16, true)),
+            below(false, first, (9, 1, 32, false)),
+            below(false, Nothing, (9, 1, 0, true)),
+            below(false, second, (9, 1, 16, false)),
+            below(false, accepted, (64, 1, 0, true)),
+        ];
+        rows(&capture(name, &frames), &filter, &fields)
+    };
+    assert_eq!(last("deep-last", Nothing, Gre, Gre), ["1", "2 2,2"]);
+    assert_eq!(last("deep-first", Gre, Nothing, Gre), ["1", "2"]);
 }

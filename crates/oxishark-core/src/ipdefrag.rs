@@ -81,6 +81,8 @@ pub(crate) struct Header {
     pub(crate) fields_len: usize,
     pub(crate) chain_len: usize,
     pub(crate) labels_len: usize,
+    /// How many layers there are up to the IP header or the fragment header.
+    pub(crate) depth: usize,
 }
 
 /// IPv6 fragments of a datagram may differ in the next header: it is not part of the key.
@@ -231,11 +233,11 @@ pub(crate) struct IpDefrag {
     pieces: usize,
     bytes: usize,
     limits: Limits,
-    /// The datagram of the last fragment and whether that completed it.
-    last: Option<(Key, bool)>,
+    /// The datagram of the last fragment, how deep the fragment was, and whether it completed it.
+    last: Option<(Key, usize, bool)>,
     /// First pass: the datagrams completed by rejected frames since the last accepted one, with
-    /// the records that completed them.
-    rejected: HashMap<Key, u64>,
+    /// the last record that completed them and how deep its fragment was.
+    rejected: HashMap<Key, (u64, usize)>,
     /// Second pass: a datagram that the frame with this number shows (see [`IpDefrag::reject`]).
     passed: Option<(u32, Key, Datagram)>,
 }
@@ -333,24 +335,28 @@ impl IpDefrag {
     ///
     /// A rejected frame has the number that the next accepted one gets. Observed (#774): when it
     /// completed a datagram and the frame that gets its number is a fragment of the same addresses,
-    /// identification and protocol, the second pass shows the datagram on that frame, unless the
-    /// frame belongs to another datagram that completes later.
+    /// identification and protocol, as many layers deep, the second pass shows the datagram on that
+    /// frame, unless the frame belongs to another datagram that completes later.
     pub(crate) fn verdict(&mut self, record: u64, accepted: bool) {
         let last = self.last.take();
         if !accepted {
-            if let Some((key, true)) = last {
+            if let Some((key, depth, true)) = last {
                 if self.rejected.len() >= MAX_REJECTED {
                     self.rejected.clear();
                 }
-                self.rejected.insert(key, record);
+                self.rejected.insert(key, (record, depth));
             }
             return;
         }
         if self.rejected.is_empty() {
             return;
         }
-        if let Some((key, false)) = last {
-            if let (Some(d), Some(record)) = (self.map.get_mut(&key), self.rejected.get(&key)) {
+        if let Some((key, depth, false)) = last {
+            let completed = self
+                .rejected
+                .get(&key)
+                .filter(|(_, as_deep)| *as_deep == depth);
+            if let (Some(d), Some((record, _))) = (self.map.get_mut(&key), completed) {
                 d.stands_for = Some(*record);
             }
         }
@@ -406,8 +412,8 @@ impl IpDefrag {
         if !complete {
             self.evict(&key);
         }
-        self.last = Some((key, complete));
-        self.last
+        self.last = Some((key, h.depth, complete));
+        Some((key, complete))
     }
 
     fn take(&mut self, key: &Key) -> Option<Datagram> {
@@ -621,6 +627,7 @@ mod tests {
             fields_len: 0,
             chain_len: 0,
             labels_len: 0,
+            depth: 0,
         }
     }
 
