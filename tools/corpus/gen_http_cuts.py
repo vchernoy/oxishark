@@ -8,9 +8,10 @@
 - `connect_seed<n>.pcap`: CONNECT requests and their replies (200 and others, with and without a
   length), then TLS, HTTP, SSH or a mix inside the tunnel, proxies on HTTP's ports and others.
 
-Left out, because tshark 4.2.2 reads them in a way oxishark does not follow: a second chunked
-message behind the end of one in the same segment, a CONNECT inside a tunnel, and a tunnel to a
-port of a dissector that puts segments together itself (SMTP, DNS, IRC).
+Left out, because tshark reads them in a way oxishark does not follow: a second chunked message
+behind the end of one in the same segment, a CONNECT inside a tunnel whose messages are cut or
+follow data of the server, SSH and something else in one conversation (4.6), and a tunnel to a port
+of a dissector that puts segments together itself (SMTP, DNS, IRC).
 Usage: gen_http_cuts.py <outdir> <seed>
 """
 
@@ -157,7 +158,8 @@ DATA = record(23, b"x" * 40)
 GET = b"GET /in HTTP/1.1\r\nHost: i\r\n\r\n"
 OK = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"
 POST = b"POST /in HTTP/1.1\r\nHost: i\r\nContent-Length: 6\r\n\r\nabcdef"
-INSIDE = [CLIENT_HELLO, SERVER_HELLO, DATA, GET, OK, POST, b"SSH-2.0-x\r\n"]
+INSIDE = [CLIENT_HELLO, SERVER_HELLO, DATA, GET, OK, POST]
+SSH = [b"SSH-2.0-x\r\n"]
 
 
 def status(code, *lines):
@@ -207,6 +209,10 @@ def connect(r, cap):
         send(0, request, 0.15)
         send(1, r.choice(REPLIES), 0.15)
         kind = r.random()
+        if kind < 0.1:  # a tunnel in the tunnel
+            other = r.choice([p for p in (443, 8443, 31001, 31002, 80, 8080, 22) if p != port])
+            conv.send(0, b"CONNECT i.example:%d HTTP/1.1\r\n\r\n" % other)
+            conv.send(1, r.choice([status(200), status(204), status(403, b"Content-Length: 0")]))
         if kind < 0.5:
             for d, data in (
                 (0, CLIENT_HELLO),
@@ -221,8 +227,9 @@ def connect(r, cap):
                 send(0, r.choice([GET, POST]), 0.2)
                 send(1, OK, 0.2)
         else:
+            inside = INSIDE if r.random() < 0.8 else SSH
             for _ in range(r.randrange(1, 6)):
-                send(r.randrange(2), r.choice(INSIDE), 0.1)
+                send(r.randrange(2), r.choice(inside), 0.1)
         if r.random() < 0.2:
             conv.send(r.randrange(2), b"", "FA")
 

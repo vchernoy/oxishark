@@ -60,6 +60,15 @@ fn segment_ack(
 
 /// (client?, relative-to-1000 sequence number, flags, payload) -> the values of `names` per frame.
 fn run(prefs: Prefs, segs: &[(bool, u32, u8, &[u8])], names: &[&str]) -> Vec<Vec<String>> {
+    run_as(Compat::V46, prefs, segs, names)
+}
+
+fn run_as(
+    compat: Compat,
+    prefs: Prefs,
+    segs: &[(bool, u32, u8, &[u8])],
+    names: &[&str],
+) -> Vec<Vec<String>> {
     let mut flows = Flows::new(prefs, Limits::default());
     segs.iter()
         .enumerate()
@@ -73,7 +82,7 @@ fn run(prefs: Prefs, segs: &[(bool, u32, u8, &[u8])], names: &[&str]) -> Vec<Vec
                 linktype: 1,
                 data: &data,
             };
-            let f = flows.dissect(&fr, Compat::V46);
+            let f = flows.dissect(&fr, compat);
             names
                 .iter()
                 .map(|n| f.get_all(n).collect::<Vec<_>>().join("|"))
@@ -673,4 +682,149 @@ fn a_spurious_retransmission_that_completes_a_body_shows_the_message() {
     // 4.6 shows neither the message nor its reassembly on a flagged segment.
     let r = run_acked_as(Compat::V46, &pk, names);
     assert_eq!(row(&r[3]), "1,,");
+}
+
+/// What a chunked response with this body, cut inside its status line, and a second response behind
+/// it in the segment show: the codes, and whether the reassembly is shown.
+fn chunk_body(compat: Compat, desegment: bool, body: &[u8]) -> (String, bool) {
+    let mut data = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n".to_vec();
+    data.extend(body);
+    let prefs = Prefs {
+        desegment,
+        ..Prefs::default()
+    };
+    let cut = if desegment { 9 } else { 0 };
+    let (a, b) = data.split_at(cut);
+    let segs = [
+        (false, 0, ACK | PSH, a),
+        (false, u32::try_from(cut).unwrap(), ACK | PSH, b),
+    ];
+    let names = &["http.response.code", "tcp.segment.count"];
+    let r = run_as(compat, prefs, &segs, names).pop().unwrap();
+    (r[0].clone(), !r[1].is_empty())
+}
+
+const RELEASES: [Compat; 4] = [Compat::V42, Compat::V44, Compat::V46Early, Compat::V46];
+
+#[test]
+fn chunk_size_lines_are_read_as_numbers_in_c() {
+    let next = b"HTTP/1.1 201 C\r\nContent-Length: 0\r\n\r\n";
+    // Six bytes of data with a blank line among them: a size read as 0 ends the body there.
+    let data = b"\r\na\r\n\r\nb\r\n0\r\n\r\n";
+    for (size, codes) in [
+        ("6", "200|201"),
+        ("0x6", "200|201"),
+        (" 6", "200|201"),
+        ("\t+6", "200|201"),
+        ("6;a=b", "200|201"),
+        ("6g", "200|201"),
+        ("100000006", "200|201"), // 32 bits of it
+        ("-fffffffa", "200|201"),
+        ("0x", "200"),
+        ("_6", "200"),
+        ("- 6", "200"),
+        // An empty line in front of all chunks, and sizes that are too big.
+        ("", "200"),
+        ("-1", "200"),
+        ("80000001", "200"),
+        ("ffffffffffffffffff", "200"),
+    ] {
+        for ahead in ["", "1\r\na\r\n"] {
+            let body = [ahead.as_bytes(), size.as_bytes(), data, next].concat();
+            for compat in RELEASES {
+                for desegment in [true, false] {
+                    let (got, _) = chunk_body(compat, desegment, &body);
+                    assert_eq!(got, codes, "{ahead:?} {size:?} {compat:?} {desegment}");
+                }
+            }
+        }
+    }
+    // 0x80000000 is the biggest size that is waited for.
+    for (size, codes) in [("80000000", ""), ("80000001", "200"), ("fffffffe", "200")] {
+        let body = format!("{size}\r\nab\r\n");
+        let got = chunk_body(Compat::V42, true, body.as_bytes());
+        assert_eq!(got, (codes.to_owned(), false), "{size}");
+    }
+}
+
+#[test]
+fn two_bytes_follow_the_data_of_a_chunk() {
+    let next = "HTTP/1.1 201 C\r\nContent-Length: 0\r\n\r\n";
+    for (body, codes) in [
+        ("5\r\nhelloXX0\r\n\r\n", "200|201"),
+        ("5\r\nhello\n\n0\r\n\r\n", "200|201"),
+        ("5\nhello\n\n0\n\n", "200|201"),
+        ("5\r\nhello\n0\r\n\r\n", "200"), // the second one is the 0
+        // An empty line behind a chunk ends the body: a message may follow it.
+        ("5\r\nhello\r\n\r\n", "200|201"),
+        ("5\r\nhello\r\n\n", "200"),
+    ] {
+        for compat in RELEASES {
+            for desegment in [true, false] {
+                let all = [body.as_bytes(), next.as_bytes()].concat();
+                let (got, _) = chunk_body(compat, desegment, &all);
+                assert_eq!(got, codes, "{body:?} {compat:?} {desegment}");
+            }
+        }
+    }
+    // Both are waited for.
+    for (body, codes) in [
+        ("1\r\nab", ""),
+        ("1\r\nabc", ""),
+        ("1\r\nabc0\r\n\r\n", "200"),
+    ] {
+        let (got, _) = chunk_body(Compat::V46, true, body.as_bytes());
+        assert_eq!(got, codes, "{body:?}");
+    }
+}
+
+#[test]
+fn a_last_chunk_with_nothing_behind_it_is_malformed_up_to_4_2() {
+    // A finished size line that is no plain number is not waited behind.
+    for (body, old, new) in [
+        ("2\r\nab\r\nzz\r\n", false, true),
+        ("zz\r\nx", false, true),
+        ("0\r\n\n", false, true),
+        ("0\r\n\r\n", true, true),
+        ("zz\r\nxy", true, true),
+        // Too big, or cut short: malformed on every release.
+        ("80000001\r\n", false, false),
+        ("+5\r\nab", false, false),
+    ] {
+        for compat in RELEASES {
+            let shown = if compat == Compat::V42 { old } else { new };
+            let got = chunk_body(compat, true, body.as_bytes());
+            assert_eq!(got, ("200".to_owned(), shown), "{body:?} {compat:?}");
+        }
+    }
+    // The same behind a reply to HEAD, whose chunks nobody waits for.
+    let segs: &[(bool, u32, u8, &[u8])] = &[
+        (true, 0, ACK | PSH, b"HEAD / HTTP/1.1\r\n\r\n"),
+        (false, 0, ACK | PSH, b"HTTP/1.1 "),
+        (
+            false,
+            9,
+            ACK | PSH,
+            b"200 OK\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r",
+        ),
+    ];
+    for compat in RELEASES {
+        let r = run_as(compat, Prefs::default(), segs, NAMES);
+        let count = if compat == Compat::V42 {
+            ",200,,,,"
+        } else {
+            ",200,51,2,2|3,1"
+        };
+        assert_eq!(row(&r[2]), count, "{compat:?}");
+    }
+}
+
+#[test]
+fn a_negative_zero_is_a_length() {
+    let parts: &[&[u8]] = &[
+        b"HTTP/1.1 200 OK\r\nContent-Length: -0\r\n\r\n",
+        b"HTTP/1.1 201 C\r\nContent-Length: 0\r\n\r\n",
+    ];
+    let r = run(Prefs::default(), &stream(false, parts), NAMES);
+    assert_eq!([row(&r[0]), row(&r[1])], [",200,,,,", ",201,,,,"]);
 }

@@ -1,5 +1,5 @@
 //! CONNECT (#304): the reply to it, and what tshark makes of the segments in the tunnel a 200 opens.
-//! The rules were observed on tshark 4.2.2 (`docs/tshark-behaviour.md`, "CONNECT tunnels"); the oracle
+//! The rules were observed on tshark 4.2.2, 4.4.7 and 4.6.4 (`docs/tshark-behaviour.md`, "CONNECT tunnels"); the oracle
 //! compares many more shapes (`corpus/http_cuts`, `corpus/tcp_cases`).
 
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
@@ -16,6 +16,32 @@ const TLS: &[u8] = b"\x17\x03\x03\x00\x04abcd";
 /// For each segment of a conversation with a proxy on `port`: request method, response code, TLS
 /// record type and the number of segments reassembled.
 fn run(port: u16, desegment: bool, segments: &[(bool, &[u8])]) -> Vec<String> {
+    let rows = run_as(Compat::V42, port, desegment, segments);
+    assert_eq!(rows, run_as(Compat::V44, port, desegment, segments));
+    rows
+}
+
+fn run_as(compat: Compat, port: u16, desegment: bool, segments: &[(bool, &[u8])]) -> Vec<String> {
+    let mut seq = [1u32, 1];
+    let placed: Vec<_> = segments
+        .iter()
+        .map(|&(from_client, payload)| {
+            let d = usize::from(!from_client);
+            let at = seq[d];
+            seq[d] += u32::try_from(payload.len()).unwrap();
+            (from_client, at, payload)
+        })
+        .collect();
+    run_at(compat, port, desegment, &placed)
+}
+
+/// The same with the sequence number of each segment.
+fn run_at(
+    compat: Compat,
+    port: u16,
+    desegment: bool,
+    segments: &[(bool, u32, &[u8])],
+) -> Vec<String> {
     let prefs = Prefs {
         desegment,
         ..Prefs::default()
@@ -23,7 +49,7 @@ fn run(port: u16, desegment: bool, segments: &[(bool, &[u8])]) -> Vec<String> {
     let mut flows = Flows::new(prefs, Limits::default());
     let mut seq = [1u32, 1];
     let mut out = Vec::new();
-    for (i, &(from_client, payload)) in segments.iter().enumerate() {
+    for (i, &(from_client, at, payload)) in segments.iter().enumerate() {
         let d = usize::from(!from_client);
         let (src, dst) = if from_client {
             (50123, port)
@@ -33,11 +59,11 @@ fn run(port: u16, desegment: bool, segments: &[(bool, &[u8])]) -> Vec<String> {
         let mut tcp = Vec::new();
         tcp.extend(src.to_be_bytes());
         tcp.extend(dst.to_be_bytes());
-        tcp.extend(seq[d].to_be_bytes());
+        tcp.extend(at.to_be_bytes());
         tcp.extend(seq[1 - d].to_be_bytes());
         tcp.extend([0x50, 0x18, 0x20, 0, 0, 0, 0, 0]);
         tcp.extend(payload);
-        seq[d] += u32::try_from(payload.len()).unwrap();
+        seq[d] = seq[d].max(at + u32::try_from(payload.len()).unwrap());
         let total = u16::try_from(20 + tcp.len()).unwrap().to_be_bytes();
         let (from, to) = if from_client { (1, 2) } else { (2, 1) };
         let mut packet = vec![2, 0, 0, 0, 0, 2, 2, 0, 0, 0, 0, 1, 8, 0];
@@ -47,12 +73,12 @@ fn run(port: u16, desegment: bool, segments: &[(bool, &[u8])]) -> Vec<String> {
         let fr = Frame {
             number: i as u64 + 1,
             ts_sec: 1000,
-            ts_nsec: u32::try_from(i).unwrap() * 1_000_000,
+            ts_nsec: u32::try_from(i).unwrap() * 1000,
             orig_len: u32::try_from(packet.len()).unwrap(),
             linktype: 1,
             data: &packet,
         };
-        let f = flows.dissect(&fr, Compat::V42);
+        let f = flows.dissect(&fr, compat);
         out.push(
             [
                 "http.request.method",
@@ -69,10 +95,22 @@ fn run(port: u16, desegment: bool, segments: &[(bool, &[u8])]) -> Vec<String> {
 
 /// The same after `CONNECT h:<to>` and its 200, whose rows are checked and left out.
 fn inside(port: u16, to: &str, desegment: bool, segments: &[(bool, &[u8])]) -> Vec<String> {
+    let rows = inside_as(Compat::V42, port, to, desegment, segments);
+    assert_eq!(rows, inside_as(Compat::V44, port, to, desegment, segments));
+    rows
+}
+
+fn inside_as(
+    compat: Compat,
+    port: u16,
+    to: &str,
+    desegment: bool,
+    segments: &[(bool, &[u8])],
+) -> Vec<String> {
     let connect = format!("CONNECT h{to} HTTP/1.1\r\nHost: h\r\n\r\n");
     let mut all = vec![(CLIENT, connect.as_bytes()), (SERVER, OK)];
     all.extend(segments);
-    let mut rows = run(port, desegment, &all);
+    let mut rows = run_as(compat, port, desegment, &all);
     assert_eq!(rows[..2], ["CONNECT,,,", ",200,,"]);
     rows.split_off(2)
 }
@@ -230,4 +268,123 @@ fn no_tunnel_without_a_200_to_the_newest_request() {
         ],
     );
     assert_eq!(r[1..], [",100,,", ",200,,", ",,23,"]);
+}
+
+const V46: [Compat; 2] = [Compat::V46Early, Compat::V46];
+
+#[test]
+fn from_4_6_on_any_2xx_opens_a_tunnel() {
+    let connect: &[u8] = b"CONNECT h:443 HTTP/1.1\r\n\r\n";
+    for (reply, code, opens) in [
+        (&b"HTTP/1.1 201 X\r\n\r\n"[..], "201", true),
+        (b"HTTP/1.1 204 X\r\n\r\n", "204", true),
+        (b"HTTP/1.1 299 X\r\nContent-Length: 3\r\n\r\n", "299", true),
+        (b"HTTP/1.1 304 X\r\n\r\n", "304", false),
+        (b"HTTP/1.1 199 X\r\n\r\n", "199", false),
+    ] {
+        let talk = [(CLIENT, connect), (SERVER, reply), (CLIENT, TLS)];
+        let first = ["CONNECT,,,".to_owned(), format!(",{code},,")];
+        let old = run(8080, true, &talk);
+        assert_eq!(old[..2], first);
+        assert_eq!(old[2], ",,,", "{code}");
+        for compat in V46 {
+            let new = run_as(compat, 8080, true, &talk);
+            assert_eq!(new[..2], first);
+            assert_eq!(new[2], if opens { ",,23," } else { ",,," }, "{code}");
+        }
+    }
+}
+
+#[test]
+fn from_4_6_on_http_in_a_tunnel_is_read() {
+    let talk = &[(CLIENT, GET), (SERVER, REPLY), (CLIENT, GET)];
+    let all = ["GET,,,", ",200,,", "GET,,,"];
+    for compat in V46 {
+        for port in [80, 8080, 31000] {
+            // The port of the proxy itself too.
+            for to in [":80", ":8080", ":443", ":31000", ":9999"] {
+                for desegment in [true, false] {
+                    let r = inside_as(compat, port, to, desegment, talk);
+                    assert_eq!(r, all, "{port} {to} {desegment}");
+                }
+            }
+        }
+        assert_eq!(inside_as(compat, 80, "", true, talk), [",,,"; 3]);
+        // Cut in two.
+        let r = inside_as(
+            compat,
+            80,
+            ":9999",
+            true,
+            &[
+                (CLIENT, &GET[..20]),
+                (CLIENT, &GET[20..]),
+                (SERVER, &REPLY[..30]),
+                (SERVER, &REPLY[30..]),
+            ],
+        );
+        assert_eq!(r, [",,,", "GET,,,2", ",,,", ",200,,2"]);
+        let r = inside_as(compat, 31000, ":31000", true, &[(CLIENT, TLS)]);
+        assert_eq!(r, [",,23,"]);
+    }
+}
+
+#[test]
+fn a_tunnel_in_a_tunnel() {
+    let inner: &[u8] = b"CONNECT i:443 HTTP/1.1\r\n\r\n";
+    let talk = &[(CLIENT, inner), (SERVER, OK), (CLIENT, TLS), (SERVER, TLS)];
+    for compat in V46 {
+        for to in [":8080", ":9999"] {
+            let r = inside_as(compat, 8080, to, true, talk);
+            assert_eq!(r, ["CONNECT,,,", ",200,,", ",,23,", ",,23,"], "{to}");
+        }
+        // To a port it came through already: tshark gives up, and so does this without going
+        // round for ever.
+        let again: &[u8] = b"CONNECT i:9999 HTTP/1.1\r\n\r\n";
+        let talk = &[(CLIENT, again), (SERVER, OK), (CLIENT, TLS), (CLIENT, GET)];
+        let r = inside_as(compat, 8080, ":9999", true, talk);
+        assert_eq!(r, ["CONNECT,,,", ",200,,", ",,,", ",,,"]);
+    }
+    // Up to 4.4 only the CONNECT itself is found, by the heuristic.
+    assert_eq!(
+        inside(8080, ":9999", true, talk),
+        ["CONNECT,,,", ",,,", ",,,", ",,,"]
+    );
+}
+
+#[test]
+fn tunnels_nested_without_end_do_little_harm() {
+    let mut all: Vec<(bool, Vec<u8>)> = Vec::new();
+    for port in 10_000..13_000 {
+        all.push((CLIENT, format!("CONNECT h:{port} HTTP/1.1\r\n\r\n").into()));
+        all.push((SERVER, OK.to_vec()));
+    }
+    let talk: Vec<_> = all.iter().map(|(d, p)| (*d, p.as_slice())).collect();
+    let r = run_as(Compat::V46, 8080, true, &talk);
+    assert_eq!(r[8..10], ["CONNECT,,,", ",200,,"]);
+    assert_eq!(r.last().unwrap(), ",,,");
+}
+
+#[test]
+fn the_200_sent_again_leaves_the_tunnel_alone() {
+    // Its bytes look like HTTP to the heuristic, which must not see a retransmission.
+    let connect: &[u8] = b"CONNECT h:443 HTTP/1.1\r\n\r\n";
+    let (c, s) = (
+        1 + u32::try_from(connect.len()).unwrap(),
+        1 + u32::try_from(OK.len()).unwrap(),
+    );
+    let talk: &[(bool, u32, &[u8])] = &[
+        (CLIENT, 1, connect),
+        (SERVER, 1, OK),
+        (CLIENT, c, TLS),
+        (SERVER, 1, OK),
+        (SERVER, s, TLS),
+        (CLIENT, c + 9, TLS),
+    ];
+    for compat in [Compat::V42, Compat::V44, Compat::V46Early, Compat::V46] {
+        for port in [8080, 31000] {
+            let r = run_at(compat, port, true, talk);
+            assert_eq!(r[2..], [",,23,", ",,,", ",,23,", ",,23,"], "{port}");
+        }
+    }
 }
