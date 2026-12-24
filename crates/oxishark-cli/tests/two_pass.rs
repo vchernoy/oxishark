@@ -70,8 +70,13 @@ fn fragment((ttl, id, offset, more): (u8, u8, u8, bool)) -> Vec<u8> {
 const UDP: [u8; 16] = [0x13, 0x88, 0x17, 0x70, 0, 48, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8];
 
 fn capture(name: &str, frames: &[Vec<u8>]) -> String {
+    capture_of(name, 1, frames)
+}
+
+/// A pcap file with this link type.
+fn capture_of(name: &str, link: u8, frames: &[Vec<u8>]) -> String {
     let mut pcap = vec![0xd4, 0xc3, 0xb2, 0xa1, 2, 0, 4, 0];
-    pcap.extend([0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0, 0, 1, 0, 0, 0]);
+    pcap.extend([0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0, 0, link, 0, 0, 0]);
     for frame in frames {
         let len = u32::try_from(frame.len()).expect("length").to_le_bytes();
         pcap.extend([0; 8]);
@@ -244,4 +249,56 @@ fn the_frame_that_shows_the_datagram_is_as_deep_as_the_rejected_one() {
     };
     assert_eq!(last("deep-last", Nothing, Gre, Gre), ["1", "2 2,2"]);
     assert_eq!(last("deep-first", Gre, Nothing, Gre), ["1", "2"]);
+}
+
+/// Raw IPv4 (228) with a version 6 packet has a layer for `ip` too (tshark before 4.6), and radiotap
+/// has four layers in front of IP.
+#[test]
+fn the_link_header_counts_as_deep_as_in_tshark() {
+    use Under::{Ip, Nothing};
+    let fields = ["frame.number", "ip.fragment", "ipv6.fragment"];
+    let filter = ["-R", "ip.ttl == 64 || ipv6.hlim == 64"];
+    let raw = |under, values| below(true, under, values).split_off(14);
+    let frames = [
+        raw(Nothing, (64, 1, 0, true)),
+        raw(Nothing, (9, 1, 16, false)),
+        raw(Ip(1), (64, 1, 0, true)),
+    ];
+    let got = rows(&capture_of("deep-228", 228, &frames), &filter, &fields);
+    assert_eq!(got, ["1", "2  1,2"]);
+
+    // Ethernet with two more IPv4 headers, completed there; then the same fragment over radiotap.
+    let mut radio = vec![0, 0, 9, 0, 2, 0, 0, 0, 0, 8, 1, 0, 0];
+    radio.extend([2; 18]);
+    radio.extend([0, 0, 0xaa, 0xaa, 3, 0, 0, 0, 8, 0]);
+    radio.extend(fragment((64, 1, 0, true)).split_off(14));
+    let blocks = [
+        (0, below(false, Ip(2), (64, 1, 0, true))),
+        (0, below(false, Ip(2), (9, 1, 16, false))),
+        (1, radio),
+    ];
+    let mut file = vec![
+        10, 13, 13, 10, 28, 0, 0, 0, 0x4d, 0x3c, 0x2b, 0x1a, 1, 0, 0, 0,
+    ];
+    file.extend([0xff; 8]);
+    file.extend([28, 0, 0, 0]);
+    for link in [1, 127] {
+        file.extend([
+            1, 0, 0, 0, 20, 0, 0, 0, link, 0, 0, 0, 0, 0, 0, 0, 20, 0, 0, 0,
+        ]);
+    }
+    for (interface, frame) in blocks {
+        let len = u8::try_from(frame.len()).expect("length");
+        let padded = frame.len().next_multiple_of(4);
+        let total = u8::try_from(32 + padded).expect("length");
+        file.extend([6, 0, 0, 0, total, 0, 0, 0, interface, 0, 0, 0]);
+        file.extend([0; 8]);
+        file.extend([len, 0, 0, 0, len, 0, 0, 0]);
+        file.extend(&frame);
+        file.resize(file.len() + padded - frame.len(), 0);
+        file.extend([total, 0, 0, 0]);
+    }
+    let path = format!("{}/deep-radiotap.pcapng", env!("CARGO_TARGET_TMPDIR"));
+    std::fs::write(&path, file).expect("write");
+    assert_eq!(rows(&path, &filter, &fields), ["1", "2 1,2"]);
 }

@@ -669,8 +669,8 @@ pub(crate) struct Taps {
     /// The UDP header of this frame, for the UDP conversation table.
     pub(crate) udp_hdr: Option<crate::udpconv::Header>,
     pub(crate) pending_extension: Option<usize>,
-    /// The layers so far that tshark counts but the protocol chain leaves out: `EtherType`, LLC and
-    /// the IPv6 extension headers (see [`Fields::depth`]).
+    /// The layers so far that tshark counts but the protocol chain leaves out: `EtherType`, LLC
+    /// and the IPv6 extension headers (see [`Fields::depth`]).
     pub(crate) unlisted: u16,
     /// Source and destination of every Ethernet header whose 14 bytes were captured.
     pub(crate) eth: Vec<(Addr, Addr)>,
@@ -1168,8 +1168,8 @@ fn fill(frame: &Frame<'_>, f: &mut Fields, fcs: usize) {
         crate::text::seconds(frame.ts_sec, frame.ts_nsec)
     });
     let rem = frame.orig_len as usize;
-    // Behind these link headers there is a layer for the EtherType or LLC.
-    f.5.unlisted = u16::from(matches!(frame.linktype, 1 | 113 | 127 | 276));
+    // Behind these link headers there is a layer for the EtherType or LLC (radiotap lists its LLC).
+    f.5.unlisted = u16::from(matches!(frame.linktype, 1 | 113 | 276));
     match frame.linktype {
         0 | 108 => loopback(frame.data, rem, frame.linktype == 108, f),
         1 => ethernet(frame.data, rem, fcs, f),
@@ -1196,6 +1196,7 @@ fn fill(frame: &Frame<'_>, f: &mut Fields, fcs: usize) {
                 f.proto("raw");
                 ipv4(frame.data, rem, false, f);
             } else if version == Some(6) {
+                f.unlisted_layer(); // tshark's chain is `ip:ipv6`
                 ipv6(frame.data, rem, false, f);
             } else {
                 ipv4(frame.data, rem, false, f);

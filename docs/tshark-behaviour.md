@@ -812,7 +812,9 @@ one with another time to live, then its first fragment twice again; `-2 -R 'ip.t
   | IPv4 behind one VLAN tag | behind two tags with the same number | no |
 
   The size of an extension header and IPv4 options change nothing. In a pcapng file with several link types,
-  `eth`, `sll` and SNAP count one more than `raw`, `ppp` and `null` (which have no `ethertype` or `llc`).
+  `eth`, `sll` and SNAP count one more than `raw`, `ppp` and `null` (which have no `ethertype` or `llc`),
+  and radiotap counts four layers in front of IP (`radiotap:wlan_radio:wlan:llc`). Link type 228 (raw IPv4) with a
+  version 6 packet has `ip` in front of `ipv6` before 4.6, so it counts one more than `raw`.
   This is about the frame that shows the datagram only: the fragments themselves may be behind different layers.
 - With several rejected completions before one accepted frame, only the last one with the same key counts, also when
   just an earlier one has the right number of layers.
