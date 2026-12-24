@@ -195,6 +195,11 @@ const METHODS: &[&str] = &[
     "MKWORKSPACE",
     "UPDATE",
     "BASELINE-CONTROL",
+    // RPC over HTTP ([MS-RPCH]) and Configuration Manager clients (observed: 4.2.2 and 4.6.4).
+    "RPC_CONNECT",
+    "RPC_IN_DATA",
+    "RPC_OUT_DATA",
+    "CCM_POST",
 ];
 
 /// A value as tshark shows an ASCII string: cut at a NUL, the C escapes for `\a \b \t \n \v \f \r`
@@ -993,7 +998,14 @@ fn message(
     let kind = if head_reply {
         Body::Ignored { no_body }
     } else if no_body || kind_request && !notify {
-        Body::None { waits: !no_body }
+        // The channels of RPC over HTTP promise up to 2 GiB and stay open: their body is not waited
+        // for (observed: from 128 KiB on, 4.2.2 and 4.6.4).
+        let channel = coding != Coding::Chunked
+            && length.is_some_and(|n| n >= 128 * 1024)
+            && matches!(method(first), Some(b"RPC_IN_DATA" | b"RPC_OUT_DATA"));
+        Body::None {
+            waits: !no_body && !channel,
+        }
     } else {
         Body::ToTheEnd {
             response: kind_response,

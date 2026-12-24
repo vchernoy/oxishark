@@ -566,6 +566,8 @@ observed, not necessarily its intent.
   **FIN.** A response that runs to the FIN whose headers were completed by a later segment, with no new data after that one, does not
   end at the FIN. The layers of a message that a FIN ends come behind the reassembly's (`tcp.segments` in front of `http`), on 4.6 only when
   the FIN has no data of its own.
+- **Channels of RPC over HTTP** (#856; 4.2.2 and 4.6.4): `RPC_IN_DATA` and `RPC_OUT_DATA` requests with a `Content-Length` of 131072 or more
+  do not wait for their body, a `POST` with the same length does. `RPC_CONNECT` and `CCM_POST` are methods too.
 - **`Transfer-Encoding` values** (#87; 4.2.2, 4.4.7 and 4.6.4; 25 values with and without `Content-Length`, one to three segments). What is
   shown and what is waited for go by different rules. The body is *shown* as chunked when an item of the comma-separated list starts with
   `chunked` in lower case (`gzip, chunked`, `chunkedx`; not `Chunked`). The reassembly *waits* for the last chunk when the value starts with

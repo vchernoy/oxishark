@@ -997,3 +997,21 @@ fn the_export_puts_messages_together_like_the_fields() {
         assert_eq!(r, [""; 0], "{compat:?}");
     }
 }
+
+#[test]
+fn the_long_body_of_an_rpc_channel_is_not_waited_for() {
+    // 4.2.2 and 4.6.4 (#856): from 128 KiB on.
+    for (method, length, want) in [
+        ("RPC_IN_DATA", 131_072, "RPC_IN_DATA"),
+        ("RPC_OUT_DATA", 1_073_741_824, "RPC_OUT_DATA"),
+        ("RPC_IN_DATA", 131_071, ""),
+        ("POST", 1_073_741_824, ""),
+    ] {
+        let head = format!("{method} /rpc HTTP/1.1\r\nContent-Length: {length}\r\n\r\nabcdef");
+        let segs = [(true, 0, ACK | PSH, head.as_bytes())];
+        for compat in RELEASES {
+            let r = run_as(compat, Prefs::default(), &segs, &["http.request.method"]);
+            assert_eq!(r[0][0], want, "{method} {length} {compat:?}");
+        }
+    }
+}
