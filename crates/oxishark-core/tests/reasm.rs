@@ -874,3 +874,126 @@ fn a_code_with_no_body_takes_a_length_only_when_it_is_not_chunked() {
         }
     }
 }
+
+#[test]
+fn a_transfer_encoding_is_shown_and_waited_for_by_different_rules() {
+    // The codes the two responses show, and the segments of the first: with `chunked` at the start
+    // of the value, in any case, the reassembly waits for the last chunk; the length counts only
+    // without it, or without any (4.2.2, 4.4.7 and 4.6.4).
+    let next: &[u8] = b"HTTP/1.1 201 C\r\nContent-Length: 0\r\n\r\n";
+    let names = &["http.response.code", "tcp.segment"];
+    for (value, length, want) in [
+        ("chunked", "", ["|", "200|1|2", "201|"]),
+        ("Chunked", "", ["|", "200|1|2", "201|"]),
+        (
+            "chunkedx",
+            "Content-Length: 40\r\n",
+            ["|", "200|1|2", "201|"],
+        ),
+        (
+            "identity",
+            "Content-Length: 15\r\n",
+            ["|", "200|1|2", "201|"],
+        ),
+        ("gzip", "Content-Length: 40\r\n", ["|", "|", "200|1|2|3"]),
+    ] {
+        let head =
+            format!("HTTP/1.1 200 OK\r\nTransfer-Encoding: {value}\r\n{length}\r\n5\r\nhello");
+        let head: &'static [u8] = Box::leak(head.into_bytes().into_boxed_slice());
+        let segs = stream(false, &[head, b"\r\n0\r\n\r\n", next]);
+        for compat in RELEASES {
+            let r = run_as(compat, Prefs::default(), &segs, names);
+            let got: Vec<String> = r.iter().map(|v| v.join("|")).collect();
+            assert_eq!(got, want, "{value} {length:?} {compat:?}");
+        }
+    }
+}
+
+#[test]
+fn the_first_fragment_of_a_datagram_is_left_out_of_the_reassembly() {
+    // 4.2.2, 4.4.7 and 4.6.4 with ip.defragment:FALSE.
+    let names = &["http.request.method", "tcp.segment.count"];
+    let ask = b"POST /b HTTP/1.1\r\nContent-Length: 40\r\n\r\nxxxxxxxx";
+    for compat in RELEASES {
+        let mut flows = Flows::new(Prefs::default(), Limits::default());
+        let mut show = |n: u32, fragment: bool, seq: u32, payload: &[u8]| {
+            let mut data = segment(true, seq, ACK | PSH, payload);
+            data[14 + 6] = if fragment { 0x20 } else { 0 };
+            let fr = Frame {
+                number: u64::from(n),
+                ts_sec: 1000,
+                ts_nsec: n * 1_000_000,
+                orig_len: u32::try_from(data.len()).unwrap(),
+                linktype: 1,
+                data: &data,
+            };
+            let f = flows.dissect(&fr, compat);
+            names.map(|n| f.get_all(n).collect::<Vec<_>>().join("|"))
+        };
+        assert_eq!(show(1, true, 1, ask), ["POST", ""]);
+        let next = b"GET /a HTTP/1.1\r\n\r\n";
+        let at = 1 + u32::try_from(ask.len()).unwrap();
+        assert_eq!(show(2, false, at, next), ["GET", ""]);
+    }
+}
+
+/// The objects exported from server and client segments `(from_client, seq, ack, payload)`.
+fn exported(compat: Compat, packets: &[(bool, u32, u32, &[u8])]) -> Vec<String> {
+    let mut objects = oxishark_core::objects::HttpObjects::new(compat);
+    let mut out = Vec::new();
+    for (i, &(c, seq, ack, payload)) in packets.iter().enumerate() {
+        let data = segment_ack((C, S), c, (1000 + seq, 1000 + ack), ACK | PSH, payload);
+        objects.frame(&Frame {
+            number: i as u64 + 1,
+            ts_sec: 1000 + i as u64,
+            ts_nsec: 0,
+            orig_len: u32::try_from(data.len()).unwrap(),
+            linktype: 1,
+            data: &data,
+        });
+        while let Some(o) = objects.pop() {
+            let (name, data) = (o.name, o.data);
+            out.push(format!(
+                "{} {}={}",
+                o.frame,
+                String::from_utf8_lossy(&name),
+                String::from_utf8_lossy(&data)
+            ));
+        }
+    }
+    out
+}
+
+#[test]
+fn the_export_puts_messages_together_like_the_fields() {
+    let get: &[u8] = b"GET /a HTTP/1.1\r\n\r\n";
+    let g = u32::try_from(get.len()).unwrap();
+    let head: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n";
+    let h = u32::try_from(head.len()).unwrap();
+    for compat in RELEASES {
+        // The ACK for the whole reply is captured in front of it.
+        let r = exported(
+            compat,
+            &[
+                (true, 0, 0, get),
+                (true, g, h + 10, b""),
+                (false, 0, g, head),
+                (false, h, g, b"01234"),
+                (false, h + 5, g, b"56789"),
+            ],
+        );
+        assert_eq!(r, ["5 a=0123456789"], "{compat:?}");
+        // A request of its own kind in the same segment names what answers the first one.
+        let two: &[u8] = b"GET /a HTTP/1.1\r\n\r\nNOTIFY /b HTTP/1.1\r\n\r\n";
+        let whole: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nhi";
+        let r = exported(compat, &[(true, 0, 0, two), (false, 0, 40, whole)]);
+        assert_eq!(r, ["2 b=hi"], "{compat:?}");
+        // A body that is compressed for the transfer is no object, nor is a header cut short.
+        let packed: &[u8] =
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: x, gzip\r\nContent-Length: 2\r\n\r\nhi";
+        let r = exported(compat, &[(true, 0, 0, get), (false, 0, g, packed)]);
+        assert_eq!(r, [""; 0], "{compat:?}");
+        let r = exported(compat, &[(true, 0, 0, b"Host: h\r\nConten")]);
+        assert_eq!(r, [""; 0], "{compat:?}");
+    }
+}
