@@ -11,7 +11,9 @@ use std::cell::Cell;
 use std::ffi::{OsStr, OsString};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStderr, ChildStdout, Command, ExitStatus, Stdio};
+#[cfg(unix)]
+use std::process::ChildStderr;
+use std::process::{Child, ChildStdout, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -505,6 +507,7 @@ pub struct CaptureEnd {
 /// The request to stop.
 #[derive(Clone, Copy)]
 struct Stop {
+    #[cfg(unix)]
     since: Instant,
     /// When it was last repeated.
     asked: Instant,
@@ -547,6 +550,7 @@ impl Process {
         let mut stopped = lock(&self.stopped);
         if stopped.is_none() {
             *stopped = Some(Stop {
+                #[cfg(unix)]
                 since: now,
                 asked: now,
                 #[cfg(unix)]
@@ -615,15 +619,16 @@ impl Process {
             return false;
         }
         #[cfg(unix)]
-        let same = {
+        {
             use std::os::unix::process::ExitStatusExt;
             // SIGHUP, SIGINT and SIGTERM.
-            matches!(status.signal(), Some(1 | 2 | 15))
+            if matches!(status.signal(), Some(1 | 2 | 15))
                 && (self.is_stopped() || self.signals.arrive_within(SAME_SIGNAL))
-        };
-        #[cfg(not(unix))]
-        let same = false;
-        same || self.interrupted.load(Ordering::Relaxed)
+            {
+                return true;
+            }
+        }
+        self.interrupted.load(Ordering::Relaxed)
     }
 
     /// Whether the program has written something that has not been read, or has ended.
@@ -906,6 +911,7 @@ impl Capturer {
     }
 
     /// Stops the program if it still runs, reads what is left, and tells how it went.
+    #[cfg_attr(not(unix), allow(unused_mut))]
     pub(crate) fn end(mut self) -> CaptureEnd {
         if !self.asked.get() {
             self.stop(false);

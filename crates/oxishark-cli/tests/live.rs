@@ -122,6 +122,14 @@ fn signal(name: &str, pid: &str) -> bool {
         .success()
 }
 
+/// Whether SIGHUP can end the programs that this test starts. Not if the test itself runs under
+/// `nohup`: the signal is ignored in all of them then, and nothing can change that.
+fn hangup_works() -> bool {
+    let command = ["-c", "kill -HUP $$; exit 0"];
+    let status = Command::new("/bin/sh").args(command).status().unwrap();
+    !status.success()
+}
+
 /// oxishark while it captures. Killed at the end, whatever happens.
 struct Running {
     child: Child,
@@ -390,7 +398,8 @@ fn lists_come_from_the_program() {
 
 #[test]
 fn a_signal_ends_the_capture_and_the_program() {
-    for name in ["-INT", "-TERM", "-HUP"] {
+    let names = ["-INT", "-TERM", "-HUP"];
+    for name in names.into_iter().filter(|n| *n != "-HUP" || hangup_works()) {
         let fake = Fake::new("dumpcap", STAY);
         let mut run = fake.spawn(&[&FIELDS[..], &["-i", "lo"]].concat());
         // The rows come while the program still runs.
@@ -927,7 +936,8 @@ fn a_program_that_dies_of_ctrl_c_before_it_can_handle_it_was_interrupted() {
     let args = [&FIELDS[..], &["-i", "lo"]].concat();
     // A header that is cut short, and warnings that are no reason for a failure.
     for output in ["", "/bin/head -c 9 \"$D/two.pcapng\"; echo warning >&2;"] {
-        for name in ["INT", "TERM", "HUP"] {
+        let names = ["INT", "TERM", "HUP"];
+        for name in names.into_iter().filter(|n| *n != "HUP" || hangup_works()) {
             // The terminal sends it to both.
             let body = format!("{output} kill -{name} $PPID; kill -{name} $$");
             let fake = Fake::new("dumpcap", &body);
@@ -948,6 +958,9 @@ fn an_ignored_hangup_stays_ignored() {
     let fake = Fake::new("dumpcap", STAY);
     let program = env!("CARGO_BIN_EXE_oxishark");
     for (input, ignored) in [("-i lo", true), ("-i lo", false), ("-r -", true)] {
+        if !ignored && !hangup_works() {
+            continue;
+        }
         let trap = if ignored { "trap '' HUP;" } else { "" };
         let line = format!("{trap} exec {program} {input} {}", FIELDS.join(" "));
         let mut child = Command::new("/bin/sh")
