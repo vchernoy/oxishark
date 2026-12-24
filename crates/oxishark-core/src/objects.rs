@@ -317,10 +317,11 @@ impl Out<'_> {
     }
 
     /// Data that starts no message: after one CRLF, if it starts with one, an object when it
-    /// starts with a printable ASCII byte (observed: a bare LF in front is not skipped here).
+    /// starts with a printable ASCII byte and has more than one (observed: a bare LF in front is not
+    /// skipped here).
     fn continuation(&mut self, sh: &Shared, data: &[u8], frame: u64) {
         let data = data.strip_prefix(b"\r\n").unwrap_or(data);
-        if !data.first().is_some_and(|c| (0x20..0x7f).contains(c)) {
+        if data.len() < 2 || !data.first().is_some_and(|c| (0x20..0x7f).contains(c)) {
             return;
         }
         let (name, host) = match sh.info(frame) {
@@ -392,6 +393,9 @@ impl Out<'_> {
         } else {
             parsed.body
         };
+        if body.is_empty() && matches!(parsed.kind, Kind::Headers) {
+            return;
+        }
         let Some(data) = decode::decode(parsed.encoding.as_deref(), &body, self.compat.is_46())
         else {
             return;

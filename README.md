@@ -65,8 +65,7 @@ oxishark -r reassembly.pcap -Y http.request.method -T fields -e frame.number -e 
 The GET request is cut into frames 4, 5 and 7. As in tshark, its HTTP fields appear on frame 7, the
 one that completes it. In the browser, the same capture is the sample **Split HTTP messages**.
 
-Limits of reassembly: with lost or reordered segments some cells still differ from tshark
-([#87](../../issues/87), [#88](../../issues/88)), the earlier segments do not point forward to the
+Limits of reassembly: the earlier segments do not point forward to the
 completing frame ([#89](../../issues/89)), and at most 64 MiB of waiting data is held
 ([details](docs/tshark-behaviour.md#tcp-reassembly-of-http-issue-31-step-3)). In a very large capture
 old conversations are forgotten: [how to notice it](docs/tcp-history.md).
@@ -106,8 +105,7 @@ How this is checked. Every change is compared with tshark in CI, and the results
 
 ### Planned next
 
-- **HTTP:** loss, reordering and odd segment sizes ([#87](../../issues/87), [#88](../../issues/88)),
-  `tcp.reassembled_in` ([#89](../../issues/89)).
+- **HTTP:** `tcp.reassembled_in` ([#89](../../issues/89)).
 - **TLS:** the rest of the handshake ([#567](../../issues/567)), then decryption with a key log file ([#49](../../issues/49)).
 - **Output:** the default summary lines for every protocol and `-V` trees ([#61](../../issues/61)), full JSON trees ([#77](../../issues/77)).
 - **Live capture** that starts an installed `dumpcap` or `tcpdump` ([#51](../../issues/51)). Until then, pipe their

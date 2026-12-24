@@ -23,6 +23,9 @@ pub(crate) type Pairs = Vec<(&'static str, String)>;
 /// The most bytes held for one message while its headers (or chunks) are not complete. A message
 /// that needs more is given up (its segments then show no HTTP fields).
 const MAX_HELD: usize = 256 * 1024;
+/// The most bytes read, and shown, anew with every segment (see `Pending::goes_on`): many small
+/// messages in them would cost much time per segment.
+const MAX_AGAIN: usize = 16 * 1024;
 /// The most segments listed for one message (`tcp.segment`); the count keeps going.
 const MAX_FRAMES: usize = 1 << 16;
 /// The most messages left waiting per direction behind the one in the making.
@@ -394,7 +397,7 @@ impl Pending {
             return false;
         };
         let from = next.start.wrapping_sub(self.start) as usize;
-        if from > off || self.held.len() > MAX_HELD {
+        if from > off || self.held.len() > MAX_AGAIN {
             return false;
         }
         if !tail.is_empty() {

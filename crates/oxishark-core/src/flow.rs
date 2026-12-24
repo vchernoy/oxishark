@@ -1881,7 +1881,11 @@ impl Conv {
         }
         // A segment the capture cut short is no part of a reassembly: it is read as without one.
         if (!desegment || whole.is_some()) && !upgraded && !dropped {
-            if let Some((tap, data)) = tap.zip(whole).filter(|_| candidate || self.http_bound) {
+            if let Some((tap, data)) = tap
+                .zip(whole)
+                // (a fragment is left to the IP reassembly, which is on by default)
+                .filter(|_| seg.seglen.is_some() && (candidate || self.http_bound))
+            {
                 *tap = Some(HttpInput {
                     tunnel: 0,
                     seq,
