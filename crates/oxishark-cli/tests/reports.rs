@@ -76,6 +76,26 @@ fn reports_follow_the_profile_and_registry() {
                 | "tls.handshake.ja4_r" => version != "4.0",
                 "dns.svcb.svcparam.echconfig" => version == "4.0",
                 "dns.opt.agent_domain" => matches!(version, "4.4" | "4.6"),
+                "tls.handshake.extension" | "tls.handshake.legacy_version" => {
+                    matches!(version, "4.4" | "4.6")
+                }
+                "tls.stream" => version == "4.6",
+                name if [
+                    "trusted_ca.",
+                    "extensions.psk.binder",
+                    "extensions_ech_outer",
+                ]
+                .iter()
+                .any(|p| {
+                    name.strip_prefix("tls.handshake.").is_some_and(|n| {
+                        n.starts_with(p) && !n.ends_with("binders") && !n.ends_with("binders_len")
+                    })
+                }) =>
+                {
+                    version == "4.6"
+                }
+                // The rows added for #567 were read from 4.2.2, 4.4.7 and 4.6.4 only.
+                name if version == "4.0" && name.starts_with("tls.") => names.contains(name),
                 _ => true,
             };
             assert_eq!(names.contains(name), present, "{version} {name}");

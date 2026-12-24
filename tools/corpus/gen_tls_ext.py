@@ -14,7 +14,17 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from gen_tls_dissect import conversation, rec  # noqa: E402
-from gen_tls_ja import alpn, client_hello, ext, groups, lst16, sigalgs, sni, u16, versions  # noqa: E402
+from gen_tls_ja import (  # noqa: E402
+    alpn,
+    client_hello,
+    ext,
+    groups,
+    lst16,
+    sigalgs,
+    sni,
+    u16,
+    versions,
+)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 OUT = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "corpus", "synthetic")
@@ -47,15 +57,22 @@ def server_hello(exts, suite=0xC02F, version=0x0303, random=None):
 
 
 SCT = (
-    b"\x00" + bytes(range(100, 132)) + (1700000000123).to_bytes(8, "big") + v16(b"")
-    + b"\x04\x03" + v16(b"\x30\x06\x02\x01\x01\x02\x01\x02")
+    b"\x00"
+    + bytes(range(100, 132))
+    + (1700000000123).to_bytes(8, "big")
+    + v16(b"")
+    + b"\x04\x03"
+    + v16(b"\x30\x06\x02\x01\x01\x02\x01\x02")
 )
-NAME = bytes.fromhex("3014311230100603550403130943412d4e616d6531")  # CN=CA-Name1
+# CN=CA-Name1
 NAME = b"\x30\x13" + b"\x31\x11" + b"\x30\x0f" + bytes.fromhex("0603550403") + b"\x13\x08CA-Name1"
 HRR_RANDOM = bytes.fromhex("cf21ad74e59a6111be1d8c021e65b891c2a211167abb8c5e079e09e2c8a8339c")
 ECH_OUTER = b"\x00" + u16(1) + u16(1) + b"\x2a" + v16(bytes(range(32))) + v16(bytes(range(64)))
 KEY_CONFIG = b"\x07" + u16(0x20) + v16(bytes(range(32))) + v16(u16(1) + u16(1) + u16(1) + u16(3))
 ECH_CONFIG = u16(0xFE0D) + v16(KEY_CONFIG + b"\x20" + v8(b"public.example") + v16(b""))
+
+IDENTITIES = v16(b"ident-1") + bytes(4) + v16(b"i2") + b"\0\0\1\0"
+SHARES = u16(0x0A0A) + v16(b"\0") + u16(29) + v16(bytes(range(32))) + u16(0x11EC) + v16(bytes(1216))
 
 # name: the extension body in a ClientHello (type, bytes)
 CLIENT = [
@@ -90,14 +107,14 @@ CLIENT = [
     (28, u16(16385)),
     (34, lst16([0x0403, 0x0503])),
     (35, bytes(range(40))),
-    (41, v16(v16(b"ident-1") + bytes(4) + v16(b"i2") + b"\0\0\1\0") + v16(v8(bytes(32)) + v8(bytes(48)))),
+    (41, v16(IDENTITIES) + v16(v8(bytes(32)) + v8(bytes(48)))),
     (42, b""),
     (44, v16(b"cookie-value")),
     (45, v8(b"\x01\x00\x05")),
     (47, v16(v16(NAME) + v16(NAME))),
     (49, b""),
     (50, lst16([0x0403, 0x0804])),
-    (51, v16(u16(0x0A0A) + v16(b"\0") + u16(29) + v16(bytes(range(32))) + u16(0x11EC) + v16(bytes(1216)))),
+    (51, v16(SHARES)),
     (52, v16(b"abc")),
     (55, b""),
     (13172, b""),
@@ -228,7 +245,8 @@ def main():
         (
             1,
             server_hello(
-                [ext(43, u16(0x0304)), ext(44, v16(b"cookie")), ext(51, u16(23)), ext(65037, bytes(range(8)))],
+                [ext(43, u16(0x0304)), ext(44, v16(b"cookie")), ext(51, u16(23))]
+                + [ext(65037, bytes(range(8)))],
                 0x1301,
                 random=HRR_RANDOM,
             ),

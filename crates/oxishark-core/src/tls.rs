@@ -689,7 +689,7 @@ mod tests {
     #[test]
     fn handshake_after_change_cipher_spec_is_encrypted() {
         let mut d = vec![20, 3, 3, 0, 1, 1];
-        d.extend([22, 3, 3, 0, 4, 14, 0, 0, 0]);
+        d.extend(record(22, &message(14, &[0; 12])));
         let v = run(&d, true, &mut State::default(), 0);
         assert_eq!(get(&v, "tls.handshake.type"), [] as [&str; 0]);
         let mut st = State::default();
@@ -697,12 +697,15 @@ mod tests {
         // the other direction is not affected
         let v = run(&d[6..], true, &mut st, 1);
         assert_eq!(get(&v, "tls.handshake.type"), ["14"]);
+        // a record below 16 bytes is too short to be encrypted
+        let v = run(&record(22, &message(14, &[])), true, &mut st, 0);
+        assert_eq!(get(&v, "tls.handshake.type"), ["14"]);
     }
 
     #[test]
     fn random_and_extension_fields() {
         let d = client_hello("example.com");
-        let v = run(&d, true, &mut State::default(), 0);
+        let v = run(&d, true, &mut State::on_port(0, Compat::V42), 0);
         assert_eq!(get(&v, "tls.handshake.random").len(), 1);
         // the time is the first four bytes (0x07070707)
         assert_eq!(
@@ -720,8 +723,9 @@ mod tests {
         d.extend([21, 3, 3, 0, 2, 1, 0]);
         d.extend([23, 3, 3, 0, 3, 0xaa, 0xbb, 0xcc]);
         let v = run(&d, true, &mut st, 0);
-        assert_eq!(get(&v, "tls.alert_message.level"), ["2"]);
-        assert_eq!(get(&v, "tls.alert_message.desc"), ["48"]);
+        // (tshark reads an alert of two bytes also after a ChangeCipherSpec)
+        assert_eq!(get(&v, "tls.alert_message.level"), ["2", "1"]);
+        assert_eq!(get(&v, "tls.alert_message.desc"), ["48", "0"]);
         assert_eq!(get(&v, "tls.alert_message"), ["1", "1"]);
         assert_eq!(get(&v, "tls.change_cipher_spec"), ["1"]);
         assert_eq!(get(&v, "tls.app_data"), ["aabbcc"]);
@@ -729,6 +733,226 @@ mod tests {
             get(&v, "tls.app_data_proto"),
             ["Hypertext Transfer Protocol"]
         );
+    }
+
+    fn message(ty: u8, body: &[u8]) -> Vec<u8> {
+        let mut m = vec![ty, 0];
+        m.extend(u16::try_from(body.len()).unwrap().to_be_bytes());
+        m.extend(body);
+        m
+    }
+
+    fn record(ty: u8, body: &[u8]) -> Vec<u8> {
+        let mut r = vec![ty, 3, 3];
+        r.extend(u16::try_from(body.len()).unwrap().to_be_bytes());
+        r.extend(body);
+        r
+    }
+
+    /// A `ClientHello` with one extension.
+    fn hello_with(ty: u16, body: &[u8]) -> Vec<u8> {
+        let mut b = vec![3, 3];
+        b.extend([7; 32]);
+        b.extend([0, 0, 2, 0x13, 1, 1, 0]);
+        b.extend(u16::try_from(body.len() + 4).unwrap().to_be_bytes());
+        b.extend(ty.to_be_bytes());
+        b.extend(u16::try_from(body.len()).unwrap().to_be_bytes());
+        b.extend(body);
+        record(22, &message(1, &b))
+    }
+
+    fn server_hello(suite: u16) -> Vec<u8> {
+        let mut b = vec![3, 3];
+        b.extend([9; 32]);
+        b.push(0);
+        b.extend(suite.to_be_bytes());
+        b.push(0);
+        record(22, &message(2, &b))
+    }
+
+    #[test]
+    fn a_message_cut_into_records_is_put_together() {
+        // Three pieces, the second in the middle of the header, and a whole message behind them.
+        let request = message(13, &[1, 1, 0, 2, 4, 3, 0, 0]);
+        let mut st = State::on_port(443, Compat::V42);
+        let mut d = record(22, &request[..2]);
+        d.extend(record(22, &request[2..6]));
+        let v = run(&d, true, &mut st, 1);
+        assert_eq!(get(&v, "tls.handshake"), ["1", "1"]);
+        assert_eq!(get(&v, "tls.handshake.type"), [] as [&str; 0]);
+        let mut last = request[6..].to_vec();
+        last.extend(message(14, &[]));
+        let v = run(&record(22, &last), true, &mut st, 1);
+        assert_eq!(get(&v, "tls.handshake.type"), ["13", "14"]);
+        assert_eq!(get(&v, "tls.handshake.cert_type"), ["1"]);
+        assert_eq!(get(&v, "tls.handshake.sig_hash_alg"), ["0x0403"]);
+        assert_eq!(get(&v, "tls.handshake.fragment"), ["1", "1", "1"]);
+        assert_eq!(get(&v, "tls.handshake.fragment.count"), ["3"]);
+        assert_eq!(st.size(), 0);
+    }
+
+    #[test]
+    fn fragments_grow_by_what_arrives() {
+        // A message that says it has 60000 bytes holds only the bytes that came.
+        let mut st = State::default();
+        let _ = run(&record(22, &[11, 0, 0xea, 0x60, 1, 2, 3]), true, &mut st, 1);
+        assert_eq!(st.size(), 7 + 4);
+        for _ in 0..100 {
+            let _ = run(&record(22, &[0; 10]), true, &mut st, 1);
+        }
+        assert_eq!(st.size(), 1007 + 4 * 101);
+    }
+
+    #[test]
+    fn lengths_out_of_range_add_expert_items() {
+        let mut names = |ty: u16, body: &[u8]| {
+            let v = run(&hello_with(ty, body), true, &mut State::default(), 0);
+            let malformed = |(n, _): &&(&'static str, String)| n.starts_with("tls.malformed.");
+            v.iter()
+                .filter(malformed)
+                .map(|(n, _)| *n)
+                .collect::<Vec<_>>()
+        };
+        let (small, vector, trailing) = (
+            "tls.malformed.buffer_too_small",
+            "tls.malformed.vector_length",
+            "tls.malformed.trailing_data",
+        );
+        assert_eq!(names(12, &[2, b'm', b'e']), [] as [&str; 0]);
+        assert_eq!(names(12, &[]), [small]); // no room for the length
+        assert_eq!(names(12, &[3, b'm', b'e']), [small]); // the value is cut
+        assert_eq!(names(12, &[1, b'm', b'e']), [trailing]);
+        assert_eq!(names(27, &[0]), [vector]); // an empty list where one entry is needed
+    }
+
+    #[test]
+    fn a_field_behind_the_data_ends_the_segment() {
+        // The heartbeat mode lies behind the extension: tshark reads the next record's first byte.
+        let mut d = hello_with(15, &[]);
+        let v = run(&d, true, &mut State::default(), 0);
+        assert_eq!(
+            get(&v, "tls.handshake.extension.heartbeat.mode"),
+            [] as [&str; 0]
+        );
+        assert_eq!(get(&v, "tls.handshake.ja3"), [] as [&str; 0]);
+        d.extend(record(21, &[2, 40]));
+        let v = run(&d, true, &mut State::default(), 0);
+        assert_eq!(get(&v, "tls.handshake.extension.heartbeat.mode"), ["21"]);
+        assert_eq!(get(&v, "tls.malformed.buffer_too_small"), ["1"]);
+        assert_eq!(get(&v, "tls.alert_message.desc"), ["40"]);
+    }
+
+    #[test]
+    fn unknown_extensions_show_their_bytes() {
+        let v = run(&hello_with(0x1a1a, &[1, 2]), true, &mut State::default(), 0);
+        assert_eq!(get(&v, "tls.handshake.extension.data"), ["0102"]);
+        let v = run(&hello_with(0x1a1a, &[]), true, &mut State::default(), 0);
+        assert_eq!(get(&v, "tls.handshake.extension.data"), ["<MISSING>"]);
+    }
+
+    #[test]
+    fn key_exchange_depends_on_the_suite() {
+        let mut st = State::on_port(443, Compat::V44);
+        let _ = run(&server_hello(0x0090), true, &mut st, 1);
+        // DHE with a pre-shared key: hint, p, g, public value
+        let body = [0, 1, b'h', 0, 1, 5, 0, 1, 2, 0, 1, 3];
+        let v = run(&record(22, &message(12, &body)), true, &mut st, 1);
+        assert_eq!(get(&v, "tls.handshake.hint"), ["68"]);
+        assert_eq!(get(&v, "tls.handshake.ys"), ["03"]);
+        let v = run(
+            &record(22, &message(16, &[0, 1, b'i', 0, 1, 9])),
+            true,
+            &mut st,
+            0,
+        );
+        assert_eq!(get(&v, "tls.handshake.identity"), ["69"]);
+        assert_eq!(get(&v, "tls.handshake.yc"), ["09"]);
+        // 4.2 does not read them
+        let mut st = State::on_port(443, Compat::V42);
+        let _ = run(&server_hello(0x0090), true, &mut st, 1);
+        let v = run(&record(22, &message(12, &body)), true, &mut st, 1);
+        assert_eq!(get(&v, "tls.handshake.hint"), [] as [&str; 0]);
+    }
+
+    #[test]
+    fn a_change_cipher_spec_right_after_the_server_hello_resumes() {
+        let mut st = State::on_port(443, Compat::V42);
+        let _ = run(&hello_with(35, &[1, 2, 3]), true, &mut st, 0);
+        let v = run(&server_hello(0xc02f), true, &mut st, 1);
+        assert_eq!(get(&v, "tls.resumed"), [] as [&str; 0]);
+        let v = run(&record(20, &[1]), true, &mut st, 1);
+        assert_eq!(get(&v, "tls.resumed"), ["1"]);
+        // not after a full handshake
+        let _ = run(&server_hello(0xc02f), true, &mut st, 1);
+        let _ = run(&record(22, &message(14, &[])), true, &mut st, 1);
+        let v = run(&record(20, &[1]), true, &mut st, 1);
+        assert_eq!(get(&v, "tls.resumed"), [] as [&str; 0]);
+    }
+
+    #[test]
+    fn a_new_hello_after_change_cipher_spec_is_read() {
+        let mut st = State::on_port(443, Compat::V42);
+        let _ = run(&hello_with(23, &[]), true, &mut st, 0);
+        let _ = run(&record(20, &[1]), true, &mut st, 0);
+        let finished = record(22, &message(20, &[5; 12]));
+        let v = run(&finished, true, &mut st, 0);
+        assert_eq!(get(&v, "tls.handshake"), ["1"]);
+        assert_eq!(get(&v, "tls.handshake.type"), [] as [&str; 0]);
+        let v = run(&hello_with(23, &[]), true, &mut st, 0);
+        assert_eq!(get(&v, "tls.handshake.type"), ["1"]);
+        let v = run(&finished, true, &mut st, 0);
+        assert_eq!(get(&v, "tls.handshake.type"), ["20"]);
+    }
+
+    #[test]
+    fn heartbeats_check_the_payload_length() {
+        let mut body = vec![1, 0, 2, b'h', b'i'];
+        body.extend([0; 16]);
+        let v = run(&record(24, &body), true, &mut State::default(), 0);
+        assert_eq!(get(&v, "tls.heartbeat_message.payload"), ["6869"]);
+        assert_eq!(get(&v, "tls.heartbeat_message.padding"), ["00".repeat(16)]);
+        // the attack: a payload length far beyond the record
+        body[1] = 0x40;
+        let v = run(&record(24, &body), true, &mut State::default(), 0);
+        assert_eq!(
+            get(&v, "tls.heartbeat_message.payload_length.invalid"),
+            ["1"]
+        );
+        assert_eq!(get(&v, "tls.heartbeat_message.payload")[0].len(), 36);
+    }
+
+    #[test]
+    fn cut_messages_never_panic() {
+        // Every message type and extension, cut at every byte and with every length byte changed.
+        let mut inputs: Vec<Vec<u8>> = Vec::new();
+        for ty in 0..70 {
+            inputs.push(record(
+                22,
+                &message(ty, &[0, 9, 1, 0, 3, 0, 0, 2, 0, 1, 7, 0]),
+            ));
+        }
+        for ty in (0..60).chain([13172, 17513, 17613, 64768, 65037, 65281, 65486]) {
+            inputs.push(hello_with(ty, &[0, 9, 1, 0, 3, 0, 0, 2, 0, 1, 7, 0]));
+        }
+        for d in inputs {
+            for suite in [0x0005, 0x0033, 0xc02f, 0x00a8, 0xc035] {
+                for v13 in [false, true] {
+                    for end in 0..=d.len() {
+                        let mut st = State::on_port(443, Compat::V46);
+                        let _ = run(&server_hello(suite), true, &mut st, 1);
+                        st.v13 = v13;
+                        let _ = run(&d[..end], true, &mut st, 1);
+                    }
+                }
+            }
+            for at in 5..d.len() {
+                for b in [0, 1, 0x7f, 0xff] {
+                    let mut d = d.clone();
+                    d[at] = b;
+                    let _ = run(&d, true, &mut State::default(), 0);
+                }
+            }
+        }
     }
 
     #[test]
