@@ -4005,10 +4005,12 @@ preferences (reassembly and sequence analysis on).
 - A segment flagged as retransmission shows no `dns.*` fields. A retransmission that starts at the first byte of an unfinished
   message and runs at least one byte past the end of it completes the message: every version shows `tcp.reassembled.length` and
   `tcp.segment.*`. A retransmission that ends exactly at the end of the message shows no reassembly at all.
-- **[4.6.10]** such a completing retransmission also shows the `dns.*` fields of the message (the bytes held first win where they
-  overlap). **[4.2, 4.4]** do not. 4.6.0 to 4.6.9 are assumed to behave like 4.4 (not verified).
-- **[4.6.10]** a flagged segment cut short by the snapshot length (captured payload shorter than `tcp.len`) is dissected on its own
+- **[4.6]** (4.6.4 and 4.6.10) such a completing retransmission also shows the `dns.*` fields of the message (the bytes held first win where
+  they overlap), and what follows the message in it is not read (4.6.4: `-Y _ws.malformed` shows frame 38 only, not 8, 16, 24 and 32 with
+  eight stray bytes behind the message). **[4.2, 4.4]** do not show it.
+- **[4.6]** (4.6.4 and 4.6.10) a flagged segment cut short by the snapshot length (captured payload shorter than `tcp.len`) is dissected on its own
   captured bytes: `dns.id` and `dns.flags` appear when at least six payload bytes were captured. **[4.2, 4.4]** show nothing.
+- Every other case (loss, reordering, repeats in the middle, spurious retransmissions) follows "Lost, late and repeated segments" above.
 
 ## DNS record fields (observed with `corpus/synthetic/dns_records.pcap`, `tools/corpus/gen_dns_records.py`, and the generated DNS captures; tshark 4.0.17, 4.2.6, 4.4.19, 4.6.10)
 
