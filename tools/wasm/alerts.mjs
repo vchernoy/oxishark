@@ -38,10 +38,15 @@ async function open(page, file) {
   await page.evaluate(() => { delete document.getElementById("stats-body").dataset.key; });
 }
 
-/** Opens the Alerts tab and waits for its table (or its error). */
+/**
+ * Opens the Alerts tab and waits for its table (or its error). A changed filter starts a new pass as
+ * the tab opens, and the old table stays on screen until that pass is done: wait for the pass too,
+ * or the caller works on a table that is about to go.
+ */
 async function alerts(page) {
   if (!(await page.$eval("#tab-alerts", (t) => t.getAttribute("aria-selected") === "true"))) await page.click("#tab-alerts");
-  await page.waitForFunction(() => document.getElementById("stats-body").dataset.key === "conn|" && document.getElementById("alert-rules"), null, { timeout: 60000 });
+  await page.waitForFunction(() => document.getElementById("stats").getAttribute("aria-busy") !== "true"
+    && document.getElementById("stats-body").dataset.key === "conn|" && document.getElementById("alert-rules"), null, { timeout: 60000 });
   while (await page.$("#stats-all")) await page.click("#stats-all");
 }
 
