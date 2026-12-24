@@ -5293,6 +5293,8 @@
 *|V|tls.handshake.type|24|Key Update
 *|V|tls.handshake.type|25|Compressed Certificate
 *|V|tls.handshake.type|67|Encrypted Extensions
+4.2,4.4,4.6|V|tls.heartbeat_message.type|1|Request
+4.2,4.4,4.6|V|tls.heartbeat_message.type|2|Response
 4.0|V|tls.handshake.cert_type|0|N/A
 4.0|V|tls.handshake.cert_type|1|X.509 Certificate
 *|V|tls.handshake.extension.type|0|server_name
@@ -6147,6 +6149,17 @@
 *|V|tls.handshake.extensions.supported_version|0xeaea|Reserved (GREASE)
 *|V|tls.handshake.extensions.supported_version|0xfafa|Reserved (GREASE)
 *|V|tls.handshake.extensions_server_name_type|0|host_name
+4.2,4.4,4.6|V|tls.handshake.max_fragment_length|1|512
+4.2,4.4,4.6|V|tls.handshake.max_fragment_length|2|1024
+4.2,4.4,4.6|V|tls.handshake.max_fragment_length|3|2048
+4.2,4.4,4.6|V|tls.handshake.max_fragment_length|4|4096
+4.2,4.4,4.6|V|tls.handshake.cert_url_type|1|Individual Certificates
+4.2,4.4,4.6|V|tls.handshake.cert_url_type|2|PKI Path
+4.2,4.4,4.6|V|tls.handshake.cert_type.type|0x0|X.509
+4.2,4.4,4.6|V|tls.handshake.cert_type.type|0x1|OpenPGP
+4.2,4.4,4.6|V|tls.handshake.cert_type.type|0x2|Raw Public Key
+4.2,4.4,4.6|V|tls.handshake.extensions_status_request_type|1|OCSP
+4.2,4.4,4.6|V|tls.handshake.extensions_status_request_type|2|OCSP Multi
 *|V|tls.handshake.sig_hash_alg|0x201|rsa_pkcs1_sha1
 *|V|tls.handshake.sig_hash_alg|0x203|ecdsa_sha1
 *|V|tls.handshake.sig_hash_alg|0x401|rsa_pkcs1_sha256
@@ -6493,6 +6506,8 @@
 4.6|V|tls.handshake.server_named_curve|0x2f42|p521_sntrup1277
 4.4,4.6|V|tls.handshake.server_named_curve|0xfe30|X25519Kyber512Draft00 (OBSOLETE)
 4.4,4.6|V|tls.handshake.server_named_curve|0xfe31|X25519Kyber768Draft00 (OBSOLETE)
+4.2,4.4,4.6|V|tls.handshake.extension.heartbeat.mode|1|Peer allowed to send requests
+4.2,4.4,4.6|V|tls.handshake.extension.heartbeat.mode|2|Peer not allowed to send requests
 *|V|tls.handshake.cert_type|1|RSA Sign
 *|V|tls.handshake.cert_type|2|DSS Sign
 *|V|tls.handshake.cert_type|3|RSA Fixed DH
@@ -7024,6 +7039,35 @@
 *|U|tls.handshake.session_ticket_lifetime_hint| second| seconds
 *|V|tls.extension.psk_ke_mode|0|PSK-only key establishment (psk_ke)
 *|V|tls.extension.psk_ke_mode|1|PSK with (EC)DHE key establishment (psk_dhe_ke)
+4.2,4.4,4.6|V|tls.handshake.key_update.request_update|0|update_not_requested
+4.2,4.4,4.6|V|tls.handshake.key_update.request_update|1|update_requested
+4.2,4.4,4.6|V|tls.compress_certificate.algorithm|1|zlib
+4.2,4.4,4.6|V|tls.compress_certificate.algorithm|2|brotli
+4.2,4.4,4.6|V|tls.compress_certificate.algorithm|3|zstd
+4.2,4.4,4.6|V|tls.token_binding.key_parameter|0|rsa2048_pkcs1.5
+4.2,4.4,4.6|V|tls.token_binding.key_parameter|1|rsa2048_pss
+4.2,4.4,4.6|V|tls.token_binding.key_parameter|2|ecdsap256
+4.6|V|tls.handshake.trusted_ca.key_type|0|pre_agreed
+4.6|V|tls.handshake.trusted_ca.key_type|1|key_sha1_hash
+4.6|V|tls.handshake.trusted_ca.key_type|2|x509_name
+4.6|V|tls.handshake.trusted_ca.key_type|3|cert_sha1_hash
+4.2,4.4,4.6|V|tls.ech.hpke.keyconfig.kem_id|0|Reserved
+4.2,4.4,4.6|V|tls.ech.hpke.keyconfig.kem_id|16|DHKEM(P-256, HKDF-SHA256)
+4.2,4.4,4.6|V|tls.ech.hpke.keyconfig.kem_id|17|DHKEM(P-384, HKDF-SHA384)
+4.2,4.4,4.6|V|tls.ech.hpke.keyconfig.kem_id|18|DHKEM(P-521, HKDF-SHA512)
+4.2,4.4,4.6|V|tls.ech.hpke.keyconfig.kem_id|32|DHKEM(X25519, HKDF-SHA256)
+4.2,4.4,4.6|V|tls.ech.hpke.keyconfig.kem_id|33|DHKEM(X448, HKDF-SHA512)
+4.2,4.4,4.6|V|tls.ech.hpke.keyconfig.cipher_suite.kdf_id|0|Reserved
+4.2,4.4,4.6|V|tls.ech.hpke.keyconfig.cipher_suite.kdf_id|1|HKDF-SHA256
+4.2,4.4,4.6|V|tls.ech.hpke.keyconfig.cipher_suite.kdf_id|2|HKDF-SHA384
+4.2,4.4,4.6|V|tls.ech.hpke.keyconfig.cipher_suite.kdf_id|3|HKDF-SHA512
+4.2,4.4,4.6|V|tls.ech.hpke.keyconfig.cipher_suite.aead_id|0|Reserved
+4.2,4.4,4.6|V|tls.ech.hpke.keyconfig.cipher_suite.aead_id|1|AES-128-GCM
+4.2,4.4,4.6|V|tls.ech.hpke.keyconfig.cipher_suite.aead_id|2|AES-256-GCM
+4.2,4.4,4.6|V|tls.ech.hpke.keyconfig.cipher_suite.aead_id|3|ChaCha20Poly1305
+4.2,4.4,4.6|V|tls.ech.hpke.keyconfig.cipher_suite.aead_id|65535|Export-only
+4.2,4.4,4.6|V|tls.ech.client_hello_type|0|Outer Client Hello
+4.2,4.4,4.6|V|tls.ech.client_hello_type|1|Inner Client Hello
 *|V|udp.checksum.status|0|Bad
 *|V|udp.checksum.status|1|Good
 *|V|udp.checksum.status|2|Unverified

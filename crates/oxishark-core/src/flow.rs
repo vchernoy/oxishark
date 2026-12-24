@@ -874,6 +874,8 @@ pub struct Flows {
     dns: crate::dns_match::Pairs,
     /// Streams numbered so far (also those since dropped).
     streams: u32,
+    /// TLS conversations numbered so far.
+    tls_streams: u32,
     /// Unacknowledged segments held over all conversations.
     segments: usize,
     /// Bytes held by the reassembly over all conversations.
@@ -916,6 +918,7 @@ impl Flows {
             dns: crate::dns_match::Pairs::new(limits.max_flows),
             map: HashMap::default(),
             streams: 0,
+            tls_streams: 0,
             segments: 0,
             reasm_bytes: 0,
             evicted: 0,
@@ -1234,7 +1237,14 @@ impl Flows {
             );
         }
         conv.dns(seg, dir, (frame, payload, whole), prefs, plan, &mut ann);
-        conv.tls(seg, dir, (frame, payload), prefs.desegment, plan, &mut ann);
+        conv.tls(
+            seg,
+            dir,
+            (frame, payload),
+            prefs.desegment,
+            (plan, &mut self.tls_streams),
+            &mut ann,
+        );
         let after = conv.dirs.iter().map(|d| d.unacked.len()).sum::<usize>();
         let after_reasm = conv.reasm_size();
         self.segments = (self.segments + after).saturating_sub(before);
@@ -1456,7 +1466,7 @@ impl Conv {
         dir: usize,
         (frame, payload): (u32, Option<&[u8]>),
         desegment: bool,
-        plan: &FieldPlan,
+        (plan, streams): (&FieldPlan, &mut u32),
         ann: &mut Annotation,
     ) {
         use crate::tls_reasm::{Mark, Step};
@@ -1516,10 +1526,13 @@ impl Conv {
                 (data, start)
             }
             Step::Waits { header, tail: None } => {
+                let mut list = Vec::new();
                 if header {
                     note.chain.push("tls");
+                    self.tls.number(streams);
+                    crate::tls::stream(&self.tls, &mut crate::tls::Sink::List(&mut list, plan));
                 }
-                ann.tls = Some(Box::default());
+                ann.tls = Some(Box::new(list));
                 ann.reasm = Some(Box::new(note));
                 return;
             }
@@ -1561,9 +1574,10 @@ impl Conv {
         if registered && self.tls.app_port == 0 {
             self.tls.app_port = seg.tls_app;
         }
+        self.tls.number(streams);
         let mut list = Vec::new();
         let mut sink = crate::tls::Sink::List(&mut list, plan);
-        crate::tls::dissect(data, registered, &mut self.tls, dir, &mut sink);
+        crate::tls::dissect(data, registered, &mut self.tls, (dir, frame), &mut sink);
         if desegment && !matches!(mark, Mark::Flagged { .. }) {
             let seen = self.tls.seen;
             let (end, cut) = crate::tls::complete_end(data, seen);
@@ -1705,11 +1719,7 @@ impl Conv {
             dirs: [Dir::new(compat), Dir::new(compat)],
             completeness: 0,
             heads: crate::reasm::Heads::default(),
-            tls: crate::tls::State::on_port(
-                0,
-                !compat.is_40_or_42() && compat != Compat::V44,
-                compat.ja_level(),
-            ),
+            tls: crate::tls::State::on_port(0, compat),
             http_bound: false,
             http_upgraded: false,
             handshake_rtt: 0,
@@ -1729,7 +1739,8 @@ impl Conv {
                         s.0.iter().map(crate::reasm::Pending::size).sum::<usize>()
                     })
             })
-            .sum()
+            .sum::<usize>()
+            + self.tls.size()
     }
 
     /// Splits the two directions into (this segment's, the other one's).

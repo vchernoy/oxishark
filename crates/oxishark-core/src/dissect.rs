@@ -3861,12 +3861,8 @@ fn tls_payload(payload: &[u8], registered: bool, ports: (u16, u16), f: &mut Fiel
     crate::tls::dissect(
         payload,
         registered,
-        &mut crate::tls::State::on_port(
-            app_port,
-            !f.compat().is_40_or_42() && f.compat() != Compat::V44,
-            f.compat().ja_level(),
-        ),
-        0,
+        &mut crate::tls::State::on_port(app_port, f.compat()),
+        (0, 0),
         &mut crate::tls::Sink::Frame(f),
     );
 }
