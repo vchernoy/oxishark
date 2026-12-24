@@ -205,6 +205,9 @@ def connect(r, cap):
         name = b"h.example:%d" % port
         if shape == "odd name":
             name = r.choice([b"h.example", b"[::1]:443", b"h.example:x"])
+        elif shape == "nested":
+            # (tshark mixes up tunnels of several connections to one host if the server is first)
+            name = b"h%d.example:%d" % (n, port)
         request = b"CONNECT " + name + b" HTTP/1.1\r\nHost: " + name + b"\r\n\r\n"
         if r.random() < 0.15:
             conv.send(0, request)
@@ -217,7 +220,7 @@ def connect(r, cap):
         if shape == "nested":
             other = r.choice([443, 8443, 31001, 31002, 80, 8080, 22, port])
             host = b"h" if r.random() < 0.2 else b"i"
-            conv.send(0, b"CONNECT %s.example:%d HTTP/1.1\r\n\r\n" % (host, other))
+            conv.send(0, b"CONNECT %s%d.example:%d HTTP/1.1\r\n\r\n" % (host, n, other))
             conv.send(1, r.choice([status(200), status(204), status(403, b"Content-Length: 0")]))
         if kind < 0.5:
             for d, data in (

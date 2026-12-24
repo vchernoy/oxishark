@@ -674,8 +674,8 @@ arrives before the reply was seen is read as HTTP: a TLS record there shows noth
 
 Not modelled: protocols that put segments together themselves (SMTP, IRC, DNS over TCP) inside a tunnel; and two cases of a server that
 speaks first. A tunnel is known to tshark by the host and port in the URI and the port at the other end, which is then the proxy's: two TCP
-connections to one proxy with a tunnel to the same `h:31001` share what is known of it, a tunnel opened inside it included. And in a tunnel to
-`h:443` inside one to `h:443`, proxy on 8080, the server first in both, the segments show TLS and not nothing.
+connections to one proxy with a tunnel to the same `h:31001` share what is known of it, a tunnel opened inside it included. And when the server speaks first in a tunnel and in the one inside it,
+some segments show other fields (4.2.2, 4.4.7 and 4.6.4: `h:443` inside `h:443`, proxy on 8080, shows TLS; oxishark nothing).
 
 ## Export objects: `--export-objects http,<dir>` (#50)
 
