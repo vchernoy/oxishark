@@ -1900,6 +1900,10 @@ impl Conv {
         if prefs.desegment || matches!(s.compat, Compat::V46 | Compat::V46Early) {
             dropped |= flag::SPURIOUS_RETRANSMISSION;
         }
+        // A fast retransmission still goes to its dissector up to 4.4.
+        if matches!(s.compat, Compat::V46 | Compat::V46Early) {
+            dropped |= flag::FAST_RETRANSMISSION;
+        }
         out.drop_payload = prefs.analyze && ta.is_some_and(|t| t.flags & dropped != 0);
         out.ta_flags = if prefs.analyze {
             ta.map_or(0, |t| t.flags)

@@ -333,6 +333,8 @@ analysis created a result for the segment; `initial_rtt` only then.
 
 **Subdissectors.** With the analysis on, a segment flagged retransmission (any kind, including fast and spurious),
 out-of-order or keep-alive is not handed to HTTP or DNS (preference `tcp.no_subdissector_on_error`, on by default): their fields are absent.
+HTTP leaves out every fast retransmission; other dissectors (TLS, SSH) still get one up to 4.4 and not in 4.6 (`frame.protocols` of
+`corpus/generated/flows_seed2.pcap`, frames 106 and 1911).
 A *spurious* retransmission (a segment entirely below the peer's last ACK) is different between releases
 (`corpus/tcp_cases`, `tools/corpus/gen_tcp_cases.py`, issue #349): with reassembly on (`tcp.desegment_tcp_streams:TRUE`) its
 `http.*` fields are absent on 4.2.2, 4.4.19 and 4.6.10; with reassembly off they are present on 4.2.2 and 4.4.19 and absent on
