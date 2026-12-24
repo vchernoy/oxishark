@@ -657,7 +657,7 @@ are not even `http` in `-z io,phs`.
 - A `CONNECT` that is read inside a tunnel and granted opens a tunnel in the tunnel (**[4.6]** everywhere, up to 4.4 only where HTTP in
   the tunnel is read at all, which takes a server that speaks first). Its segments are those of one more conversation, with the same rules.
 - **Circles.** To the host and port of a tunnel the segment came through already (`CONNECT h:31001` and in it `CONNECT h:31001`) 4.6.4
-  goes in circles until its limit of 500 layers and prints "Dissector bug, protocol HTTP"; the segments show nothing. What is compared is
+  goes in circles until its limit of 500 layers and prints "Dissector bug, protocol HTTP"; the segments show nothing, and `-z follow,tcp` leaves some of their bytes out. What is compared is
   the text in front of the first colon and the number behind it: `h:31001` and `h:031001` are the same, `x` is 0 (`h:x`, `h:0`),
   bytes above 0x7f are all alike; `h:31001` in `i:31001`, `H:31001`, `h:31002` or `h:65536` in `h:0` are tunnels like any other
   (proxy on 8080, `CONNECT p2:8080`, `CONNECT p3:8080`, `CONNECT www:443`, each with its 200, then TLS: every TLS record shows). The port of
