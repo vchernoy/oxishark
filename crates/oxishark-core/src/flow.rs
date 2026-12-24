@@ -1783,6 +1783,7 @@ impl Conv {
                 } else {
                     ann.role
                 },
+                keep: 0,
             };
             if let Some(tap) = tap {
                 *tap = Some(HttpInput {
@@ -2073,6 +2074,7 @@ impl Conv {
                 payload,
                 candidate: true,
                 role: ann.role,
+                keep: 0,
             };
             let o = st.held.feed(&input, seg.mdns, &mut scratch);
             ann.joined |= o.joined;

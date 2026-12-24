@@ -15,6 +15,7 @@
 
 use crate::dissect::{Compat, Fields};
 use crate::http::{self, Asked, Authority, Chunks, Extent, Need, Reply, WalkFrom};
+use std::collections::BTreeMap;
 
 /// Field name and value pairs, as in [`Fields`].
 pub(crate) type Pairs = Vec<(&'static str, String)>;
@@ -83,6 +84,68 @@ pub(crate) struct Pending {
     /// The protocols of the headers, and the `Content-Type` kind (see `Switch::ctype`).
     chain: Vec<&'static str>,
     ctype: u8,
+    /// How it is read, if it is a response, and where its last start line is (a start line among
+    /// the headers begins the message anew).
+    reply: Reply,
+    line: usize,
+    /// All its bytes, for the HTTP object export ([`Input::keep`]).
+    body: Option<Box<Body>>,
+}
+
+/// The bytes of a message, repeated ones once.
+#[derive(Debug, Clone, Default)]
+struct Body {
+    /// Those received in order from the start.
+    data: Vec<u8>,
+    /// Segments that came early, by offset from the start.
+    early: BTreeMap<usize, Vec<u8>>,
+    /// The bytes in `early`.
+    ahead: usize,
+}
+
+impl Body {
+    fn add(&mut self, off: usize, bytes: &[u8]) {
+        let contig = self.data.len();
+        if off + bytes.len() <= contig {
+            return;
+        }
+        if off > contig {
+            let slot = self.early.entry(off).or_default();
+            if slot.len() < bytes.len() {
+                self.ahead += bytes.len() - slot.len();
+                *slot = bytes.to_vec();
+            }
+            return;
+        }
+        self.data
+            .extend_from_slice(bytes.get(contig - off..).unwrap_or_default());
+        while let Some(piece) = self.early.first_entry() {
+            let at = *piece.key();
+            if at > self.data.len() {
+                break;
+            }
+            let piece = piece.remove();
+            self.ahead -= piece.len();
+            if let Some(new) = piece.get(self.data.len() - at..) {
+                self.data.extend_from_slice(new);
+            }
+        }
+    }
+}
+
+/// A message (or data that starts none) that was read, for the HTTP object export.
+#[derive(Debug, Clone)]
+pub(crate) struct Taken {
+    /// From its last start line on.
+    pub data: Vec<u8>,
+    /// How it is read, if it is a response.
+    pub reply: Reply,
+    /// It starts with a start line or a header.
+    pub message: bool,
+    /// Its chunks run past the end of the data.
+    pub lost: bool,
+    /// The conversation is another protocol's from here on.
+    pub switched: bool,
 }
 
 impl Pending {
@@ -134,7 +197,22 @@ impl Pending {
             fields: Vec::new(),
             chain: Vec::new(),
             ctype: 0,
+            reply: Reply::Plain,
+            line: 0,
+            body: None,
         }
+    }
+
+    /// The bytes of the message up to `end`, for the export.
+    fn taken(&self, end: usize, lost: bool) -> Option<Taken> {
+        let data = &self.body.as_deref()?.data;
+        Some(Taken {
+            data: data.get(self.line..end.min(data.len()))?.to_vec(),
+            reply: self.reply,
+            message: true,
+            lost,
+            switched: false,
+        })
     }
 
     /// `tcp.reassembled.length`, `tcp.segment.count`, `tcp.segment` and `tcp.segments` of a message
@@ -218,6 +296,9 @@ impl Pending {
     fn add(&mut self, off: usize, data: &[u8], frame: u32) {
         let end = off + data.len();
         self.count += 1;
+        if let Some(body) = &mut self.body {
+            body.add(off, data);
+        }
         // A segment whose bytes differ from the ones already held (a conflicting overlap) is counted
         // but not listed in `tcp.segment`. Only the bytes still held can be compared.
         let conflict = self.keeps_bytes() && {
@@ -375,6 +456,7 @@ impl Pending {
             return match step {
                 Chunks::End(walk) => {
                     out.broken = walk.is_malformed(mode.0);
+                    out.lost = walk.lost;
                     Step::Whole(walk.end)
                 }
                 Chunks::More if self.shrink() => Step::Wait,
@@ -394,8 +476,10 @@ impl Pending {
         } else {
             Reply::Plain
         };
-        let extent = http::extent(&self.held, reply, &mut tmp).0;
+        let (extent, _, line) = http::extent(&self.held, reply, &mut tmp);
         self.asked = tmp.7.read.asked;
+        self.reply = reply;
+        self.line = line;
         match extent {
             Extent::Complete(_) | Extent::NotMessage => Step::Whole(0),
             Extent::More(Need::Chunks) if tmp.7.body > 0 => {
@@ -600,6 +684,9 @@ pub(crate) struct Input<'a> {
     /// The payload starts like HTTP to tshark (a port it owns, or its heuristic).
     pub candidate: bool,
     pub role: Role,
+    /// Keep the bytes of the messages and hand them out ([`Outcome::taken`]), unless one has more
+    /// than so many (0: do not).
+    pub keep: usize,
 }
 
 /// What the reassembly says about a segment.
@@ -622,6 +709,12 @@ pub(crate) struct Outcome {
     pub show_flagged: bool,
     /// The packet is malformed (`Switch::broken`).
     broken: bool,
+    /// The chunks of the message that ends run past the end of the data (`Walk::lost`).
+    lost: bool,
+    /// [`Input::keep`], the messages read, and how many were given up because they were too big.
+    keep: usize,
+    pub taken: Vec<Taken>,
+    pub too_big: u64,
     /// The protocols tshark shows for them, `tcp.segments` where the reassembly ends.
     pub chain: Vec<&'static str>,
 }
@@ -681,7 +774,24 @@ fn scan(
         } else {
             Reply::Plain
         };
-        let (ext, start, _) = http::extent(rest, reply, &mut tmp);
+        let (ext, start, line) = http::extent(rest, reply, &mut tmp);
+        if out.keep > 0 {
+            let end = match ext {
+                Extent::NotMessage => Some((0, rest.len())),
+                Extent::Complete(e) => Some((line, e.min(rest.len()))),
+                Extent::More(Need::Fin(_)) if fin => Some((line, rest.len())),
+                Extent::More(_) => None,
+            };
+            if let Some((from, to)) = end {
+                out.taken.push(Taken {
+                    data: rest.get(from..to).unwrap_or_default().to_vec(),
+                    reply,
+                    message: !matches!(ext, Extent::NotMessage),
+                    lost: tmp.7.lost,
+                    switched: tmp.7.switched,
+                });
+            }
+        }
         match ext {
             Extent::NotMessage => {
                 if heads.seen && !tmp.7.switched {
@@ -727,11 +837,24 @@ fn scan(
                     heads.pop(false);
                 }
                 let tail = rest.get(start..).unwrap_or(&[]);
+                let start_in_rest = start;
                 let start = seq.wrapping_add(u32::try_from(off + start).unwrap_or(0));
                 let mut p = Pending::begin(start, tail, frame, need, false);
                 p.asked = tmp.7.read.asked;
                 p.response = response;
+                p.reply = reply;
+                p.line = line.saturating_sub(start_in_rest);
                 p.ctype = tmp.7.ctype;
+                if out.keep > 0 {
+                    if tail.len() > out.keep {
+                        out.too_big += 1;
+                        break;
+                    }
+                    p.body = Some(Box::new(Body {
+                        data: tail.to_vec(),
+                        ..Body::default()
+                    }));
+                }
                 if !matches!(need, Need::OneMore | Need::Chunks) {
                     p.chain = tmp.11;
                     p.fields = tmp.0;
@@ -849,7 +972,10 @@ pub(crate) fn feed(
     mode: Mode<'_>,
     heads: &mut Heads,
 ) -> Outcome {
-    let mut out = Outcome::default();
+    let mut out = Outcome {
+        keep: i.keep,
+        ..Outcome::default()
+    };
     let mut behind: &[u8] = &[];
     // A segment with no data is not reassembled, except a FIN that ends a body.
     let to_fin = |p: &Pending| matches!(p.need, Need::Fin(_)) || p.until == usize::MAX;
@@ -935,6 +1061,13 @@ pub(crate) fn feed(
             }
             Need::Nothing => p.add(off, i.payload, i.frame),
         }
+        if let Some(b) = &p.body {
+            if b.data.len() + b.ahead > i.keep {
+                out.too_big += 1;
+                *slot = None;
+                return out;
+            }
+        }
         let begins = off;
         let (length, again, walked) = match step {
             Step::GiveUp => {
@@ -1011,6 +1144,7 @@ pub(crate) fn feed(
                     }
                     heads.push(p.asked);
                 }
+                out.taken.extend(p.taken(p.base + walked, out.lost));
                 out.chain.extend(p.chain.iter().copied());
                 out.http.extend(p.fields.iter().cloned());
                 if out.broken || p.last {
@@ -1056,6 +1190,7 @@ pub(crate) fn feed(
             return out;
         }
         heads.push(p.asked);
+        out.taken.extend(p.taken(length, false));
         out.http = p.fields;
         let off = usize::try_from(i.seq.wrapping_sub(p.start)).unwrap_or(0);
         let cut = length.saturating_sub(off).min(i.payload.len());
@@ -1093,6 +1228,8 @@ fn feed_rest(
     out.http.extend(more.http);
     out.chain.extend(more.chain);
     out.found |= more.found;
+    out.taken.extend(more.taken);
+    out.too_big += more.too_big;
 }
 
 /// The messages of DNS over TCP that wait for bytes, in one direction. Each has its length in front
