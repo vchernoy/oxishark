@@ -225,7 +225,7 @@ def conversations():
 
 
 def messages():
-    """What data from the other side is while a message waits, and messages with an error in them."""
+    """Data from the other side while a message waits, and messages with an error in them."""
     client = 50000
     data = b"\0\1\2"
     response = b"HTTP/1.1 200 OK\r\nContent-Length: 30\r\n\r\n" + b"y" * 30
