@@ -4023,7 +4023,10 @@ cut at any byte); commands `-T pdml` and `-T fields -e tls...`. In about 60,000 
 - `tls.record` and `tls.handshake` are items without a value (`1` in `-T fields`), one per record and one per message.
 - A record with a zero length (alert and ChangeCipherSpec) or above 18432 bytes adds `tls.record.length.invalid`. A record that goes on in the
   next segment shows its bytes so far as `tls.segment.data` (from 5 bytes on), and no record. Bytes that are no record add
-  `tls.ignored_unknown_record`, unless they are text or the connection has had only a ClientHello. 4.4 and 4.6 also take record type 26.
+  `tls.ignored_unknown_record`, unless they are text or the connection has not settled on TLS 1.0 to 1.2 (by a ServerHello or a record other
+  than a ClientHello). In a settled connection, SSL 3.0 included, the version of a record is not looked at; before that, and in TLS 1.3, it
+  has to be 0x0300 to 0x0304. Bytes that look like the start of a cut SSL 2 record are `tls.segment.data`: first byte 0x80 and third byte 1,
+  and while the connection is not settled also a first byte above 0x80 and a third byte 0, 2 or 4 (sweep of 1752 segments in eight states). 4.4 and 4.6 also take record type 26.
 - A handshake message may be spread over records (`openssl s_server -max_send_frag 512`, `tlsf_12_fragments.pcap`). Each piece shows an empty
   `tls.handshake`; the record that completes the message shows `tls.handshake.fragments`, a `tls.handshake.fragment` with the frame of
   each piece, `tls.handshake.fragment.count`, one more `tls.handshake` and the message, then the messages behind it. The header itself may

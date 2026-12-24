@@ -35,8 +35,6 @@ pub(crate) struct State {
     /// A segment of the conversation went to TLS by the heuristic: from then on every segment that
     /// is not text is TLS's (see [`is_text`]).
     pub(crate) bound: bool,
-    /// A whole record with a known version was read: from then on any version is taken.
-    pub(crate) seen: bool,
     /// The `session_id` of the last `ClientHello` (a `ServerHello` that repeats it resumes).
     /// (a hash of it; a clash would show a `tls.resumed` too many).
     client_sid: u32,
@@ -93,6 +91,12 @@ impl State {
             .flatten()
             .map(|f| f.data.len() + 4 * f.frames.len())
             .sum()
+    }
+
+    /// Whether the connection has settled on SSL 3.0 to TLS 1.2: from then on a record of any version
+    /// is taken.
+    pub(crate) fn settled(&self) -> bool {
+        (0x0300..=0x0303).contains(&self.server_version) && !self.v13
     }
 
     pub(crate) fn is_v13(&self) -> bool {
@@ -212,14 +216,15 @@ fn version_ok(version: u16) -> bool {
 }
 
 /// The record header of a TLS port: any known content type with a version from SSL 3.0 to TLS 1.3.
-/// Once the conversation has `seen` such a header the version is not looked at.
-fn record_ok(ty: u8, version: u16, seen: bool) -> bool {
-    (20..=25).contains(&ty) && (seen || version_ok(version))
+/// Once the conversation has `settled` on a version (see [`State::settled`]) that of a record is not
+/// looked at.
+fn record_ok(ty: u8, version: u16, settled: bool) -> bool {
+    (20..=25).contains(&ty) && (settled || version_ok(version))
 }
 
 /// Whether the bytes start with a record of a known type and version.
-pub(crate) fn starts_record(d: &[u8], seen: bool) -> bool {
-    matches!((d.first(), be16(d, 1)), (Some(&t), Some(v)) if record_ok(t, v, seen))
+pub(crate) fn starts_record(d: &[u8], settled: bool) -> bool {
+    matches!((d.first(), be16(d, 1)), (Some(&t), Some(v)) if record_ok(t, v, settled))
 }
 
 /// Whether the payload is text to tshark, which TLS leaves alone: it starts with four printable
@@ -247,14 +252,14 @@ pub(crate) fn record_size(d: &[u8]) -> Option<usize> {
 /// Where the complete records at the start of `d` end (`d` starts at a record). The rest is
 /// `None` when it is empty or no record (the segment carries something else), or a record that
 /// is cut off: `Some` of its start.
-pub(crate) fn complete_end(d: &[u8], seen: bool) -> (usize, bool) {
+pub(crate) fn complete_end(d: &[u8], settled: bool) -> (usize, bool) {
     let mut at = 0;
     loop {
         let Some(rest) = d.get(at..).filter(|r| !r.is_empty()) else {
             return (at, false);
         };
         match record_size(rest) {
-            Some(_) if !starts_record(rest, seen) => return (at, false),
+            Some(_) if !starts_record(rest, settled) => return (at, false),
             Some(n) if n <= rest.len() => at += n,
             // A record that is cut, or fewer bytes than a header, whatever they are.
             Some(_) | None => return (at, true),
@@ -293,9 +298,13 @@ fn records(d: &[u8], st: &mut State, from: Origin, out: &mut Sink<'_>) -> Result
     while let (Some(&ty), Some(version), Some(len)) = (d.get(at), be16(d, at + 1), be16(d, at + 3))
     {
         // (4.4 and later also know the record type of a DTLS acknowledgement)
-        let ack = ty == 26 && !st.compat.is_40_or_42() && (st.seen || version_ok(version));
-        if !(record_ok(ty, version, st.seen) || ack) {
-            if st.server_version != 0 && !d.get(at..).is_some_and(is_text) {
+        let settled = st.settled();
+        let ack = ty == 26 && !st.compat.is_40_or_42() && (settled || version_ok(version));
+        if !(record_ok(ty, version, settled) || ack) {
+            let rest = d.get(at..).unwrap_or_default();
+            if cut_ssl2(rest, settled) {
+                out.put("tls.segment.data", || hex(rest));
+            } else if settled && st.server_version != 0x0300 && !is_text(rest) {
                 out.put("tls.ignored_unknown_record", || "1".to_string());
             }
             return Ok(());
@@ -307,9 +316,8 @@ fn records(d: &[u8], st: &mut State, from: Origin, out: &mut Sink<'_>) -> Result
             out.put("tls.segment.data", || hex(d.get(at..).unwrap_or_default()));
             return Ok(());
         };
-        st.seen |= version_ok(version);
         // (the version of a `ClientHello` record says nothing about the connection)
-        if st.server_version == 0 && !(ty == 22 && body.first() == Some(&1)) {
+        if st.server_version == 0 && !(ty == 22 && matches!(body.first(), None | Some(1))) {
             st.server_version = version;
         }
         out.put("tls.record", || "1".to_string());
@@ -358,6 +366,20 @@ fn records(d: &[u8], st: &mut State, from: Origin, out: &mut Sink<'_>) -> Result
         at = end;
     }
     Ok(())
+}
+
+/// Whether the bytes look like an SSL 2 record that goes on in the next segment: two bytes with
+/// its length, the first one with its top bit set, and a message type (in a `settled` connection only
+/// a short `ClientHello`). Whole SSL 2 records are not read.
+fn cut_ssl2(d: &[u8], settled: bool) -> bool {
+    match (d.first(), d.get(1), d.get(2)) {
+        (Some(&a), Some(&b), Some(&ty)) if a & 0x80 != 0 => {
+            let len = usize::from(u16::from_be_bytes([a & 0x7f, b]));
+            (ty == 1 && (a == 0x80 || !settled) || !settled && matches!(ty, 0 | 2 | 4))
+                && d.len() < 2 + len
+        }
+        _ => false,
+    }
 }
 
 /// An alert record: its level and description when it has the size of a clear one, else a label.
@@ -447,7 +469,9 @@ fn handshake(
     from: Origin,
     out: &mut Sink<'_>,
 ) -> Result<(), Cut> {
-    let record = d.get(at..end).filter(|r| !r.is_empty()).ok_or(Cut)?;
+    let Some(record) = d.get(at..end).filter(|r| !r.is_empty()) else {
+        return Ok(());
+    };
     let node = |out: &mut Sink<'_>| out.put("tls.handshake", || "1".to_string());
     let mut first = true;
     let side = st.side(from.dir, from.server);

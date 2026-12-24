@@ -1481,9 +1481,9 @@ impl Conv {
             return;
         }
         let mark = Mark::new(flagged, ann.ta_flags, seg.compat);
-        let seen = self.tls.seen;
+        let settled = self.tls.settled();
         let step = match self.pair(dir).0.tls.as_deref_mut().filter(|_| desegment) {
-            Some(held) => held.feed((seg.seq, payload, frame), mark, seen),
+            Some(held) => held.feed((seg.seq, payload, frame), mark, settled),
             None if mark == Mark::Plain && (desegment || !flagged) => Step::Alone { skip: 0 },
             None => Step::Dropped,
         };
@@ -1604,13 +1604,13 @@ impl Conv {
         };
         crate::tls::dissect(data, &mut self.tls, from, &mut sink);
         if desegment && !matches!(mark, Mark::Flagged { .. }) {
-            let seen = self.tls.seen;
-            let (end, cut) = crate::tls::complete_end(data, seen);
+            let settled = self.tls.settled();
+            let (end, cut) = crate::tls::complete_end(data, settled);
             if let Some(rest) = data.get(end..).filter(|_| cut) {
                 #[allow(clippy::cast_possible_truncation)]
                 let start = start.wrapping_add(end as u32);
                 let held = self.pair(dir).0.tls.get_or_insert_with(Box::default);
-                held.hold(start, rest.to_vec(), frame, seen);
+                held.hold(start, rest.to_vec(), frame, settled);
             }
         }
         if !note.chain.is_empty() {
