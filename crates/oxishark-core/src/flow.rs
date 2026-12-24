@@ -1455,7 +1455,7 @@ impl Conv {
         // A protocol that may wait for whole messages: whether the byte of the probe belongs to
         // one that several segments make up is not known, so nothing is shown for it.
         let waits = match seg.waits {
-            Waits::Maybe => true,
+            Waits::Maybe | Waits::Length(_) => true,
             Waits::Ssh => self.pair(dir).0.ssh.waits(),
             Waits::No => self.http_upgraded || seg.hart != crate::http::Hart::No,
         };
@@ -1464,6 +1464,9 @@ impl Conv {
                 ann.loose = Loose::None;
             }
             ann.drop_chain |= ann.findings() & flag::ZERO_WINDOW_PROBE != 0;
+            if ann.loose == Loose::None && payload.is_some_and(|p| seg.waits.cuts(p)) {
+                ann.loose = Loose::Unread;
+            }
         }
         let pending = prefs.desegment && self.pair(dir).0.reasm.is_some();
         // The middle of a TLS record is not looked at by HTTP, whatever its bytes spell.

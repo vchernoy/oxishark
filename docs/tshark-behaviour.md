@@ -566,6 +566,8 @@ observed, not necessarily its intent.
   **FIN.** A response that runs to the FIN whose headers were completed by a later segment, with no new data after that one, does not
   end at the FIN. The layers of a message that a FIN ends come behind the reassembly's (`tcp.segments` in front of `http`), on 4.6 only when
   the FIN has no data of its own.
+- **Protocols whose messages start with a length of four bytes** (SAP on ports 3200 and 40000, Kerberos on 88; 21 payloads, 4.2.2, 4.4.7 and
+  4.6.4): with reassembly on a first segment shorter than its first message shows no layer above `tcp`, so `GET /` on port 40000 shows nothing.
 - **Channels of RPC over HTTP** (#856; 4.2.2 and 4.6.4): `RPC_IN_DATA` and `RPC_OUT_DATA` requests with a `Content-Length` of 131072 or more
   do not wait for their body, a `POST` with the same length does. `RPC_CONNECT` and `CCM_POST` are methods too.
 - **`Transfer-Encoding` values** (#87; 4.2.2, 4.4.7 and 4.6.4; 25 values with and without `Content-Length`, one to three segments). What is

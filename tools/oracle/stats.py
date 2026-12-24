@@ -83,7 +83,7 @@ PHS_MIN = {
     "synthetic": 89.0,
     "loopback": 100.0,
     "reasm": 100.0,
-    "reasm_edge": 92.0,
+    "reasm_edge": 100.0,
     "generated": 51.0,
     "detect": 24.0,
 }
@@ -92,8 +92,8 @@ PHS_MIN_42 = {
     "synthetic": 93.0,
     "loopback": 100.0,
     "reasm": 100.0,
-    "reasm_edge": 92.0,
-    "generated": 73.0,
+    "reasm_edge": 100.0,
+    "generated": 75.0,
     "detect": 27.0,
 }
 

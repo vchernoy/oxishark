@@ -998,13 +998,8 @@ fn message(
     let kind = if head_reply {
         Body::Ignored { no_body }
     } else if no_body || kind_request && !notify {
-        // The channels of RPC over HTTP promise up to 2 GiB and stay open: their body is not waited
-        // for (observed: from 128 KiB on, 4.2.2 and 4.6.4).
-        let channel = coding != Coding::Chunked
-            && length.is_some_and(|n| n >= 128 * 1024)
-            && matches!(method(first), Some(b"RPC_IN_DATA" | b"RPC_OUT_DATA"));
         Body::None {
-            waits: !no_body && !channel,
+            waits: !no_body && !stays_open(first, length, coding),
         }
     } else {
         Body::ToTheEnd {
@@ -1013,6 +1008,14 @@ fn message(
         }
     };
     body_step(d, body, (cut, desegment), (kind, length, coding), f)
+}
+
+/// Whether a request opens a channel of RPC over HTTP: it promises up to 2 GiB and stays open, and its
+/// body is not waited for (observed: from 128 KiB on, 4.2.2 and 4.6.4).
+fn stays_open(first: &[u8], length: Option<u64>, coding: Coding) -> bool {
+    coding != Coding::Chunked
+        && length.is_some_and(|n| n >= 128 * 1024)
+        && matches!(method(first), Some(b"RPC_IN_DATA" | b"RPC_OUT_DATA"))
 }
 
 /// What the headers say about the body when they give neither a length nor chunks.
