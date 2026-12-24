@@ -178,9 +178,10 @@ fn retransmission_and_the_unacked_data_it_repeats() {
     }
 }
 
-/// 4.6 keeps a fast retransmission from its dissector, here TLS.
+/// 4.6 keeps a fast retransmission of data in front of what was read before from its dissector, here
+/// TLS (one that completes a message is read, see `tcp_loss.rs`).
 #[test]
-fn a_fast_retransmission_is_not_dissected() {
+fn a_fast_retransmission_that_joins_nothing_is_not_dissected() {
     let server = (2, 443);
     let segs = vec![
         (0, Seg::new(C, server, 100, 0, SYN, 0)),

@@ -20,6 +20,13 @@ const FIN: u8 = 0x01;
 /// Where the server's data is cut into pieces.
 const CUTS: [usize; 6] = [0, 30, 80, 180, 280, 330];
 
+/// A TLS record with this much application data.
+fn record(len: u8) -> Vec<u8> {
+    let mut r = vec![23, 3, 3, 0, len];
+    r.resize(5 + usize::from(len), 0xaa);
+    r
+}
+
 fn dns(ident: u8, answer: bool, size: usize) -> Vec<u8> {
     let flags = if answer { [0x81, 0x80] } else { [1, 0] };
     let mut m = vec![0, ident, flags[0], flags[1], 0, 1, 0, 0, 0, 0, 0, 0, 4];
@@ -55,6 +62,7 @@ fn talk(kind: &str) -> (Vec<u8>, Vec<u8>) {
             let data = sizes.iter().flat_map(|&(n, size)| dns(n, true, size));
             return (dns(9, false, 0), data.collect());
         }
+        "tls" => return (record(20), [record(60), record(220), record(95)].concat()),
         _ => unreachable!("{kind}"),
     };
     (get, reply.into_bytes())
@@ -111,7 +119,8 @@ impl Talk {
                 id.to_string()
             })
             .collect();
-        let (codes, ids) = (all("http.response.code"), ids.join(","));
+        let ids = ids.join(",") + &all("tls.record.length");
+        let codes = all("http.response.code");
         let (length, segments) = (all("tcp.reassembled.length"), all("tcp.segment"));
         let shows = ![&codes, &ids, &length].iter().all(|v| v.is_empty());
         if !client && shows {
@@ -129,7 +138,11 @@ fn play(compat: Compat, kind: &str, script: &str) -> String {
     let mut t = Talk {
         flows: Flows::new(Prefs::default(), Limits::default()),
         compat,
-        port: if kind == "dns" { 53 } else { 80 },
+        port: match kind {
+            "dns" => 53,
+            "tls" => 443,
+            _ => 80,
+        },
         frames: 0,
         now: 0,
         seen: String::new(),
@@ -206,4 +219,50 @@ fn like_tshark_4_2_and_4_4() {
 fn like_tshark_4_6() {
     let golden = include_str!("golden/tcp_loss_4.6.txt");
     check(golden, &[Compat::V46Early, Compat::V46]);
+}
+
+/// A fast retransmission that fills the hole of a waiting message completes it, on 4.6 too, where
+/// one of data seen before is not read by itself (tshark 4.2.2, 4.4.7 and 4.6.4 alike).
+#[test]
+fn a_fast_retransmission_completes_the_message_it_belongs_to() {
+    for (kind, script, want) in [
+        // The last segment of the response is the one sent again.
+        (
+            "length",
+            "0 1 3 4 5 ddd2 2 a F",
+            "9=404:: 14=200:351:5,6,14,7,8,9",
+        ),
+        ("length", "0-1 3-5 ddd2 2 F", "6=404:: 11=200:351:5,11,6"),
+        (
+            "dns",
+            "0 1 3 4 5 ddd2 2 a F",
+            "5=0:: 7=2:: 9=3,4:229:7,8,9 14=1:179:5,6,14,7",
+        ),
+        (
+            "tls",
+            "0 1 3 4 5 ddd2 2 a F",
+            "6=60:65:5,6 9=95:100:8,9 14=220:225:6,14,7,8",
+        ),
+        ("tls", "0-1 3-5 ddd2 2 F", "5=60:: 6=95:: 11=220:225:5,11,6"),
+        // It completes nothing here, and the segments behind it do.
+        (
+            "tls",
+            "0 1 2 3 4 ddd2 2-3 5 F",
+            "6=60:65:5,6 9=220:225:6,7,8,9 15=95:100:9,15",
+        ),
+    ] {
+        for compat in [
+            Compat::V40,
+            Compat::V42,
+            Compat::V44,
+            Compat::V46Early,
+            Compat::V46,
+        ] {
+            assert_eq!(
+                play(compat, kind, script),
+                want,
+                "{compat:?} {kind} {script}"
+            );
+        }
+    }
 }

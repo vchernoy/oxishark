@@ -4255,6 +4255,10 @@ records of 0 to 200 bytes on port 443 and on port 9443, where only the heuristic
 - **A repeated segment** of a waiting record is listed and counted. A repeat of the first segment is not, unless it is flagged and
   reaches past the end of the record. After a repeat while fewer than 5 bytes are held, the next segment is listed twice and does not
   complete anything (as with HTTP). A spurious retransmission counts like a segment that is not flagged.
+- **A fast retransmission** that fills the hole of a waiting record completes it and shows it on all three releases (records of 60, 220 and
+  95 bytes, bytes 80 to 180 lost and sent again behind three duplicate ACKs: `tls.record.length` 220, `tcp.reassembled.length`
+  225), as it does for HTTP and DNS. When it also repeats the record behind that one, tshark up to 4.4 shows the first record only and
+  oxishark both. One that belongs to no waiting record is read up to 4.4, and on 4.6 only when its data is new.
 - **Reassembled data ends where the last whole record ended.** A later segment that starts before that point and reaches past it
   is looked at from that point on.
 - Rare differences are left (#836). An SSL 2 header at the start of a conversation is not modelled (#796).
