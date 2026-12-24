@@ -1403,8 +1403,8 @@ impl Conv {
         plan: &FieldPlan,
         ann: &mut Annotation,
     ) {
-        // A protocol that waits for whole messages: whether the last byte was the end of one, and
-        // the byte of a window probe makes one, is not known. Mostly it is not.
+        // A protocol that may wait for whole messages: whether the byte of the probe belongs to
+        // one that several segments make up is not known, so nothing is shown for it.
         let waits = match seg.waits {
             Waits::Maybe => true,
             Waits::Ssh => self.pair(dir).0.ssh.waits(),
