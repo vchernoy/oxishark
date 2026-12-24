@@ -523,6 +523,8 @@ struct Conv {
     http_upgraded: bool,
     handshake_rtt: Ns,
     last_syn_ts: Ns,
+    /// [`Conv::reasm_size`] after the last segment.
+    held: usize,
     /// The frame that last touched the conversation (for eviction).
     last_frame: u32,
 }
@@ -1230,7 +1232,7 @@ impl Flows {
                 if !keep {
                     gone += 1;
                     released += c.dirs.iter().map(|d| d.unacked.len()).sum::<usize>();
-                    released_reasm += c.reasm_size();
+                    released_reasm += c.held;
                 }
                 keep
             });
@@ -1386,7 +1388,7 @@ impl Flows {
             }
         }
         let mut before = conv.dirs.iter().map(|d| d.unacked.len()).sum::<usize>();
-        let mut before_reasm = conv.reasm_size();
+        let mut before_reasm = conv.held;
         if start_new {
             // The old conversation (and its unacknowledged segments) is replaced.
             **conv = Conv::new(next_stream(), seg.compat);
@@ -1440,6 +1442,7 @@ impl Flows {
         }
         let after = conv.dirs.iter().map(|d| d.unacked.len()).sum::<usize>();
         let after_reasm = conv.reasm_size();
+        conv.held = after_reasm;
         self.segments = (self.segments + after).saturating_sub(before);
         self.reasm_bytes = (self.reasm_bytes + after_reasm).saturating_sub(before_reasm);
         if self.map.len() > self.limits.max_flows
@@ -2202,12 +2205,17 @@ impl Conv {
             http_upgraded: false,
             handshake_rtt: 0,
             last_syn_ts: 0,
+            held: 0,
             last_frame: 0,
         }
     }
 
     /// Bytes the reassembly holds for this conversation.
     fn reasm_size(&self) -> usize {
+        let nothing = |d: &Dir| d.reasm.is_none() && d.tls.is_none() && d.dns.is_none();
+        if self.web.is_none() && self.dirs.iter().all(nothing) {
+            return 0;
+        }
         self.dirs
             .iter()
             .map(|d| {
