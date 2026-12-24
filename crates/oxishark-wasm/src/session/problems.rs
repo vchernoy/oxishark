@@ -177,7 +177,7 @@ pub(super) const GROUPS: &[Group] = &[
 
 /// A Problems pass: the compiled filter of every group and its count.
 pub(super) struct Problems {
-    filters: Vec<Filter>,
+    pub(super) filters: Vec<Filter>,
     counts: Vec<u64>,
 }
 

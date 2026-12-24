@@ -141,6 +141,8 @@ pub struct FieldPlan(Option<Arc<Selection>>, Unread);
 enum Unread {
     #[default]
     Nothing,
+    /// Nothing, but certificates are marked and not read (see [`FieldPlan::certificates_later`]).
+    Later,
     Certificates,
     /// All fields of TLS, those of certificates too.
     Tls,
@@ -276,7 +278,21 @@ impl FieldPlan {
 
     /// Whether certificates have to be read for the fields that are kept.
     pub(crate) fn wants_certificates(&self) -> bool {
-        self.unread() == Unread::Nothing
+        self.unread() <= Unread::Later
+    }
+
+    /// See [`FieldPlan::certificates_later`].
+    pub(crate) fn reads_later(&self) -> bool {
+        self.unread() == Unread::Later
+    }
+
+    /// The plan for a conversation table whose notes are kept ([`crate::Flows::set_plan`]). It keeps
+    /// every field, but a note does not hold those of a certificate, which take much more room than
+    /// the certificate: [`crate::Note::apply`] reads them when the frame's plan keeps them, with the
+    /// same result.
+    #[must_use]
+    pub fn certificates_later() -> Self {
+        Self(None, Unread::Later)
     }
 
     /// Whether a field of TLS is kept.
@@ -989,6 +1005,11 @@ impl Fields {
     /// Counts an item of the tree whose field is not kept.
     pub(crate) fn skip_item(&mut self) {
         self.15 += 1;
+    }
+
+    /// See [`FieldPlan::reads_later`].
+    pub(crate) fn reads_later(&self) -> bool {
+        self.8.reads_later()
     }
 
     /// See [`FieldPlan::wants_certificates`].

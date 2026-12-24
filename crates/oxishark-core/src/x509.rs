@@ -9,6 +9,7 @@
 
 use crate::dissect::Compat;
 use crate::tls::{Sink, bytes, utc};
+use std::cell::Cell;
 use std::fmt::Write as _;
 
 const BOOLEAN: u8 = 0x01;
@@ -196,6 +197,8 @@ pub(crate) struct Der<'d> {
     data: &'d [u8],
     at: usize,
     end: usize,
+    /// Learns how far into the data its elements go.
+    reach: Option<&'d Cell<usize>>,
 }
 
 impl<'d> Der<'d> {
@@ -204,7 +207,23 @@ impl<'d> Der<'d> {
             data,
             at: 0,
             end: data.len(),
+            reach: None,
         }
+    }
+
+    pub(crate) fn watched<'w>(self, reach: &'w Cell<usize>) -> Der<'w>
+    where
+        'd: 'w,
+    {
+        Der {
+            reach: Some(reach),
+            ..self
+        }
+    }
+
+    /// Whether so much of the data ends before this part does.
+    pub(crate) fn holds(self, reach: usize) -> bool {
+        reach <= self.end
     }
 
     /// The element at `at`, whatever it is; nothing if the data ends in it. It belongs to an entry
@@ -219,7 +238,12 @@ impl<'d> Der<'d> {
         over: &mut usize,
     ) -> Option<(Self, bool)> {
         let limit = data.len().min(end.saturating_add(*over));
-        let one = |end| Self { data, at, end };
+        let one = |end| Self {
+            data,
+            at,
+            end,
+            reach: None,
+        };
         if let Ok(element) = Element::at(data, at, limit) {
             *over -= element.next.saturating_sub(end);
             return Some((one(element.next), true));
@@ -255,11 +279,16 @@ impl<'d> Der<'d> {
             return Err(Stop::Other);
         }
         let limit = self.data.len().min(self.end + OVERLAP);
-        let element = Element::at(self.data, self.at, limit)?;
+        let element = Element::at(self.data, self.at, limit);
+        if let Some(reach) = self.reach {
+            // (one that does not end may have been looked for up to the limit)
+            let to = element.as_ref().map_or(limit, |e| e.next);
+            reach.set(reach.get().max(to));
+        }
+        let element = element?;
         self.at = element.next;
-        let data = self.data;
         let (at, end) = element.body;
-        Ok((element.tag, Self { data, at, end }))
+        Ok((element.tag, Self { at, end, ..*self }))
     }
 
     /// The contents of an element that need not be there: nothing, and the cursor stays, if the

@@ -753,6 +753,13 @@ fn add_wanted(f: &mut Fields, pairs: &[(&'static str, String)]) {
 }
 
 impl Annotation {
+    /// See [`crate::Note::compact`].
+    pub(crate) fn compact(&mut self) {
+        if let Some(list) = &mut self.tls {
+            list.shrink_to_fit();
+        }
+    }
+
     /// The analysis flags of the segment (`flag::*`), 0 when the analysis is off.
     fn findings(&self) -> u16 {
         if self.analyze { self.ta.flags } else { 0 }
@@ -834,7 +841,7 @@ impl Annotation {
                 i += 1;
                 i <= at || !crate::tls::is_field(name)
             });
-            add_wanted(f, t);
+            crate::tls::add_fields(f, t);
         }
         if let Some(r) = reasm.filter(|r| !self.drop_payload || r.show_flagged) {
             add_wanted(f, &r.http);

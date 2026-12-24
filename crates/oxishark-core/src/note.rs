@@ -94,6 +94,15 @@ impl Note {
         }
     }
 
+    /// Gives back the room that its lists have left, for a note that is kept.
+    #[must_use]
+    pub fn compact(mut self) -> Self {
+        if let Self::Segment(note) = &mut self {
+            note.compact();
+        }
+        self
+    }
+
     /// The same note as one or two light ones, to apply in this order; `None` when it holds more.
     #[must_use]
     pub fn light(&self) -> Option<(LightNote, Option<LightNote>)> {

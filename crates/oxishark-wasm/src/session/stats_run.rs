@@ -21,7 +21,7 @@ use super::{Session, Store, from_js, js_num};
 use crate::push_json_str;
 use crate::summary::{Need, resolve};
 use oxishark_core::Frame;
-use oxishark_core::dissect::{Compat, FieldPlan, Fields};
+use oxishark_core::dissect::{Compat, FieldPlan};
 use oxishark_core::hierarchy::{Hierarchy, SsdpConversations, shows_frame};
 use oxishark_core::iostat::{IoSpec, IoStat};
 use oxishark_core::stats::{Kind, Proto, Spec, Table, UdpFragments};
@@ -58,6 +58,8 @@ pub(super) struct StatRun {
     next: usize,
     total: usize,
     error: Option<String>,
+    /// What a counted frame is dissected for.
+    plan: FieldPlan,
 }
 
 /// `{"ok":false,"message":".."}`.
@@ -102,12 +104,6 @@ fn kind_name(spec: &Spec) -> (&'static str, &'static str) {
 
 fn push_f64(out: &mut String, v: f64) {
     let _ = write!(out, "{v}");
-}
-
-/// The fields of frame `i` with what the statistics taps see (dissected completely, as the CLI does
-/// for `-z`), plus what its conversation adds.
-fn taps_fields(store: &Store, i: usize, fr: &Frame<'_>) -> Fields {
-    store.dissect_record(&FieldPlan::default(), i, fr, true)
 }
 
 fn push_hierarchy(out: &mut String, tree: &Hierarchy) {
@@ -205,9 +201,9 @@ impl StatRun {
         // The Problems tab counts what each group's filter shows in the packet list, so it
         // dissects like the packet filter does (without the statistics taps).
         let mut fields = if matches!(self.stat, Stat::Problems(_)) {
-            session.store.fields(i, fr)
+            session.store.fields_with(&self.plan, i, fr)
         } else {
-            taps_fields(&session.store, i, fr)
+            session.store.dissect_record(&self.plan, i, fr, true)
         };
         if let Some(frag) = self.fragments.as_mut() {
             if !frag.observe(&mut fields) {
@@ -443,6 +439,13 @@ impl Session {
         } else {
             return failure("unknown statistic");
         };
+        // As the CLI does for `-z`: the statistics read any field but those of TLS, which only filters
+        // do.
+        let groups = match &stat {
+            Stat::Problems(p) => p.filters.as_slice(),
+            _ => &[],
+        };
+        let plan = FieldPlan::all_but_unread(compiled.iter().chain(groups).map(super::plan_of));
         let total = self.store.len();
         let (needed, known) = compiled
             .as_ref()
@@ -454,6 +457,7 @@ impl Session {
             known,
             stat,
             filter: compiled,
+            plan,
             fragments,
             next: 0,
             total,

@@ -7,9 +7,10 @@
 //! tshark 4.2.2, 4.4.7 and 4.6.4 (`docs/tshark-behaviour.md`, "TLS handshake messages").
 
 use crate::dissect::Compat;
-use crate::tls::{Sink, State, be16, be24, bytes, hex, utc};
+use crate::tls::{LATER, Sink, State, be16, be24, bytes, hex, utc};
 use crate::tls_ja::{Hello, fingerprints};
 use crate::x509::{Der, Structure, Tree};
+use std::cell::Cell;
 
 /// The data ended inside a field: nothing more of the segment is shown.
 pub(crate) struct Cut;
@@ -1329,7 +1330,7 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
             self.out
                 .put("tls.handshake.certificate", || bytes(der.bytes()));
             if whole && self.reads_trees() {
-                self.show(der, Structure::Certificate)?;
+                self.certificate(der)?;
             }
             at = e;
             if v13 {
@@ -1351,6 +1352,21 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
         }
         let (der, whole) = Der::element(self.d, at, end, &mut self.st.over).ok_or(Cut)?;
         if whole { self.show(der, what) } else { Ok(()) }
+    }
+
+    fn certificate(&mut self, der: Der<'_>) -> Read<()> {
+        if self.out.reads_later() {
+            // (the bytes behind it that a damaged one reaches would not be there later)
+            let reach = Cell::new(0);
+            let mut nothing = Sink::Nothing;
+            let read = Tree::new(&mut nothing, self.compat, timestamp_list)
+                .read(Structure::Certificate, der.watched(&reach));
+            if der.holds(reach.get()) {
+                self.out.put(LATER, String::new);
+                return if read { Ok(()) } else { Err(Cut) };
+            }
+        }
+        self.show(der, Structure::Certificate)
     }
 
     fn show(&mut self, der: Der<'_>, what: Structure) -> Read<()> {
@@ -1656,6 +1672,13 @@ const HELLO_RETRY: [u8; 32] = [
     0xcf, 0x21, 0xad, 0x74, 0xe5, 0x9a, 0x61, 0x11, 0xbe, 0x1d, 0x8c, 0x02, 0x1e, 0x65, 0xb8, 0x91,
     0xc2, 0xa2, 0x11, 0x16, 0x7a, 0xbb, 0x8c, 0x5e, 0x07, 0x9e, 0x09, 0xe2, 0xc8, 0xa8, 0x33, 0x9c,
 ];
+
+/// Reads the bytes of a certificate into its fields.
+pub(crate) fn certificate(d: &[u8], compat: Compat, out: &mut Sink<'_>) {
+    if let Some((der, _)) = Der::element(d, 0, d.len(), &mut 0) {
+        Tree::new(out, compat, timestamp_list).read(Structure::Certificate, der);
+    }
+}
 
 /// The signed certificate timestamps inside a certificate.
 fn timestamp_list(d: &[u8], compat: Compat, out: &mut Sink<'_>) {

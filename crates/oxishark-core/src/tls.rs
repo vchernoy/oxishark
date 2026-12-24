@@ -215,6 +215,8 @@ pub(crate) fn in_certificate(name: &str) -> bool {
 pub(crate) enum Sink<'a> {
     Frame(&'a mut Fields),
     List(&'a mut Vec<(&'static str, String)>, &'a FieldPlan),
+    /// Nowhere: to see how far a structure can be read.
+    Nothing,
 }
 
 impl Sink<'_> {
@@ -222,6 +224,7 @@ impl Sink<'_> {
         match self {
             Self::Frame(f) => f.wants_tls() && f.wants(name),
             Self::List(_, plan) => plan.wants_tls() && plan.wants(name),
+            Self::Nothing => false,
         }
     }
 
@@ -230,7 +233,13 @@ impl Sink<'_> {
         match self {
             Self::Frame(f) => f.wants_certificates(),
             Self::List(_, plan) => plan.wants_certificates(),
+            Self::Nothing => false,
         }
+    }
+
+    /// See [`FieldPlan::reads_later`].
+    pub(crate) fn reads_later(&self) -> bool {
+        matches!(self, Self::List(_, plan) if plan.reads_later())
     }
 
     pub(crate) fn put(&mut self, name: &'static str, value: impl FnOnce() -> String) {
@@ -242,6 +251,7 @@ impl Sink<'_> {
                     v.push((name, value()));
                 }
             }
+            Self::Nothing => {}
         }
     }
 }
@@ -308,6 +318,36 @@ pub(crate) fn complete_end(d: &[u8], settled: bool) -> (usize, bool) {
             Some(_) | None => return (at, true),
         }
     }
+}
+
+/// Stands behind a `tls.handshake.certificate` whose fields a note leaves out (see
+/// [`FieldPlan::certificates_later`]): they are read from its value.
+pub(crate) const LATER: &str = "tls.handshake.certificate later";
+
+/// Adds the TLS fields of a note that the plan of `f` keeps.
+pub(crate) fn add_fields(f: &mut Fields, pairs: &[(&'static str, String)]) {
+    let mut before = "";
+    for (name, value) in pairs {
+        if *name != LATER {
+            if f.wants_field(name) {
+                f.0.push((name, value.clone()));
+            }
+        } else if f.reads_later() {
+            f.0.push((LATER, String::new()));
+        } else if f.wants_certificates() {
+            crate::tls_handshake::certificate(&unhex(before), f.compat(), &mut Sink::Frame(f));
+        }
+        before = value;
+    }
+}
+
+/// The bytes that [`bytes`] wrote.
+fn unhex(text: &str) -> Vec<u8> {
+    let digit = |c: u8| char::from(c).to_digit(16).unwrap_or_default().to_le_bytes()[0];
+    text.as_bytes()
+        .chunks(2)
+        .map(|pair| pair.iter().fold(0, |n, &c| n << 4 | digit(c)))
+        .collect()
 }
 
 /// The number of the TLS conversation, which tshark shows from 4.6.

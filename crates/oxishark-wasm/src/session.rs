@@ -501,6 +501,8 @@ impl Session {
             flows: {
                 let mut flows = Flows::new(Prefs::default(), Limits::default());
                 flows.set_ip_defrag(true);
+                // The notes stay for as long as the capture is open.
+                flows.set_plan(FieldPlan::certificates_later());
                 flows
             },
             restore_buf: Vec::new(),
@@ -535,7 +537,7 @@ impl Session {
         packet: PacketMetadata,
     ) {
         let mut fields = Fields::default();
-        FieldPlan::default().extract_with_flags(
+        store.counter.plan.extract_with_flags(
             fr,
             Compat::default(),
             &mut fields,
