@@ -198,6 +198,25 @@ fn a_cut_http_segment_is_short() {
     }
 }
 
+#[test]
+fn a_cut_http_segment_that_starts_with_blank_lines() {
+    for (payload, cut, want) in [
+        (&b"\r\nabc"[..], 4, "ip:tcp:_ws.short"),
+        (b"\r\nabc", 2, "ip:tcp:_ws.short"),
+        (b"\r\nabc", 1, "ip:tcp:_ws.short"),
+        (b"\r\n\0bc", 4, "ip:tcp"),
+        (b"\r\n\r\nHost: a\r\n", 12, "ip:tcp"),
+        (b"\nGET / HTTP/1.1\r\n", 9, "ip:tcp"),
+        (b"\tabc", 3, "ip:tcp"),
+        // Below four bytes nothing looks for a blank line.
+        (b"\r\na", 2, "ip:tcp"),
+        (b"\0bc", 1, "ip:tcp"),
+    ] {
+        let packet = ip(1, 2, 6, false, &tcp((40100, 80), 1, 1, 100, payload));
+        assert_eq!(chains(&[(packet, 40 + cut)]), [want], "{payload:?} {cut}");
+    }
+}
+
 /// Segments of one conversation, `true` for the client's: sequence number and payload.
 fn talk(port: u16, window: u16, segments: &[(bool, u32, &[u8])]) -> Vec<String> {
     let (mut client, mut server) = (1, 1);
@@ -790,4 +809,27 @@ fn a_spurious_retransmission_is_dissected_without_reassembly() {
         let got = chains_with(compat, desegment, &packets);
         assert_eq!(got, ["ip:tcp:http", "ip:tcp", want], "{compat:?}");
     }
+}
+
+#[test]
+fn dns_without_reassembly_goes_on_where_the_message_ends() {
+    let message = dns(&[QUERY, &[0; 41]].concat());
+    let (head, rest) = message.split_at(20);
+    let (middle, end) = rest.split_at(20);
+    let query = dns(QUERY);
+    let sent: Vec<(Vec<u8>, usize)> = [
+        (1, head),
+        // The middle is lost: the end belongs to the message, and what follows does not.
+        (41, end),
+        (63, &query),
+        (21, middle),
+        (84, &query),
+    ]
+    .iter()
+    .map(|&(seq, payload)| whole(ip(1, 2, 6, false, &tcp((40100, 53), seq, 1, 9000, payload))))
+    .collect();
+    assert_eq!(message.len(), 62);
+    let got = chains_with(Compat::V42, false, &sent);
+    let first = "ip:tcp:dns:_ws.unreassembled";
+    assert_eq!(got, [first, "ip:tcp", "ip:tcp:dns", "ip:tcp", "ip:tcp:dns"]);
 }

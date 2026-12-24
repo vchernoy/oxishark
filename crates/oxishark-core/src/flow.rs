@@ -342,14 +342,32 @@ struct Unacked {
 /// What a direction of a DNS over TCP conversation carries over from one segment to the next.
 #[derive(Debug, Default, Clone)]
 struct DnsTcp {
-    /// Without reassembly: bytes of a message begun in an earlier segment, still to come.
+    /// Without reassembly: how far the last message that did not end in its segment reaches from
+    /// `start_seq`, the start of that segment.
     need: usize,
     /// With reassembly: the bytes of an unfinished message (or a lone byte that starts a length),
     /// the frames they came in.
     buf: Vec<u8>,
     frames: Vec<u32>,
-    /// The sequence number of the first byte of `buf`.
+    /// With reassembly: the sequence number of the first byte of `buf`.
     start_seq: u32,
+}
+
+impl DnsTcp {
+    /// Reads a segment without reassembly and returns how much of it is the rest of the message
+    /// that ran past an earlier one.
+    fn read_alone(&mut self, seg: &TcpSeg, payload: &[u8], f: &mut Fields) -> usize {
+        let into = seg.seq.wrapping_sub(self.start_seq) as usize;
+        let inside = (1..self.need).contains(&into);
+        let skip = if inside { self.need - into } else { 0 };
+        let size = payload.len();
+        let left = crate::dns::dissect_tcp(payload, skip, size, seg.mdns, f);
+        if left > 0 && skip < size {
+            self.start_seq = seg.seq;
+            self.need = size + left;
+        }
+        skip
+    }
 }
 
 /// One direction of a conversation.
@@ -2029,8 +2047,7 @@ impl Conv {
             if !prefs.analyze {
                 return; // tshark carries the message over only with the sequence analysis on
             }
-            let skip = st.need;
-            st.need = crate::dns::dissect_tcp(payload, skip, payload.len(), seg.mdns, &mut scratch);
+            let skip = st.read_alone(seg, payload, &mut scratch);
             if skip > 0 {
                 note.chain.clone_from(&scratch.11);
                 note.txs = std::mem::take(&mut scratch.5.dns);
@@ -2257,8 +2274,13 @@ impl Conv {
         out.show_analysis = true;
         // A spurious retransmission loses its application fields on 4.6, and on 4.0 to 4.4 only
         // with reassembly on (the same frame keeps `http.*` with `tcp.desegment_tcp_streams:FALSE`).
+        // So does a fast one on 4.6 without reassembly. (With it, 4.6.4 shows what such a segment
+        // completes and nothing of one that is a repetition; oxishark shows both.)
         let mut dropped = flag::RETRANSMISSION | flag::OUT_OF_ORDER | flag::KEEP_ALIVE;
-        if prefs.desegment || matches!(s.compat, Compat::V46 | Compat::V46Early) {
+        if s.compat.is_46() && !prefs.desegment {
+            dropped |= flag::FAST_RETRANSMISSION;
+        }
+        if prefs.desegment || s.compat.is_46() {
             dropped |= flag::SPURIOUS_RETRANSMISSION;
         }
         out.drop_payload = prefs.analyze && ta.is_some_and(|t| t.flags & dropped != 0);

@@ -4438,6 +4438,20 @@ pub(crate) fn tunnelled(payload: &[u8], seg: TcpSeg, compat: Compat, plan: &Fiel
     f
 }
 
+/// Whether HTTP reads a segment on port 80 to its end, whatever it makes of its start: it does if
+/// the first byte is printable, behind one blank line if there is one (4.2.2, 4.4.7 and 4.6.4,
+/// thirteen starts in front of seven contents, cut in several places). `reported`: its length.
+fn reads_on(d: &[u8], reported: usize) -> bool {
+    let rest = match d {
+        [] => return false,
+        // (the blank line is looked for in four bytes and more)
+        [_] if reported >= 4 => return true,
+        [b'\r', b'\n', rest @ ..] if reported >= 4 => rest,
+        _ => d,
+    };
+    rest.first().is_none_or(|b| matches!(b, 0x20..=0x7e))
+}
+
 /// The payload of a segment. `reported`: its length on the wire.
 #[inline]
 fn tcp_app(
@@ -4474,12 +4488,7 @@ fn tcp_app(
     }
     if candidate {
         crate::http::dissect(payload, false, cut, f);
-        // HTTP reads on to the end of the segment, whatever it made of its start; only bytes
-        // that cannot begin a line stop it.
-        let line = payload.first().is_some_and(|b| {
-            payload.len() == 1 || matches!(b, 0x20..=0x7e | b'\r' | b'\n' | b'\t')
-        });
-        if cut && line {
+        if cut && reads_on(payload, reported.unwrap_or(0)) {
             f.exception(true);
         }
         let read = f.7;
