@@ -7,7 +7,7 @@ use crate::Sink;
 use crate::args::Options;
 use oxiwatch::rules::{self, Rules};
 use oxiwatch::{Logs, save};
-use std::io::{self, BufWriter};
+use std::io::BufWriter;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -83,6 +83,11 @@ impl Spec {
         self.names.iter().flatten().copied().chain(notice)
     }
 
+    /// The run writes log files.
+    pub(crate) fn to_files(&self) -> bool {
+        self.on() && !self.to_stdout()
+    }
+
     /// The logs go to the standard output.
     fn to_stdout(&self) -> bool {
         self.dir.as_deref() == Some(Path::new("-"))
@@ -121,9 +126,10 @@ fn place(path: &Path) -> Option<PathBuf> {
     })
 }
 
-/// The logs of a run. Dropped without [`Run::finish`] it says that there are none: the run failed
-/// before its end.
+/// The logs of a run. Dropped without [`Run::finish`], as the run failed before its end, it says that
+/// there are none. The packets of a live capture do not come again, so its log files are written.
 pub(crate) struct Run<'a> {
+    options: &'a Options,
     spec: &'a Spec,
     logs: Option<Box<Logs>>,
     rules: Rules,
@@ -136,7 +142,12 @@ pub(crate) struct Run<'a> {
 
 impl Drop for Run<'_> {
     fn drop(&mut self) {
-        if self.begun && self.logs.is_some() {
+        if !self.begun || self.logs.is_none() {
+            return;
+        }
+        if self.options.live.is_some() && self.spec.to_files() {
+            let _ = self.write();
+        } else {
             eprintln!("oxishark: no logs written: the run stopped early");
         }
     }
@@ -182,6 +193,7 @@ impl<'a> Run<'a> {
             }
         }
         Ok(Some(Self {
+            options: o,
             spec,
             logs: Some(Box::default()),
             rules,
@@ -204,6 +216,10 @@ impl<'a> Run<'a> {
 
     /// Writes the logs that have rows. `Err` when that failed and the run's exit code has to say so.
     pub(crate) fn finish(mut self) -> Result<(), ExitCode> {
+        self.write()
+    }
+
+    fn write(&mut self) -> Result<(), ExitCode> {
         let names: Vec<_> = self.spec.written().collect();
         let json = self.spec.json == Some(true);
         let mut outputs = self.logs.take().map_or_else(Vec::new, |l| l.finish());
@@ -215,9 +231,10 @@ impl<'a> Run<'a> {
         }
         let mut chosen = outputs.iter().filter(|o| names.contains(&o.spec.path));
         if self.spec.to_stdout() {
-            let mut out = BufWriter::new(io::stdout().lock());
-            return match crate::sink(chosen.try_for_each(|o| o.write(&mut out, &self.opened, json)))
-            {
+            // A signal must still end a live capture when nobody reads.
+            let mut out = BufWriter::new(crate::stdout(self.options));
+            let written = chosen.try_for_each(|o| o.write(&mut out, &self.opened, json));
+            return match crate::sink(written) {
                 Sink::Failed(code) => Err(code),
                 Sink::Ok | Sink::Closed => Ok(()),
             };

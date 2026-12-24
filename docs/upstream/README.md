@@ -24,3 +24,6 @@ release (not yet confirmed by running a newer build). oxishark copies the releas
   loop (`<Name contains a pointer that loops>`).
 - A TCP SACK option shorter than 10 bytes: the D-SACK code reads eight bytes that are not there
   and throws, which hides everything above TCP.
+- `tshark -r file -a filesize:N` stops after the first packet whose record begins at byte N, although N is
+  documented in kB (seen in 4.2.2, 4.4.7 and 4.6.4; not checked in 4.6.10), see
+  [tshark-behaviour.md](../tshark-behaviour.md#live-capture-51).

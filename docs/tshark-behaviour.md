@@ -4282,3 +4282,99 @@ destination port 1-65535 for UDP, TCP and SCTP: the IANA registry lists x11 on t
 ircu on 6665-6669. tshark names only the two end ports of such a range: `Dst Port: x11 (6000)` and
 `x11 (6063)` for UDP and TCP, `ircu (6665)` and `ircu (6669)` for TCP only. Ports inside the range
 (6001, 6062, 6666-6668), the end ports on SCTP and UDP for ircu, and 6062 stay numeric (6064 is a separate registration, ndl-ahp-svc).
+
+## Live capture (#51)
+
+Observed with tshark and dumpcap 4.2.2 on Linux, as root, on `lo` and `eth0`, with UDP datagrams sent to one port and
+`-f "udp port N"`; `tools/oracle/live.py` repeats most of it. The script gives the same result with 4.4.7 and 4.6.4
+apart from what [differs between releases](#live-capture-differences-between-releases).
+
+**Messages.** All on standard error, after a warning about root:
+
+- `Capturing on 'Loopback: lo'` at the start; two interfaces are `'Loopback: lo' and 'any'`, standard input is `'-'`.
+- `N packets captured` (`1 packet captured`) at the end, also with `-q`. With `-Q` neither line is printed. With `-Y` the
+  number is that of the packets which pass the filter: `-c 5 -Y "frame.number==1"` says `1 packet captured`.
+- `N packets dropped from lo` before it, once per interface that lost packets. dumpcap reports the same as
+  `Packets received/dropped on interface 'Loopback: lo': 13/2 (...)`. On `lo` a lost packet counts twice.
+- A failure has dumpcap's text with `tshark:` in front (`There is no device named "nosuch".`, then
+  `(No such device exists)`), `0 packets captured`, and exit code 1. The header of `-E header=y` and the `[]` of `-T json`
+  are still printed, and `-w` leaves no file. A wrong interface number (`There is no interface with that adapter
+  index`) or `-y` name (`The specified data link type "NOPE" isn't valid`) comes before all other lines.
+- tshark exits with 255 and `Child dumpcap process died: Killed` when dumpcap is killed with SIGKILL, and with 0 when
+  dumpcap gets SIGTERM or SIGINT.
+
+**Options.**
+
+- `-i` takes the next argument as its value even when that starts with a dash (`-i -a`: no device named `-a`).
+- A first argument that is no option starts the capture filter, and everything after it belongs to it
+  (`udp port 9 -e frame.len` is one invalid filter). Together with `-f`: exit code 1.
+- `-f`, `-s` and so on before the first `-i` are the default for every interface; after an `-i` they belong to it
+  (`-i lo -i any -f X` filters only `any`). A filter at the end of the line applies to all interfaces.
+- `-a packets:N` is a second `-c`: the smaller number ends the capture, and of several `-a packets` the last one counts.
+  It works with `-r` too. `-a duration:` takes decimals; `x` counts as 0 and `5x` as 5.
+  With 4.2.2 and 4.6.4 `duration: 0.1`, `duration:0.1 ` (spaces), `duration:1:2` and `duration:0x1` end the capture after 0.1 s and 1 s,
+  and with `duration:inf` and `duration:nan` it still ran after 8 s. oxishark refuses all of these (`isn't a number`, exit code 1) and
+  takes `+1`, `.5`, `1.` and `1e0` as tshark does.
+- `-a filesize`, `-b filesize` and `-b files` are read as unsigned: `-1` "isn't a decimal number", 4294967295 is accepted
+  and 4294967296 "is too large (greater than -1)". The other numbers may have a sign and end at 2147483647.
+- `-b nametimenum:2` puts the time before the number in the names of the files (`x_20261224012849_00001.pcapng`). dumpcap's
+  `-h` does not list it.
+- Exit code 1 with a message of its own: `-2`; `-Y` with `-w`; `-w` in a format other than pcap and pcapng; `-a filesize`,
+  `-a files` or `-b` without `-w`; `-b` with `-w -`; `-b files` without another condition.
+- `-y` takes the names that libpcap knows without `DLT_`, in any case. With libpcap 1.10.4 those are 152 (`EN10MB`, `en10mb`, `DOCSIS`);
+  `NOPE`, `DLT_EN10MB`, `1` and an empty name give `The specified data link type "NOPE" isn't valid` and exit code 1, also
+  with `-r`, whether the file exists or not. oxishark has that list for `-r`; with `-i` it leaves the check to dumpcap.
+- With `-r`: `-i`, `-s`, `-p`, `-I`, `-B` and a valid `-y` are ignored, and so is an `-f` after an `-i`, which belongs to that
+  interface. An `-f` before the first `-i` or without any, `-L`, `-b`, `-a files` and `-a duration` give exit code 1.
+- `-r file -a filesize:N` is not ignored: tshark stops early. N counts bytes here, not kB, and is compared with the place
+  where a packet's record begins in the (decompressed) capture. The first record that begins at byte N or later is the last one read.
+  With 60-byte packets in a pcap file (records at 24, 100, 176, ...) `filesize:24` prints 1 packet, 25 to 100 print 2, 101 to 176
+  print 3 and 1000 prints 14, also from `.gz` and from standard input. The last of several values counts, `-Y` does not
+  matter, and with `-2 -R` only packets that the read filter keeps can be the last one. The same in 4.2.2, 4.4.7 and 4.6.4.
+- Without `-i` tshark captures on the first interface that is not loopback. oxishark asks for `-i` instead.
+- `-D` lists dumpcap's interfaces and then tshark's own extcap programs. `-L` lists the default interface without
+  `-i`; an interface that cannot be opened gives exit code 5.
+
+**End of the capture.** SIGINT, SIGTERM and SIGHUP end it with exit code 0, and all packets up to then are printed.
+SIGUSR1 kills tshark. When the reader of its output goes away, tshark notices at the next row, exits with code 2,
+and its dumpcap stays until the next packet that passes the capture filter; oxishark stops both at once. If
+the front end itself is killed with SIGKILL, dumpcap ends at its next packet for both programs.
+An interface that goes down during the capture ends nothing.
+
+- A SIGHUP that is ignored when tshark starts (`nohup`, `trap '' HUP`) stays ignored; SIGINT and SIGTERM end the
+  capture even when they were ignored.
+- dumpcap forgets a SIGTERM that arrives in a short moment of its start, and goes on capturing: 4 of 180 runs that got one signal
+  within 24 ms of their start. oxishark repeats the signal every 0.5 s until dumpcap has ended.
+- When nobody reads the output and the pipe is full, one SIGINT does not end tshark. A second one ends `-w -` with exit code 1
+  (`could not be closed: Interrupted system call`), and not a capture that prints rows. oxishark ends both at the second signal,
+  with exit code 2, and tables or logs that are printed after the capture at the third one.
+
+**Files.** With `-w` the Interface Statistics Block that dumpcap writes at the end is in the file, while `tshark -r file -w
+copy` drops it. The mode is 0600, or 0640 with `-g`. Files of `-b` are `name_00001_YYYYMMDDhhmmss.ext`.
+
+- `-F pcap` with several interfaces (`-i lo -i lo`) or with a pcapng capture on `-i -` writes pcapng without a word.
+- `-w` to a file that cannot be made prints `Capturing on ...`, `The file to which the capture would be saved ("no/such/dir")
+  could not be opened: No such file or directory.` and `0 packets captured`, and gives exit code 1. An existing file is replaced;
+  oxishark refuses that with the same words and exit code 2.
+- With `-r`, `-w no/such/dir` says `The path to the file "no/such/dir" doesn't exist.` with exit code 2 (4.2.2, 4.4.7) or 9 (4.6.4).
+
+**Time to the first row.** A single datagram on a quiet `lo` appears 120 ms after it was sent, in `tshark -l` as in
+`oxishark -l`; without `-l` oxishark adds its 200 ms output window.
+
+### Live capture: differences between releases
+
+Observed with 4.2.2, 4.4.7 and 4.6.4 on `lo`:
+
+| Command | 4.2.2 | 4.4.7 | 4.6.4 |
+| --- | --- | --- | --- |
+| `-F pcap -w x` | pcap with microseconds | pcap with nanoseconds (`nsecpcap`) | as 4.4.7 |
+| `-F nsecpcap -w x` | exit code 1, only pcap or pcapng | written | as 4.4.7 |
+| `-F snoop -w x` | `Live captures can only be saved in pcap or pcapng format.` | the same, then the list of the two formats | as 4.4.7 |
+| `-b bogus:1` | ignored (oxishark refuses it) | `Invalid or unknown -b arg "bogus"` | as 4.4.7 |
+| `-a files:0`, `-b packets:-1` and other wrong numbers | one line, what is wrong with the number | as 4.2.2 | a second line, `Invalid or unknown -a flag "files"` |
+| `-i -` | `Capturing on '-'` | `Capturing on 'Standard input'` | as 4.4.7 |
+| `dumpcap -P` | no message | `'-P' is deprecated; use '-F pcap' to set the output format to pcap.` tshark does not show it | as 4.4.7 |
+| `-w x.gz` | not compressed | `Writing to compressed output is not supported for live captures`, exit code 1 | gzip |
+
+oxishark asks dumpcap for the format, so `-F pcap` has the time stamps that the installed dumpcap writes. With the 4.4
+profile it writes `x.gz` with gzip, as with the 4.6 one, instead of refusing it.

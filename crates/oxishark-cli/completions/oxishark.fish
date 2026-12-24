@@ -8,6 +8,17 @@ end
 complete -c oxishark -n 'test (count (commandline -opc)) -eq 1' -f -a 'table summary'
 complete -c oxishark -n 'test (count (commandline -opc)) -eq 2; and contains -- (commandline -opc)[2] summary table' -F
 complete -c oxishark -s r -r -F
+complete -c oxishark -s i -l interface -x -a "(oxishark -D 2>/dev/null | string replace -r '^[0-9]*\. ([^ ]*).*' '\$1')"
+complete -c oxishark -s f -x
+complete -c oxishark -s s -l snapshot-length -x
+complete -c oxishark -s B -l buffer-size -x
+complete -c oxishark -s y -l linktype -x
+complete -c oxishark -s a -l autostop -x -a 'duration: filesize: files: packets:'
+complete -c oxishark -s b -l ring-buffer -x -a 'duration: filesize: files: interval: packets: printname:'
+complete -c oxishark -f -s p -l no-promiscuous-mode
+complete -c oxishark -f -s I -l monitor-mode
+complete -c oxishark -f -s D -l list-interfaces
+complete -c oxishark -f -s L -l list-data-link-types
 complete -c oxishark -s H -r -F
 complete -c oxishark -s o -x -a '(oxishark --complete-pref)'
 complete -c oxishark -s N -x -a 'n d nd dn t'
