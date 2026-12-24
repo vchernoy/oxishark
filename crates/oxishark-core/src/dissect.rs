@@ -3422,7 +3422,11 @@ fn quote_cut_short(
             if be16(quote, 6).is_some_and(|flags| flags & 0x1fff != 0) {
                 Some(header)
             } else {
-                quote.get(9).map(|&p| header + transport_min(p, compat))
+                quote.get(9).map(|&p| {
+                    let body = quote.get(header..).unwrap_or_default();
+                    let sizes = (reported.saturating_sub(header), 4);
+                    header + transport_min(p, body, sizes, compat)
+                })
             }
         }
         None => return true,
@@ -3468,7 +3472,9 @@ fn quote_needed_v6(quote: &[u8], reported: usize, compat: Compat) -> Option<usiz
         next = *quote.get(at)?;
         at += 8;
     }
-    Some(at + transport_min(next, compat))
+    let body = quote.get(at..).unwrap_or_default();
+    let sizes = (reported.saturating_sub(at), 16);
+    Some(at + transport_min(next, body, sizes, compat))
 }
 
 /// How many bytes of a UDP payload of `n` bytes (4 to 31) a quote must hold for tshark to count the
@@ -3515,18 +3521,46 @@ fn udp_payload_needed(
 }
 
 /// The bytes of a header tshark must see to dissect the protocol without an exception;
-/// `usize::MAX` for the protocols whose whole packet it wants (an approximation), 0 for one it has
-/// no dissector for (swept over every captured length for some sixty protocols on 4.2.2; number 145
-/// has one from 4.6 on).
-fn transport_min(proto: u8, compat: Compat) -> usize {
+/// `usize::MAX / 2` for the protocols whose whole packet it wants (an approximation), 0 for one it
+/// has no dissector for (swept over every captured length for all 256 numbers on 4.2.2, 4.4.7 and
+/// 4.6.4; 145 and 147 have one from 4.6 on). `d`: what is there of the packet, `reported`: its
+/// length, `address`: the size of the addresses of its IP version.
+fn transport_min(
+    proto: u8,
+    d: &[u8],
+    (reported, address): (usize, usize),
+    compat: Compat,
+) -> usize {
+    const WHOLE: usize = usize::MAX / 2;
+    let first = byte(d, 0).unwrap_or(0);
     match proto {
         6 => 20,
         17 | 1 | 50 | 58 => 8,
-        147.. => 0,
-        0 | 4 | 41 | 43 | 44 | 47 | 51 | 60 => usize::MAX / 2,
-        145 if compat.is_46() => usize::MAX / 2,
-        _ if !IP_PROTOS.iter().any(|&(known, _)| known == proto) => 0,
-        _ => usize::MAX / 2,
+        // DCCP: the header, as long as its data offset says; one that is too small ends it.
+        33 => match byte(d, 4).map_or(0, |words| usize::from(words) * 4) {
+            0..=11 => 9,
+            end => end,
+        },
+        // OSPF and PIM: the whole packet of a known version.
+        89 if !matches!(first, 2 | 3) => 14,
+        103 if first >> 4 != 2 => 4,
+        108 => 4,
+        // VRRP: the addresses it counts.
+        112 => {
+            let count = usize::from(byte(d, 3).unwrap_or(0));
+            8 + count.min(reported.saturating_sub(8) / address) * address
+        }
+        // L2TPv3: the session ID of data, or a control message.
+        115 if be32(d, 0) != Some(0) => 4,
+        115 if byte(d, 4).is_none_or(|flags| flags & 0x80 == 0) => 18,
+        // SCTP: a chunk of no length ends the packet.
+        132 if be16(d, 14) == Some(0) => 16,
+        173 => 16,
+        224 => 12,
+        145 | 147 if compat.is_46() => WHOLE,
+        0 | 4 | 41 | 43 | 44 | 47 | 51 | 60 | 89 | 115 | 132 => WHOLE,
+        _ if IP_PROTOS.iter().any(|&(known, _)| known == proto) => WHOLE,
+        _ => 0,
     }
 }
 
