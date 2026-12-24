@@ -1232,7 +1232,12 @@ fn loopback(path: &std::path::Path) -> Result<(), String> {
     let filter = format!("udp dst port {port}");
     let mut child = Command::new(env!("CARGO_BIN_EXE_oxishark"))
         .args(["-n", "-l", "-i", interface, "-f", &filter, "-c", "3"])
-        .args(["-Tfields", "-eframe.number", "-eudp.dstport", "-edata.data"])
+        .args([
+            "-Tfields",
+            "-eframe.number",
+            "-eudp.dstport",
+            "-eudp.length",
+        ])
         .env("PATH", path)
         .env("OXISHARK_COMPAT", "4.2")
         .stdin(Stdio::null())
@@ -1251,7 +1256,9 @@ fn loopback(path: &std::path::Path) -> Result<(), String> {
         std::thread::sleep(Duration::from_millis(50));
     }
     let (code, out, err) = text(&child.wait_with_output().unwrap());
-    if code != Some(0) && out.is_empty() {
+    // Only for what the capture program said: anything else is a failure of this test.
+    let refused = ["permission", "not permitted", "no such device"];
+    if code != Some(0) && refused.iter().any(|r| err.to_lowercase().contains(r)) {
         return Err(format!(
             "this machine cannot capture on {interface}:\n{err}"
         ));
@@ -1259,9 +1266,10 @@ fn loopback(path: &std::path::Path) -> Result<(), String> {
     assert_eq!(code, Some(0), "{err}");
     let rows: Vec<_> = out
         .lines()
-        .map(|l| l.split('\t').take(2).collect::<Vec<_>>())
+        .map(|l| l.split('\t').collect::<Vec<_>>())
         .collect();
-    assert_eq!(rows, [["1", &port], ["2", &port], ["3", &port]], "{out}");
+    let row = |number| [number, port.as_str(), "12"];
+    assert_eq!(rows, [row("1"), row("2"), row("3")]);
     assert!(err.ends_with("3 packets captured\n"), "{err}");
     Ok(())
 }
