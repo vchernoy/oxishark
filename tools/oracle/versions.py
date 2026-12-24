@@ -128,12 +128,12 @@ def table(version, pcap_data, cols):
     if version.doubles_backslashes():
         text = tshark_table.unescape(text)
     rows = []
+    requested = {}
     for ln in text.split("\n")[1:-1]:
         vals = ln.split("\t")
         vals += [""] * (len(cols) - len(vals))
         row = dict(zip(cols, vals, strict=False))
-        if row.get("http.response.code") and not row.get("http.request.method"):
-            row["http.request.uri"] = ""  # 4.6 copies the request URI onto responses
+        tshark_table.drop_copied_uris(row, requested)
         rows.append(row)
     return rows, unsupported
 

@@ -4204,93 +4204,112 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
     if let (Some(src), Some(dst), Some(payload), false) =
         (be16(d, 0), be16(d, 2), d.get(hl..), reset)
     {
-        let cut = reported
-            .and_then(|r| r.checked_sub(hl))
-            .is_some_and(|r| r > payload.len());
-        let ntp = !f
-            .10
-            .as_ref()
-            .is_some_and(|binding| binding.ports.disabled(UdpProtocol::Ntp));
-        let owner = crate::http::segment_owner(src, dst, payload, f.compat(), ntp);
-        let candidate = owner == crate::http::Owner::Http;
-        let hart = crate::http::hart_reached(src, dst, f.compat());
-        if let Some(sg) = f.2.as_deref_mut() {
-            // Where the payload is, for the reassembly (which sees it again, through the frame).
-            sg.app = true;
-            sg.http_candidate = candidate;
-            sg.alljoyn = owner == crate::http::Owner::Alljoyn;
-            sg.dns = owner == crate::http::Owner::Dns;
-            sg.mdns = [src, dst].contains(&5353);
-            sg.hart = hart;
-            sg.cut = cut;
-            sg.payload_at = payload.as_ptr() as usize;
-            sg.payload_len = payload.len();
-        }
-        if owner == crate::http::Owner::Http2 {
-            if let Some(sg) = f.2.as_deref_mut() {
-                sg.http_switch = true;
-            }
-        }
-        if candidate {
-            crate::http::dissect(payload, false, cut, f);
+        let rep = reported.and_then(|r| r.checked_sub(hl));
+        tcp_app(payload, (src, dst), rep, quote, f);
+    }
+}
 
-            if let Some(sg) = f.2.as_deref_mut() {
-                sg.http_switch = f.7.switched;
-            }
+/// The segment `seg` as the protocol inside a CONNECT tunnel sees it: dissected again with the
+/// ports in `seg`, its fields and layers alone.
+pub(crate) fn tunnelled(payload: &[u8], seg: TcpSeg, compat: Compat, plan: &FieldPlan) -> Fields {
+    let mut f = Fields::scratch_for(compat, plan);
+    let (ports, rep) = ((seg.sport, seg.dport), seg.seglen);
+    f.2 = Some(Box::new(seg));
+    tcp_app(payload, ports, rep.map(|n| n as usize), Quote::No, &mut f);
+    f
+}
+
+/// The payload of a segment. `reported`: its length on the wire.
+#[inline]
+fn tcp_app(
+    payload: &[u8],
+    (src, dst): (u16, u16),
+    reported: Option<usize>,
+    quote: Quote,
+    f: &mut Fields,
+) {
+    let cut = reported.is_some_and(|r| r > payload.len());
+    let ntp = !f
+        .10
+        .as_ref()
+        .is_some_and(|binding| binding.ports.disabled(UdpProtocol::Ntp));
+    let owner = crate::http::segment_owner(src, dst, payload, f.compat(), ntp);
+    let candidate = owner == crate::http::Owner::Http;
+    let hart = crate::http::hart_reached(src, dst, f.compat());
+    if let Some(sg) = f.2.as_deref_mut() {
+        // Where the payload is, for the reassembly (which sees it again, through the frame).
+        sg.app = true;
+        sg.http_candidate = candidate;
+        sg.alljoyn = owner == crate::http::Owner::Alljoyn;
+        sg.dns = owner == crate::http::Owner::Dns;
+        sg.mdns = [src, dst].contains(&5353);
+        sg.hart = hart;
+        sg.cut = cut;
+        sg.payload_at = payload.as_ptr() as usize;
+        sg.payload_len = payload.len();
+    }
+    if owner == crate::http::Owner::Http2 {
+        if let Some(sg) = f.2.as_deref_mut() {
+            sg.http_switch = true;
         }
-        if owner == crate::http::Owner::Ntp {
-            ntp_header(payload, f);
+    }
+    if candidate {
+        crate::http::dissect(payload, false, cut, f);
+
+        let read = f.7;
+        if let Some(sg) = f.2.as_deref_mut() {
+            sg.http_switch = read.switched;
+            sg.http_read = read.read;
         }
-        if owner == crate::http::Owner::Dns {
-            crate::dns::dissect_tcp(payload, 0, [src, dst].contains(&5353), f);
-        }
-        if matches!(
-            owner,
-            crate::http::Owner::Other | crate::http::Owner::Alljoyn | crate::http::Owner::Http2
-        ) && !payload.is_empty()
-        {
-            let rep = reported
-                .and_then(|r| r.checked_sub(hl))
-                .unwrap_or(payload.len());
-            match owner {
-                crate::http::Owner::Http2 => f.proto("http2"),
-                crate::http::Owner::Alljoyn => f.proto("ardp"),
-                _ => match tcp_name(src, dst, f.compat(), ntp) {
-                    Some("tls") if quote == Quote::No && crate::tls::is_text(payload) => {
-                        // The flow table needs to know the port is TLS's: the bytes may be the
-                        // middle of a record.
-                        tls_payload(&[], true, (src, dst), f);
-                        f.proto("data");
+    }
+    if owner == crate::http::Owner::Ntp {
+        ntp_header(payload, f);
+    }
+    if owner == crate::http::Owner::Dns {
+        crate::dns::dissect_tcp(payload, 0, [src, dst].contains(&5353), f);
+    }
+    if matches!(
+        owner,
+        crate::http::Owner::Other | crate::http::Owner::Alljoyn | crate::http::Owner::Http2
+    ) && !payload.is_empty()
+    {
+        let rep = reported.unwrap_or(payload.len());
+        match owner {
+            crate::http::Owner::Http2 => f.proto("http2"),
+            crate::http::Owner::Alljoyn => f.proto("ardp"),
+            _ => match tcp_name(src, dst, f.compat(), ntp) {
+                Some("tls") if quote == Quote::No && crate::tls::is_text(payload) => {
+                    // The flow table needs to know the port is TLS's: the bytes may be the
+                    // middle of a record.
+                    tls_payload(&[], true, (src, dst), f);
+                    f.proto("data");
+                }
+                Some(name) => {
+                    f.proto(name);
+                    if name == "tls" {
+                        tls_payload(payload, true, (src, dst), f);
                     }
-                    Some(name) => {
-                        f.proto(name);
-                        if name == "tls" {
-                            tls_payload(payload, true, (src, dst), f);
+                    // Observed: the SSH dissector wants more than four bytes.
+                    if name == "ssh" && rep <= 4 {
+                        f.exception(false);
+                    }
+                }
+                None if payload.len() < rep.min(4) => f.exception(true),
+                // An unclaimed payload inside an ICMP quote is not a hierarchy node.
+                None if quote != Quote::No => {}
+                None if owner == crate::http::Owner::Other && crate::tls::heuristic(payload) => {
+                    f.proto("tls");
+                    tls_payload(payload, false, (src, dst), f);
+                }
+                None => {
+                    if owner == crate::http::Owner::Other {
+                        if let Some(sg) = f.2.as_deref_mut() {
+                            sg.tls_data = true;
                         }
-                        // Observed: the SSH dissector wants more than four bytes.
-                        if name == "ssh" && rep <= 4 {
-                            f.exception(false);
-                        }
                     }
-                    None if payload.len() < rep.min(4) => f.exception(true),
-                    // An unclaimed payload inside an ICMP quote is not a hierarchy node.
-                    None if quote != Quote::No => {}
-                    None if owner == crate::http::Owner::Other
-                        && crate::tls::heuristic(payload) =>
-                    {
-                        f.proto("tls");
-                        tls_payload(payload, false, (src, dst), f);
-                    }
-                    None => {
-                        if owner == crate::http::Owner::Other {
-                            if let Some(sg) = f.2.as_deref_mut() {
-                                sg.tls_data = true;
-                            }
-                        }
-                        f.proto("data");
-                    }
-                },
-            }
+                    f.proto("data");
+                }
+            },
         }
     }
 }

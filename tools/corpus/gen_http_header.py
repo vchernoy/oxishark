@@ -7,7 +7,7 @@
   several segments, requests and responses, also in the middle of a message in the making;
 - chunked bodies far bigger than anything the dissector holds (`Transfer-Encoding:  chunked` with
   two spaces, repeated `Connection` headers), cut into segments anywhere, followed by a second
-  message in the last segment.
+  message in the last segment; among them single chunks of more than 256 KiB (#810).
 Every stream has its own port pair.
 Usage: gen_http_header.py <outdir> <seed>
 """
@@ -91,12 +91,16 @@ def chunked(rnd):
     for name, size, mss in (
         ("big", 300_000, 1380),
         ("big_odd", 270_000, 999),
+        ("one_big_chunk", 270_000, 1447),
+        ("big_chunks", 600_000, 1380),
         ("small_cut_anywhere", 3000, 37),
         ("small_cut_random", 3000, 0),
     ):
         parts, left = [], size
         while left > 0:
             n = min(left, rnd.choice([1, 5, 16, 1000, 16384, 20000]))
+            if "chunk" in name:
+                n = min(left, 270_000)
             parts.append(rnd.randbytes(n))
             left -= n
         body = b"".join(b"%08x\r\n%s\r\n" % (len(p), p) for p in parts) + b"0\r\n\r\n"
