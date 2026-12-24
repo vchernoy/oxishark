@@ -268,13 +268,13 @@ impl<'f> Dissection<'f> {
                 .as_ref()
                 .is_some_and(oxishark_core::dissect::UdpPorts::has_ssdp);
         let taps = !tables.is_empty() || track_ssdp || o.capture_dns || o.text_summary();
-        let mut filters = filter.into_iter().chain(
+        let filters = filter.into_iter().chain(
             tables
                 .iter()
                 .flat_map(|(_, filters)| filters.iter().flatten()),
         );
         let interface = filters.clone().any(uses_interface);
-        let packet = filters.any(|f| {
+        let packet = filters.clone().any(|f| {
             args::PACKET_COLUMNS
                 .iter()
                 .any(|name| f.references_field(name))
@@ -310,7 +310,18 @@ impl<'f> Dissection<'f> {
                 format.is_some() && o.hex.is_none(),
             )
         });
-        let flow_plan = if taps {
+        let certificates = |name: &str| oxishark_core::dissect::depends_on_certificates(name);
+        let flow_plan = if taps
+            && !selectors
+                .iter()
+                .flatten()
+                .any(|(_, spec)| certificates(spec.name))
+            && !oxishark_core::table::COLUMNS
+                .iter()
+                .any(|name| certificates(name) && filters.clone().any(|f| f.references_field(name)))
+        {
+            oxishark_core::dissect::FieldPlan::without_certificates()
+        } else if taps {
             oxishark_core::dissect::FieldPlan::default()
         } else {
             lazy.as_ref()

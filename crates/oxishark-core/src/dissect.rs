@@ -133,7 +133,15 @@ impl Compat {
 /// The fields to keep of each frame: a value no one reads is not rendered. The default keeps
 /// everything. Cheap to clone.
 #[derive(Clone, Debug, Default)]
-pub struct FieldPlan(Option<Arc<Selection>>);
+pub struct FieldPlan(Option<Arc<Selection>>, Unread);
+
+/// What a [`FieldPlan`] leaves out although it keeps everything else.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Unread {
+    #[default]
+    Nothing,
+    Certificates,
+}
 
 /// The names behind a [`FieldPlan`].
 #[derive(Debug)]
@@ -177,6 +185,12 @@ impl Selection {
     }
 }
 
+/// Whether only the certificates of a TLS handshake can give the field `name`.
+#[must_use]
+pub fn depends_on_certificates(name: &str) -> bool {
+    crate::tls::in_certificate(name)
+}
+
 impl FieldPlan {
     /// Compile once for all frames of a capture. Keeps the request method and the response code
     /// too: the HTTP dissector and the reassembly read them back.
@@ -194,10 +208,11 @@ impl FieldPlan {
         protocols: impl Iterator<Item = &'a str>,
     ) -> Self {
         let internal = ["http.request.method", "http.response.code"];
-        Self(Some(Arc::new(Selection::new(
+        let selection = Selection::new(
             NameTable::new(names.chain(internal)),
             NameTable::new(protocols),
-        ))))
+        );
+        Self(Some(Arc::new(selection)), Unread::Nothing)
     }
 
     /// Keeps what either plan keeps.
@@ -239,13 +254,20 @@ impl FieldPlan {
 
     /// Whether certificates have to be read for the fields that are kept.
     pub(crate) fn wants_certificates(&self) -> bool {
-        self.0.as_ref().is_none_or(|s| s.certificates)
+        self.1 == Unread::Nothing && self.0.as_ref().is_none_or(|s| s.certificates)
+    }
+
+    /// The plan that keeps every field but those of certificates (see
+    /// [`depends_on_certificates`]), which take longer to read than all the rest of a handshake.
+    #[must_use]
+    pub fn without_certificates() -> Self {
+        Self(None, Unread::Certificates)
     }
 
     /// Whether both are the same plan object (or keep everything).
     fn same(&self, other: &Self) -> bool {
         match (&self.0, &other.0) {
-            (None, None) => true,
+            (None, None) => self.1 == other.1,
             (Some(a), Some(b)) => Arc::ptr_eq(a, b),
             _ => false,
         }
@@ -3873,9 +3895,11 @@ fn tls_payload(payload: &[u8], registered: bool, ports: (u16, u16), f: &mut Fiel
         sg.tls = Some(registered);
         sg.tls_app = app_port;
     }
+    let mut state = crate::tls::State::on_port(app_port, f.compat());
+    state.alone = true;
     crate::tls::dissect(
         payload,
-        &mut crate::tls::State::on_port(app_port, f.compat()),
+        &mut state,
         crate::tls::Origin {
             dir: 0,
             server: registered.then_some(usize::from(app_port != ports.0)),

@@ -50,6 +50,9 @@ pub(crate) struct State {
     pub(crate) stream: Option<u32>,
     /// A handshake message of each side that goes on in the next record.
     fragments: [Option<Box<Fragments>>; 2],
+    /// A segment seen without its conversation. The fields of certificates need the conversation
+    /// table anyway (see [`crate::depends_on_flows`]), so they are not read twice.
+    pub(crate) alone: bool,
     /// The tshark release to follow.
     compat: Compat,
 }

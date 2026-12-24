@@ -1339,7 +1339,7 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
 
     /// Reads the DER element at `at` into the fields of certificates, if one is asked for.
     fn tree(&mut self, at: usize, what: Structure) -> Read<()> {
-        if !self.out.wants_certificates() {
+        if self.st.alone || !self.out.wants_certificates() {
             return Ok(());
         }
         let der = Der::element(self.d, at).ok_or(Cut)?;
