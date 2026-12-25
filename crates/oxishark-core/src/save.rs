@@ -281,6 +281,78 @@ mod tests {
         }
     }
 
+    /// Writes `records` of (original length, data) as Red Hat 6.1 pcap and reads them back.
+    fn red_hat(
+        sec: u64,
+        snap: u32,
+        records: &[(u32, &[u8])],
+    ) -> (Vec<(u32, usize)>, Option<String>) {
+        let w = CaptureWriter::new(Format::RedHatPcap, false);
+        let mut out = Vec::new();
+        w.header(&mut out, 1, snap, &[]).unwrap();
+        for (orig, data) in records {
+            let mut record = frame(data);
+            (record.ts_sec, record.ts_nsec, record.orig_len) = (sec, 0, *orig);
+            w.packet(&mut out, &record).unwrap();
+        }
+        let cap = crate::read_capture(&out).unwrap();
+        let rows = cap.frames.iter().map(|f| (f.orig_len, f.data.len()));
+        (rows.collect(), cap.warning)
+    }
+
+    #[test]
+    fn red_hat_pcap_reads_back_unless_the_first_header_is_unsound() {
+        // The records of the `writer_roundtrip` fuzz failure of #886.
+        let short = [0, 0, 0, 0, 0, 0, 0, 0xff];
+        let long = [&[0; 133][..], &[0xff]].concat();
+        let max = 1 << 27;
+        for n in 1..=2 {
+            let records = [(max, &short[..]), (134, &long[..])];
+            assert_eq!(
+                red_hat(0, 134, &records[..n]),
+                (vec![(max, 8), (134, 134)][..n].to_vec(), None)
+            );
+        }
+        // Both layouts have this first header, so a fault in it does not tell them apart and the
+        // file is read as plain pcap. tshark 4.2.2 and 4.4.7 do the same with each of them.
+        for (snap, orig) in [(1_862_188_067, 218_157_724), (134, max + 1), (7, 8), (0, 8)] {
+            let (rows, warning) = red_hat(1_000_000_000, snap, &[(orig, &short), (134, &long)]);
+            assert_eq!(rows, [(orig, 8)], "{snap} {orig}");
+            assert_eq!(
+                warning.as_deref(),
+                Some("truncated record after frame 1"),
+                "{snap} {orig}"
+            );
+        }
+    }
+
+    #[test]
+    fn plain_pcap_with_an_unsound_record_can_pass_for_red_hat() {
+        // Found by the fuzz targets while fixing #886, which read plain output as from a pipe. tshark 4.2.2, 4.4.7 and 4.6.4 give
+        // the same six frames for this file and report it as cut short.
+        let w = CaptureWriter::new(Format::Pcap, false);
+        let mut out = Vec::new();
+        w.header(&mut out, 1, 65535, &[]).unwrap();
+        for (orig, n) in [(1 << 26, 0), (43, 134)] {
+            let data = vec![0; n];
+            let mut record = frame(&data);
+            record.orig_len = orig;
+            w.packet(&mut out, &record).unwrap();
+        }
+        let cap = crate::read_capture(&out).unwrap();
+        let rows: Vec<_> = cap
+            .frames
+            .iter()
+            .map(|f| (f.orig_len, f.data.len()))
+            .collect();
+        assert_eq!(rows.first(), Some(&(1 << 26, 0)));
+        assert_eq!(rows.get(1..), Some(&[(0, 0); 5][..]));
+        assert_eq!(
+            cap.warning.as_deref(),
+            Some("truncated record after frame 6")
+        );
+    }
+
     #[test]
     fn modified_pcap_rejects_non_ethernet_before_writing() {
         for format in [Format::ModPcap, Format::RedHatPcap] {
