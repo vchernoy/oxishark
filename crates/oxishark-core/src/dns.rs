@@ -900,6 +900,45 @@ mod tests {
         assert_eq!(few.11.last(), Some(&"_ws.malformed"));
     }
 
+    /// The data of an `A` record by class: an address, a CHAOS domain and number, or nothing.
+    #[test]
+    fn a_record_data_follows_the_class() {
+        let host = b"\x04host\x05local\x00";
+        let run = |compat, class, data: &[u8]| {
+            let mut d = host.to_vec();
+            d.extend_from_slice(data);
+            let mut f = Fields::scratch(compat);
+            f.12 = d.len();
+            let more = a_record(&d, host.len(), class, &mut f);
+            (more, f.0.clone())
+        };
+        let v = crate::Compat::V46;
+        let (more, got) = run(v, 1, &[1, 2, 3, 4]);
+        assert!(more);
+        assert_eq!(got, [("dns.a", "1.2.3.4".to_string())]);
+
+        let mut chaos = host.to_vec();
+        chaos.extend_from_slice(&[1, 2]);
+        let (more, got) = run(v, 3, &chaos);
+        assert!(more);
+        assert_eq!(got[0], ("dns.a.ch.domain", "host.local".to_string()));
+        assert_eq!(got[1].0, "dns.a.ch.addr");
+
+        // The name without its two bytes: the domain shows and the message ends malformed.
+        let (more, got) = run(v, 3, host);
+        assert!(!more);
+        assert_eq!(got, [("dns.a.ch.domain", "host.local".to_string())]);
+
+        let (more, got) = run(v, 4, &[1, 2, 3, 4]);
+        assert!(more);
+        assert_eq!(got, [("dns.a.class.undecoded", "1".to_string())]);
+
+        // 4.0 shows an address whatever the class.
+        let (more, got) = run(crate::Compat::V40, 3, &[1, 2, 3, 4]);
+        assert!(more);
+        assert_eq!(got, [("dns.a", "1.2.3.4".to_string())]);
+    }
+
     #[test]
     fn txt_text_stops_at_nul() {
         assert_eq!(txt_text(b"a\0b"), "a");
