@@ -203,6 +203,8 @@ enum State {
         /// Bytes between each 16-byte record header and the packet data: 8 in the modified
         /// (magic `a1b2cd34`) and Red Hat 6.1 variants, 0 in plain pcap.
         ext: Option<usize>,
+        /// How the two length fields of a record are read for the version of the file header.
+        swap: LengthSwap,
     },
     Pcapng {
         r: Rd,
@@ -214,6 +216,37 @@ enum State {
         opening: bool,
     },
     Done,
+}
+
+/// Whether the captured and the original length of a classic pcap record change places, by the
+/// version in the file header. Observed with tshark 4.2.2 on files built byte by byte: versions
+/// 2.0 to 2.2 and every 543.x swap them in all records, 2.3 swaps them when the captured length
+/// is above the original one, and every other version leaves them alone.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum LengthSwap {
+    Never,
+    Always,
+    WhenCapturedLarger,
+}
+
+impl LengthSwap {
+    fn of_version(major: u16, minor: u16) -> Self {
+        match (major, minor) {
+            (543, _) | (2, 0..=2) => Self::Always,
+            (2, 3) => Self::WhenCapturedLarger,
+            _ => Self::Never,
+        }
+    }
+
+    /// The (captured, original) lengths of the record header at the start of `rec`.
+    fn lengths(self, r: Rd, rec: &[u8]) -> Option<(u32, u32)> {
+        let (incl, orig) = (r.u32(rec, 8)?, r.u32(rec, 12)?);
+        Some(match self {
+            Self::Always => (orig, incl),
+            Self::WhenCapturedLarger if incl > orig => (orig, incl),
+            _ => (incl, orig),
+        })
+    }
 }
 
 /// Records of a classic pcap body that the layout detection looks at (observed with tshark 4.2.2:
@@ -231,7 +264,14 @@ const MAX_RECORD: u32 = 256 * 1024;
 ///
 /// The faults were found by varying one field at a time and comparing the format `captype` 4.2.2
 /// prints (see "Reading modified pcap and Red Hat 6.1 pcap" in docs/tshark-behaviour.md).
-fn layout_faults(r: Rd, body: &[u8], ext: usize, snaplen: u32, eof: bool) -> Result<u32, usize> {
+fn layout_faults(
+    r: Rd,
+    swap: LengthSwap,
+    body: &[u8],
+    ext: usize,
+    snaplen: u32,
+    eof: bool,
+) -> Result<u32, usize> {
     let mut at = 0usize;
     // Bytes the body must hold to go on; a body that ends before them has a cut record.
     let missing = |n: usize| if eof { Ok(1) } else { Err(n) };
@@ -240,9 +280,7 @@ fn layout_faults(r: Rd, body: &[u8], ext: usize, snaplen: u32, eof: bool) -> Res
         if rest.is_empty() && eof {
             return Ok(0);
         }
-        let (Some(usec), Some(incl), Some(orig)) =
-            (r.u32(rest, 4), r.u32(rest, 8), r.u32(rest, 12))
-        else {
+        let (Some(usec), Some((incl, orig))) = (r.u32(rest, 4), swap.lengths(r, rest)) else {
             return missing(at + 16);
         };
         let faults = u32::from(usec >= 1_000_000)
@@ -268,9 +306,29 @@ fn layout_faults(r: Rd, body: &[u8], ext: usize, snaplen: u32, eof: bool) -> Res
 /// bytes. No field tells the layouts apart, so the first three records decide: Red Hat when they
 /// fit its layout better than the plain one. The answer depends only on the bytes of the file,
 /// not on how they arrive, so nothing is decided on a prefix that more bytes could overrule.
-fn red_hat_layout(r: Rd, body: &[u8], snaplen: u32, eof: bool) -> Result<bool, usize> {
-    let plain = layout_faults(r, body, 0, snaplen, eof)?;
-    Ok(plain > 0 && layout_faults(r, body, 8, snaplen, eof)? < plain)
+fn red_hat_layout(
+    r: Rd,
+    swap: LengthSwap,
+    body: &[u8],
+    snaplen: u32,
+    eof: bool,
+) -> Result<bool, usize> {
+    let plain = layout_faults(r, swap, body, 0, snaplen, eof)?;
+    Ok(plain > 0 && layout_faults(r, swap, body, 8, snaplen, eof)? < plain)
+}
+
+/// The error for a block whose trailing length differs from the leading one, and whether it is a
+/// metadata block (exit 3 before the first packet; 2 on 4.2 for a packet or custom block, which are
+/// records, and for any block after the first packet), as observed with tshark 4.2.2.
+fn trailer_mismatch(r: Rd, input: &[u8], btype: u32, blen: usize) -> Option<(String, bool)> {
+    let trailer = r.u32(input, blen - 4).unwrap_or(0) as usize;
+    (trailer != blen).then(|| {
+        let record = matches!(btype, 2 | 3 | 6 | 0x0000_0bad | 0x4000_0bad);
+        (
+            format!("pcapng: total block lengths (first {blen} and second {trailer}) don't match"),
+            !record,
+        )
+    })
 }
 
 /// The format parser, a state machine over a window of bytes: the whole file at once
@@ -402,6 +460,10 @@ impl Decoder {
             network: linktype,
             snaplen: r.u32(input, 16).unwrap_or_default(),
             ext,
+            swap: LengthSwap::of_version(
+                r.u16(input, 4).unwrap_or_default(),
+                r.u16(input, 6).unwrap_or_default(),
+            ),
         };
         Ok(Step::Skip(self.eat(24)))
     }
@@ -460,6 +522,7 @@ impl Decoder {
             network,
             snaplen,
             ext,
+            swap,
         } = self.state
         else {
             return Step::End;
@@ -474,7 +537,7 @@ impl Decoder {
         let ext = if let Some(ext) = ext {
             ext
         } else {
-            let ext = match red_hat_layout(r, input, snaplen, eof) {
+            let ext = match red_hat_layout(r, swap, input, snaplen, eof) {
                 Ok(true) => 8,
                 Ok(false) => 0,
                 Err(n) => return Step::More(n),
@@ -484,18 +547,22 @@ impl Decoder {
             }
             ext
         };
-        let (Some(sec), Some(frac), Some(incl), Some(orig)) = (
-            r.u32(input, 0),
-            r.u32(input, 4),
-            r.u32(input, 8),
-            r.u32(input, 12),
-        ) else {
+        let (Some(sec), Some(frac), Some((incl, orig))) =
+            (r.u32(input, 0), r.u32(input, 4), swap.lengths(r, input))
+        else {
             return if eof {
                 self.truncated_record()
             } else {
                 Step::More(16)
             };
         };
+        if incl > MAX_RECORD {
+            // tshark stops at such a record and reports a damaged capture (exit code 2 on 4.2.2).
+            self.state = State::InvalidMetadata { opening: false };
+            return Step::Warn(format!(
+                "pcap: File has {incl}-byte packet, bigger than maximum of {MAX_RECORD}"
+            ));
+        }
         let incl = incl as usize;
         let Some(end) = (16 + ext).checked_add(incl) else {
             return self.truncated_record();
@@ -572,6 +639,7 @@ impl Decoder {
         Step::Warn(format!("pcapng {name} at byte {} {reason}", self.offset))
     }
 
+    #[allow(clippy::too_many_lines)]
     fn pcapng_block(&mut self, input: &[u8], eof: bool) -> Step {
         let State::Pcapng {
             r: state_r,
@@ -609,6 +677,11 @@ impl Decoder {
         let Some(body) = input.get(8..blen - 4) else {
             return self.bad_block();
         };
+        if let Some((message, metadata)) = trailer_mismatch(r, input, btype, blen) {
+            let opening = metadata && self.count == 0;
+            self.state = State::InvalidMetadata { opening };
+            return Step::Warn(message);
+        }
         *state_r = r;
         if section {
             ifaces.clear();
@@ -2415,8 +2488,8 @@ mod extended_pcap_tests {
         let recs = [(1, 5, &a[..], 44), (2, 0, &b[..], 54), (3, 9, &c[..], 34)];
         let want = [(44, 1, 5000), (54, 2, 0), (34, 3, 9000)];
         for le in [true, false] {
-            // Two and three records: a single one cannot be told from a truncated plain capture.
-            for n in 2..=3 {
+            // One, two and three records (#669).
+            for n in 1..=3 {
                 let (frames, warning) = lens(&build(0xa1b2_c3d4, le, 8, &recs[..n]));
                 assert_eq!(warning, None, "{n} records");
                 assert_eq!(frames, want[..n], "{n} records");
@@ -2426,6 +2499,115 @@ mod extended_pcap_tests {
             assert_eq!((frames, warning), (want.to_vec(), None));
         }
         assert_eq!(lens(&build(0xa1b2_c3d4, true, 8, &[])).0, []);
+    }
+
+    #[test]
+    fn red_hat_layout_with_an_empty_first_record() {
+        // Both records chain as plain pcap too, but only the Red Hat reading ends cleanly (#669).
+        let b = [0u8; 44];
+        let recs = [(1, 0, &[][..], 0), (2, 0, &b[..], 44)];
+        let (frames, warning) = lens(&build(0xa1b2_c3d4, true, 8, &recs));
+        assert_eq!(warning, None);
+        assert_eq!(frames, [(0, 1, 0), (44, 2, 0)]);
+    }
+
+    /// Reads a plain pcap with `version` and one record of captured length `incl`, original
+    /// length `orig` (header fields) and `incl` bytes of data.
+    fn versioned(version: (u16, u16), incl: u32, orig: u32) -> (Vec<(u32, u32)>, Option<String>) {
+        let mut bytes = build(
+            0xa1b2_c3d4,
+            true,
+            0,
+            &[(1, 0, &vec![0; incl as usize], orig)],
+        );
+        bytes[4..6].copy_from_slice(&version.0.to_le_bytes());
+        bytes[6..8].copy_from_slice(&version.1.to_le_bytes());
+        let cap = read_capture(&bytes).unwrap();
+        let rows = cap.frames.iter().map(|f| (f.data.len() as u32, f.orig_len));
+        (rows.collect(), cap.warning)
+    }
+
+    #[test]
+    fn old_versions_swap_the_lengths() {
+        // Observed with tshark 4.2.2 (#859): 2.0 to 2.2 and 543.x swap them in every record, 2.3 when
+        // the captured length is the larger one.
+        for version in [(2, 0), (2, 2), (543, 0), (543, 7)] {
+            // The 20 bytes left over are read as one more (empty) record, as tshark does.
+            assert_eq!(versioned(version, 60, 40).0[0], (40, 60), "{version:?}");
+            assert_eq!(versioned(version, 60, 60).0, [(60, 60)], "{version:?}");
+            // The data ends before the swapped captured length.
+            let (frames, warning) = versioned(version, 40, 60);
+            assert_eq!(frames, [], "{version:?}");
+            assert!(warning.is_some());
+        }
+        assert_eq!(versioned((2, 3), 60, 40).0[0], (40, 60));
+        assert_eq!(versioned((2, 3), 40, 60).0, [(40, 60)]);
+        for version in [(2, 4), (3, 0), (542, 0), (544, 0)] {
+            assert_eq!(versioned(version, 60, 40).0, [(60, 40)], "{version:?}");
+            assert_eq!(versioned(version, 40, 60).0, [(40, 60)], "{version:?}");
+        }
+    }
+
+    #[test]
+    fn a_record_above_262144_bytes_is_refused() {
+        let ok = vec![0u8; 262_144];
+        let big = vec![0u8; 262_145];
+        let good = [0u8; 36];
+        let recs = [(1, 0, &good[..], 36), (2, 0, &ok[..], 262_144)];
+        let (frames, warning) = lens(&build(0xa1b2_3c4d, true, 0, &recs));
+        assert_eq!((frames.len(), warning), (2, None));
+        for magic in [0xa1b2_3c4d, 0xa1b2_cd34] {
+            let ext = if magic == 0xa1b2_cd34 { 8 } else { 0 };
+            let recs = [(1, 0, &good[..], 36), (2, 0, &big[..], 262_145)];
+            let (frames, warning) = lens(&build(magic, true, ext, &recs));
+            assert_eq!(frames.len(), 1);
+            assert_eq!(
+                warning.as_deref(),
+                Some("pcap: File has 262145-byte packet, bigger than maximum of 262144")
+            );
+        }
+    }
+
+    fn pcapng_block(kind: u32, body: &[u8], trailer: Option<u32>) -> Vec<u8> {
+        let len = 12 + body.len() as u32;
+        let mut out = [kind, len]
+            .iter()
+            .flat_map(|v| v.to_le_bytes())
+            .collect::<Vec<u8>>();
+        out.extend(body);
+        out.extend(trailer.unwrap_or(len).to_le_bytes());
+        out
+    }
+
+    #[test]
+    fn pcapng_blocks_with_two_different_lengths_end_the_read() {
+        // tshark 4.2.2 (#858): "total block lengths (first N and second M) don't match".
+        let mut section = Vec::from(0x1a2b_3c4du32.to_le_bytes());
+        section.extend([1, 0, 0, 0]);
+        section.extend((-1i64).to_le_bytes());
+        let section = pcapng_block(0x0a0d_0d0a, &section, None);
+        let iface = pcapng_block(1, &[1, 0, 0, 0, 0xff, 0xff, 0, 0], None);
+        let mut packet = vec![0u8; 20];
+        packet[12..16].copy_from_slice(&4u32.to_le_bytes());
+        packet[16..20].copy_from_slice(&4u32.to_le_bytes());
+        packet.extend([0; 4]);
+        let good = pcapng_block(6, &packet, None);
+        let bad = pcapng_block(6, &packet, Some(99));
+        let read = |parts: &[&[u8]]| {
+            let bytes = parts.concat();
+            let cap = read_capture(&bytes).unwrap();
+            (cap.frames.len(), cap.warning)
+        };
+        assert_eq!(read(&[&section, &iface, &good, &good]), (2, None));
+        let message = Some(format!(
+            "pcapng: total block lengths (first {} and second 99) don't match",
+            good.len()
+        ));
+        assert_eq!(
+            read(&[&section, &iface, &good, &bad, &good]),
+            (1, message.clone())
+        );
+        assert_eq!(read(&[&section, &iface, &bad, &good]), (0, message));
     }
 
     #[test]

@@ -3012,6 +3012,50 @@ version 2.1 file as plain pcap).
   as they are (`frame.len` is the original length, `frame.cap_len` the
   captured one).
 
+### Classic pcap: header versions and large records (#859, #668)
+
+Observed with `tshark -r FILE -T fields -e frame.cap_len -e frame.len` on
+4.2.2, with files built byte by byte (plain magic, one to three records):
+
+- Header version 2.0, 2.1, 2.2 and every 543.x (minor 0 to 4 tried): the
+  captured and the original length of each record header change places, so
+  a record with header lengths 36 and 60 is read as 60 captured bytes
+  (`60 36`, then "cut short" when the data holds only 36), and one with 60
+  and 40 as 40 captured and 60 original, the 20 bytes left over being read
+  as a further record header.
+- Version 2.3: the same swap, but only when the captured length is above
+  the original one; 36 and 60 are read as they are.
+- Versions 2.4 and above, 3.0, 542.0, 544.0 and 65535.0 are read as they
+  are. Versions 0.x and 1.x are refused ("contains record data that TShark
+  doesn't support", exit 3).
+- Nano-second (`a1b23c4d`), modified (`a1b2cd34`) and Red Hat 6.1 files
+  also swap for these versions (checked for 2.2 and 2.3, with garbage
+  after the first swapped record that oxishark does not reproduce).
+- A record with a captured length above 262144 ends the file with "pcap:
+  File has 262145-byte packet, bigger than maximum of 262144" (exit 2,
+  earlier records are printed). 262144 itself is read. The limit is the
+  same for the nano-second and modified magics.
+- Snoop output of a record whose pcap fraction is 1,000,000 microseconds or
+  more (the input 10 s, 4294967 us): tshark 4.2.2 writes the seconds and a
+  zero fraction; for fractions between 1,000,000 and 2,147,483 it copies
+  the invalid value, and above that it writes values that depend on a
+  32-bit overflow. oxishark writes a zero fraction for every value of
+  1,000,000 or more so that the snoop file stays readable.
+
+### pcapng: two block lengths that differ (#858)
+
+Observed with `tshark -r FILE -T fields -e frame.len` on 4.2.2, changing
+the trailing length of one block of a file with a section header, one
+interface and two enhanced packets (any block type gives the same message):
+
+- The read stops at that block with "The file appears to be damaged or
+  corrupt. (pcapng: total block lengths (first 68 and second 100) don't
+  match)"; the packets before it are printed.
+- Exit status 3 when the block is metadata (section header, interface
+  description, name resolution, statistics, an unknown type) and no packet
+  was read before it; 2 for a packet block (also the first one), a custom
+  block, and any block after the first packet.
+
 ### How 4.2.2 tells Red Hat 6.1 from plain pcap (#761)
 
 Found by changing one field at a time in files with the plain magic and
