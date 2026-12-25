@@ -196,8 +196,10 @@
 *|F|Time to live|dns.resp.ttl|FT_UINT32|dns|BASE_DEC|0x0|Response TTL
 *|F|Data length|dns.resp.len|FT_UINT16|dns|BASE_DEC|0x0|Response Length
 4.0|F|Address|dns.a|FT_IPv4|dns||0x0|Response Address
-4.0|F|MailBox Domaine|dns.mb|FT_STRING|dns||0x0|
 4.2,4.4,4.6|F|Address|dns.a|FT_IPv4|dns||0x0|Response IPv4 Address
+4.2,4.4,4.6|F|Chaos Domain|dns.a.ch.domain|FT_STRING|dns||0x0|Response Chaos Domain
+4.2,4.4,4.6|F|Chaos Address|dns.a.ch.addr|FT_UINT16|dns|BASE_OCT|0x0|Response Chaos Address
+4.0|F|MailBox Domaine|dns.mb|FT_STRING|dns||0x0|
 4.2,4.4,4.6|F|MailBox Domain|dns.mb|FT_STRING|dns||0x0|
 *|F|Mail Group member|dns.mg|FT_STRING|dns||0x0|
 4.0|F|Mail Rename domaine|dns.mr|FT_STRING|dns||0x0|
@@ -324,6 +326,7 @@
 *|F|Value|dns.caa.value|FT_STRING|dns||0x0|
 *|F|Extraneous Data Bytes|dns.extraneous.data|FT_BYTES|dns||0x0|
 *|F|Extraneous Data Length|dns.extraneous.length|FT_INT32|dns|BASE_DEC|0x0|
+4.2,4.4,4.6|F|Undecoded class|dns.a.class.undecoded|FT_NONE|dns||0x0|
 *|F|Buffer too short to compute a key id|dns.key_id_buffer_too_short|FT_NONE|dns||0x0|
 *|F|DNS query retransmission|dns.retransmit_request|FT_NONE|dns||0x0|
 *|F|DNS response retransmission|dns.retransmit_response|FT_NONE|dns||0x0|
