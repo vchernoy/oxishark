@@ -154,8 +154,13 @@ fuzz_target!(|data: &[u8]| {
             if !fail && matches!(format, "pcapng" | "pcap" | "nsecpcap" | "modpcap") {
                 let size = session.save_size(format, &[], true);
                 let _ = size;
-                match oxishark_core::read_capture(&out) {
-                    Ok(cap) => assert_eq!(cap.frames.len() as f64, written, "saved {format} frames"),
+                let frames = if format == "pcap" {
+                    capgen::read_plain(&out).map(|(rows, _)| rows.len())
+                } else {
+                    oxishark_core::read_capture(&out).map(|cap| cap.frames.len()).map_err(|e| e.0)
+                };
+                match frames {
+                    Ok(n) => assert_eq!(n as f64, written, "saved {format} frames"),
                     Err(e) => panic!("saved {format} is unreadable: {e}"),
                 }
             }

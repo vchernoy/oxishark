@@ -49,6 +49,17 @@ enum ClassItem {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Regex {
     prog: Vec<Inst>,
+    starts: Option<Starts>,
+}
+
+/// The bytes a match can begin with: positions that hold no such byte are passed over without
+/// starting a thread. A pattern that can match without consuming anything has none.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Starts {
+    /// At the start of the text, where `^` holds.
+    first: Box<[bool; 256]>,
+    /// At any later position; empty for a pattern that begins with `^`.
+    later: Box<[bool; 256]>,
 }
 
 /// One NFA instruction. The bool on `Byte` / `Class` is case-insensitive matching.
@@ -360,7 +371,36 @@ impl Regex {
         let mut c = Compiler { prog: Vec::new() };
         c.emit(&root, true)?;
         c.push(Inst::Match)?;
-        Ok(Self { prog: c.prog })
+        let starts = start_bytes(&c.prog, true)
+            .zip(start_bytes(&c.prog, false))
+            .map(|(first, later)| Starts { first, later });
+        Ok(Self {
+            prog: c.prog,
+            starts,
+        })
+    }
+
+    /// The size of the compiled program: [`Self::is_match`] takes at most this many steps for
+    /// every byte of the text and for its end.
+    #[must_use]
+    pub fn program_len(&self) -> usize {
+        self.prog.len()
+    }
+
+    /// The first position from `pos` on where a match can begin.
+    fn candidate(&self, text: &[u8], pos: usize) -> Option<usize> {
+        let Some(starts) = &self.starts else {
+            return (pos <= text.len()).then_some(pos);
+        };
+        let hit = |set: &[bool; 256], b: u8| set.get(usize::from(b)) == Some(&true);
+        if pos == 0 && text.first().is_some_and(|&b| hit(&starts.first, b)) {
+            return Some(0);
+        }
+        let from = pos.max(1);
+        let rest = text.get(from..)?;
+        rest.iter()
+            .position(|&b| hit(&starts.later, b))
+            .map(|i| from + i)
     }
 
     /// True if the pattern matches anywhere in `text` (unanchored search, like `pcre2_match`
@@ -371,19 +411,29 @@ impl Regex {
     /// no step budget, and the answer is exact.
     #[must_use]
     pub fn is_match(&self, text: &[u8]) -> bool {
+        // The next position where a new thread starts; without one nothing can match.
+        let Some(mut start) = self.candidate(text, 0) else {
+            return false;
+        };
         let n = self.prog.len();
         // A thread moves forward by 1 to 4 bytes, so five position slots are enough.
         let mut slots = Ring {
-            sets: (0..5).map(|_| Sparse::new(n)).collect(),
-            spare: Sparse::new(n),
+            sets: (0..5).map(|_| Threads::new(n)).collect(),
+            spare: Threads::new(0),
         };
         let mut stack = Vec::new();
-        for pos in 0..=text.len() {
+        let mut pos = start;
+        // The last position that a running thread waits at.
+        let mut reach = pos;
+        loop {
             let cur = pos % 5;
-            if self.add(slots.at(cur), &mut stack, 0, pos, text) {
-                return true;
+            if start == pos {
+                if self.add(slots.at(cur), &mut stack, 0, pos, text) {
+                    return true;
+                }
+                start = self.candidate(text, pos + 1).unwrap_or(usize::MAX);
             }
-            let threads = std::mem::take(&mut slots.at(cur).dense);
+            let mut threads = std::mem::take(&mut slots.at(cur).waiting);
             for &pc in &threads {
                 let Some(inst) = self.prog.get(pc) else {
                     continue;
@@ -393,106 +443,100 @@ impl Regex {
                     if self.add(slots.at(to), &mut stack, pc + 1, pos + len, text) {
                         return true;
                     }
+                    reach = reach.max(pos + len);
                 }
             }
-            let done = slots.at(cur);
-            done.dense = threads;
-            done.clear();
+            threads.clear();
+            slots.at(cur).waiting = threads;
+            pos = if reach > pos { pos + 1 } else { start };
+            if pos > text.len() {
+                return false;
+            }
         }
-        false
     }
 
     /// Adds the thread at `pc` (following jumps, splits and assertions at `pos`) to `set`.
     /// True if it reaches the end of the program, i.e. a match.
     fn add(
         &self,
-        set: &mut Sparse,
+        set: &mut Threads,
         stack: &mut Vec<usize>,
-        pc: usize,
+        mut pc: usize,
         pos: usize,
         text: &[u8],
     ) -> bool {
-        stack.push(pc);
-        while let Some(pc) = stack.pop() {
-            if !set.insert(pc) {
-                continue;
-            }
-            match self.prog.get(pc) {
-                Some(Inst::Match) => {
-                    stack.clear();
-                    return true;
-                }
-                Some(Inst::Jmp(t)) => stack.push(*t),
-                Some(Inst::Split(a, b)) => {
-                    stack.push(*b);
-                    stack.push(*a);
-                }
-                Some(Inst::Start) if pos == 0 => stack.push(pc + 1),
-                Some(Inst::End)
-                    if pos == text.len()
-                        || (pos + 1 == text.len() && text.get(pos) == Some(&b'\n')) =>
-                {
-                    stack.push(pc + 1);
-                }
-                Some(Inst::WordB(want)) => {
-                    let before = pos > 0 && text.get(pos - 1).is_some_and(|&b| is_word(b));
-                    let after = text.get(pos).is_some_and(|&b| is_word(b));
-                    if (before != after) == *want {
-                        stack.push(pc + 1);
+        loop {
+            let mut next = None;
+            if set.first_visit(pc, pos) {
+                match self.prog.get(pc) {
+                    Some(Inst::Match) => return true,
+                    Some(Inst::Jmp(t)) => next = Some(*t),
+                    Some(Inst::Split(a, b)) => {
+                        stack.push(*b);
+                        next = Some(*a);
                     }
+                    Some(Inst::Start) => next = (pos == 0).then_some(pc + 1),
+                    Some(Inst::End) => {
+                        let end = pos == text.len()
+                            || (pos + 1 == text.len() && text.get(pos) == Some(&b'\n'));
+                        next = end.then_some(pc + 1);
+                    }
+                    Some(Inst::WordB(want)) => {
+                        let before = pos > 0 && text.get(pos - 1).is_some_and(|&b| is_word(b));
+                        let after = text.get(pos).is_some_and(|&b| is_word(b));
+                        next = ((before != after) == *want).then_some(pc + 1);
+                    }
+                    Some(Inst::Byte(..) | Inst::Any | Inst::Class(..)) => set.waiting.push(pc),
+                    None => {}
                 }
-                _ => {}
             }
+            pc = match next.or_else(|| stack.pop()) {
+                Some(pc) => pc,
+                None => return false,
+            };
         }
-        false
     }
 }
 
 /// The position slots, indexed modulo their number.
 struct Ring {
-    sets: Vec<Sparse>,
-    spare: Sparse,
+    sets: Vec<Threads>,
+    spare: Threads,
 }
 
 impl Ring {
-    fn at(&mut self, i: usize) -> &mut Sparse {
+    fn at(&mut self, i: usize) -> &mut Threads {
         let n = self.sets.len().max(1);
         self.sets.get_mut(i % n).unwrap_or(&mut self.spare)
     }
 }
 
-/// Sparse set of program counters: O(1) insert, membership and clear.
-struct Sparse {
-    dense: Vec<usize>,
-    index: Vec<usize>,
+/// The threads at one position of the text.
+struct Threads {
+    /// The instructions that wait for a byte.
+    waiting: Vec<usize>,
+    /// For every instruction the last position it was reached at, plus one. Positions only grow,
+    /// so this never needs clearing.
+    seen: Vec<usize>,
 }
 
-impl Sparse {
+impl Threads {
     fn new(n: usize) -> Self {
         Self {
-            dense: Vec::with_capacity(n),
-            index: vec![0; n],
+            waiting: Vec::new(),
+            seen: vec![0; n],
         }
     }
 
-    /// Inserts `pc`; false if it was already there.
-    fn insert(&mut self, pc: usize) -> bool {
-        if self
-            .index
-            .get(pc)
-            .is_some_and(|&i| self.dense.get(i) == Some(&pc))
-        {
-            return false;
+    /// Notes that `pc` was reached at `pos`; false if it had been already.
+    fn first_visit(&mut self, pc: usize, pos: usize) -> bool {
+        match self.seen.get_mut(pc) {
+            Some(last) if *last != pos + 1 => {
+                *last = pos + 1;
+                true
+            }
+            _ => false,
         }
-        if let Some(slot) = self.index.get_mut(pc) {
-            *slot = self.dense.len();
-        }
-        self.dense.push(pc);
-        true
-    }
-
-    fn clear(&mut self) {
-        self.dense.clear();
     }
 }
 
@@ -541,6 +585,48 @@ fn step(inst: &Inst, text: &[u8], pos: usize) -> Option<usize> {
         }
         _ => None,
     }
+}
+
+/// The most instructions and class items that [`start_bytes`] looks at (each for 256 bytes).
+const MAX_START_WORK: usize = 4096;
+
+/// The bytes that a thread started at the beginning of `prog` can consume first, `None` if it can
+/// match without consuming any. `^` holds only with `at_start`; the other assertions are taken as
+/// true, so a byte outside the set never begins a match. `None` also for a pattern with so many ways
+/// to begin that finding them would cost more than it saves.
+fn start_bytes(prog: &[Inst], at_start: bool) -> Option<Box<[bool; 256]>> {
+    let mut set = Box::new([false; 256]);
+    let mut seen = Threads::new(prog.len());
+    let mut stack = vec![0];
+    let mut work = 0;
+    while let Some(pc) = stack.pop() {
+        if !seen.first_visit(pc, 0) {
+            continue;
+        }
+        let inst = prog.get(pc)?;
+        work += match inst {
+            Inst::Class(items, ..) => 1 + items.len(),
+            _ => 1,
+        };
+        if work > MAX_START_WORK {
+            return None;
+        }
+        match inst {
+            Inst::Match => return None,
+            Inst::Jmp(t) => stack.push(*t),
+            Inst::Split(a, b) => stack.extend([*a, *b]),
+            Inst::Start if !at_start => {}
+            Inst::Start | Inst::End | Inst::WordB(_) => stack.push(pc + 1),
+            inst => {
+                // A lead byte may begin a longer character, which only a negated class takes.
+                let wide = matches!(inst, Inst::Class(_, true, _));
+                for (b, hit) in (0..=u8::MAX).zip(set.iter_mut()) {
+                    *hit |= (wide && b >= 0xc0) || step(inst, &[b], 0).is_some();
+                }
+            }
+        }
+    }
+    Some(set)
 }
 
 /// Translates the syntax tree into the NFA program.
@@ -732,6 +818,104 @@ mod tests {
             assert!(!re.is_match("a".repeat(3000).as_bytes()), "{p}");
             assert!(t.elapsed().as_millis() < 2000, "{p} is linear");
         }
+    }
+
+    /// A pattern can have thousands of ways to begin; parsing it must not look at them all.
+    #[test]
+    fn start_bytes_give_up_on_a_large_pattern() {
+        let class = |items: usize| format!("(?:[{}]?){{1000}}x", "b".repeat(items));
+        assert!(Regex::new(&class(2)).unwrap().starts.is_some());
+        let large = Regex::new(&class(200)).unwrap();
+        assert!(large.starts.is_none());
+        assert!(large.is_match(b"abx") && !large.is_match(b"bba"));
+    }
+
+    /// Positions where no match can begin are passed over; the answer must not depend on it.
+    #[test]
+    fn start_bytes_do_not_change_the_answer() {
+        const ATOMS: [&str; 24] = [
+            "a",
+            "B",
+            ".",
+            "\\n",
+            "[^a]",
+            "[a-c]",
+            "[^\\d]",
+            "\\w",
+            "\\W",
+            "\\s",
+            "^",
+            "$",
+            "\\b",
+            "\\B",
+            "(?i)",
+            "(?-i)",
+            "(?:)",
+            "(a|^b)",
+            "(a|$)",
+            "(|b)",
+            "\\xc3",
+            "é",
+            "[\\x80-\\xff]",
+            "(^|a)b",
+        ];
+        const TAILS: [&str; 8] = ["", "", "", "*", "+", "?", "{2}", "{0,2}"];
+        const TEXT: [&[u8]; 12] = [
+            b"a",
+            b"b",
+            b"A",
+            b"B",
+            b" ",
+            b"\n",
+            b"1",
+            b"\xc3\xa9",
+            b"\xc3",
+            b"\xa9",
+            b"\xf0\x9d\x84\x9e",
+            b"_",
+        ];
+        let mut state = 886u64;
+        let mut pick = |n: usize| {
+            state = state.wrapping_mul(0x5851_f42d_4c95_7f2d).wrapping_add(1);
+            usize::try_from((state >> 33) % n as u64).unwrap()
+        };
+        let (mut hits, mut skipping) = (0, 0);
+        for _ in 0..4000 {
+            let pattern: String = (0..=pick(4))
+                .flat_map(|_| [ATOMS[pick(24)], TAILS[pick(8)]])
+                .collect();
+            let Ok(re) = Regex::new(&pattern) else {
+                continue;
+            };
+            let plain = Regex {
+                prog: re.prog.clone(),
+                starts: None,
+            };
+            skipping += u32::from(re.starts.is_some());
+            for _ in 0..12 {
+                let text: Vec<u8> = (0..pick(9)).flat_map(|_| TEXT[pick(12)].to_vec()).collect();
+                let want = plain.is_match(&text);
+                hits += u32::from(want);
+                assert_eq!(re.is_match(&text), want, "{pattern:?} on {text:?}");
+            }
+        }
+        assert!(hits > 5000 && skipping > 1000, "{hits} {skipping}");
+    }
+
+    /// #886: eight patterns of this kind over long values without a single `a` made the fuzz
+    /// target slow, although no thread has to run for them.
+    #[test]
+    fn text_without_a_start_byte_runs_no_thread() {
+        let re = Regex::new("(a?){30}a{30}").unwrap();
+        let text = "é".repeat(10_000);
+        assert_eq!(re.candidate(text.as_bytes(), 0), None);
+        assert_eq!(re.candidate(format!("{text}A").as_bytes(), 0), Some(20_000));
+        // `^` holds only at the start, and a pattern that needs no byte starts everywhere.
+        let re = Regex::new("^get").unwrap();
+        assert_eq!(re.candidate(b"xget", 0), None);
+        assert_eq!(re.candidate(b"get", 0), Some(0));
+        assert_eq!(Regex::new("a*").unwrap().candidate(b"xx", 1), Some(1));
+        assert_eq!(Regex::new("a*").unwrap().candidate(b"xx", 3), None);
     }
 
     #[test]

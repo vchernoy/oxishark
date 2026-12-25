@@ -2978,7 +2978,36 @@ files; then the rows of `tshark -r FILE -T fields -e frame.cap_len` for
 - With a version below 2.4, a captured length above the original one is
   not a fault.
 
-oxishark follows these rules in regular files, except the version, on
+The 16 bytes of the first record header are the same in both layouts, so
+a fault there never tells them apart (#886). Red Hat records of 60 bytes,
+read with `captype` and `tshark -r FILE -T fields -e frame.cap_len -e
+frame.len`:
+
+| first unsound value | 4.2.2, 4.4.7 | 4.6.4 |
+| --- | --- | --- |
+| none, original length up to 2^27 | Red Hat 6.1, also for a single record or with the time 0 | same |
+| original length 2^27 + 1 in record 1 | pcap: record 1, then "bigger than maximum of 262144" | Red Hat 6.1, all records |
+| original length 2^27 + 1 in record 2 | Red Hat 6.1 | same |
+| snapshot length 0 or 59 in the file header | pcap, as above | Red Hat 6.1, all records |
+| snapshot length 60 or 0xffffffff | Red Hat 6.1 | same |
+
+4.4.7 agrees with 4.2.2 on 10,000 generated files. 4.6.4 differs on 7 of
+100: it seems to add up the faults of all three records, not only those
+of the first unsound one, and to take Red Hat 6.1 when it has fewer.
+That predicts 97.6% of 20,000 generated files; the rest is not explained,
+so oxishark does not follow 4.6.4 here.
+
+A plain pcap can be taken for Red Hat 6.1 too, on all three releases and
+in oxishark: a first record with no data, then one with 134 captured bytes
+of 43 (unsound as plain pcap) reads as Red Hat 6.1 when the bytes of its
+header also make sound records eight bytes later.
+
+`-w` of a classic pcap whose snapshot length is 0 writes 262144 in its
+place (`-F pcap`, `nsecpcap`, `modpcap`, `rh6_1pcap` and `pcapng`), and
+keeps any other value (observed: 20, 262144, 0xffffffff), on 4.2.2, 4.4.7
+and 4.6.4.
+
+oxishark follows the rules of 4.2.2 in regular files, except the version, on
 every profile. On a pipe it reads plain pcap record by record like tshark;
 `modpcap` has a magic of its own and is read there too. Library callers
 get the file rules from `CaptureReader::new` and `ChunkParser::new`,
@@ -4095,7 +4124,16 @@ Limits:
 - Single repeat counts are at most 1000, groups nest at most 100 deep.
 - Unsupported syntax (back-references, look-around, possessive quantifiers, Unicode classes) is rejected when
   the filter is parsed. The worst case for one frame is bounded by the program size times the bytes of all
-  values of the field.
+  values of the field, added up over the patterns of the filter. A step takes about 6 ns: the
+  `(a?){30}a{30}b` pattern (92 instructions) needs about 35 ms for a value of 60,000 `a`.
+- No budget is shared by the patterns of a filter (#886): running out of it would make the answer wrong or
+  dependent on the order of evaluation. Positions where no match can begin are passed over instead, so a value
+  without any byte the pattern can start with costs one look per byte.
+
+tshark 4.2.2 and 4.6.4 select the same frames for `(a?){30}a{30}`, `(a?){30}a{30}b`, `(.*a){12}x` and
+`.*foo.*bar` on ten requests with a URI of 60,000 `a` or 30,000 `é`, in no more time than without a filter. Eight
+times the same test joined with `xor` gives the exact answer on 4.6.4 in the same time; 4.2.2 cannot be compared, a
+chain of three or more `xor` prints nothing there.
 
 ## UDP conversation fields (#622)
 

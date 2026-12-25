@@ -16,7 +16,6 @@ name = "oxishark"
 path = "src/main.rs"
 
 [dependencies]
-base64 = "0.22.1"
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 lz4_flex = "0.14.2"
 oxishark-core = { workspace = true, features = ["compression"] }
