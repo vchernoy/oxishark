@@ -1089,7 +1089,7 @@ static FIELDS: &[FieldDef] = &[
     FieldDef {
         name: "dhcp.flags.reserved",
         ty: FieldType::Uint(16),
-        source: Source::Bits("dhcp.flags", 0x7fff, 0),
+        source: Source::Direct("dhcp.flags.reserved"),
     },
     FieldDef {
         name: "dhcp.fqdn.flags",
@@ -3439,7 +3439,17 @@ static FIELDS: &[FieldDef] = &[
     FieldDef {
         name: "ieee8021ad.id",
         ty: FieldType::Uint(16),
-        source: Source::Bits("ieee8021ad.tci", 0xfff, 0),
+        source: Source::Bits("ieee8021ad.itci", 0xfff, 0),
+    },
+    FieldDef {
+        name: "ieee8021ad.svid",
+        ty: FieldType::Uint(16),
+        source: Source::Bits("ieee8021ad.stci", 0xfff, 0),
+    },
+    FieldDef {
+        name: "ieee8021ad.cvid",
+        ty: FieldType::Uint(16),
+        source: Source::Bits("ieee8021ad.ctci", 0xfff, 0),
     },
     FieldDef {
         name: "arp.hw.type",

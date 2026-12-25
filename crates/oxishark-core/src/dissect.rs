@@ -1439,6 +1439,8 @@ fn payload_end(d: &[u8], mut t: u16, mut off: usize) -> Option<(usize, Tag, usiz
             off + total
         }
         0x86dd => off + 40 + usize::from(be16(d, off + 4)?),
+        // XNS IDP: the length at byte 2 counts the whole datagram.
+        0x0600 => off + usize::from(be16(d, off + 2)?),
         0x0806 => off + 8 + 2 * (usize::from(byte(d, off + 4)?) + usize::from(byte(d, off + 5)?)),
         _ => return None,
     };
@@ -1944,7 +1946,8 @@ fn eth_payload(d: &[u8], rem: usize, mut t: u16, mut off: usize, f: &mut Fields)
         if name == "ieee8021ad" && d.len() >= off + 2 {
             f.9.mark(HeaderPresence::AD);
         }
-        if alone && t == 0x88a8 {
+        let pair_second = alone && t == 0x88a8;
+        if pair_second {
             // Two 802.1ad tags in a row are one layer, a third one starts the next.
             alone = false;
             if !f.thrown() {
@@ -1959,6 +1962,17 @@ fn eth_payload(d: &[u8], rem: usize, mut t: u16, mut off: usize, f: &mut Fields)
         let inner = be16(d, off + 2);
         if let Some(control) = be16(d, off).filter(|_| name == "vlan" || inner.is_some()) {
             f.set(tci, control);
+            if name == "ieee8021ad" {
+                // The ID is `svid` and `cvid` in a pair of tags and `id` in a lone one.
+                f.set(
+                    match (pair_second, inner) {
+                        (true, _) => "ieee8021ad.ctci",
+                        (false, Some(0x88a8)) => "ieee8021ad.stci",
+                        _ => "ieee8021ad.itci",
+                    },
+                    control,
+                );
+            }
         }
         let Some(inner) = inner else {
             return;
