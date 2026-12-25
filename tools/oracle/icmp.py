@@ -21,6 +21,8 @@ sys.path.insert(0, str(ROOT / "tools/corpus"))
 import gen_icmp  # noqa: E402
 
 V4 = [
+    "ip.src",
+    "ipv6.src",
     "udp.srcport",
     "tcp.srcport",
     "icmp.type",
@@ -205,12 +207,12 @@ def records(frames, v6):
     return bytes(out)
 
 
-def check(label, frames, v6, fields):
+def check(label, frames, v6, fields, options=()):
     data = records(frames, v6)
     env = tshark_table.our_env()
     columns = ["frame.number", "frame.cap_len", "frame.len", *known(fields)]
     for expr in ["", *FILTERS]:
-        args = ["-nr", "-", "-Tfields", "-Eaggregator=|", "-Eoccurrence=a"]
+        args = ["-nr", "-", *options, "-Tfields", "-Eaggregator=|", "-Eoccurrence=a"]
         args += [f"-e{name}" for name in columns]
         if expr:
             args += ["-Y", expr]
@@ -236,5 +238,7 @@ def check(label, frames, v6, fields):
 
 if __name__ == "__main__":
     check("ICMP", gen_icmp.v4(), False, V4)
+    # A quoted whole first fragment is dissected like any other quote without defragmentation.
+    check("ICMP, no defragmentation", gen_icmp.v4(), False, V4, ["-o", "ip.defragment:FALSE"])
     if hasattr(gen_icmp, "v6"):
         check("ICMPv6", gen_icmp.v6() + gen_icmp.v6_options(), True, V6)

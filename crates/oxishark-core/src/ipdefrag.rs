@@ -281,6 +281,11 @@ impl Note {
         }
     }
 
+    /// The note only cuts a quoted whole first fragment: its frame is not a fragment.
+    pub(crate) fn is_quoted_only(&self) -> bool {
+        self.quoted
+    }
+
     pub(crate) fn is_done(&self) -> bool {
         self.done
     }
@@ -547,6 +552,24 @@ impl Note {
 #[allow(clippy::expect_used, clippy::indexing_slicing)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_quoted_note_cuts_the_recorded_span_and_is_no_fragment() {
+        let mut f = Fields::default();
+        f.set("ip.src", 1);
+        f.set("udp.srcport", 2);
+        f.set("icmp.checksum", 3);
+        f.5.quoted_fragment = Some(((1, 0, 0), (2, 0, 0)));
+        let note = Note::quoted();
+        assert!(note.is_quoted_only());
+        note.apply(&mut f);
+        let names: Vec<_> = f.0.iter().map(|(n, _)| *n).collect();
+        assert_eq!(names, ["ip.src", "icmp.checksum"]);
+        // Without a recorded span there is nothing to cut.
+        f.5.quoted_fragment = None;
+        note.apply(&mut f);
+        assert_eq!(f.0.len(), 2);
+    }
 
     /// The rules as they were first written down: everything is walked again for each fragment.
     fn reference(pieces: &[(Piece, Vec<u8>)]) -> Option<(Vec<u8>, Vec<Shown>)> {

@@ -12,7 +12,18 @@ import sys
 from pathlib import Path
 
 from gen_rawip import pcap_bytes
-from scapy.all import ICMP, IP, TCP, UDP, Ether, ICMPv6EchoReply, ICMPv6EchoRequest, IPv6, Raw
+from scapy.all import (
+    ICMP,
+    IP,
+    TCP,
+    UDP,
+    Ether,
+    ICMPv6EchoReply,
+    ICMPv6EchoRequest,
+    IPv6,
+    Raw,
+    fragment,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 M1, M2 = "aa:bb:cc:00:00:01", "aa:bb:cc:00:00:02"
@@ -40,6 +51,16 @@ def quoted_first_fragment(proto, cut):
         1: bytes(ICMP(type=8, id=1, seq=1)) + b"abcd",
     }[proto]
     packet = bytes(IP(src=B, dst=A, id=7, ttl=64, proto=proto, flags="MF") / Raw(payload))
+    return packet[: len(packet) - cut]
+
+
+def quoted_tunnel(proto, cut):
+    """A first fragment (MF set) that carries a tunnelled IP packet: IP in IP or IPv6 in IPv4."""
+    if proto == 4:
+        inner = IP(src="198.51.100.1", dst="198.51.100.2", id=3) / UDP(sport=1111, dport=2222)
+    else:
+        inner = IPv6(src="2001:db8::1", dst="2001:db8::2") / UDP(sport=1111, dport=2222)
+    packet = bytes(IP(src=B, dst=A, id=7, ttl=64, proto=proto, flags="MF") / inner / Raw(b"hello"))
     return packet[: len(packet) - cut]
 
 
@@ -150,6 +171,17 @@ def v4():
     # when the whole fragment is quoted and the transport header once the quote is cut.
     for proto, cut in ((17, 0), (17, 4), (17, 20), (6, 0), (6, 4), (1, 0), (1, 4)):
         add(M2, ICMP(type=3, code=3) / Raw(quoted_first_fragment(proto, cut)))
+    # The same for a tunnelled quote (IP in IP, IPv6 in IPv4): the layers inside go as well.
+    for proto, cut in ((4, 0), (4, 4), (41, 0), (41, 4)):
+        add(M2, ICMP(type=3, code=3) / Raw(quoted_tunnel(proto, cut)))
+    # An ICMP error that quotes a whole first fragment and is itself split in two fragments.
+    error = (
+        IP(src=G, dst=A, id=900, ttl=64, proto=1)
+        / ICMP(type=3, code=3)
+        / Raw(quoted_first_fragment(17, 0))
+    )
+    for piece in fragment(error, fragsize=40):
+        out.append(bytes(Ether(src=M2, dst=M1) / piece))
     # An unassigned type, with data after the header word.
     add(M1, ICMP(type=200, code=7) / Raw(b"\x01\x02\x03\x04rest"))
     return out

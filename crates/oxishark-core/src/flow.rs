@@ -1136,14 +1136,18 @@ impl Flows {
 
     /// What the IP defragmentation adds to a frame, without the TCP conversation table.
     pub fn defrag(&mut self, fr: &Frame<'_>, f: &Fields) -> Option<Note> {
-        if f.5.quoted_fragment.is_some() && self.defrag_on[0] {
-            return Some(Note::fragment(crate::ipdefrag::Note::quoted(), None));
-        }
+        // A fragment of the frame itself comes first: it replaces everything above IP, the quote too.
+        let quoted = || {
+            (f.5.quoted_fragment.is_some() && self.defrag_on[0])
+                .then(|| Note::fragment(crate::ipdefrag::Note::quoted(), None))
+        };
         if matches!(f.5.defrag, [None, None]) {
-            return None;
+            return quoted();
         }
+        let Some(h) = crate::ipdefrag::outermost(f, self.defrag_on) else {
+            return quoted();
+        };
         let table = self.defrag.as_mut()?;
-        let h = crate::ipdefrag::outermost(f, self.defrag_on)?;
         let note = table.observe(
             u32::try_from(fr.number).unwrap_or(u32::MAX),
             fr.data,
