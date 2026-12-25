@@ -795,6 +795,42 @@ HUGE_CASES = [
 ]
 
 
+def _late(port, sizes, ahead=b""):
+    """Data that starts behind a hole, then the bytes in front of it, then more (#720). `ahead` is
+    what the segment behind the hole holds."""
+
+    def case(c):
+        c.sp = port
+        c.handshake()
+        for client, (first, second) in enumerate(sizes):
+            start = c.sseq if client == 0 else c.cseq
+            peer = c.cseq if client == 0 else c.sseq
+            data = ahead or b"x" * second
+            c.send(client == 1, start + first, peer, "PA", data)
+            c.send(client == 1, start, peer, "PA", b"y" * first)
+            if client:
+                c.cseq = start + first + len(data)
+            else:
+                c.sseq = start + first + len(data)
+        c.request(b"zzzz")
+        c.response(ASKED[0])
+        c.request(ASK)
+
+    return case
+
+
+GAP_CASES = [
+    _late(port, *case)
+    for port in (80, 8000, 5001)
+    for case in (
+        ([(12, 11), (91, 39)],),
+        ([(12, 11), (91, 0)], ASK),
+        ([(12, 11), (91, 0)], b"Host: h\r\n\r\nab"),
+        ([(12, 0), (91, 0)], ASKED[0]),
+    )
+]
+
+
 def _again(n, to, *more):
     """A tunnel to h<n>:31000, and one to `to` inside it.
 
@@ -1087,6 +1123,7 @@ CASES = [
     *SWITCH_CASES,
     *TEXT_CASES,
     *HUGE_CASES,
+    *GAP_CASES,
 ]
 
 
