@@ -252,6 +252,37 @@ def large(rnd, order, v6=False):
     return frames
 
 
+def tagged(frame, vlan):
+    """The frame with an 802.1Q tag of that number (none for 0)."""
+    data, original = frame
+    if not vlan:
+        return frame
+    return data[:12] + b"\x81\x00" + struct.pack(">H", vlan) + data[12:], original + 4
+
+
+def collide(rnd):
+    """Two IPv4 datagrams whose identification, protocol and VLAN number mix to one value (#887):
+    tshark joins their fragments, and tells ones with the same identification apart."""
+    frames = []
+    first = None
+    for _ in range(2):
+        proto = rnd.choice([17, 17, 1, 6, 253])
+        vlan = rnd.choice([0, 0, 5, 6])
+        ident = rnd.randrange(1, 40) if first is None else first ^ proto ^ vlan
+        if first is None:
+            first = ident ^ proto ^ vlan
+        elif rnd.random() < 0.3:
+            ident = rnd.randrange(1, 40)
+        payload = body(proto, 8 + rnd.choice([8, 16]))
+        cut = len(payload) - 8
+        pieces = [(0, cut, True), (cut, len(payload), False)]
+        rnd.shuffle(pieces)
+        frames += [tagged(fragment(payload[a:b], a, m, ident, proto), vlan) for a, b, m in pieces]
+    if rnd.random() < 0.5:
+        rnd.shuffle(frames)
+    return frames
+
+
 def crowd(rnd):
     """Many datagrams of a few fragments each, all of them open at the same time."""
     data = body(17, 120)
@@ -386,6 +417,8 @@ def check(count=300):
         frames = large(random.Random(len(captures)), order, v6)
         captures[f"many fragments {order} v6={v6}"] = pcap(frames)
     captures["many datagrams"] = pcap(crowd(random.Random(1)))
+    for seed in range(40):
+        captures[f"collisions {seed}"] = pcap(collide(random.Random(seed)))
     for seed in range(8):
         captures[f"seed {seed}"] = pcap(scenario(random.Random(seed), False, bool(seed % 2)))
     files = [os.path.join(corpus, name) for name in ("ipv4_fragments.pcap", "ip_fragments.pcap")]
