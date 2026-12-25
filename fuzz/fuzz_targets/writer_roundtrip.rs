@@ -15,7 +15,7 @@ fuzz_target!(|data: &[u8]| {
     let format = fmts[usize::from(sel) % fmts.len()];
     let precise = sel & 0x40 != 0;
     let link = if sel & 0x80 != 0 { u32::from(s.u16()) } else { 1 };
-    let snap = s.u32();
+    let mut snap = s.u32();
     let comments: Vec<String> = if sel & 0x20 != 0 {
         {
         let n = usize::from(s.u8()) % 40;
@@ -33,23 +33,23 @@ fuzz_target!(|data: &[u8]| {
         recs.push((sec, nsec, orig, s.bytes(n)));
     }
     // Red Hat 6.1 has no magic of its own (same header as plain pcap with eight extra bytes per
-    // record), so the reader tells the two by the first two records: the plain layout wins when
-    // they chain, the Red Hat one is taken when only it chains. Keep the generated records out of
-    // that inherent ambiguity: a Red Hat record has an original length not below the captured
-    // one, a length of at least 8 and a last byte of 0xff, which makes the plain reading of the
-    // next header carry a fraction of at least 0xff00_0000.
+    // record), so the reader tells the two by the first three records: the layout with fewer
+    // faults in its first unsound record, plain pcap on a tie. The header of the first record is
+    // the same in both layouts, so when it is unsound itself the file is ambiguous and plain, for
+    // tshark 4.2 and 4.4 too (#886). Keep those three records sound: a captured length not above
+    // the original one or the snapshot length, and an original length of at most 2^27. A length
+    // of at least 8 and a last byte of 0xff make the plain reading of the next header carry a
+    // fraction of at least 0xff00_0000. Later records and the time do not matter.
     if format == Format::RedHatPcap {
-        for r in &mut recs {
+        for r in recs.iter_mut().take(3) {
             if r.3.len() < 8 {
                 r.3.resize(8, 0);
             }
             if let Some(last) = r.3.last_mut() {
                 *last = 0xff;
             }
-            r.2 = r.2.max(r.3.len() as u32);
-            // A timestamp of exactly 0.000000 is not accepted as a Red Hat record, nor a second record
-            // dated before the first or a year after it.
-            r.0 = 1_000_000_000;
+            r.2 = r.2.clamp(r.3.len() as u32, 1 << 27);
+            snap = snap.max(r.3.len() as u32);
         }
     }
     let w = CaptureWriter::new(format, precise);
@@ -73,24 +73,22 @@ fuzz_target!(|data: &[u8]| {
         let first = out.len() as u64 - written.iter().map(|r| w.packet_len(r.3.len() as u32)).sum::<u64>();
         assert_eq!(first, hl, "header_len");
     }
-    if format == Format::RedHatPcap && written.len() == 1 {
-        // One record plus eight extra bytes is the same as a truncated plain capture.
-        let _ = read_capture(&out);
-        return;
-    }
-    let cap = read_capture(&out).unwrap_or_else(|e| panic!("own output rejected: {e}"));
-    assert!(cap.warning.is_none(), "warning on own output: {:?}", cap.warning);
-    assert_eq!(cap.frames.len(), written.len());
+    let (frames, warning) = if format == Format::Pcap {
+        capgen::read_plain(&out).unwrap_or_else(|e| panic!("own output rejected: {e}"))
+    } else {
+        let cap = read_capture(&out).unwrap_or_else(|e| panic!("own output rejected: {e}"));
+        let row = |f: &Frame<'_>| (f.ts_sec, f.ts_nsec, f.orig_len, f.linktype, f.data.to_vec());
+        (cap.frames.iter().map(row).collect(), cap.warning)
+    };
+    assert!(warning.is_none(), "warning on own output: {warning:?}");
+    assert_eq!(frames.len(), written.len());
     let nanos = match format {
         Format::Pcapng => precise,
         Format::NsecPcap => true,
         _ => false,
     };
-    for (f, (sec, nsec, orig, d)) in cap.frames.iter().zip(&written) {
-        assert_eq!(f.data, &d[..]);
-        assert_eq!(f.orig_len, **orig);
-        assert_eq!(f.linktype, link);
-        assert_eq!(f.ts_sec, **sec);
-        assert_eq!(f.ts_nsec, if nanos { **nsec } else { **nsec / 1000 * 1000 });
+    for (f, (sec, nsec, orig, d)) in frames.iter().zip(&written) {
+        let nsec = if nanos { **nsec } else { **nsec / 1000 * 1000 };
+        assert_eq!(*f, (**sec, nsec, **orig, link, d.to_vec()));
     }
 });

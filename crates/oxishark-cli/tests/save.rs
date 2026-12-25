@@ -240,6 +240,47 @@ fn closed_field_pipe_keeps_saving_and_reports_truncation() {
     closed_field_pipe(true, "4.2.2", 2);
 }
 
+/// A snapshot length of 0 means no limit. tshark 4.2.2, 4.4.7 and 4.6.4 write 262144 in its place
+/// and keep any other value; with 0 a Red Hat 6.1 copy would not be recognised when read (#886).
+#[test]
+fn a_snapshot_length_of_zero_is_written_as_the_largest_one() {
+    for (snap, want) in [(0u32, 262_144u32), (20, 20), (u32::MAX, u32::MAX)] {
+        let mut data = vec![0xd4, 0xc3, 0xb2, 0xa1, 2, 0, 4, 0];
+        for word in [0, 0, snap, 1] {
+            data.extend(word.to_le_bytes());
+        }
+        for second in 1u32..=3 {
+            for word in [second, 0, 60, 60] {
+                data.extend(word.to_le_bytes());
+            }
+            data.extend([0x11; 60]);
+        }
+        for format in ["pcap", "nsecpcap", "modpcap", "rh6_1pcap"] {
+            let saved = pipe(&["-r-", "-F", format, "-w-"], &data);
+            assert!(saved.status.success());
+            let header = saved.stdout.get(16..20).expect("header");
+            assert_eq!(header, want.to_le_bytes(), "{format} {snap}");
+            if snap != 20 {
+                let path = std::env::temp_dir().join(format!(
+                    "oxishark-snap-{}-{format}-{snap}.cap",
+                    std::process::id()
+                ));
+                std::fs::write(&path, &saved.stdout).expect("write");
+                let read = cli()
+                    .args(["-Tfields", "-eframe.len", "-r"])
+                    .arg(&path)
+                    .output();
+                std::fs::remove_file(&path).expect("cleanup");
+                assert_eq!(
+                    read.expect("run").stdout,
+                    b"60\n60\n60\n",
+                    "{format} {snap}"
+                );
+            }
+        }
+    }
+}
+
 fn block(kind: u32, body: &[u8]) -> Vec<u8> {
     let mut body = body.to_vec();
     body.resize(body.len().next_multiple_of(4), 0);
