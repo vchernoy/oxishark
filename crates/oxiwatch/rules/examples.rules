@@ -136,3 +136,40 @@ rule DNS::Many_Long_Names {
     msg      "{id.orig_h} asked for {n} long names in {window}"
     sub      "last name {query}"
 }
+
+# A certificate that had expired when a server or a client showed it. The alert names the
+# certificate, not the host: x509.log has no addresses (ssl.log has them, with the fingerprint).
+# Times are in seconds since 1970, as in the log.
+rule SSL::Certificate_Expired {
+    log      x509
+    where    certificate.not_valid_after < ts
+    group    fingerprint
+    above    0
+    suppress 1d
+    msg      "the certificate of {certificate.subject} has expired"
+    sub      "valid until {certificate.not_valid_after}, issued by {certificate.issuer}"
+}
+
+# A certificate that was still valid and expires within 30 days: time to renew it. Certificates that
+# live only for a few days, as some services make them, are always in this list.
+rule SSL::Certificate_Expires_Soon {
+    log      x509
+    where    certificate.not_valid_after >= ts and certificate.not_valid_after < ts + 30d
+    group    fingerprint
+    above    0
+    suppress 1d
+    msg      "the certificate of {certificate.subject} expires within 30 days"
+    sub      "valid until {certificate.not_valid_after}, issued by {certificate.issuer}"
+}
+
+# A certificate that was shown before the time from which it is valid: a wrong clock at the one who
+# made it, or here.
+rule SSL::Certificate_Not_Valid_Yet {
+    log      x509
+    where    certificate.not_valid_before > ts
+    group    fingerprint
+    above    0
+    suppress 1d
+    msg      "the certificate of {certificate.subject} is not valid yet"
+    sub      "valid from {certificate.not_valid_before}, issued by {certificate.issuer}"
+}

@@ -613,6 +613,42 @@ fn record_fields(
     f.set("dns.resp.len", rdlen);
 }
 
+/// The data of an `A` record: false when the dissection ends inside it.
+fn a_record(d: &[u8], at: usize, class: u16, f: &mut Fields) -> bool {
+    match class {
+        1 => {}
+        _ if f.compat() == crate::Compat::V40 => {}
+        3 => {
+            let Some((domain, after)) = name(d, at) else {
+                return false;
+            };
+            f.set("dns.a.ch.domain", domain);
+            let Some(addr) = be16(d, after) else {
+                f.check((d.len(), f.12), after + 2);
+                return false;
+            };
+            f.set("dns.a.ch.addr", addr);
+            return true;
+        }
+        _ => {
+            f.set("dns.a.class.undecoded", 1);
+            return true;
+        }
+    }
+    let Some(addr) = slice(d, at, 4) else {
+        f.check((d.len(), f.12), at + 4);
+        return false;
+    };
+    f.set(
+        "dns.a",
+        addr.iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("."),
+    );
+    true
+}
+
 /// `dns.length` (over TCP), `dns.id` and `dns.flags`, and the note for the request matching.
 fn header_fields(d: &[u8], tcp: bool, f: &mut Fields) {
     if let (Some(id), Some(flags)) = (be16(d, 0), be16(d, 2)) {
@@ -714,19 +750,11 @@ fn parse(d: &[u8], (mdns, tcp): (bool, bool), f: &mut Fields) -> bool {
         // A record without data has nothing more to read.
         if rdlen > 0 {
             // tshark reads the address from the first four bytes whatever the data length says.
-            // 4.0 shows an A address regardless of the resource record class.
-            if t == 1 && (class == 1 || f.compat() == crate::Compat::V40) {
-                let Some(addr) = slice(d, rdata, 4) else {
-                    f.check((d.len(), f.12), rdata + 4);
-                    return false;
-                };
-                f.set(
-                    "dns.a",
-                    addr.iter()
-                        .map(ToString::to_string)
-                        .collect::<Vec<_>>()
-                        .join("."),
-                );
+            // 4.0 shows an A address regardless of the resource record class; later versions know
+            // the Internet class (an address) and CHAOS (a domain and an octal address), and
+            // mark the data of any other class as undecoded.
+            if t == 1 && !a_record(d, rdata, class, f) {
+                return false;
             }
             if !rdata_parses(d, t, rdata, rdlen, fits, f) {
                 return false;
@@ -870,6 +898,45 @@ mod tests {
         assert!(!parse(&d, (false, false), &mut few));
         assert_eq!(few.0, [("dns.id", "0x0001".to_string())]);
         assert_eq!(few.11.last(), Some(&"_ws.malformed"));
+    }
+
+    /// The data of an `A` record by class: an address, a CHAOS domain and number, or nothing.
+    #[test]
+    fn a_record_data_follows_the_class() {
+        let host = b"\x04host\x05local\x00";
+        let run = |compat, class, data: &[u8]| {
+            let mut d = host.to_vec();
+            d.extend_from_slice(data);
+            let mut f = Fields::scratch(compat);
+            f.12 = d.len();
+            let more = a_record(&d, host.len(), class, &mut f);
+            (more, f.0.clone())
+        };
+        let v = crate::Compat::V46;
+        let (more, got) = run(v, 1, &[1, 2, 3, 4]);
+        assert!(more);
+        assert_eq!(got, [("dns.a", "1.2.3.4".to_string())]);
+
+        let mut chaos = host.to_vec();
+        chaos.extend_from_slice(&[1, 2]);
+        let (more, got) = run(v, 3, &chaos);
+        assert!(more);
+        assert_eq!(got[0], ("dns.a.ch.domain", "host.local".to_string()));
+        assert_eq!(got[1].0, "dns.a.ch.addr");
+
+        // The name without its two bytes: the domain shows and the message ends malformed.
+        let (more, got) = run(v, 3, host);
+        assert!(!more);
+        assert_eq!(got, [("dns.a.ch.domain", "host.local".to_string())]);
+
+        let (more, got) = run(v, 4, &[1, 2, 3, 4]);
+        assert!(more);
+        assert_eq!(got, [("dns.a.class.undecoded", "1".to_string())]);
+
+        // 4.0 shows an address whatever the class.
+        let (more, got) = run(crate::Compat::V40, 3, &[1, 2, 3, 4]);
+        assert!(more);
+        assert_eq!(got, [("dns.a", "1.2.3.4".to_string())]);
     }
 
     #[test]
