@@ -4219,8 +4219,9 @@ preferences (reassembly and sequence analysis on).
   `corpus/synthetic/dns_match.pcap`): `io,phs` agrees with oxishark on 4.0.17, 4.2.6, 4.4.19 and 4.6.10; the hierarchy shows `dns`
   from a prefix of 4 on and a malformed item per message that runs on past the prefix. TCP to port 5355 carries no DNS and no
   `sapni` (#737; `corpus/synthetic/dns_mdns.pcap`); 4.0.17 alone adds `data` below `tcp` there, as for any unclaimed TCP payload.
-- A tab inside a DNS string (HINFO, NAPTR, TXT, CAA) is written as `\t` by `-T fields` on 4.0.17, 4.2.6, 4.4.19, 4.6.4 and 4.6.10
-  (#697, `corpus/synthetic/dns_types.pcap`), with the oracle's `-E separator=/t -E quote=n`; no shifted columns on 4.6.4.
+- A tab inside a DNS string (HINFO, NAPTR, TXT, CAA) with the oracle's `-E separator=/t -E quote=n` (#697): the downloaded 4.0.17,
+  4.2.6, 4.4.19, 4.6.4 and 4.6.10 binaries write `\\t`, but the Ubuntu 4.6.4-1 package used by CI wrote the tab raw (columns
+  shifted in `dns_types.pcap` frames 209 and 212). The corpus keeps tabs out of DNS strings until that build is understood.
 - `dns.rr.udp_payload_size` of an OPT record is the class, decimal, except on UDP port 5353 where it is `0x`-prefixed hex of
   class & 0x7fff. An OPT record has no `dns.resp.class` and `dns.resp.ttl`; the TTL shows as `dns.resp.ext_rcode` (hex, two digits),
   `dns.resp.edns0_version`, `dns.resp.z` (hex, four digits), `dns.resp.z.do` and `dns.resp.z.reserved` (hex, z & 0x7fff).

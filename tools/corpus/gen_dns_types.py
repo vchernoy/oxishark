@@ -261,8 +261,6 @@ def odd(group):
             b"\xc3\xa9",
             b"\xff",
             b"a b\\c",
-            b"a\tb\\c",
-            b"\t",
             b"\x1b\x01",
             b"\0",
             b"",
