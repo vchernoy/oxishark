@@ -4568,6 +4568,13 @@ fields), `tls_x509_bad.pcap` and `tls_ocsp.pcap` (`tools/corpus/gen_tls_x509.py`
   field. The rest differ in how much is shown behind the damage: tshark resumes, or gives up on the segment, by rules that depend on where
   an element ends.
 
+### Certificate protocols as filters (#901)
+
+`-Y x509ce`, `-Y x509af`, `-Y x509sat`, `-Y x509if`, `-Y pkcs-1`, `-Y pkix1explicit` and `-Y pkix1implicit` are accepted by
+tshark 4.2.2 and 4.6.x and select no frame, although `frame.protocols` of a frame with a Certificate message lists
+`x509sat`, `x509ce` and `pkcs-1` (input `corpus/synthetic/tlsf_12_clientcert.pcap`). `-Y 'x509ce || tls'` selects the TLS
+frames and `-Y 'not x509sat'` selects all frames.
+
 ## TLS Certificate message (#567)
 
 Input: `corpus/synthetic/tlsf_12_clientcert.pcap` (real openssl handshake, TLS 1.2, a certificate in each direction).
