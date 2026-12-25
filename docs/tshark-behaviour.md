@@ -1586,7 +1586,8 @@ dissected frame; `-Y` runs an optimized evaluator that must give the same answer
   differs), `all f == x` is `f === x`, `all f != x` is `f != x`; `all f > x` holds if the field is present and every
   value is greater. A bare `any f` is "Unexpected end of filter expression". `f#1` and `count(f)` stay unsupported.
 - **Extension header protocols** (#797): `ipv6.hopopts`, `ipv6.routing`, `ipv6.fraghdr` and `ipv6.dstopts` are true on a
-  frame with that header (checked on one frame of each kind built with scapy).
+  frame with that header (checked by hand on one frame of each kind built with scapy; the oracle corpus has no
+  hopopts, routing or dstopts frames, so the oracle only proves that the filters are accepted).
 - **Exit code:** an invalid `-Y` filter exits **4**; tshark checks it before opening the file. `-c N` counts frames read, not
   frames that pass (`-c 1 -Y ip` on a file whose first frame is ARP prints nothing).
 - **tshark 4.2.2 crashes:** nested `xor` sometimes kills tshark (SIGSEGV/SIGABRT), so the oracle does not generate it.
