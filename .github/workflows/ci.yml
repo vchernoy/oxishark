@@ -106,7 +106,7 @@ jobs:
 
   completion-macos:
     # macOS ships bash 3.2 as /bin/bash; the bash completion script must load there (#603).
-    name: shell completion on macOS (bash 3.2)
+    name: shell completion and live capture on macOS
     runs-on: macos-15
     needs: changes
     steps:
@@ -118,6 +118,9 @@ jobs:
       - run: bash --version | head -1
         if: needs.changes.outputs.rust == 'true'
       - run: cargo test --locked -p oxishark --test cli load_completion_scripts
+        if: needs.changes.outputs.rust == 'true'
+      # Live capture waits with poll, which behaves differently here (#908).
+      - run: cargo test --locked -p oxishark --test live
         if: needs.changes.outputs.rust == 'true'
 
   deny:
