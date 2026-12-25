@@ -316,6 +316,10 @@ impl Analyzer for Dhcp {
         for info in std::mem::take(&mut self.join).into_values() {
             self.write(&info, true);
         }
+        self.finished()
+    }
+
+    fn finished(&mut self) -> Vec<Row> {
         let mut rows = std::mem::take(&mut self.rows);
         rows.sort_by_key(|(ts, _)| *ts);
         rows.into_iter().map(|(_, row)| row).collect()

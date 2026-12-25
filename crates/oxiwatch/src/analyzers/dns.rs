@@ -108,6 +108,10 @@ struct Info {
 struct Pending(Vec<(u16, VecDeque<usize>)>);
 
 impl Pending {
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     fn has(&self, id: u16) -> bool {
         self.0.iter().any(|(i, q)| *i == id && !q.is_empty())
     }
@@ -231,7 +235,7 @@ struct Conn {
 pub(super) struct Dns {
     /// The open connections the analyzer was attached to.
     conns: ByConn<Box<Conn>>,
-    /// The rows of the connections that have ended, with their times.
+    /// The rows that will not change any more, with their times.
     rows: Vec<(u64, Row)>,
 }
 
@@ -310,6 +314,7 @@ impl Analyzer for Dns {
             }
             None => conn.message(ctx.payload(), ctx.ts()),
         }
+        conn.write(&mut self.rows);
     }
 
     fn ended(&mut self, conn: u64, _clock: Clock) -> Option<&'static str> {
@@ -319,12 +324,9 @@ impl Analyzer for Dns {
         logged.extend(c.pending_query.take());
         c.pending_queries.drain_into(&mut logged);
         c.pending_replies.drain_into(&mut logged);
-        self.rows.extend(
-            logged
-                .into_iter()
-                .filter_map(|i| c.rows.get(i))
-                .map(|info| (info.ts, cells(&c, info).into())),
-        );
+        c.current = None;
+        c.logged = logged;
+        c.write(&mut self.rows);
         c.confirmed.then_some("dns")
     }
 
@@ -363,6 +365,27 @@ impl Conn {
 
     fn log(&mut self, i: usize) {
         self.logged.push(i);
+    }
+
+    /// Writes the rows logged so far: a connection may go on for days. The current one may still
+    /// change.
+    fn write(&mut self, to: &mut Vec<(u64, Row)>) {
+        if self.logged.is_empty() {
+            return;
+        }
+        let mut logged = std::mem::take(&mut self.logged);
+        logged.retain(|i| {
+            if self.current == Some(*i) {
+                return true;
+            }
+            to.extend(self.rows.get(*i).map(|r| (r.ts, cells(self, r).into())));
+            false
+        });
+        self.logged = logged;
+        let waiting = self.current.is_some() || self.pending_query.is_some();
+        if !waiting && self.pending_queries.is_empty() && self.pending_replies.is_empty() {
+            self.rows.clear();
+        }
     }
 
     fn row(&mut self, i: usize) -> Option<&mut Info> {

@@ -4,6 +4,7 @@
 //! `conn.log` documentation and the `conn_state` function of its `base/protocols/conn` script.
 //! Where the documentation is silent, the behaviour was matched against the output of Zeek 9.0.2
 //! (see `docs/oxiwatch.md`); the TCP details are in [`crate::tcp`].
+use crate::analyzer::ByConn;
 use crate::frag::Defrag;
 use crate::packet::{Packet, TCP_ACK, TCP_SYN, Transport};
 use crate::tcp::{History, Scaled, Segment, Signals, State, Tcp};
@@ -412,11 +413,14 @@ fn flipped_at_start(p: &Packet, sport: u16, dport: u16) -> bool {
 /// Open connections are looked through for quiet ones when there are this many, and again when
 /// their number has doubled since.
 const SWEEP_OPEN: usize = 1024;
+/// How often a table that gives its rows away looks for them, however few are open: a row should not
+/// wait for the end of a capture that has none.
+const SWEEP_TIME: u64 = 10_000_000_000;
 
 /// Every connection of the capture: a row each, and the state of the open ones.
 #[derive(Debug)]
 pub struct Table {
-    /// The rows, in the order of creation: connection number `n` is at `n - 1`.
+    /// The rows, in the order of creation: connection number `n` is at `n - 1` (without `places`).
     conns: Vec<Conn>,
     /// The state of each connection, `None` once it has ended.
     live: Vec<Option<Box<Live>>>,
@@ -435,6 +439,21 @@ pub struct Table {
     timers: Timers,
     /// Look for quiet connections when this many are open.
     sweep_open: usize,
+    /// The connections so far.
+    created: u64,
+    /// For a table whose rows are taken when they are finished ([`Table::take`]).
+    places: Option<Places>,
+}
+
+/// Where the connections of a table are that gives its finished rows away: a place in
+/// [`Table::conns`] is used again, so the memory follows the open connections.
+#[derive(Debug, Default)]
+struct Places {
+    /// The places by connection number.
+    of: ByConn<usize>,
+    free: Vec<usize>,
+    /// When to look for quiet connections next.
+    sweep: u64,
 }
 
 impl Default for Table {
@@ -450,6 +469,8 @@ impl Default for Table {
             order: 0,
             timers: Vec::new(),
             sweep_open: SWEEP_OPEN,
+            created: 0,
+            places: None,
         }
     }
 }
@@ -464,6 +485,51 @@ impl Table {
             checksums: true,
             ..Table::default()
         }
+    }
+
+    /// The table does not keep the rows of connections that have ended: each has to be taken with
+    /// [`Table::take`].
+    pub(crate) fn give_rows_away(&mut self) {
+        self.places = Some(Places::default());
+    }
+
+    /// Where connection number `index` is; nowhere if its row was taken.
+    fn place(&self, index: u64) -> usize {
+        match &self.places {
+            None => usize::try_from(index.wrapping_sub(1)).unwrap_or(usize::MAX),
+            Some(places) => places.of.get(&index).copied().unwrap_or(usize::MAX),
+        }
+    }
+
+    /// Keeps a new connection.
+    fn insert(&mut self, index: u64, conn: Conn, live: Live) {
+        let live = Some(Box::new(live));
+        if let Some(places) = &mut self.places {
+            if let Some(at) = places.free.pop() {
+                places.of.insert(index, at);
+                if let (Some(c), Some(l)) = (self.conns.get_mut(at), self.live.get_mut(at)) {
+                    *c = conn;
+                    *l = live;
+                }
+                return;
+            }
+            places.of.insert(index, self.conns.len());
+        }
+        self.conns.push(conn);
+        self.live.push(live);
+    }
+
+    /// Takes the row of a connection that has ended. `None` for a table that keeps its rows.
+    pub(crate) fn take(&mut self, index: u64) -> Option<Conn> {
+        let places = self.places.as_mut()?;
+        let at = places.of.remove(&index)?;
+        places.free.push(at);
+        let conn = self.conns.get_mut(at)?;
+        let history = std::mem::take(&mut conn.history);
+        Some(Conn {
+            history,
+            ..conn.clone()
+        })
     }
 
     /// Reassembles IP fragments: returns the packet unchanged when it is not a fragment, the
@@ -492,7 +558,7 @@ impl Table {
             Transport::Other => (Proto::Unknown, (p.src, 0), (p.dst, 0), false),
         };
         self.ended.clear();
-        self.advance(p.ts);
+        self.advance(p.ts, true);
         self.sweep(p.ts);
         let key = Key::new(proto, p.ip_proto, sender, receiver);
         let mut found = self.open.get(&key).copied();
@@ -508,7 +574,8 @@ impl Table {
         }
         let new = found.is_none();
         let index = found.unwrap_or_else(|| {
-            let index = self.conns.len() as u64 + 1;
+            self.created += 1;
+            let index = self.created;
             // Zeek does not turn a connection to 255.255.255.255 around: nobody there can have
             // opened it (observed for UDP, #643; for every protocol in `IPBasedAnalyzer::NewConn`
             // of its `src/packet_analysis/protocol/ip/IPBasedAnalyzer.cc`).
@@ -529,12 +596,11 @@ impl Table {
                     .push((p.ts.saturating_add(DNS_SESSION), Timer::Dns)),
                 _ => {}
             }
-            self.conns.push(conn);
-            self.live.push(Some(Box::new(live)));
+            self.insert(index, conn, live);
             self.open.insert(key, index);
             index
         });
-        let at = place(index);
+        let at = self.place(index);
         let (Some(conn), Some(Some(live))) = (self.conns.get_mut(at), self.live.get_mut(at)) else {
             // Not reached: an open connection has both.
             return Seen {
@@ -580,13 +646,13 @@ impl Table {
 
     /// An open connection's row and state.
     fn at(&self, index: u64) -> Option<(&Conn, &Live)> {
-        let at = place(index);
+        let at = self.place(index);
         Some((self.conns.get(at)?, self.live.get(at)?.as_deref()?))
     }
 
     /// Ends a connection: its row is completed and its state dropped.
     fn end(&mut self, index: u64, when: u64) {
-        let at = place(index);
+        let at = self.place(index);
         let (Some(conn), Some(live)) = (
             self.conns.get_mut(at),
             self.live.get_mut(at).and_then(Option::take),
@@ -602,7 +668,12 @@ impl Table {
 
     /// Ends the [`quiet`] connections, so that the memory follows the open connections.
     fn sweep(&mut self, now: u64) {
-        if self.open.len() < self.sweep_open {
+        if let Some(places) = &mut self.places {
+            if now < places.sweep {
+                return;
+            }
+            places.sweep = now.saturating_add(SWEEP_TIME);
+        } else if self.open.len() < self.sweep_open {
             return;
         }
         let mut quiet: Vec<u64> = self
@@ -619,6 +690,15 @@ impl Table {
             self.end(index, at.unwrap_or(now).min(now));
         }
         self.sweep_open = SWEEP_OPEN.max(self.open.len().saturating_mul(2));
+    }
+
+    /// No packet has come for a while and none will come from before `now`: ends the connections that
+    /// the next packet would end first, whatever it is and whenever it comes. What depends on its
+    /// time waits for it, so silence never changes a row.
+    pub(crate) fn idle(&mut self, now: u64) {
+        self.ended.clear();
+        self.advance(now, false);
+        self.sweep(now);
     }
 
     /// The connections that ended with the latest packet (their rows are final), and when.
@@ -638,14 +718,16 @@ impl Table {
 
     /// The connection carries a protocol whose sessions may be quiet for an hour.
     pub(crate) fn keep(&mut self, index: u64) {
-        if let Some(Some(live)) = self.live.get_mut(place(index)) {
+        let at = self.place(index);
+        if let Some(Some(live)) = self.live.get_mut(at) {
             live.timeout = SESSION_TIMEOUT;
         }
     }
 
     /// The row of a connection.
     pub(crate) fn row_mut(&mut self, index: u64) -> Option<&mut Conn> {
-        self.conns.get_mut(place(index))
+        let at = self.place(index);
+        self.conns.get_mut(at)
     }
 
     /// Ends every connection still open and returns all rows, ordered by start time.
@@ -679,7 +761,7 @@ impl Table {
     /// Connections seen so far (open and finished).
     #[must_use]
     pub fn len(&self) -> usize {
-        self.conns.len()
+        usize::try_from(self.created).unwrap_or(usize::MAX)
     }
 
     /// Whether no connection was seen.
@@ -687,11 +769,6 @@ impl Table {
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
-}
-
-/// Where connection number `index` is in the table.
-fn place(index: u64) -> usize {
-    usize::try_from(index.saturating_sub(1)).unwrap_or(usize::MAX)
 }
 
 /// The row and the state of a new connection, before its first packet is counted.
@@ -817,8 +894,11 @@ fn fire(conn: &Conn, live: &Live, timer: Timer, now: u64) -> Result<Option<u64>,
 }
 
 impl Table {
-    /// Runs every timer due by `now`.
-    fn advance(&mut self, now: u64) {
+    /// Runs every timer due by `now`, which is the time of a `packet`. Without one, the timers that
+    /// end nothing yet go on waiting for it: they start again from its time, and all that ends a
+    /// connection now still would then, as it has only been quiet for longer.
+    fn advance(&mut self, now: u64, packet: bool) {
+        let mut waiting = Vec::new();
         while let Some(due) = self.queue.pop(now) {
             let Some((conn, live)) = self.at(due.index) else {
                 continue;
@@ -837,6 +917,7 @@ impl Table {
                     };
                     self.end(due.index, at);
                 }
+                Ok(Some(_)) if !packet => waiting.push(due),
                 // At the end of the time range the timer cannot move on: it is dropped.
                 Ok(Some(at)) if at > now => {
                     self.order += 1;
@@ -848,6 +929,9 @@ impl Table {
                 }
                 Ok(_) => {}
             }
+        }
+        for due in waiting {
+            self.queue.push(due);
         }
     }
 }
