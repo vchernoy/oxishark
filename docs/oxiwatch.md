@@ -406,7 +406,7 @@ rule TLS::Known_Bad_Client {
   `hassh`). The HASSH package also writes `hasshVersion`, `hasshAlgorithms`, `hasshServerAlgorithms`,
   `cshka` and `sshka`; these are not here. Neither are the other methods of the JA4+ family
   (JA4S, JA4H, JA4X, ...): they have a licence of their own, while JA4 for TLS clients is BSD like JA3.
-- Checked on 2026-12-25: `ssl.log` against the packet fields for 702 connections in the captures of the
+- Checked on 2026-12-25: `ssl.log` against the packet fields for 708 connections in the captures of the
   repository (equal, but for `ja3s` of 8 servers without a SYN-ACK), and `ssh.log` against tshark
   4.2.2's `ssh.kex.hassh` and `ssh.kex.hasshserver` for the 50 recorded sessions of
   `zeek_ssh_live.pcap.gz` on port 22 (equal), and the client that the HASSH description gives with its

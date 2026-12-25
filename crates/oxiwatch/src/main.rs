@@ -58,6 +58,7 @@ enum Command {
     Run(Options),
 }
 
+#[allow(clippy::struct_excessive_bools)] // one per switch
 struct Options {
     input: Input,
     dir: PathBuf,
