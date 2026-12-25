@@ -2,8 +2,8 @@
 use super::{Input, Options, make_dir};
 use oxishark_input::{CaptureEnd, Reader, live_output, open_live, read_error};
 use oxiwatch::rules::{self, Rules};
-use oxiwatch::writer::{Lines, LogSpec};
-use oxiwatch::{Finished, Output, Stream, analyzers, in_file_order, log, save};
+use oxiwatch::writer::{Lines, LogSpec, Row};
+use oxiwatch::{Finished, Stream, log, save};
 use std::fs::File;
 use std::io::{self, BufWriter, ErrorKind, Write};
 use std::path::PathBuf;
@@ -39,9 +39,9 @@ struct Logs<'a> {
     open: Vec<Open>,
     /// When the oldest row came that has not been written out.
     waiting: Option<Instant>,
-    /// The logs that the rules read, and their rows: rules are evaluated at the end.
-    read: Vec<&'static str>,
-    kept: Vec<Finished>,
+    /// The rules, which read every row, and the time of the latest packet for them.
+    rules: Option<rules::Live<'a>>,
+    now: u64,
 }
 
 impl Logs<'_> {
@@ -84,18 +84,25 @@ impl Logs<'_> {
         Ok(Some(self.open.len() - 1))
     }
 
-    /// Every finished row passes here once.
-    fn row(&mut self, finished: Finished) -> io::Result<()> {
-        if let Some(log) = self
-            .begin(finished.spec)?
-            .and_then(|at| self.open.get_mut(at))
-        {
-            let written = log.lines.row(&mut log.out, &finished.row);
+    /// Every finished row passes here once. The alerts that it raises are written with it.
+    fn row(&mut self, finished: &Finished) -> io::Result<()> {
+        self.write(finished.spec, &finished.row)?;
+        let Some(rules) = &mut self.rules else {
+            return Ok(());
+        };
+        let raised = rules.row(finished.spec, &finished.row, self.now);
+        for warning in rules.warnings() {
+            eprintln!("oxiwatch: warning: {warning}");
+        }
+        let mut raised = raised.iter();
+        raised.try_for_each(|alert| self.write(&rules::SPEC, alert))
+    }
+
+    fn write(&mut self, spec: &'static LogSpec, row: &Row) -> io::Result<()> {
+        if let Some(log) = self.begin(spec)?.and_then(|at| self.open.get_mut(at)) {
+            let written = log.lines.row(&mut log.out, row);
             log.tell(written)?;
             self.waiting.get_or_insert_with(Instant::now);
-        }
-        if self.read.contains(&finished.spec.path) {
-            self.kept.push(finished);
         }
         Ok(())
     }
@@ -103,7 +110,8 @@ impl Logs<'_> {
     /// Takes the finished rows of `stream`.
     fn take(&mut self, stream: &mut Stream) -> io::Result<()> {
         if stream.has_finished() {
-            stream.finished().try_for_each(|row| self.row(row))?;
+            self.now = stream.latest();
+            stream.finished().try_for_each(|row| self.row(&row))?;
             // Under load nothing else would write them out.
             if self.waiting.is_some_and(|since| since.elapsed() >= FLUSH) {
                 self.flush()?;
@@ -120,33 +128,9 @@ impl Logs<'_> {
         })
     }
 
-    /// Ends every log, `notice.log` of the rules included.
-    fn end(&mut self, rules: &Rules) -> io::Result<()> {
+    /// Ends every log.
+    fn end(&mut self) -> io::Result<()> {
         for log in &mut self.open {
-            let ended = log.lines.end(&mut log.out, save::now);
-            log.tell(ended)?;
-        }
-        self.flush()?;
-        if rules.is_empty() {
-            return Ok(());
-        }
-        let mut rows = std::mem::take(&mut self.kept);
-        let mut read: Vec<Output> = Vec::new();
-        for spec in std::iter::once(&log::SPEC).chain(analyzers::specs()) {
-            let (mut its, others): (Vec<_>, Vec<_>) =
-                rows.into_iter().partition(|r| r.spec.path == spec.path);
-            rows = others;
-            in_file_order(&mut its);
-            read.push(Output {
-                spec,
-                rows: its.into_iter().map(|r| r.row).collect(),
-            });
-        }
-        for row in rules.notices(&read).rows {
-            self.row(Finished::new(&rules::SPEC, row))?;
-        }
-        let notice = |l: &&mut Open| l.lines.spec().path == rules::SPEC.path;
-        if let Some(log) = self.open.iter_mut().find(notice) {
             let ended = log.lines.end(&mut log.out, save::now);
             log.tell(ended)?;
         }
@@ -246,6 +230,9 @@ fn read(
             Ok(Some(frame)) => {
                 stream.frame(&frame);
                 clock.read = None;
+                if let Some(rules) = logs.rules.as_mut().filter(|_| *frames == 0) {
+                    rules.starts(stream.latest());
+                }
             }
             Ok(None) => return Ok(()),
             Err(e) => return Err(Failure::Read(read_error(name, &e))),
@@ -299,14 +286,6 @@ pub(super) fn run(o: &Options, rules: &Rules) -> ExitCode {
             return failed(&e);
         }
     }
-    let read_logs = rules.logs();
-    if !read_logs.is_empty() {
-        eprintln!(
-            "oxiwatch: note: the rules are evaluated at the end, and until then the rows that they \
-             read are kept in memory ({})",
-            read_logs.join(", ")
-        );
-    }
     let (mut reader, name) = match open(o) {
         Ok(opened) => opened,
         Err(e) => return failed(&e),
@@ -316,8 +295,8 @@ pub(super) fn run(o: &Options, rules: &Rules) -> ExitCode {
         options: o,
         open: Vec::new(),
         waiting: None,
-        read: read_logs,
-        kept: Vec::new(),
+        rules: (!rules.is_empty()).then(|| rules::Live::new(rules)),
+        now: 0,
     };
     // A capture that did not begin leaves the logs of an earlier run alone.
     let mut begun = !(matches!(o.input, Input::Live(_)) && reader.is_empty());
@@ -350,7 +329,7 @@ pub(super) fn run(o: &Options, rules: &Rules) -> ExitCode {
     }
     if begun && !matches!(result, Err(Failure::Write(_))) {
         stream.end();
-        let ended = logs.take(&mut stream).and_then(|()| logs.end(rules));
+        let ended = logs.take(&mut stream).and_then(|()| logs.end());
         if let Err(e) = ended {
             result = Err(Failure::Write(e));
         }
