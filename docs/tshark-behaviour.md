@@ -1580,7 +1580,8 @@ dissected frame; `-Y` runs an optimized evaluator that must give the same answer
   `-1` is "FT_BOOLEAN cannot be negated.", `1.5`, `1e0` and 9223372036854775808 are "is not a valid boolean". In
   quotes the text is read case-insensitively as a prefix of `True` (including the empty string) or of `False`
   (`"t"`, `"Tr"`, `""` true; `"f"`, `"fals"` false); `"1"`, `"0"`, `"yes"` and `"trueX"` are `expected "True" or "False", not
-  "x"`. `in {1}`, `in {"True"}` and `in {0..1}` work; `http.request != 2` is false on a request (2 means true).
+  "x"` (tshark 4.6.4 refuses every quoted form with exit code 4, as seen in CI; oxishark follows 4.2.2 and the oracle does
+  not test it). `in {1}`, `in {"True"}` and `in {0..1}` work; `http.request != 2` is false on a request (2 means true).
 - **`any` and `all` in front of a comparison** (#857): `any f == x` is `f == x`, `any f != x` is `f !== x` (some value
   differs), `all f == x` is `f === x`, `all f != x` is `f != x`; `all f > x` holds if the field is present and every
   value is greater. A bare `any f` is "Unexpected end of filter expression". `f#1` and `count(f)` stay unsupported.
