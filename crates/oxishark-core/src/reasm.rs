@@ -22,6 +22,9 @@ use std::collections::BTreeMap;
 /// Field name and value pairs, as in [`Fields`].
 pub(crate) type Pairs = Vec<(&'static str, String)>;
 
+/// The segments of a message: the offset of the data and the frame of each, and how many took part.
+pub(crate) type Segments = (Vec<(usize, u32)>, usize);
+
 /// The most bytes held for one message while its headers (or chunks) are not complete. A message
 /// that needs more is given up (its segments then show no HTTP fields).
 const MAX_HELD: usize = 256 * 1024;
@@ -212,12 +215,12 @@ impl Pending {
         }
     }
 
-    /// The message, which nobody but the caller has seen so far, came in several segments: `frames`
-    /// with the offsets of their data, `count` in all.
-    pub(crate) fn came_in(&mut self, start: u32, frames: Vec<(usize, u32)>, count: usize) -> bool {
+    /// The bytes from `start` on, read as one segment, came in several. Returns whether they are
+    /// those of this message.
+    pub(crate) fn came_in(&mut self, start: u32, segments: Segments) -> bool {
         let same = self.start == start;
         if same {
-            (self.frames, self.count) = (frames, count);
+            (self.frames, self.count) = segments;
         }
         same
     }
@@ -795,7 +798,7 @@ fn is_response(d: &[u8]) -> bool {
 
 /// Reads the messages in `data`, whose first byte has sequence number `seq`: the complete ones
 /// give their fields to `out`, and one that is cut short becomes the pending message of `slot`.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 fn scan(
     slot: &mut Option<Box<Pending>>,
     data: &[u8],

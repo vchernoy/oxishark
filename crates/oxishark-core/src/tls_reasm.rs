@@ -10,6 +10,7 @@
 
 use crate::dissect::Compat;
 use crate::flow::flag;
+use crate::reasm::Segments;
 use std::collections::BTreeMap;
 
 /// Records of one direction that wait at the same time; the oldest one goes first.
@@ -169,9 +170,7 @@ pub(crate) enum Step {
         /// How much of `data` is the reassembled part.
         length: usize,
         tcp: Vec<(&'static str, String)>,
-        /// The offset of the data of each of the segments, and how many took part.
-        frames: Vec<(usize, u32)>,
-        count: usize,
+        segments: Segments,
     },
 }
 
@@ -350,8 +349,7 @@ impl Held {
             start: r.start,
             length,
             data: r.data,
-            frames: r.frames,
-            count: r.count,
+            segments: (r.frames, r.count),
         }
     }
 }

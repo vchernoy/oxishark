@@ -39,6 +39,10 @@ pub(crate) struct Switch {
     pub(crate) switched: bool,
     /// The `Content-Type` of the message read last: 0 none, 1 `text/...`, 2 anything else.
     pub(crate) ctype: u8,
+    /// Which dissector gets the body of the message being read, and whether a `Content-Encoding`
+    /// keeps it from seeing the bytes as they are.
+    media: Media,
+    coded: bool,
     /// Offset of the body of the last chunked message whose headers were read.
     pub(crate) body: usize,
     /// A UDP datagram was handed to HTTP (SSDP), for the HTTP object export.
@@ -59,6 +63,107 @@ pub(crate) struct Switch {
     /// Only when reassembling a chunked body: what is shown ends at a line with no colon, so
     /// nothing after the body is read.
     pub(crate) last: bool,
+}
+
+/// What a `Content-Type` says of the dissectors that may take the packet for malformed (see
+/// [`body_throws`]).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum Media {
+    /// No type, or one of a picture, a film or a sound: a body that starts like a PNG is one.
+    #[default]
+    Picture,
+    Xml,
+    /// Another dissector may take the body, or it is not known whether one does.
+    Other,
+}
+
+impl Media {
+    fn of(value: &[u8]) -> Self {
+        let end = memchr::memchr(b';', value).unwrap_or(value.len());
+        let name = value.get(..end).unwrap_or(value).trim_ascii();
+        let is = |names: &[&str]| {
+            names
+                .iter()
+                .any(|n| name.eq_ignore_ascii_case(n.as_bytes()))
+        };
+        let family = name.get(..6);
+        if is(&["text/xml", "application/xml", "image/svg+xml"]) {
+            Self::Xml
+        } else if name.is_empty()
+            || family.is_some_and(|f| {
+                let picture = [b"image/", b"video/", b"audio/"];
+                picture.iter().any(|p| f.eq_ignore_ascii_case(*p))
+            }) && !is(&["audio/mp3", "audio/mpeg", "video/mp2t"])
+        {
+            Self::Picture
+        } else {
+            Self::Other
+        }
+    }
+}
+
+/// Whether tshark takes the packet for malformed when it dissects this body, so that nothing behind
+/// the message is read (observed on 4.2.2, 4.4.7 and 4.6.4, #719): XML of one byte, and a PNG with a
+/// chunk that is not all there or too short for its type.
+fn body_throws(media: Media, body: &[u8]) -> bool {
+    match media {
+        Media::Xml => body.len() == 1,
+        Media::Picture => png_throws(body),
+        Media::Other => false,
+    }
+}
+
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
+
+fn png_throws(d: &[u8]) -> bool {
+    // (a shorter one is not taken for a PNG)
+    if d.len() < 20 {
+        return false;
+    }
+    let Some(mut rest) = d.strip_prefix(PNG) else {
+        return false;
+    };
+    while !rest.is_empty() {
+        // The length of the data, the type, the data and a checksum of four bytes.
+        let Some((length, after)) = rest.split_first_chunk() else {
+            return true;
+        };
+        let Some((kind, behind)) = after.split_first_chunk::<4>() else {
+            return true;
+        };
+        let length = u32::from_be_bytes(*length);
+        if length > 1 << 31 {
+            return false; // not the same on all releases, and no PNG
+        }
+        let length = length as usize;
+        let least = match kind {
+            b"IHDR" => 13,
+            b"tIME" => 7,
+            b"pHYs" => 9,
+            b"sRGB" => 1,
+            b"gAMA" => 4,
+            b"cHRM" => 32,
+            _ => 0,
+        };
+        let Some(next) = behind.get(length.saturating_add(4)..) else {
+            return true;
+        };
+        if length < least {
+            return true;
+        }
+        rest = next;
+    }
+    false
+}
+
+impl Switch {
+    /// A message begins: forgets what the headers of the last one said.
+    fn no_headers_yet(&mut self) {
+        self.upgrade = false;
+        self.ctype = 0;
+        self.media = Media::default();
+        self.coded = false;
+    }
 }
 
 /// What the conversation needs to know of the messages in a payload.
@@ -648,7 +753,10 @@ fn headers(
                 f.set("http.content_length", n);
             }
             length = parsed; // a bad value cancels an earlier good one
+        } else if name.eq_ignore_ascii_case(b"content-encoding") {
+            f.7.coded = !value.trim_ascii().eq_ignore_ascii_case(b"identity");
         } else if name.eq_ignore_ascii_case(b"content-type") {
+            f.7.media = Media::of(value);
             f.7.ctype = if value
                 .get(..5)
                 .is_some_and(|v| v.eq_ignore_ascii_case(b"text/"))
@@ -952,8 +1060,7 @@ fn message(
             Step::NotMessage
         };
     }
-    f.7.upgrade = false;
-    f.7.ctype = 0;
+    f.7.no_headers_yet();
     let fields_before = f.0.len();
     let kind_request = request_line(first, pos + first.len() == d.len(), f);
     let status = status_code(first);
@@ -1050,7 +1157,36 @@ fn message(
             waits: !bare,
         }
     };
-    body_step(d, body, (cut, desegment), (kind, length, coding), f)
+    let step = body_step(d, body, (cut, desegment), (kind, length, coding), f);
+    look_into(d, body, coding, &step, f);
+    step
+}
+
+/// Notes when the dissector of the body between `body` and the end of the message throws.
+fn look_into(d: &[u8], body: usize, coding: Coding, step: &Step, f: &mut Fields) {
+    if let Step::Done(end) = *step {
+        f.7.broken |= !f.7.coded && breaks(f.7.media, coding, d.get(body..end));
+    }
+}
+
+/// [`body_throws`] for the bytes of a body as they are in the message, if they are all there.
+fn breaks(media: Media, coding: Coding, body: Option<&[u8]>) -> bool {
+    body.is_some_and(|body| match coding {
+        Coding::Unsaid => body_throws(media, body),
+        Coding::Chunked => chunks_throw(media, body),
+        Coding::Other => false,
+    })
+}
+
+/// [`body_throws`] for a chunked body. The chunks are put together only when what is in front
+/// of them says that it is worth it.
+fn chunks_throw(media: Media, data: &[u8]) -> bool {
+    let maybe = match media {
+        Media::Picture => line(data, 0).is_some_and(|(_, at)| data.get(at) == PNG.first()),
+        Media::Xml => data.len() < 64,
+        Media::Other => false,
+    };
+    maybe && body_throws(media, &dechunk(data))
 }
 
 /// Whether the method is one of the event notifications, whose requests no response takes.

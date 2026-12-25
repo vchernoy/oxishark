@@ -818,8 +818,20 @@ reassembly, `reasm::feed`). Also observed (4.2.2, 4.4.7 and 4.6.4, #87):
 - a segment cut short by the capture is read by itself; it gives a file when the headers in it are whole and it does not end inside a
   chunk; on 4.2 a chunked message in it is none.
 
-**Known differences** (each its own issue): a body dissector that throws (`image/png` that is no PNG) ends HTTP for the rest of the
-segment in tshark (#719); a direction whose first data segment comes after a gap is `data` in tshark (#720); a size line that is no number at the start of a chunked body. On the repository captures and the cases
+**Bodies that end the packet** (#719; 4.2.2, 4.4.7 and 4.6.4 alike, reassembly on and off; `BODY_CASES` in `gen_tcp_cases.py`; every length of a valid file, a
+second request behind the body). The body goes to a dissector, by its `Content-Type` and, where none takes it, by its first bytes. When that one takes the
+packet for malformed, the message keeps its fields and its file, but nothing behind it in the segment is read, and no `tcp.reassembled.*` is shown on a frame that
+completes it. The next segment is read as usual.
+- PNG (starts with the signature, 20 bytes or more): when a chunk is not all there, one byte behind the last chunk included, or is shorter than its type
+  needs: `IHDR` 13, `tIME` 7, `pHYs` 9, `sRGB` 1, `gAMA` 4, `cHRM` 32 (24 types tried with 0 to 39 bytes). With no type, `image/*` (`image/jpeg` too) and types no dissector has.
+  Not with `text/plain`, `application/json`, `application/octet-stream`, `multipart/*`, `audio/mpeg` and others whose dissector takes any body, nor with a
+  `Content-Encoding` other than `identity`.
+- XML (`text/xml`, `application/xml`, `image/svg+xml` and some 160 more types): a body of exactly one byte, whatever it is.
+- Also seen when the file is cut, not done in oxishark: GIF and JPEG (from 20 bytes on, by type or first bytes), and by their type only MP4, TIFF and MP3 and, on 4.6.4, WAV.
+- Never: JSON, HTML, plain text, `multipart/form-data`, `application/x-www-form-urlencoded`, PDF, ZIP, gzip, ELF.
+
+**Known differences** (each its own issue): cut or broken GIF, JPEG, MP4, TIFF, MP3 and WAV files, a broken PNG whose body is not in the segment that ends its headers, and one with
+an `application/*` type unknown to tshark (#719); a size line that is no number at the start of a chunked body. On the repository captures and the cases
 above the files are identical, and on the seeded corpora of `gen_reasm.py` (one of 7,000 files differs), `gen_overlap.py`, `gen_detect.py`
 and `gen_http_header.py` too; the differences looked at on `gen_http.py` and `gen_http_zeek.py --random` are odd requests and cases of
 those issues.

@@ -831,6 +831,53 @@ GAP_CASES = [
 ]
 
 
+def _png(*chunks):
+    data = b"\x89PNG\r\n\x1a\n"
+    for kind, body in chunks:
+        data += struct.pack(">I", len(body)) + kind + body + b"\0\0\0\0"
+    return data
+
+
+def _with_body(body, head=b"", more=LINE_A + END):
+    length = b"Content-Length: %d\r\n\r\n" % len(body)
+    return b"POST /p HTTP/1.1\r\n" + head + length + body + more
+
+
+# A body whose dissector takes the packet for malformed: nothing behind it is read (#719).
+HEAD_CHUNK = (b"IHDR", b"\0\0\0\1\0\0\0\1\x08\2\0\0\0")
+PICTURE = _png(HEAD_CHUNK, (b"IDAT", b"data"), (b"IEND", b""))
+KINDS = ((b"IHDR", 13), (b"tIME", 7), (b"pHYs", 9), (b"sRGB", 1), (b"gAMA", 4), (b"cHRM", 32))
+TYPES = [b"", b"image/png", b"Image/JPEG; q=1", b"image/svg+xml", b"video/mp4", b"text/plain",
+         b"application/json"]  # fmt: skip
+BODY_CASES = [
+    *(_sent(_with_body(PICTURE[:n]), ASK) for n in (8, 19, 20, 32, 33, 34, 48, 49, 60, 61)),
+    _sent(_with_body(PICTURE + b"x"), ASK),
+    *(
+        _sent(_with_body(_png(HEAD_CHUNK, (kind, b"a" * n))), ASK)
+        for kind, least in KINDS
+        for n in (least - 1, least)
+    ),
+    *(_sent(_with_body(PICTURE[:40], b"Content-Type: " + t + END), ASK) for t in TYPES),
+    *(
+        _sent(_with_body(PICTURE[:40], b"Content-Encoding: " + coding + END), ASK)
+        for coding in (b"gzip", b"identity")
+    ),
+    *(
+        _sent(_with_body(body, b"Content-Type: " + t + END), ASK)
+        for t in (b"text/xml", b"application/xml", b"image/svg+xml", b"text/html")
+        for body in (b"x", b"xy")
+    ),
+    _sent(_with_body(PICTURE[:40])[:30], _with_body(PICTURE[:40])[30:], ASK),
+    _sent(ASK, (OK + b"Content-Length: 40\r\n\r\n" + PICTURE[:40] + ASKED[0],), ASK, ASKED),
+    *(
+        _sent(LINE_A.replace(b"GET", b"PUT") + CHUNKED + END + body + LINE_A + END, ASK)
+        for body in (b"28\r\n" + PICTURE[:40] + b"\r\n0\r\n\r\n",
+                     b"9\r\n" + PICTURE[:9] + b"\r\n1f\r\n" + PICTURE[9:40] + b"\r\n0\r\n\r\n",
+                     b"%x\r\n" % len(PICTURE) + PICTURE + b"\r\n0\r\n\r\n")
+    ),
+]  # fmt: skip
+
+
 def _again(n, to, *more):
     """A tunnel to h<n>:31000, and one to `to` inside it.
 
@@ -1124,6 +1171,7 @@ CASES = [
     *TEXT_CASES,
     *HUGE_CASES,
     *GAP_CASES,
+    *BODY_CASES,
 ]
 
 

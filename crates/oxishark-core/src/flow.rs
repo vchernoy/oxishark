@@ -2002,7 +2002,7 @@ impl Conv {
         &mut self,
         seg: &TcpSeg,
         dir: usize,
-        (from, (frame, frames, count)): (&HttpInput, (u32, Vec<(usize, u32)>, usize)),
+        (from, frame, segments): (&HttpInput, u32, crate::reasm::Segments),
         plan: &FieldPlan,
         note: &mut ReasmNote,
     ) -> bool {
@@ -2026,7 +2026,7 @@ impl Conv {
         note.http = o.http;
         // A message that goes on takes the segments over.
         let slot = self.pair(dir).0.reasm.as_deref_mut();
-        if slot.is_some_and(|p| p.came_in(input.seq, frames, count)) {
+        if slot.is_some_and(|p| p.came_in(input.seq, segments)) {
             note.tcp = Vec::new();
         } else {
             note.chain.push("tcp.segments");
@@ -2184,8 +2184,7 @@ impl Conv {
                 start,
                 length,
                 tcp,
-                frames,
-                count,
+                segments,
             } => {
                 joined = data;
                 note.tcp = tcp;
@@ -2198,8 +2197,8 @@ impl Conv {
                             candidate: true,
                             ..HttpInput::default()
                         };
-                        let came = (frame, frames, count);
-                        ann.strip_http |= self.text(seg, dir, (&input, came), plan, &mut note);
+                        let held = (&input, frame, segments);
+                        ann.strip_http |= self.text(seg, dir, held, plan, &mut note);
                         if note.chain.is_empty() && !note.tcp.is_empty() {
                             note.chain.extend(["data", "tcp.segments"]);
                         }
