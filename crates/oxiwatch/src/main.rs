@@ -145,17 +145,38 @@ fn from_capture(capture: &str, checksums: bool) -> Result<Vec<Output>, String> {
     Ok(logs.finish())
 }
 
-/// The logs in `dir` that the rules read.
-fn from_logs(dir: &Path, rules: &Rules, o: &Options) -> Result<Vec<Output>, String> {
-    let names = rules.logs();
+/// `Err` when `notice.log` would go over the one in `logs`, the directory that the rules read. Also
+/// when a link leads there.
+fn keep_notices(logs: &Path, o: &Options) -> Result<(), String> {
     let own = format!("{}.log", rules::SPEC.path);
-    // Also when a link leads there.
-    let there = dir.join(&own);
+    let there = logs.join(&own);
     let same = || Some(there.canonicalize().ok()? == o.dir.join(&own).canonicalize().ok()?);
     if !o.stdout && same() == Some(true) {
         let message = "is there already: write to another directory (-d) or use --stdout";
         return Err(format!("{} {message}", there.display()));
     }
+    Ok(())
+}
+
+/// Creates the output directory when it is missing.
+fn make_dir(o: &Options) -> Result<(), String> {
+    // Nothing to do for a directory that is there, whatever it is reached through.
+    if o.dir.as_os_str().is_empty() || o.dir.is_dir() {
+        return Ok(());
+    }
+    std::fs::create_dir_all(&o.dir)
+        .map_err(|e| format!("cannot create the directory {}: {e}", o.dir.display()))?;
+    // With the directory there, `..` in its path can lead to the logs that were read.
+    match &o.input {
+        Input::Logs(logs) => keep_notices(logs, o),
+        Input::Capture(_) => Ok(()),
+    }
+}
+
+/// The logs in `dir` that the rules read.
+fn from_logs(dir: &Path, rules: &Rules, o: &Options) -> Result<Vec<Output>, String> {
+    let names = rules.logs();
+    keep_notices(dir, o)?;
     let (logs, missing) = read::logs(dir, &names)?;
     if logs.is_empty() && !names.is_empty() {
         let files: Vec<String> = names.iter().map(|n| format!("{n}.log")).collect();
@@ -214,6 +235,12 @@ fn main() -> ExitCode {
         }
         if !notices.rows.is_empty() {
             outputs.push(notices);
+        }
+    }
+    if !o.stdout && !outputs.is_empty() {
+        if let Err(e) = make_dir(&o) {
+            eprintln!("oxiwatch: {e}");
+            return ExitCode::from(2);
         }
     }
     let result = if o.stdout {
