@@ -1874,12 +1874,12 @@ fn statistics_read_the_tls_fields_that_are_asked_for() {
         let cells = shown.lines().filter_map(|l| l.split('\t').nth(part));
         cells.filter(|c| !c.is_empty()).count()
     };
-    assert_eq!((names(0), names(1)), (4, 191));
+    assert_eq!((names(0), names(1)), (5, 195));
     for tap in ["io,phs", "conv,tcp"] {
         let both = table(&[&columns[..], &["-z", tap]].concat());
         assert!(both.starts_with(&shown), "{tap}");
     }
-    for (filter, frames) in [("x509ce.dNSName", 4), ("tls.handshake.type", 191)] {
+    for (filter, frames) in [("x509ce.dNSName", 5), ("tls.handshake.type", 195)] {
         let tree = table(&["-q", "-z", &format!("io,phs,{filter}")]);
         assert!(tree.contains(&format!("frames:{frames} ")), "{tree}");
         let stat = table(&["-q", "-z", &format!("io,stat,0,{filter}")]);
