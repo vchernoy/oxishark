@@ -647,6 +647,30 @@ impl Process {
         })
     }
 
+    /// Waits up to `time` until [`Self::read`] has something to do.
+    #[cfg(unix)]
+    fn wait_for_more(&self, time: Duration) -> bool {
+        use rustix::event::{PollFd, PollFlags, poll};
+        // A program that has been asked to stop has its own time limits, there.
+        if self.holds.load(Ordering::Relaxed) || self.is_stopped() {
+            return true;
+        }
+        let out = lock(&self.out);
+        let Some(source) = out.as_ref() else {
+            return true;
+        };
+        let stdout = io::stdout();
+        let mut fds = vec![
+            PollFd::new(self.signals.wake(), PollFlags::IN),
+            PollFd::new(source, PollFlags::IN),
+        ];
+        if self.follow_output {
+            fds.push(PollFd::new(&stdout, PollFlags::RDBAND));
+        }
+        let time = time.try_into().ok();
+        rustix::io::retry_on_intr(|| poll(&mut fds, time.as_ref())).map_or(true, |n| n > 0)
+    }
+
     /// Reads from the program. A signal stops the program, and reading goes on to the end of what
     /// it had captured.
     #[cfg(unix)]
@@ -919,6 +943,15 @@ impl Capturer {
         return self.process.has_more();
         #[cfg(not(unix))]
         false
+    }
+
+    /// See [`Reader::wait_for_more`].
+    #[cfg_attr(not(unix), allow(unused_variables, clippy::unused_self))]
+    pub(crate) fn wait_for_more(&self, time: Duration) -> Option<bool> {
+        #[cfg(unix)]
+        return Some(self.process.wait_for_more(time));
+        #[cfg(not(unix))]
+        None
     }
 
     /// Stops the program if it still runs, reads what is left, and tells how it went.

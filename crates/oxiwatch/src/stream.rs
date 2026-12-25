@@ -22,6 +22,16 @@ pub struct Finished {
 }
 
 impl Finished {
+    /// A row that comes from no packet, such as an alert.
+    #[must_use]
+    pub fn new(spec: &'static LogSpec, row: Row) -> Self {
+        Self {
+            spec,
+            row,
+            order: 0,
+        }
+    }
+
     fn time(&self) -> Option<i64> {
         micros(&ascii_cell("time", self.row.get(0)?))
     }
