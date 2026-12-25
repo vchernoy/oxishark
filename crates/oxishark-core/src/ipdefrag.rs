@@ -85,8 +85,9 @@ pub(crate) struct Header {
     pub(crate) depth: usize,
 }
 
-/// IPv6 fragments of a datagram may differ in the next header: it is not part of the key.
-type Key = (bool, [u8; 16], [u8; 16], u32, u8);
+/// The identification of an IPv4 fragment is mixed with its protocol and the outermost VLAN ID, as
+/// tshark does; IPv6 fragments of a datagram may differ in the next header.
+type Key = (bool, [u8; 16], [u8; 16], u32);
 
 /// A fragment received; its bytes are in [`Datagram::chunks`].
 #[derive(Debug, Clone, Copy)]
@@ -404,7 +405,7 @@ impl IpDefrag {
             .and_then(|end| data.get(h.data_at..end))
             // An IPv6 fragment the capture cut short is plain data and takes no part.
             .filter(|_| h.cap == h.rep && h.rep != 0)?;
-        let key = (h.v6, h.src, h.dst, h.id, if h.v6 { 0 } else { h.proto });
+        let key = (h.v6, h.src, h.dst, h.id);
         // Offsets stay below 64 KiB and frames below 4 GiB.
         let start = u32::try_from(h.offset).ok()?;
         let end = start.checked_add(u32::try_from(payload.len()).ok()?)?;

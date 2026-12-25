@@ -758,6 +758,8 @@ pub(crate) struct Taps {
     /// The outermost IPv4 and IPv6 fragments this frame carries, for the defragmentation.
     /// Boxed: few frames have any, and every frame moves this struct.
     pub(crate) defrag: [Option<Box<crate::ipdefrag::Header>>; 2],
+    /// The ID of the outermost VLAN tag (0 without one): part of the IPv4 fragment key.
+    pub(crate) vlan_id: u16,
     /// The UDP header of this frame, for the UDP conversation table.
     pub(crate) udp_hdr: Option<crate::udpconv::Header>,
     pub(crate) pending_extension: Option<usize>,
@@ -1302,6 +1304,7 @@ fn prepare(fields: &mut Fields, compat: Compat, collect_stats: bool) {
     next.5.dns.clear();
     next.5.fragment = None;
     next.5.defrag = [None, None];
+    next.5.vlan_id = 0;
     next.5.udp_hdr = None;
     next.5.pending_extension = None;
     next.5.eth.clear();
@@ -1982,6 +1985,9 @@ fn eth_payload(d: &[u8], rem: usize, mut t: u16, mut off: usize, f: &mut Fields)
         let inner = be16(d, off + 2);
         if let Some(control) = be16(d, off).filter(|_| name == "vlan" || inner.is_some()) {
             f.set(tci, control);
+            if name == "vlan" && vlans == 1 {
+                f.5.vlan_id = control & 0xfff;
+            }
             if name == "ieee8021ad" {
                 // The ID is `svid` and `cvid` in a pair of tags and `id` in a lone one.
                 f.set(
@@ -2771,7 +2777,7 @@ fn ipv4_layer<'a>(
                 src: wide(src),
                 dst: wide(dst),
                 v6: false,
-                id: u32::from(id),
+                id: u32::from(id ^ u16::from(proto) ^ f.5.vlan_id),
                 proto,
                 offset: usize::from(frag.unwrap_or(0)) * 8,
                 more: more_fragments,
