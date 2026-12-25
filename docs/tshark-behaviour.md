@@ -4570,10 +4570,15 @@ fields), `tls_x509_bad.pcap` and `tls_ocsp.pcap` (`tools/corpus/gen_tls_x509.py`
 
 ### Certificate protocols as filters (#901)
 
-`-Y x509ce`, `-Y x509af` and `-Y x509sat` are accepted by
-tshark 4.2.2 and 4.6.4 (`-Y pkcs-1` is an error with exit code 4 on 4.6.4, so it is not accepted by oxishark) and select no frame, although `frame.protocols` of a frame with a Certificate message lists
-`x509sat`, `x509ce` and `pkcs-1` (input `corpus/synthetic/tlsf_12_clientcert.pcap`). `-Y 'x509ce || tls'` selects the TLS
-frames and `-Y 'not x509sat'` selects all frames.
+Input `corpus/synthetic/tlsf_12_clientcert.pcap` (17 frames, a Certificate message in frames 6 and 8 among others),
+command `tshark -r <file> -Y <name>`, on tshark 4.0.17, 4.2.2, 4.2.6, 4.4.19, 4.6.4 and 4.6.10:
+
+- `x509af`, `x509ce`, `x509if`, `x509sat`, `pkix1explicit` and `pkix1implicit` are accepted on all of them, exit code 0 and no
+  frame selected, although `frame.protocols` of a frame with a Certificate message lists `x509sat`, `x509ce` and `pkcs-1`.
+- `pkcs-1` is accepted (no frame) on 4.0, 4.2 and 4.4, and rejected on 4.6.4 and 4.6.10 with exit code 4 ("is not a valid
+  protocol or protocol field").
+- `-Y 'x509ce || tls'` selects the TLS frames and `-Y 'not x509sat'` selects all 17 frames, on every version.
+
 
 ## TLS Certificate message (#567)
 

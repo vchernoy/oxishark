@@ -365,6 +365,16 @@ impl Parser {
                     }
                     return Ok(Expr::Proto(p));
                 }
+                // Accepted before tshark 4.6.4, where it is not a protocol any more.
+                if w == crate::registry::PKCS_1
+                    && !matches!(
+                        self.compat,
+                        oxishark_core::Compat::V46 | oxishark_core::Compat::V46Early
+                    )
+                {
+                    self.i += 1;
+                    return Ok(Expr::Proto(crate::registry::PKCS_1));
+                }
                 if matches!(self.toks.get(self.i + 1), Some((Tok::LParen, _))) {
                     return err(
                         ErrorKind::Unsupported,

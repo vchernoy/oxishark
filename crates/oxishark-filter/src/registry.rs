@@ -270,12 +270,20 @@ pub const PROTOCOLS: &[&str] = &[
     // A bare filter on them matches no frame (observed on 4.2.2 and 4.6.x), see `protocol_present`.
     "x509af",
     "x509ce",
+    "x509if",
     "x509sat",
+    "pkix1explicit",
+    "pkix1implicit",
     // The exceptions tshark adds to the tree: the frame ended before a dissector's data
     // (`_ws.malformed`) or the capture did (`_ws.short`).
     "_ws.malformed",
     "_ws.short",
 ];
+
+/// `pkcs-1` is a name tshark 4.0, 4.2 and 4.4 accept in a filter (and that matches no frame); 4.6.4
+/// and 4.6.10 reject it. It is outside `PROTOCOLS` so that the completions and the summaries need
+/// not know it; the parser accepts it by version.
+pub const PKCS_1: &str = "pkcs-1";
 
 /// Which protocol name tshark gives a frame carrying `dns.*` fields: UDP port 53 is `dns`, 5353
 /// `mdns`, 5355 `llmnr`, and when both ports of a datagram are registered the lower one wins
@@ -344,7 +352,8 @@ pub fn protocol_present(name: &str, fields: &Fields) -> bool {
                 && !fields.chain().contains(&"ssdp")
         }
         "tls" => fields.chain().contains(&"tls") || has_prefix(fields, "tls"),
-        "x509af" | "x509ce" | "x509sat" => false,
+        "x509af" | "x509ce" | "x509if" | "x509sat" | "pkix1explicit" | "pkix1implicit"
+        | "pkcs-1" => false,
         "_ws.malformed" | "_ws.short" => fields.chain().contains(&name),
         _ => fields.fieldless_protocol(name) || has_prefix(fields, name),
     }
