@@ -4628,3 +4628,4 @@ BS and FF are written as `\b` and `\f` by every release. BEL (7) is written as t
 4.2.2 and 4.2.6 and as `\a` by 4.4.19 and 4.6.10. VT (11) is written as the raw byte by 4.0.17 only
 and as `\v` by the others. Bytes 1 to 6 and 14 to 31 are written raw by all of them. The oracle
 normalisation of these controls in `tools/oracle/tshark_table.py` still hides the difference.
+The escaping was observed on `dns.txt` only and is assumed to apply to every string field.
