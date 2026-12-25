@@ -18,15 +18,15 @@ Stage 0, with reassembly and sequence analysis off. Each run uses the matching
 
 | Corpus | tshark | Files | Field coverage | Non-empty cells | Exact rows | Cell diffs | Row diffs |
 |---|---|---:|---:|---:|---:|---:|---:|
-| synthetic | 4.0.17 | 87 | 825/1277 (64.60%) | 271177/271342 (99.94%) | 6798/6872 (98.92%) | 165 | 74 |
+| synthetic | 4.0.17 | 87 | 825/1277 (64.60%) | 272077/272242 (99.94%) | 6817/6891 (98.93%) | 165 | 74 |
 | loopback | 4.0.17 | 4 | 79/175 (45.14%) | 1982/1982 (100.00%) | 51/51 (100.00%) | 0 | 0 |
-| synthetic | 4.2.2 | 87 | 849/1324 (64.12%) | 271927/271927 (100.00%) | 6872/6872 (100.00%) | 0 | 0 |
+| synthetic | 4.2.2 | 87 | 849/1324 (64.12%) | 272827/272827 (100.00%) | 6891/6891 (100.00%) | 0 | 0 |
 | loopback | 4.2.2 | 4 | 79/186 (42.47%) | 1982/1982 (100.00%) | 51/51 (100.00%) | 0 | 0 |
-| synthetic | 4.2.6 | 87 | 849/1324 (64.12%) | 271927/271927 (100.00%) | 6872/6872 (100.00%) | 0 | 0 |
+| synthetic | 4.2.6 | 87 | 849/1324 (64.12%) | 272827/272827 (100.00%) | 6891/6891 (100.00%) | 0 | 0 |
 | loopback | 4.2.6 | 4 | 79/186 (42.47%) | 1982/1982 (100.00%) | 51/51 (100.00%) | 0 | 0 |
-| synthetic | 4.4.19 | 87 | 855/1392 (61.42%) | 273465/273472 (>99.99%) | 6865/6872 (99.90%) | 7 | 7 |
+| synthetic | 4.4.19 | 87 | 855/1392 (61.42%) | 274365/274372 (>99.99%) | 6884/6891 (99.90%) | 7 | 7 |
 | loopback | 4.4.19 | 4 | 79/186 (42.47%) | 1982/1986 (99.80%) | 47/51 (92.16%) | 4 | 4 |
-| synthetic | 4.6.10 | 87 | 877/1420 (61.76%) | 274159/274168 (>99.99%) | 6864/6872 (99.88%) | 9 | 8 |
+| synthetic | 4.6.10 | 87 | 877/1420 (61.76%) | 275059/275068 (>99.99%) | 6883/6891 (99.88%) | 9 | 8 |
 | loopback | 4.6.10 | 4 | 79/187 (42.25%) | 1982/1986 (99.80%) | 47/51 (92.16%) | 4 | 4 |
 
 Expand a run for the selected fields with at least one non-empty tshark value.
@@ -173,7 +173,7 @@ system tshark and downloaded binaries under `target/tshark-versions` or `TSHARK_
 Run `make oracle-versions` for the full report. CI verifies the tracked captures and
 report digest and reruns both tracked sets for the installed release when available.
 
-<!-- inputs and results: 7064ca0df2764f8d38ae4271526e79d1f3278c297a686f0af2030828f21e8595 -->
+<!-- inputs and results: e3c812ed543f9826ffa726c5565061b79bb2870b660b0d9c3107bc94844bf90b -->
 <!-- end compatibility counts -->
 
 ## Versions
