@@ -3027,6 +3027,20 @@ Observed with `tshark -r FILE -T fields -e frame.cap_len -e frame.len` on
   32-bit overflow. oxishark writes a zero fraction for every value of
   1,000,000 or more so that the snoop file stays readable.
 
+### pcapng: two block lengths that differ (#858)
+
+Observed with `tshark -r FILE -T fields -e frame.len` on 4.2.2, changing
+the trailing length of one block of a file with a section header, one
+interface and two enhanced packets (any block type gives the same):
+
+- The read stops at that block with "The file appears to be damaged or
+  corrupt. (pcapng: total block lengths (first 68 and second 100) don't
+  match)"; the packets before it are printed.
+- Exit status 3 when the block is metadata (section header, interface
+  description, name resolution, statistics, an unknown type) and no packet
+  was read before it; 2 for a packet block (also the first one), a custom
+  block, and any block after the first packet.
+
 ### How 4.2.2 tells Red Hat 6.1 from plain pcap (#761)
 
 Found by changing one field at a time in files with the plain magic and

@@ -662,6 +662,18 @@ impl Decoder {
         let Some(body) = input.get(8..blen - 4) else {
             return self.bad_block();
         };
+        let trailer = r.u32(input, blen - 4).unwrap_or(0) as usize;
+        if trailer != blen {
+            // tshark stops at such a block: exit 3 for a metadata block before the first packet,
+            // 2 (4.2) for any block after it and for packets and custom blocks (records).
+            let record = matches!(btype, 2 | 3 | 6 | 0x0000_0bad | 0x4000_0bad);
+            self.state = State::InvalidMetadata {
+                opening: self.count == 0 && !record,
+            };
+            return Step::Warn(format!(
+                "pcapng: total block lengths (first {blen} and second {trailer}) don't match"
+            ));
+        }
         *state_r = r;
         if section {
             ifaces.clear();
@@ -2546,6 +2558,48 @@ mod extended_pcap_tests {
                 Some("pcap: File has 262145-byte packet, bigger than maximum of 262144")
             );
         }
+    }
+
+    fn pcapng_block(kind: u32, body: &[u8], trailer: Option<u32>) -> Vec<u8> {
+        let len = 12 + body.len() as u32;
+        let mut out = [kind, len]
+            .iter()
+            .flat_map(|v| v.to_le_bytes())
+            .collect::<Vec<u8>>();
+        out.extend(body);
+        out.extend(trailer.unwrap_or(len).to_le_bytes());
+        out
+    }
+
+    #[test]
+    fn pcapng_blocks_with_two_different_lengths_end_the_read() {
+        // tshark 4.2.2 (#858): "total block lengths (first N and second M) don't match".
+        let mut section = Vec::from(0x1a2b_3c4du32.to_le_bytes());
+        section.extend([1, 0, 0, 0]);
+        section.extend((-1i64).to_le_bytes());
+        let section = pcapng_block(0x0a0d_0d0a, &section, None);
+        let iface = pcapng_block(1, &[1, 0, 0, 0, 0xff, 0xff, 0, 0], None);
+        let mut packet = vec![0u8; 20];
+        packet[12..16].copy_from_slice(&4u32.to_le_bytes());
+        packet[16..20].copy_from_slice(&4u32.to_le_bytes());
+        packet.extend([0; 4]);
+        let good = pcapng_block(6, &packet, None);
+        let bad = pcapng_block(6, &packet, Some(99));
+        let read = |parts: &[&[u8]]| {
+            let bytes = parts.concat();
+            let cap = read_capture(&bytes).unwrap();
+            (cap.frames.len(), cap.warning)
+        };
+        assert_eq!(read(&[&section, &iface, &good, &good]), (2, None));
+        let message = Some(format!(
+            "pcapng: total block lengths (first {} and second 99) don't match",
+            good.len()
+        ));
+        assert_eq!(
+            read(&[&section, &iface, &good, &bad, &good]),
+            (1, message.clone())
+        );
+        assert_eq!(read(&[&section, &iface, &bad, &good]), (0, message));
     }
 
     #[test]
