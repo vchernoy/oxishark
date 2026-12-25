@@ -668,6 +668,12 @@ port of TLS's does not take text. `tshark -T fields -e http.request.method -e tl
 a cut TLS header, binary junk, text or HTTP: 443 to 8080 shows the TLS handshake and also `GET`; 443 to 80 shows `GET` and no TLS, as 80 is
 the lower one. Such a pair is rare on the wire but is what a tunnel to 443 has when the proxy on 8080 speaks first.
 
+**Text in front of which TLS waited** (4.2.2, 4.4.7 and 4.6.4, ports 443 and 993, `TEXT_CASES` in `gen_tcp_cases.py`, #870). On a port of TLS's a
+first segment of 1 to 4 bytes is held, whatever it says. When the next segment makes it text, the heuristic for HTTP looks at all bytes from the
+first one on: `G`, then `ET /a HTTP/1.1\r\nHost: h\r\n\r\n` shows `http.request.method` GET, `tcp.reassembled.length` 28 and both segments
+on the second frame, and the conversation is HTTP's from then on. A request that goes on (`GE`, `T /a HTTP/1.1\r\nHo`, `st: h\r\n\r\n`) shows nothing on the second
+frame and three segments on the third. Text with no such first line is `data`. On 8443 nothing is held: `GE` is `data`.
+
 ### CONNECT tunnels (#304)
 
 Observed on tshark 4.2.2, 4.4.7 and 4.6.4; 4.4.7 does what 4.2.2 does, and 4.6.4 differs where **[4.6]** says so. (4.6.10 was not at hand;

@@ -770,6 +770,23 @@ SWITCH_CASES = [
     )
 ]
 
+# Text whose first segment is shorter than a TLS record header, on a port of TLS's (#870).
+TEXT_CASES = [
+    _on(443, *parts)
+    for parts in (
+        *([ASK[:n], ASK[n:], ASKED] for n in range(1, 7)),
+        [ASK[:1], ASK[1:2], ASK[2:], ASKED],
+        [ASK[:2], ASK[2:19], ASK[19:], ASKED],  # the message goes on
+        [b"GE", b"T /a HTT", b"P/1.1\r\n\r\n", ASKED, ASK],  # no line yet: no HTTP
+        [ASK[:2], ASK[2:] + ASK[:20], ASK[20:], ASKED],
+        [b"PO", b"ST /b HTTP/1.1\r\n" + L4 + END + b"bo", b"dy", ASKED],
+        [ASK[:2], ASK[2:], (ASKED[0][:3],), (ASKED[0][3:],), ASK],
+        [(ASKED[0][:3],), (ASKED[0][3:],), ASK],
+        [b"HE", b"AD / HTTP/1.1\r\n\r\n", (OK + L4 + END,), (NEXT,)],
+        [b"ab", b"cdefgh\r\n\r\n", ASK, ASKED],
+    )
+]
+
 
 def _again(n, to, *more):
     """A tunnel to h<n>:31000, and one to `to` inside it.
@@ -1061,6 +1078,7 @@ CASES = [
     *LOSS_CASES,
     *CODING_CASES,
     *SWITCH_CASES,
+    *TEXT_CASES,
 ]
 
 

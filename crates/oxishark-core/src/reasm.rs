@@ -212,6 +212,16 @@ impl Pending {
         }
     }
 
+    /// The message, which nobody but the caller has seen so far, came in several segments: `frames`
+    /// with the offsets of their data, `count` in all.
+    pub(crate) fn came_in(&mut self, start: u32, frames: Vec<(usize, u32)>, count: usize) -> bool {
+        let same = self.start == start;
+        if same {
+            (self.frames, self.count) = (frames, count);
+        }
+        same
+    }
+
     /// The bytes of the message up to `end`, for the export.
     fn taken(&self, end: usize, lost: bool) -> Option<Taken> {
         let data = &self.body.as_deref()?.data;
@@ -827,7 +837,10 @@ fn scan(
         out.switched |= tmp.7.switched && !matches!(ext, Extent::More(_));
         match ext {
             Extent::NotMessage => {
-                if heads.seen && !tmp.7.switched {
+                if tmp.7.switched {
+                    out.touched = true;
+                    out.chain.extend(["http", "http2"]);
+                } else if heads.seen {
                     out.touched = true;
                     out.chain.push("http");
                 }

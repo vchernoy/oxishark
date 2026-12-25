@@ -527,3 +527,37 @@ fn http_ends_by_the_messages_not_by_the_segments() {
         assert_eq!(r, [",,,", "POST,,,2", "GET,,,", ",200,,"]);
     }
 }
+
+/// TLS waits for five bytes on its ports; text it held is HTTP's from its first byte on (#870).
+#[test]
+fn a_request_with_a_tiny_first_segment_on_a_tls_port_is_read() {
+    let ask: &[u8] = b"POST /b HTTP/1.1\r\nContent-Length: 4\r\n\r\nbody";
+    for at in 1..5 {
+        let r = run(
+            443,
+            true,
+            &[
+                (CLIENT, &ask[..at]),
+                (CLIENT, &ask[at..]),
+                (SERVER, &REPLY[..at]),
+                (SERVER, &REPLY[at..]),
+            ],
+        );
+        assert_eq!(r, [",,,", "POST,,,2", ",,,", ",200,,2"]);
+    }
+    // The message goes on: its segments are all listed at its end.
+    let r = run(
+        443,
+        true,
+        &[
+            (CLIENT, &ask[..2]),
+            (CLIENT, &ask[2..42]),
+            (CLIENT, &ask[42..]),
+            (SERVER, REPLY),
+        ],
+    );
+    assert_eq!(r, [",,,", ",,,", "POST,,,3", ",200,,"]);
+    // Text that is no HTTP stays data.
+    let r = run(443, true, &[(CLIENT, b"ab"), (CLIENT, b"cdefgh\r\n")]);
+    assert_eq!(r, [",,,", ",,,2"]);
+}
