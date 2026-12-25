@@ -108,8 +108,9 @@ Implemented (issue #51): `crates/oxishark-input/src/live.rs`, used by `oxishark 
 - **Files.** `-w` writes the saved packets out whenever nothing more is waiting in the pipe, and whole blocks at a time.
   `-b` gives the file name to `dumpcap` (`capture_files`). With `-F pcap` dumpcap gets `-P`, and the file is of the kind that it
   delivers.
-- **For `oxiwatch`:** `open_live` with `follow_output: false`, then the usual loop over the frames, then
-  `Reader::end_capture` for the dropped packets and the exit code.
+- **`oxiwatch -i`** (`crates/oxiwatch/src/live.rs`) uses the same `open_live`. Before it waits for the next frame it writes out
+  finished rows and waits with a limit (`Reader::wait_for_more`), so that connections also end while nothing arrives. See
+  [oxiwatch.md](oxiwatch.md#live-capture--i).
 
 Lost packets on `lo`, 400-byte datagrams, a 4-core virtual machine that was also compiling (one run each,
 2026-12-23; the same traffic was not shared between the runs):

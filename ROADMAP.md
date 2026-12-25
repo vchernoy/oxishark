@@ -89,7 +89,7 @@ text and compare nested fields named like `protocol.field`.
 
 - A differential fuzzing mode against tshark (the `cargo-fuzz` targets for the dissectors and file readers exist, see `CONTRIBUTING.md`).
 - An MCP server for agents (open a file, summary, list of streams, search by filter, show a packet).
-- Live capture in `oxiwatch`; `oxishark -i` captures through an installed `dumpcap` or `tcpdump` ([#51](../../issues/51)).
+- Rules of `oxiwatch -i` that are evaluated while packets arrive ([#756](../../issues/756)).
 - WebAssembly plugins shared by the CLI and the browser ([#613](../../issues/613), design stage).
 
 ## Out of scope

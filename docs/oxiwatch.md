@@ -13,6 +13,7 @@ endorsed by it.
 oxiwatch -r capture.pcap              # writes ./conn.log
 oxiwatch -r capture.pcapng.gz -d out  # writes out/conn.log
 cat capture.pcap | oxiwatch -r - --stdout
+oxiwatch -i eth0 -d logs              # live, see "Live capture" below
 ```
 
 ## Why a separate binary
@@ -47,6 +48,10 @@ rows in order; `writer::write_text` writes them in Zeek's format. An analyzer th
 from the same state gives the second one through `other_specs` and `finish_others` (`x509.log`
 beside `ssl.log`). The rows of `files.log` come from every analyzer that sees files
 (`finish_files`).
+
+For live input `Stream` (`src/stream.rs`) takes the rows after each packet and each end of a connection instead
+(`Analyzer::finished`), and the connection table uses the place of an ended connection again. Every row of every log passes
+`Stream::finished` once, in the order in which the rows were finished.
 
 A new log is one file under `crates/oxiwatch/src/analyzers/` that implements
 `analyzer::Analyzer`, plus one line in `analyzers::all()`, so work on different logs does not touch
@@ -127,7 +132,7 @@ bad IPv4 header is dropped, a bad TCP or UDP segment is recorded as `C`/`c` and 
 ignored, like `zeek -C`, because captures taken on the sending host often carry checksums the
 network card fills in later.
 
-Rows are written sorted by start time. Zeek writes a row when the connection is removed, so its
+Rows are written sorted by start time, except [live](#live-capture--i). Zeek writes a row when the connection is removed, so its
 order differs; the comparison sorts both.
 
 ## Agreement with Zeek
@@ -178,6 +183,56 @@ captures next to them) and fails on any new difference.
   IPv4 in a DLT 229 (IPv6) capture, and reads an IPv4 packet behind an Ethernet type that says
   IPv6; those rows differ (`corpus/synthetic/{loop,null,ppp,radiotap,rawip_229,rawip_dlt14}`,
   `web/examples/bad.pcap`).
+
+## Live capture (`-i`)
+
+```
+oxiwatch -D                                       # the interfaces
+oxiwatch -i eth0 -d logs                          # until Ctrl+C
+oxiwatch -i eth0 -f 'tcp port 80' --stdout --log http --json
+tcpdump -U -w - -i eth0 | oxiwatch -l -r - -d logs
+```
+
+`-i` starts an installed `dumpcap` or `tcpdump`, as [`oxishark -i`](live-input.md#live-capture-from-an-interface)
+does, with the same `-f`, `-s`, `-p`, `-c`, `-a duration:<s>` (needs `dumpcap`), `-a packets:<n>` and `-D`. One interface is
+possible. Without either program the message says what to install.
+
+**When a row is written.** Once nothing can change it any more, while the capture goes on:
+
+| rows | written |
+|---|---|
+| `conn.log`, `ssl.log`, `http.log`, `files.log`, `ssh.log` without a successful login | when the connection is removed: 5 s after its close, 5 s after a SYN without an answer, about 10 to 20 s after the last packet on a UDP DNS port, otherwise once it has been quiet for the inactivity timeout and a minute more (UDP and ICMP 2 min, TCP 6 min, SSH and FTP an hour) |
+| `dns.log` | with the reply; a query without one when its connection is removed |
+| `x509.log`, `ftp.log`, the NTP logs, `ssh.log` with a successful login | with the packet that completes the row |
+| `dhcp.log` | with the first packet after the transaction has expired |
+| everything else, `notice.log` too | when the capture ends |
+
+Then up to 1 s passes until the time goes on (see below) and up to 200 ms until the row is in the file,
+together with others. `conn.log` is there from the start, any other log from its first row. `#close` comes at the end. `--json` works as
+for a file. `-l` does the same for `-r`, where the times are those of the packets alone.
+
+**Order.** Rows are in the order in which they were finished, as in Zeek, not sorted by start time as `-r`
+writes them. Apart from that they are the rows, cell by cell, that `-r` gives for the same packets
+(`tests/stream.rs` compares them on every capture of the repository).
+
+**Time without packets.** The time is that of the latest packet, as for a file. When nothing arrives, it goes on by the
+clock of the computer every second, one second behind, for a packet may still be on its way. Only what the next packet would end in any
+case, whenever it comes, ends then; a timer that would decide by the time of that packet waits for it. So silence never changes how packets are
+divided into connections. One cell can differ: `timed_out` in `files.log`, when a transfer
+stalls and only the silence after it tells that it was given up. With `-r` and `-l` a pause in a pipe means nothing. On Windows the time goes on with
+packets only.
+
+**Memory** follows the open connections, as rows are not kept after they were written: 300,000 one-packet connections, 200 a second,
+take 24 MB with `-l`, and three times as many take the same. Two things grow:
+
+- The requests of an open HTTP connection are kept until it ends.
+- **With `--rules`, every row of the logs that the rules read is kept until the end**, as rules are evaluated then. That
+  grows as long as the capture goes on, about 200 bytes a connection; a message at the start names the logs. For a long run, write the logs without rules
+  and evaluate them now and then with `oxiwatch --logs <directory> --rules <file> --stdout`.
+
+**The end.** Ctrl+C, SIGTERM, SIGHUP, `-c`, `-a` or a closed `--stdout` stop the capture program. The packets that it still has are read, all
+rows are written and the exit code is 0. A program that fails gives its message and exit code; the logs have what arrived
+before. If it fails before it begins, the logs of an earlier run stay as they are. Packets that the system dropped are reported.
 
 ## Next
 
@@ -949,8 +1004,8 @@ oxiwatch -r capture.pcap --rules rules/examples.rules --rules rules/combined.rul
 - Rows: each rule reads the finished rows of its log (the same cells oxiwatch writes, so the
   same rules also work on Zeek's own logs: the tests check that they raise the same notices on
   Zeek's conn.log and dns.log as on oxiwatch's), sorted by `ts`, which for conn.log is the start
-  of the connection, not the time Zeek writes the row. Rules run at the end of the capture; a
-  streaming mode for live input would run them as rows are written.
+  of the connection, not the time Zeek writes the row. Rules run at the end of the capture, also of a
+  [live](#live-capture--i) one, which keeps the rows that they read until then.
 - Sliding window `w`: a row at time `t` counts the group's matching rows with `ts` in
   `(t - w, t]`.
 - Fixed window `w`: time is cut into epochs of `w` starting at the first row of the log (as
@@ -1079,7 +1134,7 @@ attached connection, and duplicates with the same identifier dropped while suppr
 
 ### Not done yet
 
-- Rules run at the end of the capture, not while reading (streaming, for `-l` live input).
+- Rules run at the end of the capture, not while packets arrive (`-i`, `-l`; step 8 of #756).
 - Sequences of more than two steps, and "`then` did not happen".
 - In the web page an example that is switched on is called `Example::<name>`, also in `note == ..`.
 - Zeek's other notice actions (e-mail, `ACTION_ALARM` to `notice_alarm.log`, dropping) and
