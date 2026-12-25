@@ -31,6 +31,9 @@ pub(super) const STOP_AGAIN: Duration = Duration::from_millis(500);
 /// How often a program that still runs is asked to stop. dumpcap forgets a SIGTERM that arrives
 /// while it starts (observed), and would capture for ever.
 const STOP_REPEAT: Duration = Duration::from_millis(500);
+/// How often to look whether the reader of the output has gone, where a wait may miss it.
+#[cfg(unix)]
+const LOOK_AGAIN: Duration = Duration::from_secs(1);
 /// How long our own copy of a signal may come after the end of the program that got it too, as
 /// both do from Ctrl+C.
 #[cfg(unix)]
@@ -679,13 +682,15 @@ impl Process {
                 // one that `tail -f` of the GNU coreutils asks for: a pipe never has it.
                 fds.push(PollFd::new(&stdout, PollFlags::RDBAND));
             }
-            let timeout = patience.and_then(|left| left.try_into().ok());
+            // macOS does not end a wait for a socket whose reader goes away while something that the
+            // reader has sent is unread. The next call reports it.
+            let again = (cfg!(not(target_os = "linux")) && fds.len() > 2).then_some(LOOK_AGAIN);
+            let timeout = patience.or(again).and_then(|left| left.try_into().ok());
             let ready = rustix::io::retry_on_intr(|| poll(&mut fds, timeout.as_ref()))?;
             if ready == 0 {
                 if patience == Some(Duration::ZERO) {
                     return give_up();
                 }
-                watch &= patience.is_some();
                 continue;
             }
             let [signal, data, output @ ..] = fds.as_slice() else {
