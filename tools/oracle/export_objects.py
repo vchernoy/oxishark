@@ -10,6 +10,8 @@ tshark reads the capture from stdin and runs from a copy of its binary in a temp
 Ubuntu's AppArmor profile for /usr/bin/tshark lets it neither read files nor create the output
 directory outside a few locations (with the system binary it silently writes nothing).
 
+One more capture is made here: more objects of one name than tshark has numbers for.
+
 Differences listed in KNOWN for the tshark version compared against are reported, not counted.
 
   export_objects.py [--write-expected] [capture ...]
@@ -19,6 +21,7 @@ import argparse
 import hashlib
 import os
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -54,8 +57,7 @@ CAPTURES = [
 # capture -> issue.
 KNOWN = {
     "4.6.": {
-        # Out-of-order and retransmitted segments with new data are HTTP on 4.6.
-        "web/examples/bad.pcap": "#728",
+        # A flagged segment of six bytes behind a hole.
         "corpus/synthetic/edge_seed100.pcap": "#728",
     },
 }
@@ -86,6 +88,22 @@ def tshark_copy(tmp: str) -> list[str]:
 def escape(name: bytes) -> str:
     """A file name as one printable line: other bytes (and the backslash) as \\xNN."""
     return "".join(chr(b) if 0x21 <= b <= 0x7E and b != 0x5C else f"\\x{b:02x}" for b in name)
+
+
+def numbered(path: Path) -> Path:
+    """A capture of 1005 requests with a body for one name and three for its last number."""
+    seq = 1
+    names = [b"a.txt"] * 1003 + [b"a(999).txt"] * 3 + [b"a.txt"] * 2
+    out = struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 262144, 1)
+    for n, name in enumerate(names):
+        data = b"POST /%s HTTP/1.1\r\nContent-Length: 4\r\n\r\n%04d" % (name, n)
+        p = b"\2\0\0\0\0\2\2\0\0\0\0\1\x08\0\x45\0" + struct.pack(">H", 40 + len(data))
+        p += b"\0\0\0\0\x40\6\0\0\x0a\0\0\1\x0a\0\0\2"
+        p += struct.pack(">HHIIBBHHH", 40000, 80, seq, 1, 0x50, 0x18, 4096, 0, 0) + data
+        out += struct.pack("<IIII", n // 1000, n % 1000 * 1000, len(p), len(p)) + p
+        seq += len(data)
+    path.write_bytes(out)
+    return path
 
 
 def listing(directory: Path) -> list[str]:
@@ -119,6 +137,8 @@ def main() -> None:
     args = ap.parse_args()
     captures = args.captures or CAPTURES
     with tempfile.TemporaryDirectory() as tmp:
+        if not args.captures and not args.write_expected:
+            captures = [*captures, str(numbered(Path(tmp) / "numbered.pcap"))]
         run(args, captures, tshark_copy(tmp))
 
 

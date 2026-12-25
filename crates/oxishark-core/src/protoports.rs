@@ -544,6 +544,9 @@ pub(crate) enum Waits {
     #[default]
     No,
     Maybe,
+    /// A message starts with its length in these bits of four bytes: a segment that ends before the
+    /// first message does shows nothing (observed on 4.2.2, 4.4.7 and 4.6.4 with 21 payloads).
+    Length(u32),
     /// See [`Ssh`].
     Ssh,
 }
@@ -554,11 +557,25 @@ impl Waits {
     pub(crate) fn of(name: &str) -> Self {
         match name {
             "ssh" => Self::Ssh,
+            "sapni" => Self::Length(u32::MAX),
+            "kerberos" => Self::Length(u32::MAX >> 1),
             "chargen" | "cvspserver" | "daytime" | "discard" | "echo" | "exec" | "ftp"
             | "ftp-data" | "gopher" | "irc" | "lpd" | "msnms" | "nntp" | "ntp" | "pop"
             | "rlogin" | "rsh" | "rsync" | "socks" | "telnet" | "time" | "vnc" => Self::No,
             _ => Self::Maybe,
         }
+    }
+
+    /// Whether the first message in `payload` goes on in a later segment.
+    pub(crate) fn cuts(self, payload: &[u8]) -> bool {
+        let Self::Length(bits) = self else {
+            return false;
+        };
+        payload.first_chunk().is_none_or(|length| {
+            let length = u32::from_be_bytes(*length) & bits;
+            // (SAP: this length is an error)
+            length != u32::MAX && length as usize > payload.len() - 4
+        })
     }
 }
 
@@ -615,5 +632,30 @@ impl Ssh {
         }
         *self = Self::Clear(0);
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Waits;
+
+    #[test]
+    fn a_length_in_front_of_a_message_says_whether_it_goes_on() {
+        let sap = Waits::of("sapni");
+        let kerberos = Waits::of("kerberos");
+        for (payload, cut) in [
+            (&b"abc"[..], true),
+            (b"\0\0\0\x04abcd", false),
+            (b"\0\0\0\x05abcd", true),
+            (b"GET / HTTP/1.1\r\n\r\n", true),
+        ] {
+            assert_eq!(sap.cuts(payload), cut);
+            assert_eq!(kerberos.cuts(payload), cut);
+            assert!(!Waits::of("ftp").cuts(payload));
+        }
+        // Kerberos leaves out the top bit.
+        assert!(sap.cuts(b"\x80\0\0\x04abcd"));
+        assert!(!kerberos.cuts(b"\x80\0\0\x04abcd"));
+        assert!(!sap.cuts(b"\xff\xff\xff\xffabcd"));
     }
 }

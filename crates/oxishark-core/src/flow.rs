@@ -28,6 +28,7 @@ use crate::capture::Frame;
 use crate::dissect::{Compat, FieldPlan, Fields, dissect_as};
 use crate::note::Note;
 use crate::protoports::Waits;
+use crate::reasm::Role;
 use crate::text::Text as _;
 use std::collections::{HashMap, VecDeque};
 use std::hash::{BuildHasherDefault, Hasher};
@@ -343,28 +344,36 @@ struct Unacked {
 #[derive(Debug, Default, Clone)]
 struct DnsTcp {
     /// Without reassembly: how far the last message that did not end in its segment reaches from
-    /// `start_seq`, the start of that segment.
-    need: usize,
-    /// With reassembly: the bytes of an unfinished message (or a lone byte that starts a length),
-    /// the frames they came in.
-    buf: Vec<u8>,
-    frames: Vec<u32>,
-    /// With reassembly: the sequence number of the first byte of `buf`.
+    /// `start_seq`, the start of that segment (see `Dir::relative`).
+    need: u32,
     start_seq: u32,
+    /// With reassembly: the messages that wait for bytes.
+    held: crate::reasm::DnsHeld,
 }
 
 impl DnsTcp {
+    /// How many of the `len` bytes from `seq` on belong to the message that ran past an earlier
+    /// segment: none when its end is past the highest number, all when the end of the segment is
+    /// (observed: a capture that starts in the middle, and data from before the first byte seen).
+    fn inside(&self, seq: u32, len: usize) -> usize {
+        let end = self.start_seq.wrapping_add(self.need);
+        let inside = self.start_seq < seq && seq < end;
+        let ends = u32::try_from(len).is_ok_and(|len| seq.checked_add(len).is_some());
+        match (inside, ends) {
+            (true, true) => (end - seq) as usize,
+            (true, false) => len,
+            (false, _) => 0,
+        }
+    }
+
     /// Reads a segment without reassembly and returns how much of it is the rest of the message
     /// that ran past an earlier one.
-    fn read_alone(&mut self, seg: &TcpSeg, payload: &[u8], f: &mut Fields) -> usize {
-        let into = seg.seq.wrapping_sub(self.start_seq) as usize;
-        let inside = (1..self.need).contains(&into);
-        let skip = if inside { self.need - into } else { 0 };
+    fn read_alone(&mut self, seq: u32, mdns: bool, payload: &[u8], f: &mut Fields) -> usize {
         let size = payload.len();
-        let left = crate::dns::dissect_tcp(payload, skip, size, seg.mdns, f);
-        if left > 0 && skip < size {
-            self.start_seq = seg.seq;
-            self.need = size + left;
+        let skip = self.inside(seq, size);
+        if let Some((_, end)) = crate::dns::dissect_tcp(payload, skip, size, mdns, f) {
+            self.start_seq = seq;
+            self.need = u32::try_from(end).unwrap_or(0);
         }
         skip
     }
@@ -374,7 +383,6 @@ impl DnsTcp {
 #[derive(Debug, Clone)]
 struct Dir {
     base_seq: u32,
-    base_set: bool,
     /// Window scale shift; -1 unknown, -2 not in use.
     scale: i16,
     /// Last window seen (as sent), `u32::MAX` before the first.
@@ -397,12 +405,14 @@ struct Dir {
     unacked: VecDeque<Unacked>,
     sack: Vec<(u32, u32)>,
     since_push: u32,
-    prev_push: bool,
     /// The HTTP message being reassembled in this direction.
     reasm: Option<Box<crate::reasm::Pending>>,
-    /// The sequence range of the last message the reassembly put together from several segments.
+    /// The sequence range (see `Dir::relative`) of the last message the reassembly put together from
+    /// several segments.
     reasm_done: Option<(u32, u32)>,
     marks: Marks,
+    /// The end of the data handed to a dissector so far (see `Dir::sent`).
+    top: u32,
     ssh: crate::protoports::Ssh,
     /// DNS over TCP in this direction (see [`DnsTcp`]).
     dns: Option<Box<DnsTcp>>,
@@ -421,6 +431,12 @@ impl Marks {
     const ALLJOYN: u8 = 1;
     /// Reassembly on: the last segment with data is part of a message of several segments.
     const JOINED: u8 = 1 << 1;
+    /// `Dir::top` is set.
+    const SENT: u8 = 1 << 2;
+    /// `Dir::base_seq` is set.
+    const BASE: u8 = 1 << 3;
+    /// The last segment with data had the PSH flag.
+    const PUSHED: u8 = 1 << 4;
 
     fn has(self, mark: u8) -> bool {
         self.0 & mark != 0
@@ -439,7 +455,6 @@ impl Dir {
     fn new(compat: Compat) -> Self {
         Self {
             base_seq: 0,
-            base_set: false,
             scale: -1,
             window: u32::MAX,
             // 4.2 starts out trusting the bytes-in-flight figure, 4.6 waits for an ACK.
@@ -458,14 +473,39 @@ impl Dir {
             unacked: VecDeque::new(),
             sack: Vec::new(),
             since_push: 0,
-            prev_push: false,
             reasm: None,
             reasm_done: None,
             marks: Marks::default(),
+            top: 0,
             ssh: crate::protoports::Ssh::default(),
             dns: None,
             tls: None,
             hart: None,
+        }
+    }
+
+    /// The sequence number tshark shows. The reassembly orders the segments by it, so what was sent
+    /// before the first byte seen (a capture that starts in the middle) counts as far behind
+    /// (observed). Without relative numbers that is the number in the packet.
+    fn relative(&self, seq: u32, prefs: Prefs) -> u32 {
+        if prefs.analyze && prefs.relative {
+            seq.wrapping_sub(self.base_seq)
+        } else {
+            seq
+        }
+    }
+
+    /// Whether data right in front of `seq` or past it was handed to a dissector before (observed:
+    /// a segment sent again that starts exactly where the data ended counts as seen).
+    fn known(&self, seq: u32) -> bool {
+        self.marks.has(Marks::SENT) && le(seq, self.top)
+    }
+
+    /// Notes that data up to `end` was handed to a dissector.
+    fn sent(&mut self, end: u32) {
+        if !self.marks.has(Marks::SENT) || gt(end, self.top) {
+            self.marks.set(Marks::SENT, true);
+            self.top = end;
         }
     }
 }
@@ -494,6 +534,8 @@ struct Conv {
     http_upgraded: bool,
     handshake_rtt: Ns,
     last_syn_ts: Ns,
+    /// [`Conv::reasm_size`] after the last segment.
+    held: usize,
     /// The frame that last touched the conversation (for eviction).
     last_frame: u32,
 }
@@ -624,8 +666,11 @@ pub struct Annotation {
     /// The protocols above TCP are not in the chain: `drop_payload`, or a window probe that waits
     /// for the rest of a message.
     drop_chain: bool,
-    /// The analysis flags of the segment (`flag::*`), 0 when the analysis is off.
-    ta_flags: u16,
+    /// What the reassembly may do with the segment.
+    role: Role,
+    /// Its data counts as handed to a dissector whatever the role: it belongs to a message that
+    /// was in the making, or starts behind all data handed over before (not said of a keep-alive).
+    joined: bool,
     /// What earlier segments change in the chain.
     loose: Loose,
     ta: TaOut,
@@ -711,6 +756,13 @@ fn rel_time(ns: Ns) -> String {
     format!("{sign}{}.{:09}", a / 1_000_000_000, a % 1_000_000_000)
 }
 
+/// Adds the layer of the data behind the messages of a segment; that the capture ends in it is
+/// inside of it.
+fn add_tail(chain: &mut Vec<&'static str>) {
+    let short = chain.last() == Some(&"_ws.short");
+    chain.insert(chain.len() - usize::from(short), "http");
+}
+
 /// Appends the pairs the plan of `f` keeps.
 fn add_wanted(f: &mut Fields, pairs: &[(&'static str, String)]) {
     for (name, value) in pairs {
@@ -721,6 +773,11 @@ fn add_wanted(f: &mut Fields, pairs: &[(&'static str, String)]) {
 }
 
 impl Annotation {
+    /// The analysis flags of the segment (`flag::*`), 0 when the analysis is off.
+    fn findings(&self) -> u16 {
+        if self.analyze { self.ta.flags } else { 0 }
+    }
+
     /// `tcp.stream`.
     #[must_use]
     pub fn stream_number(&self) -> u32 {
@@ -839,7 +896,7 @@ impl Annotation {
             }
         }
         if self.loose == Loose::Tail && !self.drop_chain {
-            f.11.push("http");
+            add_tail(&mut f.11);
         }
         if self.open && f.segment().is_some_and(|s| s.app) {
             f.unreassembled_from(chain_at);
@@ -1014,8 +1071,9 @@ pub(crate) struct HttpInput {
     pub(crate) fin: bool,
     pub(crate) payload: Vec<u8>,
     pub(crate) candidate: bool,
-    pub(crate) flagged: bool,
-    pub(crate) ta: u16,
+    pub(crate) role: Role,
+    /// It is left out of the reassembly and read by itself: the capture does not have all of it.
+    pub(crate) alone: bool,
 }
 
 impl Flows {
@@ -1185,7 +1243,7 @@ impl Flows {
                 if !keep {
                     gone += 1;
                     released += c.dirs.iter().map(|d| d.unacked.len()).sum::<usize>();
-                    released_reasm += c.reasm_size();
+                    released_reasm += c.held;
                 }
                 keep
             });
@@ -1309,7 +1367,7 @@ impl Flows {
         });
         // A SYN that cannot belong to the conversation seen so far starts a new one.
         let mut start_new = false;
-        let fwd_set = conv.dirs.get(dir).is_some_and(|d| d.base_set);
+        let fwd_set = conv.dirs.get(dir).is_some_and(|d| d.marks.has(Marks::BASE));
         if flags & (SYN | ACK) == SYN && fwd_set {
             let base = conv.dirs.get(dir).map_or(0, |d| d.base_seq);
             if seg.seq != base || conv.completeness & (COMPLETE_RST | COMPLETE_FIN) != 0 {
@@ -1341,7 +1399,7 @@ impl Flows {
             }
         }
         let mut before = conv.dirs.iter().map(|d| d.unacked.len()).sum::<usize>();
-        let mut before_reasm = conv.reasm_size();
+        let mut before_reasm = conv.held;
         if start_new {
             // The old conversation (and its unacknowledged segments) is replaced.
             **conv = Conv::new(next_stream(), seg.compat);
@@ -1383,11 +1441,19 @@ impl Flows {
             );
             conv.open_tunnel(seg.compat, 0);
         }
+        // (observed: what the capture cut short does not count as read)
+        let left_out = seg.cut && prefs.desegment;
+        if let Some(len) = seg.seglen.filter(|&n| n > 0 && !left_out) {
+            if ann.role == Role::Plain || ann.joined || ann.loose == Loose::Probe {
+                conv.pair(dir).0.sent(seg.seq.wrapping_add(len));
+            }
+        }
         if let Some(payload) = payload.filter(|p| prefs.desegment && !p.is_empty()) {
-            conv.note_joined(seg, dir, payload, &mut ann);
+            conv.note_joined(seg, dir, payload, prefs, &mut ann);
         }
         let after = conv.dirs.iter().map(|d| d.unacked.len()).sum::<usize>();
         let after_reasm = conv.reasm_size();
+        conv.held = after_reasm;
         self.segments = (self.segments + after).saturating_sub(before);
         self.reasm_bytes = (self.reasm_bytes + after_reasm).saturating_sub(before_reasm);
         if self.map.len() > self.limits.max_flows
@@ -1403,16 +1469,30 @@ impl Flows {
 impl Conv {
     /// A keep-alive repeats the last byte of its direction: when that byte is part of a message
     /// of several segments, tshark leaves the probe to the reassembly and shows no `data`.
-    fn note_joined(&mut self, seg: &TcpSeg, dir: usize, payload: &[u8], ann: &mut Annotation) {
+    fn note_joined(
+        &mut self,
+        seg: &TcpSeg,
+        dir: usize,
+        payload: &[u8],
+        prefs: Prefs,
+        ann: &mut Annotation,
+    ) {
+        let http = self.web.as_ref().is_some_and(|w| w.tunnel.is_none()) && !self.tls.bound;
         let (d, _) = self.pair(dir);
         if ann.loose == Loose::Probe {
-            if d.marks.has(Marks::JOINED) {
+            // HTTP and DNS know which message has the byte; of the others only the last segment
+            // with data is looked at.
+            let seq = d.relative(seg.seq, prefs);
+            let inside = d
+                .reasm_done
+                .is_some_and(|done| crate::reasm::inside(done, seq).is_some());
+            if ann.joined || inside || !http && d.marks.has(Marks::JOINED) {
                 ann.loose = Loose::None;
             }
         } else if !ann.drop_payload {
             let joined = seg.waits == Waits::Ssh && d.ssh.feed(payload)
                 || d.reasm.is_some()
-                || d.dns.as_ref().is_some_and(|dns| !dns.buf.is_empty())
+                || d.dns.as_ref().is_some_and(|dns| dns.held.waiting())
                 || d.tls.as_ref().is_some_and(|tls| tls.waiting())
                 || ann.reasm.as_ref().is_some_and(|r| !r.tcp.is_empty());
             d.marks.set(Marks::JOINED, joined);
@@ -1432,7 +1512,7 @@ impl Conv {
         // A protocol that may wait for whole messages: whether the byte of the probe belongs to
         // one that several segments make up is not known, so nothing is shown for it.
         let waits = match seg.waits {
-            Waits::Maybe => true,
+            Waits::Maybe | Waits::Length(_) => true,
             Waits::Ssh => self.pair(dir).0.ssh.waits(),
             Waits::No => self.http_upgraded || seg.hart != crate::http::Hart::No,
         };
@@ -1440,19 +1520,15 @@ impl Conv {
             if ann.loose == Loose::Probe {
                 ann.loose = Loose::None;
             }
-            ann.drop_chain |= ann.ta_flags & flag::ZERO_WINDOW_PROBE != 0;
+            ann.drop_chain |= ann.findings() & flag::ZERO_WINDOW_PROBE != 0;
+            if ann.loose == Loose::None && payload.is_some_and(|p| seg.waits.cuts(p)) {
+                ann.loose = Loose::Unread;
+            }
         }
         let pending = prefs.desegment && self.pair(dir).0.reasm.is_some();
         // The middle of a TLS record is not looked at by HTTP, whatever its bytes spell.
         if !(prefs.desegment && self.tls_waits(seg, dir, payload)) {
-            self.http(
-                seg,
-                dir,
-                (frame, payload),
-                (prefs.desegment, tap),
-                plan,
-                ann,
-            );
+            self.http(seg, dir, (frame, payload, whole), (prefs, tap), plan, ann);
         }
         self.dns(seg, dir, (frame, payload, whole), prefs, plan, ann);
         if pending && ann.strip_http {
@@ -1506,6 +1582,7 @@ impl Conv {
     ) {
         let nests = seg.compat.is_46();
         let bytes = payload.or(whole).unwrap_or(&[]);
+        let base_seq = self.pair(dir).0.base_seq;
         let mut conv = self;
         let (mut sport, mut dport) = (seg.sport, seg.dport);
         let mut passed: Vec<(u16, u64)> = Vec::new();
@@ -1595,9 +1672,15 @@ impl Conv {
         let mut note = Annotation {
             drop_payload: ann.drop_payload,
             drop_chain: ann.drop_chain,
-            ta_flags: ann.ta_flags,
+            analyze: ann.analyze,
+            ta: TaOut {
+                flags: ann.ta.flags,
+                ..TaOut::default()
+            },
+            role: ann.role,
             ..Annotation::default()
         };
+        tunnel.conv.pair(dir).0.base_seq = base_seq;
         tunnel.conv.payload(
             &inner,
             dir,
@@ -1665,11 +1748,12 @@ impl Conv {
         &mut self,
         seg: &TcpSeg,
         dir: usize,
-        (frame, payload): (u32, Option<&[u8]>),
-        (desegment, tap): (bool, Option<&mut Option<HttpInput>>),
+        (frame, payload, whole): (u32, Option<&[u8]>, Option<&[u8]>),
+        (prefs, mut tap): (Prefs, Option<&mut Option<HttpInput>>),
         plan: &FieldPlan,
         ann: &mut Annotation,
     ) {
+        let desegment = prefs.desegment;
         let mut rest_at = None;
         // A message HTTP is waiting for the rest of takes the next segments of the direction
         // whole: HART-IP does not get to see them.
@@ -1727,6 +1811,13 @@ impl Conv {
             }
             None => (payload, seg.seq, seg.http_candidate),
         };
+        // The first fragment of an IP datagram: its data has no known length, and like a segment the
+        // capture cut short it is left out of the reassembly (observed).
+        let (payload, whole) = if desegment && seg.seglen.is_none() && rest_at.is_none() {
+            (None, payload.or(whole))
+        } else {
+            (payload, whole)
+        };
         if desegment {
             // With reassembly AllJoyn keeps what it took: from then on this direction is its
             // own, a segment HTTP would take by itself included, whatever the other direction
@@ -1759,24 +1850,26 @@ impl Conv {
         if let Some(payload) = payload.filter(|_| desegment && !upgraded) {
             let input = crate::reasm::Input {
                 frame,
-                seq,
+                seq: self.pair(dir).0.relative(seq, prefs),
                 fin: seg.flags & FIN != 0,
                 payload,
                 candidate: candidate || self.http_bound,
-                // A spurious retransmission is no subdissector's either with reassembly on
-                // (observed; without it the application fields stay).
-                flagged: ann.drop_chain,
-                ta: ann.ta_flags,
+                role: if ann.drop_chain && matches!(ann.role, Role::Plain | Role::New) {
+                    Role::Muted // a window probe
+                } else {
+                    ann.role
+                },
+                keep: 0,
             };
-            if let Some(tap) = tap {
+            if let Some(tap) = tap.as_deref_mut() {
                 *tap = Some(HttpInput {
                     tunnel: 0,
                     seq: input.seq,
                     fin: input.fin,
                     payload: input.payload.to_vec(),
                     candidate: input.candidate,
-                    flagged: input.flagged,
-                    ta: input.ta,
+                    role: input.role,
+                    alone: false,
                 });
             }
             let o = if input.candidate || self.web.is_some() {
@@ -1798,6 +1891,7 @@ impl Conv {
                 // No message was ever begun: the segment belongs to none.
                 crate::reasm::Outcome::default()
             };
+            ann.joined |= o.joined;
             if ann.drop_chain && !o.touched {
                 ann.strip_http = true;
             }
@@ -1841,20 +1935,41 @@ impl Conv {
                 }));
             }
         }
-        if !desegment && !upgraded && !dropped {
+        // A segment the capture cut short is no part of a reassembly: it is read as without one.
+        if (!desegment || whole.is_some()) && !upgraded && !dropped {
+            if let Some((tap, data)) = tap
+                .zip(whole)
+                // (a fragment is left to the IP reassembly, which is on by default)
+                .filter(|_| seg.seglen.is_some() && (candidate || self.http_bound))
+            {
+                *tap = Some(HttpInput {
+                    tunnel: 0,
+                    seq,
+                    fin: false,
+                    payload: data.to_vec(),
+                    candidate,
+                    role: ann.role,
+                    alone: true,
+                });
+            }
             // tshark's heuristic bound the conversation to HTTP: from then on every segment goes
             // to HTTP, whether or not its own first line looks like a message.
             if let Some(payload) = payload
+                .or(whole)
                 .filter(|_| (self.http_bound && !candidate) || (rest_at.is_some() && candidate))
             {
                 let mut scratch = crate::dissect::Fields::scratch_for(seg.compat, plan);
-                crate::http::dissect(payload, false, false, &mut scratch);
+                crate::http::dissect(payload, false, seg.cut, &mut scratch);
+                let reported = seg.seglen.map_or(0, |n| n as usize);
+                if seg.cut && crate::dissect::reads_on(payload, reported) {
+                    scratch.exception(true);
+                }
                 self.http_upgraded |= scratch.7.switched;
                 let seen = self.note_messages(scratch.7.read);
                 ann.bound_http = scratch.0;
                 let mut chain = scratch.11;
                 if scratch.7.read.rest && seen {
-                    chain.push("http");
+                    add_tail(&mut chain);
                 }
                 if chain.is_empty() {
                     if !payload.is_empty() && ann.loose == Loose::None {
@@ -1911,7 +2026,7 @@ impl Conv {
             ann.tls = Some(Box::default());
             return;
         }
-        let mark = Mark::new(flagged, ann.ta_flags, seg.compat);
+        let mark = Mark::new(flagged, ann.findings(), seg.compat);
         let seen = self.tls.seen;
         let step = match self.pair(dir).0.tls.as_deref_mut().filter(|_| desegment) {
             Some(held) => held.feed((seg.seq, payload, frame), mark, seen),
@@ -2034,112 +2149,56 @@ impl Conv {
         plan: &FieldPlan,
         ann: &mut Annotation,
     ) {
-        let payload = payload.or(whole.filter(|_| ann.drop_payload));
         // An IP fragment has no known segment length: it is read on its own.
-        let Some(payload) = payload.filter(|p| seg.dns && !p.is_empty() && seg.seglen.is_some())
+        let Some(data) = payload
+            .or(whole)
+            .filter(|p| seg.dns && !p.is_empty() && seg.seglen.is_some())
         else {
             return;
         };
-        let flagged = ann.drop_payload;
         let (fwd, _) = self.pair(dir);
+        let rel = fwd.relative(seg.seq, prefs);
         let st = fwd.dns.get_or_insert_with(Box::default);
         let mut scratch = crate::dissect::Fields::scratch_for(seg.compat, plan);
         let mut note = ReasmNote::default();
-        if flagged {
-            // A segment the analysis flagged (retransmission, out of order, keep-alive) shows no
-            // DNS, with two exceptions of tshark 4.6.10 (4.2 and 4.4 show neither, observed with
-            // `tools/corpus/gen_dns_tcp.py`): a captured part of a longer payload is dissected on
-            // its own, and a retransmission that starts where an unfinished message started and
-            // runs on past its end completes it (4.2 and 4.4 still list the segments).
-            let v46 = seg.compat == Compat::V46;
-            let truncated = seg.seglen.is_some_and(|n| payload.len() < n as usize);
-            if prefs.desegment && v46 && truncated {
-                let wire = seg.seglen.map_or(payload.len(), |n| n as usize);
-                crate::dns::dissect_tcp(payload, 0, wire, seg.mdns, &mut scratch);
-                note.chain.clone_from(&scratch.11);
-                note.txs = std::mem::take(&mut scratch.5.dns);
-                note.dns = Some(scratch.0);
-                note.show_flagged = true;
-                ann.reasm = Some(Box::new(note));
-                return;
-            }
-            let pending = st.buf.len() >= 2 && st.start_seq == seg.seq;
-            let need = crate::dissect::be16(&st.buf, 0).map(|n| 2 + usize::from(n));
-            if !(prefs.desegment && pending && need.is_some_and(|n| payload.len() > n)) {
-                return;
-            }
-        }
-        if !prefs.desegment {
-            if !prefs.analyze {
+        if payload.is_none() || !prefs.desegment {
+            if ann.drop_payload || !prefs.analyze {
                 return; // tshark carries the message over only with the sequence analysis on
             }
-            let skip = st.read_alone(seg, payload, &mut scratch);
-            if skip > 0 {
-                note.chain.clone_from(&scratch.11);
-                note.txs = std::mem::take(&mut scratch.5.dns);
-                note.dns = Some(scratch.0);
-                ann.reasm = Some(Box::new(note));
+            if prefs.desegment {
+                // A segment cut short by the capture is not reassembled: it is read from its first
+                // byte, whatever came before, and the plain dissection did that.
+                let size = seg.seglen.map_or(0, |n| n as usize);
+                let last = crate::dns::dissect_tcp(data, 0, data.len(), seg.mdns, &mut scratch);
+                if let Some((start, end)) = last.filter(|&(_, end)| end > size) {
+                    st.held.cut_short(rel, start, end);
+                }
+                return;
             }
-            return;
-        }
-        let had = !st.buf.is_empty();
-        let known = st.buf.len() >= 2;
-        let mut data = std::mem::take(&mut st.buf);
-        let held = data.len();
-        if flagged {
-            // The held bytes win where they overlap the segment.
-            data.extend_from_slice(payload.get(held..).unwrap_or(&[]));
+            if st.read_alone(rel, seg.mdns, data, &mut scratch) == 0 {
+                return;
+            }
         } else {
-            data.extend_from_slice(payload);
+            let input = crate::reasm::Input {
+                frame,
+                seq: rel,
+                fin: false,
+                payload: data,
+                candidate: true,
+                role: ann.role,
+                keep: 0,
+            };
+            let o = st.held.feed(&input, seg.mdns, &mut scratch);
+            ann.joined |= o.joined;
+            if !o.touched {
+                return; // the plain dissection of the segment holds
+            }
+            note.tcp = o.tcp;
+            note.show_flagged = ann.role == Role::Repeat;
         }
-        let first_seq = if had { st.start_seq } else { seg.seq };
-        let mut frames = std::mem::take(&mut st.frames);
-        frames.push(frame);
-        // `length`: the length of the reassembled data; `tail`: where the rest, which starts a new
-        // unfinished message, begins.
-        let done = if !had {
-            Some((
-                None,
-                crate::dns::dissect_pdus(&data, seg.mdns, &mut scratch),
-            ))
-        } else if known {
-            crate::dns::dissect_completed(&data, seg.mdns, &mut scratch).map(|(n, t)| (Some(n), t))
-        } else {
-            Some(crate::dns::dissect_pdus(&data, seg.mdns, &mut scratch))
-                .filter(|&end| end > 0)
-                .map(|end| (Some(data.len()), end))
-        };
-        let Some((length, tail)) = done else {
-            // Still unfinished: the segment shows nothing of DNS.
-            st.buf = data;
-            st.frames = frames;
-            st.start_seq = first_seq;
-            note.dns = Some(Vec::new());
-            ann.reasm = Some(Box::new(note));
-            return;
-        };
-        if let Some(length) = length {
-            note.tcp = vec![
-                ("tcp.reassembled.length", length.to_string()),
-                ("tcp.segment.count", frames.len().to_string()),
-            ];
-            note.tcp
-                .extend(frames.iter().map(|n| ("tcp.segment", n.to_string())));
-            note.tcp.push(("tcp.segments", "1".to_string()));
-        }
-        if tail < data.len() {
-            st.buf = data.split_off(tail);
-            st.frames = vec![frame];
-            st.start_seq = first_seq.wrapping_add(tail as u32);
-        }
-        note.chain.clone_from(&scratch.11);
-        // (behind the message itself when its length was known)
-        if length.is_some() && !known {
-            note.chain.push("tcp.segments");
-        }
-        note.show_flagged = flagged && seg.compat == Compat::V46;
         note.txs = std::mem::take(&mut scratch.5.dns);
         note.dns = Some(scratch.0);
+        note.chain = scratch.11;
         ann.reasm = Some(Box::new(note));
     }
 
@@ -2158,17 +2217,23 @@ impl Conv {
             http_upgraded: false,
             handshake_rtt: 0,
             last_syn_ts: 0,
+            held: 0,
             last_frame: 0,
         }
     }
 
     /// Bytes the reassembly holds for this conversation.
     fn reasm_size(&self) -> usize {
+        let nothing = |d: &Dir| d.reasm.is_none() && d.tls.is_none() && d.dns.is_none();
+        if self.web.is_none() && self.dirs.iter().all(nothing) {
+            return 0;
+        }
         self.dirs
             .iter()
             .map(|d| {
                 d.reasm.as_deref().map_or(0, crate::reasm::Pending::size)
                     + d.tls.as_deref().map_or(0, crate::tls_reasm::Held::size)
+                    + d.dns.as_deref().map_or(0, |dns| dns.held.size())
             })
             .sum::<usize>()
             + self.web.as_deref().map_or(0, |w| {
@@ -2215,17 +2280,17 @@ impl Conv {
         // length is known; 4.6 for any segment that is not an ICMP-quoted copy.
         if if v42 { seglen.is_some() } else { !s.in_error } {
             let (fwd, rev) = self.pair(dir);
-            if !fwd.base_set {
+            if !fwd.marks.has(Marks::BASE) {
                 fwd.base_seq = if flags & SYN != 0 {
                     s.seq
                 } else {
                     s.seq.wrapping_sub(1)
                 };
-                fwd.base_set = true;
+                fwd.marks.set(Marks::BASE, true);
             }
-            if !rev.base_set && flags & ACK != 0 {
+            if !rev.marks.has(Marks::BASE) && flags & ACK != 0 {
                 rev.base_seq = s.ack.wrapping_sub(1);
-                rev.base_set = true;
+                rev.marks.set(Marks::BASE, true);
             }
         }
         if let Some(len) = seglen {
@@ -2268,7 +2333,8 @@ impl Conv {
             show_analysis: false,
             drop_payload: false,
             drop_chain: false,
-            ta_flags: 0,
+            role: Role::Plain,
+            joined: false,
             loose: Loose::None,
             ta: TaOut::default(),
             initial_rtt: 0,
@@ -2298,23 +2364,32 @@ impl Conv {
             self.verify_window_scaling(flags & ACK != 0, dir);
         }
         out.show_analysis = true;
-        // A spurious retransmission loses its application fields on 4.6, and on 4.0 to 4.4 only
-        // with reassembly on (the same frame keeps `http.*` with `tcp.desegment_tcp_streams:FALSE`).
-        // So does a fast one on 4.6 without reassembly. (With it, 4.6.4 shows what such a segment
-        // completes and nothing of one that is a repetition; oxishark shows both.)
-        let mut dropped = flag::RETRANSMISSION | flag::OUT_OF_ORDER | flag::KEEP_ALIVE;
-        if s.compat.is_46() && !prefs.desegment {
-            dropped |= flag::FAST_RETRANSMISSION;
-        }
-        if prefs.desegment || s.compat.is_46() {
-            dropped |= flag::SPURIOUS_RETRANSMISSION;
-        }
-        out.drop_payload = prefs.analyze && ta.is_some_and(|t| t.flags & dropped != 0);
-        out.ta_flags = if prefs.analyze {
+        let found = if prefs.analyze {
             ta.map_or(0, |t| t.flags)
         } else {
             0
         };
+        let known = self.pair(dir).0.known(s.seq);
+        if prefs.desegment {
+            // (on 4.2 and 4.4 one out of order counts as read, a repeated one does not)
+            out.joined =
+                (!known || found & flag::OUT_OF_ORDER != 0) && found & flag::KEEP_ALIVE == 0;
+            out.role = Role::of(found, known, s.compat);
+            if s.cut && out.role == Role::Repeat {
+                // A segment cut short by the capture is left out of the reassembly: it is read
+                // whatever was seen before (observed on 4.2.2, 4.4.7 and 4.6.4).
+                out.role = Role::New;
+            }
+            out.drop_payload = matches!(out.role, Role::Repeat | Role::Muted);
+        } else {
+            // A spurious retransmission loses its application fields on 4.6 only, and so does a
+            // fast one.
+            let mut dropped = flag::RETRANSMISSION | flag::OUT_OF_ORDER | flag::KEEP_ALIVE;
+            if s.compat.is_46() {
+                dropped |= flag::FAST_RETRANSMISSION | flag::SPURIOUS_RETRANSMISSION;
+            }
+            out.drop_payload = found & dropped != 0;
+        }
         out.drop_chain = out.drop_payload;
         if prefs.analyze
             && seglen.is_some_and(|n| n > 0)
@@ -2728,12 +2803,12 @@ impl Conv {
             }
             let push = flags & PSH != 0;
             // After a PSH the count starts again from this segment.
-            me.since_push = if me.prev_push {
+            me.since_push = if me.marks.has(Marks::PUSHED) {
                 seglen
             } else {
                 me.since_push.wrapping_add(seglen)
             };
-            me.prev_push = push;
+            me.marks.set(Marks::PUSHED, push);
             let t = ta.get_or_insert_with(Ta::default);
             if flight > 0 && flight < 2_000_000_000 {
                 t.bytes_in_flight = flight - synfin;
