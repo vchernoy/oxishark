@@ -30,6 +30,7 @@ mod time_fields;
 mod two_pass;
 
 use args::{Command, Options};
+use oxishark_core::dissect::FieldPlan;
 use oxishark_input::{OpenFailure, ReadReport, Reader, read_error};
 use std::io::{BufWriter, Read, Write};
 use std::process::ExitCode;
@@ -248,11 +249,11 @@ struct FilterMetadata {
 /// How each frame is dissected: in full for the output (with the conversation table when the
 /// filter or the output can depend on it), or lazily for `-Y` (issue #35, see `filter::Lazy`).
 struct Dissection<'f> {
-    plan: oxishark_core::dissect::FieldPlan,
+    plan: FieldPlan,
     lazy: Option<filter::Lazy<'f>>,
     use_flows: bool,
     /// What the conversation table is asked to render.
-    flow_plan: oxishark_core::dissect::FieldPlan,
+    flow_plan: FieldPlan,
     taps: bool,
     ssdp: Option<oxishark_core::hierarchy::SsdpConversations>,
     metadata: FilterMetadata,
@@ -281,13 +282,13 @@ impl<'f> Dissection<'f> {
                 .as_ref()
                 .is_some_and(oxishark_core::dissect::UdpPorts::has_ssdp);
         let taps = !tables.is_empty() || track_ssdp || o.capture_dns || o.text_summary();
-        let mut filters = filter.into_iter().chain(
+        let filters = filter.into_iter().chain(
             tables
                 .iter()
                 .flat_map(|(_, filters)| filters.iter().flatten()),
         );
         let interface = filters.clone().any(uses_interface);
-        let packet = filters.any(|f| {
+        let packet = filters.clone().any(|f| {
             args::PACKET_COLUMNS
                 .iter()
                 .any(|name| f.references_field(name))
@@ -310,7 +311,7 @@ impl<'f> Dissection<'f> {
             || o.udp_fragments()
             || (filter.is_some() && lazy_filter.is_none())
         {
-            oxishark_core::dissect::FieldPlan::default()
+            FieldPlan::default()
         } else {
             field_plan(format, selectors)
         };
@@ -323,12 +324,17 @@ impl<'f> Dissection<'f> {
                 format.is_some() && o.hex.is_none(),
             )
         });
-        let flow_plan = if taps {
-            oxishark_core::dissect::FieldPlan::default()
-        } else {
+        // The taps read fields that no list has, but none of TLS.
+        let tapped = taps.then(|| {
+            let shown = (format.is_some() && !o.text_summary() || !selectors.is_empty())
+                .then(|| field_plan(format, selectors));
+            FieldPlan::all_but_unread(filters.map(filter::plan).chain(shown))
+        });
+        let flow_plan = tapped.clone().unwrap_or_else(|| {
             lazy.as_ref()
                 .map_or_else(|| plan.clone(), filter::Lazy::flow_plan)
-        };
+        });
+        let plan = tapped.filter(|_| plan.keeps_everything()).unwrap_or(plan);
         Self {
             plan,
             lazy,
@@ -372,10 +378,7 @@ impl<'f> Dissection<'f> {
     }
 }
 
-fn field_plan(
-    format: Option<&str>,
-    selectors: &[output::Selector<'_>],
-) -> oxishark_core::dissect::FieldPlan {
+fn field_plan(format: Option<&str>, selectors: &[output::Selector<'_>]) -> FieldPlan {
     // A layer number counts runs of protocol names, and a protocol is shown from its fields:
     // both read fields outside the requested columns.
     let plain = format == Some("fields")
@@ -385,7 +388,7 @@ fn field_plan(
                     || !args::is_output_protocol(spec.name))
         });
     if !plain {
-        return oxishark_core::dissect::FieldPlan::default();
+        return FieldPlan::default();
     }
     let mut names = Vec::new();
     for (_, spec) in selectors.iter().flatten() {
@@ -396,7 +399,7 @@ fn field_plan(
             names.extend([a, b]);
         }
     }
-    oxishark_core::dissect::FieldPlan::new(names.into_iter())
+    FieldPlan::new(names.into_iter())
 }
 
 impl Sink {
@@ -923,7 +926,7 @@ fn stream(
                     fr.number = seen + 1;
                     if verdict != two_pass::Verdict::Kept {
                         if verdict != two_pass::Verdict::Rejected {
-                            let plan = oxishark_core::dissect::FieldPlan::new(std::iter::empty());
+                            let plan = FieldPlan::new(std::iter::empty());
                             let info = Some(&info);
                             plan.extract_record(&fr, compat, &mut dissected, false, None, info);
                             let shown = verdict == two_pass::Verdict::PassedOn;

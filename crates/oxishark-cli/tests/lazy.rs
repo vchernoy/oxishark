@@ -57,6 +57,9 @@ const FILTERS: &[&str] = &[
     "frame.time_epoch > 1000000000",
     "_ws.short",
     "_ws.malformed",
+    "tls",
+    "tls.handshake.type == 11",
+    "x509ce.dNSName contains \"example\"",
 ];
 
 /// Output arguments: a few columns, none that the filter reads, and every kind of format.
@@ -126,21 +129,36 @@ fn run(args: &[&str], file: &Path, filter: &str, reference: bool) -> (Option<i32
 fn lazy_dissection_equals_reference() {
     let files = captures();
     assert_ne!(files.len(), 0);
+    // Nearly all of the time goes to the programs that are started: as many at once as there are
+    // processors.
+    let threads = std::thread::available_parallelism().map_or(1, usize::from);
+    let checked: usize = std::thread::scope(|scope| {
+        let runs: Vec<_> = (0..threads)
+            .map(|k| files.iter().skip(k).step_by(threads))
+            .map(|part| scope.spawn(move || part.map(|file| compare(file)).sum::<usize>()))
+            .collect();
+        runs.into_iter()
+            .map(|run| run.join().expect("no difference"))
+            .sum()
+    });
+    assert!(checked > 1000, "{checked}");
+}
+
+/// Compares every filter and output on one capture.
+fn compare(file: &Path) -> usize {
     let mut checked = 0;
-    for file in &files {
-        for filter in FILTERS {
-            for (i, args) in OUTPUTS.iter().enumerate() {
-                // The structured and hex outputs are the same code path for every filter: run
-                // them on every file but only for some of the filters.
-                if i >= 3 && filter.len() % 3 != 0 {
-                    continue;
-                }
-                let lazy = run(args, file, filter, false);
-                let full = run(args, file, filter, true);
-                assert_eq!(lazy, full, "{} -Y '{filter}' {args:?}", file.display());
-                checked += 1;
+    for filter in FILTERS {
+        for (i, args) in OUTPUTS.iter().enumerate() {
+            // The structured and hex outputs are the same code path for every filter: run
+            // them on every file but only for some of the filters.
+            if i >= 3 && filter.len() % 3 != 0 {
+                continue;
             }
+            let lazy = run(args, file, filter, false);
+            let full = run(args, file, filter, true);
+            assert_eq!(lazy, full, "{} -Y '{filter}' {args:?}", file.display());
+            checked += 1;
         }
     }
-    assert!(checked > 1000, "{checked}");
+    checked
 }

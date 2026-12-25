@@ -151,6 +151,12 @@ fn field_prefix(version: &str, prefix: &str) -> ExitCode {
 
 fn protocols(out: &mut impl Write, version: &str) -> io::Result<()> {
     for row in include_str!("protocols.tsv").lines() {
+        // A row that not every release has starts with those that do, and a bar.
+        let row = match row.split_once('|') {
+            Some((versions, _)) if !versions.split(',').any(|v| v == version) => continue,
+            Some((_, row)) => row,
+            None => row,
+        };
         if version == "4.0" {
             writeln!(
                 out,

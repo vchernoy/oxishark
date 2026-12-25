@@ -9,7 +9,9 @@
 //! Safe Rust only; every read is bounds-checked and a short or malformed record yields the fields
 //! that could be read before the data ran out.
 
-use crate::dissect::{FieldPlan, Fields};
+use crate::dissect::{Compat, FieldPlan, Fields};
+use crate::tls_handshake::{Cut, Msg};
+use std::num::NonZeroU32;
 
 /// The handshake message types tshark names (the others show an empty handshake node).
 fn known_handshake(t: u8) -> bool {
@@ -17,51 +19,155 @@ fn known_handshake(t: u8) -> bool {
 }
 
 /// What the conversation has told about the records so far.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 #[allow(clippy::struct_excessive_bools)]
 pub(crate) struct State {
-    /// A `ServerHello` chose TLS 1.3: records of type 23 show an opaque type.
+    /// The last `ServerHello` chose TLS 1.3, or a client sent early data: records of type 23 show
+    /// an opaque type.
     v13: bool,
-    /// A `ChangeCipherSpec` was sent in this direction: its handshake records are encrypted.
-    ccs: [bool; 2],
+    /// The frame in which the client (0) or the server (1) sent a `ChangeCipherSpec`: from the next
+    /// frame on its handshake records of 16 bytes and more are encrypted, until its next hello.
+    ccs: [Option<u32>; 2],
+    /// A TLS 1.2 `ServerHello` came and no `ServerHelloDone` yet: a `ChangeCipherSpec` of the
+    /// server now means that the session is resumed.
+    short: bool,
+    /// The direction the last `ClientHello` went.
+    client: Option<u8>,
     /// A segment of the conversation went to TLS by the heuristic: from then on every segment that
     /// is not text is TLS's (see [`is_text`]).
     pub(crate) bound: bool,
-    /// A whole record with a known version was read: from then on any version is taken.
-    pub(crate) seen: bool,
-    /// A `HelloRetryRequest` was seen: the next `ClientHello` shows its random as one value.
-    hrr: bool,
     /// The `session_id` of the last `ClientHello` (a `ServerHello` that repeats it resumes).
     /// (a hash of it; a clash would show a `tls.resumed` too many).
     client_sid: u32,
     /// The cipher suite and version the `ServerHello` chose (what a later message is built on).
-    suite: u16,
+    pub(crate) suite: u16,
     server_version: u16,
     /// The protocol the server's ALPN extension chose (TLS 1.2 and older show it in the clear):
     /// 1 for `h2`, 2 for `http/1.1`.
     alpn_app: u8,
     /// A port TLS owns whose application protocol the data is labelled with (0 for none).
     pub(crate) app_port: u16,
-    /// Absolute times are shown in the ISO 8601 form of tshark 4.6.
-    pub(crate) iso_time: bool,
-    /// Without reassembly on a port the heuristic took: the `ClientHello` record did not end in its
-    /// segment and no whole `ClientHello` followed. The server's handshake records after the client's
-    /// `ChangeCipherSpec` then show as encrypted (a `NewSessionTicket`, issue #617).
-    hello_cut: bool,
-    /// The behaviour of the JA3/JA4 fingerprints (`Compat::ja_level`).
-    ja: u8,
+    /// The number of the TLS conversation (`tls.stream`, tshark 4.6) and one, once it has one.
+    stream: Option<NonZeroU32>,
+    /// A handshake message of each side that goes on in the next record.
+    fragments: Option<Box<[Fragments; 2]>>,
+    /// A segment seen without its conversation. The fields of certificates need the conversation
+    /// table anyway (see [`crate::depends_on_flows`]), so they are not read twice.
+    pub(crate) alone: bool,
+    /// How many bytes DER elements of the segment being read may still take behind the ends of their
+    /// entries (see [`crate::x509::Der::element`]).
+    pub(crate) over: usize,
+    /// The tshark release to follow.
+    compat: Compat,
 }
 
 impl State {
     /// A fresh state for a segment seen alone, on a port that names the application protocol.
-    pub(crate) fn on_port(app_port: u16, iso_time: bool, ja: u8) -> Self {
+    pub(crate) fn on_port(app_port: u16, compat: Compat) -> Self {
         Self {
             app_port,
-            iso_time,
-            ja,
+            compat,
             ..Self::default()
         }
     }
+
+    /// Which side sends in direction `dir`: 0 for the client, 1 for the server. Without a
+    /// `ClientHello` the port tells (`server`, the direction the registered port sends in), and on
+    /// a port no dissector owns both directions count as the client's (observed: a `ClientHello`
+    /// cut by the end of its segment, without reassembly, makes the server's records after the
+    /// client's `ChangeCipherSpec` encrypted, #617).
+    fn side(&self, dir: usize, server: Option<usize>) -> usize {
+        usize::from(match self.client {
+            Some(client) => dir != usize::from(client),
+            None => server == Some(dir),
+        })
+    }
+
+    /// Gives the conversation the next number when TLS sees it for the first time.
+    pub(crate) fn number(&mut self, next: &mut u32) {
+        if self.stream.is_none() {
+            self.stream = NonZeroU32::MIN.checked_add(*next);
+            *next += 1;
+        }
+    }
+
+    /// The bytes held for messages in the making.
+    pub(crate) fn size(&self) -> usize {
+        self.fragments
+            .iter()
+            .flat_map(|sides| sides.iter())
+            .map(|f| f.data.len() + 4 * f.frames.len())
+            .sum()
+    }
+
+    /// Takes out the message a side has begun.
+    fn begun(&mut self, side: usize) -> Option<Fragments> {
+        let held = self.fragments.as_mut()?.get_mut(side)?;
+        (!held.data.is_empty()).then(|| std::mem::take(held))
+    }
+
+    /// Keeps the message a side has begun.
+    fn keep(&mut self, side: usize, begun: Fragments) {
+        let sides = self.fragments.get_or_insert_with(Box::default);
+        if let Some(slot) = sides.get_mut(side) {
+            *slot = begun;
+        }
+    }
+
+    /// Whether the connection has settled on SSL 3.0 to TLS 1.2: from then on a record of any version
+    /// is taken.
+    pub(crate) fn settled(&self) -> bool {
+        (0x0300..=0x0303).contains(&self.server_version) && !self.v13
+    }
+
+    pub(crate) fn is_v13(&self) -> bool {
+        self.v13
+    }
+
+    /// Whether a signature scheme precedes the signatures (TLS 1.2).
+    pub(crate) fn signs_with_scheme(&self) -> bool {
+        self.server_version == 0x0303 && !self.v13
+    }
+
+    /// Early data in a `ClientHello` stands for TLS 1.3.
+    pub(crate) fn set_v13(&mut self) {
+        self.v13 = true;
+    }
+
+    /// What a `ServerHello` chose.
+    pub(crate) fn set_version(&mut self, v13: bool, version: u16) {
+        self.v13 = v13;
+        self.server_version = version;
+    }
+
+    /// The session id of a `ClientHello`.
+    pub(crate) fn offer_session(&mut self, id: &[u8]) {
+        self.client_sid = if id.is_empty() { 0 } else { sid_hash(id) };
+    }
+
+    /// Whether a `ServerHello` with this session id resumes the session the client offered. If
+    /// not, the messages that follow may still tell (a session ticket).
+    pub(crate) fn resumes(&mut self, id: &[u8]) -> bool {
+        let same = !id.is_empty() && !self.v13 && self.client_sid == sid_hash(id);
+        self.short = !same && !self.v13;
+        same
+    }
+
+    /// The application protocol a `ServerHello` chose.
+    pub(crate) fn chose_protocol(&mut self, name: &[u8]) {
+        self.alpn_app = match name {
+            b"h2" => 1,
+            b"http/1.1" => 2,
+            _ => 0,
+        };
+    }
+}
+
+/// FNV-1a of a session id (never 0, which stands for no id).
+fn sid_hash(b: &[u8]) -> u32 {
+    b.iter().fold(0x811c_9dc5_u32, |h, &c| {
+        (h ^ u32::from(c)).wrapping_mul(0x0100_0193)
+    }) | 1
 }
 
 /// The protocol tshark names for the data of a TLS conversation by the port it runs on
@@ -92,30 +198,69 @@ pub(crate) fn port_app(port: u16) -> Option<&'static str> {
     })
 }
 
+/// Whether TLS makes the field (certificates included).
+pub(crate) fn is_field(name: &str) -> bool {
+    name.starts_with("tls.") || crate::x509::is_field(name)
+}
+
+/// Whether a certificate can give the field: its own, and those of the certificate timestamps
+/// inside it.
+pub(crate) fn in_certificate(name: &str) -> bool {
+    name.starts_with("tls.sct.")
+        || name.starts_with("tls.handshake.sig_hash_")
+        || crate::x509::is_field(name)
+}
+
 /// Where the fields go: a frame's list (which keeps only the fields asked for), or a plain list.
 pub(crate) enum Sink<'a> {
     Frame(&'a mut Fields),
     List(&'a mut Vec<(&'static str, String)>, &'a FieldPlan),
+    /// Nowhere: to see how far a structure can be read.
+    Nothing,
 }
 
 impl Sink<'_> {
-    fn put(&mut self, name: &'static str, value: impl FnOnce() -> String) {
+    pub(crate) fn wants(&self, name: &str) -> bool {
         match self {
-            Self::Frame(f) => f.set_text(name, value),
+            Self::Frame(f) => f.wants_tls() && f.wants(name),
+            Self::List(_, plan) => plan.wants_tls() && plan.wants(name),
+            Self::Nothing => false,
+        }
+    }
+
+    /// Whether a field of a certificate is asked for: only then are certificates read.
+    pub(crate) fn wants_certificates(&self) -> bool {
+        match self {
+            Self::Frame(f) => f.wants_certificates(),
+            Self::List(_, plan) => plan.wants_certificates(),
+            Self::Nothing => false,
+        }
+    }
+
+    /// See [`FieldPlan::reads_later`].
+    pub(crate) fn reads_later(&self) -> bool {
+        matches!(self, Self::List(_, plan) if plan.reads_later())
+    }
+
+    pub(crate) fn put(&mut self, name: &'static str, value: impl FnOnce() -> String) {
+        match self {
+            Self::Frame(f) if f.wants_tls() => f.set_text(name, value),
+            Self::Frame(f) => f.skip_item(),
             Self::List(v, plan) => {
-                if plan.wants(name) {
+                if plan.wants_tls() && plan.wants(name) {
                     v.push((name, value()));
                 }
             }
+            Self::Nothing => {}
         }
     }
 }
 
-fn be16(d: &[u8], at: usize) -> Option<u16> {
+pub(crate) fn be16(d: &[u8], at: usize) -> Option<u16> {
     Some(u16::from_be_bytes([*d.get(at)?, *d.get(at + 1)?]))
 }
 
-fn be24(d: &[u8], at: usize) -> Option<usize> {
+pub(crate) fn be24(d: &[u8], at: usize) -> Option<usize> {
     Some(usize::from(*d.get(at)?) << 16 | usize::from(be16(d, at + 1)?))
 }
 
@@ -124,14 +269,15 @@ fn version_ok(version: u16) -> bool {
 }
 
 /// The record header of a TLS port: any known content type with a version from SSL 3.0 to TLS 1.3.
-/// Once the conversation has `seen` such a header the version is not looked at.
-fn record_ok(ty: u8, version: u16, seen: bool) -> bool {
-    (20..=25).contains(&ty) && (seen || version_ok(version))
+/// Once the conversation has `settled` on a version (see [`State::settled`]) that of a record is not
+/// looked at.
+fn record_ok(ty: u8, version: u16, settled: bool) -> bool {
+    (20..=25).contains(&ty) && (settled || version_ok(version))
 }
 
 /// Whether the bytes start with a record of a known type and version.
-pub(crate) fn starts_record(d: &[u8], seen: bool) -> bool {
-    matches!((d.first(), be16(d, 1)), (Some(&t), Some(v)) if record_ok(t, v, seen))
+pub(crate) fn starts_record(d: &[u8], settled: bool) -> bool {
+    matches!((d.first(), be16(d, 1)), (Some(&t), Some(v)) if record_ok(t, v, settled))
 }
 
 /// Whether the payload is text to tshark, which TLS leaves alone: it starts with four printable
@@ -159,14 +305,14 @@ pub(crate) fn record_size(d: &[u8]) -> Option<usize> {
 /// Where the complete records at the start of `d` end (`d` starts at a record). The rest is
 /// `None` when it is empty or no record (the segment carries something else), or a record that
 /// is cut off: `Some` of its start.
-pub(crate) fn complete_end(d: &[u8], seen: bool) -> (usize, bool) {
+pub(crate) fn complete_end(d: &[u8], settled: bool) -> (usize, bool) {
     let mut at = 0;
     loop {
         let Some(rest) = d.get(at..).filter(|r| !r.is_empty()) else {
             return (at, false);
         };
         match record_size(rest) {
-            Some(_) if !starts_record(rest, seen) => return (at, false),
+            Some(_) if !starts_record(rest, settled) => return (at, false),
             Some(n) if n <= rest.len() => at += n,
             // A record that is cut, or fewer bytes than a header, whatever they are.
             Some(_) | None => return (at, true),
@@ -174,25 +320,91 @@ pub(crate) fn complete_end(d: &[u8], seen: bool) -> (usize, bool) {
     }
 }
 
-/// Dissects the records of one segment. `registered` is a port TLS owns; otherwise the heuristic
-/// took the segment (its first record is already checked). `dir` is the direction (0 or 1).
-pub(crate) fn dissect(d: &[u8], registered: bool, st: &mut State, dir: usize, out: &mut Sink<'_>) {
-    st.bound |= !registered;
+/// Stands behind a `tls.handshake.certificate` whose fields a note leaves out (see
+/// [`FieldPlan::certificates_later`]): they are read from its value.
+pub(crate) const LATER: &str = "tls.handshake.certificate later";
+
+/// Adds the TLS fields of a note that the plan of `f` keeps.
+pub(crate) fn add_fields(f: &mut Fields, pairs: &[(&'static str, String)]) {
+    let mut before = "";
+    for (name, value) in pairs {
+        if *name != LATER {
+            if f.wants_field(name) {
+                f.0.push((name, value.clone()));
+            }
+        } else if f.reads_later() {
+            f.0.push((LATER, String::new()));
+        } else if f.wants_certificates() {
+            crate::tls_handshake::certificate(&unhex(before), f.compat(), &mut Sink::Frame(f));
+        }
+        before = value;
+    }
+}
+
+/// The bytes that [`bytes`] wrote.
+fn unhex(text: &str) -> Vec<u8> {
+    let digit = |c: u8| char::from(c).to_digit(16).unwrap_or_default().to_le_bytes()[0];
+    text.as_bytes()
+        .chunks(2)
+        .map(|pair| pair.iter().fold(0, |n, &c| n << 4 | digit(c)))
+        .collect()
+}
+
+/// The number of the TLS conversation, which tshark shows from 4.6.
+pub(crate) fn stream(st: &State, out: &mut Sink<'_>) {
+    if let Some(number) = st.stream.filter(|_| st.compat.is_46()) {
+        out.put("tls.stream", || (number.get() - 1).to_string());
+    }
+}
+
+/// Where a segment comes from.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Origin {
+    /// The direction (0 or 1).
+    pub(crate) dir: usize,
+    /// The direction a server on a port TLS owns sends in; none when the heuristic took the
+    /// segment (its first record is already checked).
+    pub(crate) server: Option<usize>,
+    pub(crate) frame: u32,
+}
+
+/// Dissects the records of one segment.
+pub(crate) fn dissect(d: &[u8], st: &mut State, from: Origin, out: &mut Sink<'_>) {
+    stream(st, out);
+    st.over = d.len();
+    // Data that ends inside a field ends the dissection of the segment.
+    let _ = records(d, st, from, out);
+}
+
+fn records(d: &[u8], st: &mut State, from: Origin, out: &mut Sink<'_>) -> Result<(), Cut> {
+    st.bound |= from.server.is_none();
     let mut at = 0;
     while let (Some(&ty), Some(version), Some(len)) = (d.get(at), be16(d, at + 1), be16(d, at + 3))
     {
-        if !record_ok(ty, version, st.seen) {
-            return;
+        // (4.4 and later also know the record type of a DTLS acknowledgement)
+        let settled = st.settled();
+        let ack = ty == 26 && !st.compat.is_40_or_42() && (settled || version_ok(version));
+        if !(record_ok(ty, version, settled) || ack) {
+            let rest = d.get(at..).unwrap_or_default();
+            if cut_ssl2(rest, settled) {
+                out.put("tls.segment.data", || hex(rest));
+            } else if settled && st.server_version != 0x0300 && !is_text(rest) {
+                out.put("tls.ignored_unknown_record", || "1".to_string());
+            }
+            return Ok(());
         }
         let len = usize::from(len);
-        let Some(body) = d.get(at + 5..at + 5 + len) else {
+        let end = at + 5 + len;
+        let Some(body) = d.get(at + 5..end) else {
             // the rest of the record is in another segment
-            if ty == 22 && d.get(at + 5) == Some(&1) && !registered {
-                st.hello_cut = true;
-            }
-            return;
+            out.put("tls.segment.data", || hex(d.get(at..).unwrap_or_default()));
+            return Ok(());
         };
-        st.seen |= version_ok(version);
+        // (the version of a `ClientHello` record says nothing about the connection)
+        if st.server_version == 0 && !(ty == 22 && matches!(body.first(), None | Some(1))) {
+            st.server_version = version;
+        }
+        out.put("tls.record", || "1".to_string());
         let opaque = ty == 23 && st.v13;
         out.put(
             if opaque {
@@ -204,21 +416,25 @@ pub(crate) fn dissect(d: &[u8], registered: bool, st: &mut State, dir: usize, ou
         );
         out.put("tls.record.version", || format!("0x{version:04x}"));
         out.put("tls.record.length", || len.to_string());
-        let encrypted = st.ccs.get(dir).copied().unwrap_or(false);
-        let client_ccs = st.ccs.first().copied().unwrap_or(false);
-        let after_cut_hello = st.hello_cut && dir == 1 && client_ccs;
+        if len == 0 && matches!(ty, 20 | 21) || len > 0x4800 {
+            out.put("tls.record.length.invalid", || "1".to_string());
+        }
         match ty {
             20 => {
                 out.put("tls.change_cipher_spec", || "1".to_string());
                 // In TLS 1.3 the message is a compatibility signal and changes nothing.
-                if let Some(c) = st.ccs.get_mut(dir).filter(|_| !st.v13) {
-                    *c = true;
+                let side = st.side(from.dir, from.server);
+                if side == 1 && std::mem::take(&mut st.short) {
+                    out.put("tls.resumed", || "1".to_string());
+                }
+                if let Some(c) = st.ccs.get_mut(side).filter(|_| !st.v13) {
+                    c.get_or_insert(from.frame);
                 }
             }
-            21 => alert(body, encrypted, out),
-            22 if !encrypted && !after_cut_hello => handshake(body, st, out),
+            21 => alert(body, out),
+            22 => handshake(d, (at + 5, end), st, from, out)?,
             23 => {
-                out.put("tls.app_data", || hex(body));
+                out.put("tls.app_data", || bytes(body));
                 let alpn = match st.alpn_app {
                     1 => Some("HyperText Transfer Protocol 2"),
                     2 => Some("Hypertext Transfer Protocol"),
@@ -228,470 +444,238 @@ pub(crate) fn dissect(d: &[u8], registered: bool, st: &mut State, dir: usize, ou
                     out.put("tls.app_data_proto", || name.to_string());
                 }
             }
+            24 => heartbeat(d, at + 5, end, out)?,
             _ => {}
         }
-        at += 5 + len;
+        at = end;
+    }
+    Ok(())
+}
+
+/// Whether the bytes look like an SSL 2 record that goes on in the next segment: two bytes with
+/// its length, the first one with its top bit set, and a message type (in a `settled` connection only
+/// a short `ClientHello`). Whole SSL 2 records are not read.
+fn cut_ssl2(d: &[u8], settled: bool) -> bool {
+    match (d.first(), d.get(1), d.get(2)) {
+        (Some(&a), Some(&b), Some(&ty)) if a & 0x80 != 0 => {
+            let len = usize::from(u16::from_be_bytes([a & 0x7f, b]));
+            (ty == 1 && (a == 0x80 || !settled) || !settled && matches!(ty, 0 | 2 | 4))
+                && d.len() < 2 + len
+        }
+        _ => false,
     }
 }
 
-/// An alert record: its level and description in the clear, only a label once encrypted.
-fn alert(b: &[u8], encrypted: bool, out: &mut Sink<'_>) {
+/// An alert record: its level and description when it has the size of a clear one, else a label.
+fn alert(b: &[u8], out: &mut Sink<'_>) {
     out.put("tls.alert_message", || "1".to_string());
-    if encrypted {
-        return;
-    }
     if let (2, Some(&level), Some(&desc)) = (b.len(), b.first(), b.get(1)) {
         out.put("tls.alert_message.level", || level.to_string());
         out.put("tls.alert_message.desc", || desc.to_string());
     }
 }
 
-/// The handshake messages of one record. A message that is not complete in the record (a
-/// fragment) and one of an unknown type (encrypted) show no fields.
-fn handshake(b: &[u8], st: &mut State, out: &mut Sink<'_>) {
-    let mut p = 0;
-    while let (Some(&t), Some(len)) = (b.get(p), be24(b, p + 1)) {
-        let Some(body) = b.get(p + 4..p + 4 + len).filter(|_| known_handshake(t)) else {
-            return;
-        };
-        out.put("tls.handshake.type", || t.to_string());
-        out.put("tls.handshake.length", || len.to_string());
-        match t {
-            1 => {
-                st.hello_cut = false;
-                hello(body, false, st, out);
-            }
-            2 => hello(body, true, st, out),
-            4 => new_session_ticket(body, out),
-            11 if !st.v13 => certificates(body, out),
-            12 => server_key_exchange(body, st, out),
-            13 => certificate_request(body, st, out),
-            15 => certificate_verify(body, st, out),
-            16 => client_key_exchange(body, st, out),
-            _ => {}
-        }
-        p += 4 + len;
-    }
-}
-
-/// How the key of a cipher suite is exchanged, as far as the messages that carry it differ.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Kex {
-    Ecdhe,
-    Dhe,
-    Rsa,
-    Other,
-}
-
-fn kex(suite: u16) -> Kex {
-    match suite {
-        0xc006..=0xc00a
-        | 0xc010..=0xc014
-        | 0xc023
-        | 0xc024
-        | 0xc027
-        | 0xc028
-        | 0xc02b
-        | 0xc02c
-        | 0xc02f
-        | 0xc030
-        | 0xc072
-        | 0xc073
-        | 0xc076
-        | 0xc077
-        | 0xc0ac..=0xc0af
-        | 0xcca8
-        | 0xcca9 => Kex::Ecdhe,
-        0x0011..=0x0016
-        | 0x0032
-        | 0x0033
-        | 0x0038
-        | 0x0039
-        | 0x0040
-        | 0x0044
-        | 0x0045
-        | 0x0067
-        | 0x006a
-        | 0x006b
-        | 0x0087
-        | 0x0088
-        | 0x009e
-        | 0x009f
-        | 0x00a2
-        | 0x00a3
-        | 0x00be
-        | 0x00bf
-        | 0x00c3
-        | 0x00c4
-        | 0xc09e
-        | 0xc09f
-        | 0xc0a2
-        | 0xc0a3
-        | 0xccaa => Kex::Dhe,
-        0x0001..=0x000a
-        | 0x002f
-        | 0x0035
-        | 0x003b..=0x003d
-        | 0x0041
-        | 0x0084
-        | 0x0096
-        | 0x009c
-        | 0x009d
-        | 0x00ba
-        | 0x00c0
-        | 0xc09c
-        | 0xc09d
-        | 0xc0a0
-        | 0xc0a1 => Kex::Rsa,
-        _ => Kex::Other,
-    }
-}
-
-/// A length-prefixed value (`width` 1 or 2 length bytes): puts the length and the bytes under the
-/// given names and returns the position after it.
-fn vector(
-    b: &[u8],
-    at: usize,
-    width: usize,
-    names: (&'static str, Option<&'static str>),
-    out: &mut Sink<'_>,
-) -> Option<usize> {
-    let n = if width == 1 {
-        usize::from(*b.get(at)?)
-    } else {
-        usize::from(be16(b, at)?)
+/// RFC 6520. The record from `at` to `end` holds a request or response, its payload and at least
+/// 16 bytes of padding. A payload length that leaves less is shown with an expert item, and the
+/// rest of the record as the payload.
+fn heartbeat(d: &[u8], at: usize, end: usize, out: &mut Sink<'_>) -> Result<(), Cut> {
+    out.put("tls.heartbeat_message", || "1".to_string());
+    let Some(ty) = d
+        .get(at..end)
+        .and_then(<[u8]>::first)
+        .filter(|t| matches!(t, 1 | 2))
+    else {
+        return Ok(());
     };
-    out.put(names.0, || n.to_string());
-    let value = b.get(at + width..at + width + n)?;
-    if let Some(name) = names.1 {
-        out.put(name, || hex(value));
-    }
-    Some(at + width + n)
-}
-
-/// A signature scheme (TLS 1.2): the pair of hash and signature bytes.
-fn sig_alg(b: &[u8], at: usize, out: &mut Sink<'_>) -> Option<usize> {
-    let (h, s) = (*b.get(at)?, *b.get(at + 1)?);
-    out.put("tls.handshake.sig_hash_alg", || format!("0x{h:02x}{s:02x}"));
-    out.put("tls.handshake.sig_hash_hash", || h.to_string());
-    out.put("tls.handshake.sig_hash_sig", || s.to_string());
-    Some(at + 2)
-}
-
-/// Whether the connection uses TLS 1.2 signatures (a signature scheme precedes each signature).
-fn tls12(st: &State) -> bool {
-    st.server_version == 0x0303 && !st.v13
-}
-
-fn server_key_exchange(b: &[u8], st: &State, out: &mut Sink<'_>) {
-    let mut at = match kex(st.suite) {
-        Kex::Ecdhe => {
-            let Some(&ty) = b.first() else { return };
-            out.put("tls.handshake.server_curve_type", || format!("0x{ty:02x}"));
-            let Some(curve) = be16(b, 1) else { return };
-            out.put("tls.handshake.server_named_curve", || {
-                format!("0x{curve:04x}")
-            });
-            let names = (
-                "tls.handshake.server_point_len",
-                Some("tls.handshake.server_point"),
-            );
-            let Some(at) = vector(b, 3, 1, names, out) else {
-                return;
-            };
-            at
-        }
-        Kex::Dhe => {
-            let p = ("tls.handshake.p_len", Some("tls.handshake.p"));
-            let g = ("tls.handshake.g_len", Some("tls.handshake.g"));
-            let ys = ("tls.handshake.ys_len", Some("tls.handshake.ys"));
-            let Some(at) = vector(b, 0, 2, p, out)
-                .and_then(|at| vector(b, at, 2, g, out))
-                .and_then(|at| vector(b, at, 2, ys, out))
-            else {
-                return;
-            };
-            at
-        }
-        _ => return,
-    };
-    if tls12(st) {
-        let Some(next) = sig_alg(b, at, out) else {
-            return;
-        };
-        at = next;
-    }
-    vector(
-        b,
-        at,
-        2,
-        ("tls.handshake.sig_len", Some("tls.handshake.sig")),
-        out,
-    );
-}
-
-fn client_key_exchange(b: &[u8], st: &State, out: &mut Sink<'_>) {
-    match kex(st.suite) {
-        Kex::Ecdhe => {
-            vector(
-                b,
-                0,
-                1,
-                (
-                    "tls.handshake.client_point_len",
-                    Some("tls.handshake.client_point"),
-                ),
-                out,
-            );
-        }
-        Kex::Dhe => {
-            vector(
-                b,
-                0,
-                2,
-                ("tls.handshake.yc_len", Some("tls.handshake.yc")),
-                out,
-            );
-        }
-        Kex::Rsa => {
-            vector(
-                b,
-                0,
-                2,
-                ("tls.handshake.epms_len", Some("tls.handshake.epms")),
-                out,
-            );
-        }
-        Kex::Other => {}
-    }
-}
-
-fn certificate_verify(b: &[u8], st: &State, out: &mut Sink<'_>) {
-    let at = if tls12(st) {
-        let Some(at) = sig_alg(b, 0, out) else { return };
-        at
-    } else {
-        0
-    };
-    vector(
-        b,
-        at,
-        2,
-        (
-            "tls.handshake.client_cert_vrfy.sig_len",
-            Some("tls.handshake.client_cert_vrfy.sig"),
-        ),
-        out,
-    );
-}
-
-fn new_session_ticket(b: &[u8], out: &mut Sink<'_>) {
-    let Some(hint) = b.get(..4).and_then(|h| <[u8; 4]>::try_from(h).ok()) else {
-        return;
-    };
-    out.put("tls.handshake.session_ticket_lifetime_hint", || {
-        u32::from_be_bytes(hint).to_string()
+    out.put("tls.heartbeat_message.type", || ty.to_string());
+    let length = usize::from(be16(d, at + 1).ok_or(Cut)?);
+    out.put("tls.heartbeat_message.payload_length", || {
+        length.to_string()
     });
-    vector(
-        b,
-        4,
-        2,
-        (
-            "tls.handshake.session_ticket_length",
-            Some("tls.handshake.session_ticket"),
-        ),
-        out,
-    );
+    let body = at + 3;
+    let split = body + length;
+    if split + 16 <= end {
+        let (payload, padding) = (d.get(body..split), d.get(split..end));
+        let (payload, padding) = (payload.ok_or(Cut)?, padding.ok_or(Cut)?);
+        out.put("tls.heartbeat_message.payload", || bytes(payload));
+        out.put("tls.heartbeat_message.padding", || bytes(padding));
+    } else {
+        out.put("tls.heartbeat_message.payload_length.invalid", || {
+            "1".to_string()
+        });
+        let payload = d.get(body..end).ok_or(Cut)?;
+        out.put("tls.heartbeat_message.payload", || bytes(payload));
+    }
+    Ok(())
 }
 
-/// The Certificate message of TLS 1.2 and older: the length of the list, the list, then the
-/// length and the DER bytes of every certificate.
-fn certificates(b: &[u8], out: &mut Sink<'_>) {
-    let Some(total) = be24(b, 0) else { return };
-    out.put("tls.handshake.certificates_length", || total.to_string());
-    out.put("tls.handshake.certificates", || "1".to_string());
-    let Some(list) = b.get(3..3 + total) else {
-        return;
-    };
-    let mut at = 0;
-    while let Some(len) = be24(list, at) {
-        out.put("tls.handshake.certificate_length", || len.to_string());
-        let Some(der) = list.get(at + 3..at + 3 + len) else {
-            return;
-        };
-        out.put("tls.handshake.certificate", || hex(der));
-        at += 3 + len;
-    }
+/// A handshake message that is cut by the end of its record and goes on in the next one.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Fragments {
+    data: Vec<u8>,
+    /// The frame of every piece.
+    frames: Vec<u32>,
 }
 
-fn certificate_request(b: &[u8], st: &State, out: &mut Sink<'_>) {
-    let Some(&n) = b.first() else { return };
-    out.put("tls.handshake.cert_types_count", || n.to_string());
-    let Some(types) = b.get(1..1 + usize::from(n)) else {
-        return;
-    };
-    for t in types {
-        out.put("tls.handshake.cert_type", || t.to_string());
-    }
-    let mut at = 1 + usize::from(n);
-    if tls12(st) {
-        let Some(len) = be16(b, at) else { return };
-        out.put("tls.handshake.sig_hash_alg_len", || len.to_string());
-        let Some(algs) = b.get(at + 2..at + 2 + usize::from(len)) else {
-            return;
-        };
-        for i in 0..algs.len() / 2 {
-            sig_alg(algs, i * 2, out);
+impl Fragments {
+    /// Takes what the message still needs from the start of `b`: how many bytes, and whether the
+    /// message is complete now.
+    fn feed(&mut self, b: &[u8], frame: u32) -> (usize, bool) {
+        let mut taken = 0;
+        loop {
+            // The four bytes of the header first, then what it asks for.
+            let size = be24(&self.data, 1);
+            let want = size.map_or(4, |n| 4 + n);
+            if size.is_some() && self.data.len() >= want {
+                break;
+            }
+            let rest = b.get(taken..).unwrap_or_default();
+            let more = rest.len().min(want - self.data.len());
+            if more == 0 {
+                self.frames.push(frame);
+                return (taken, false);
+            }
+            self.data.extend(rest.iter().take(more));
+            taken += more;
         }
-        at += 2 + usize::from(len);
+        self.frames.push(frame);
+        (taken, true)
     }
-    let Some(len) = be16(b, at) else { return };
-    out.put("tls.handshake.dnames_len", || len.to_string());
-    let Some(names) = b.get(at + 2..at + 2 + usize::from(len)) else {
-        return;
+}
+
+/// The handshake messages of the record from `at` to `end`. A message that the record cuts waits
+/// for the next handshake record of its direction; it and a message of an unknown type (or an
+/// encrypted one) show an empty node.
+fn handshake(
+    d: &[u8],
+    (mut at, end): (usize, usize),
+    st: &mut State,
+    from: Origin,
+    out: &mut Sink<'_>,
+) -> Result<(), Cut> {
+    let Some(record) = d.get(at..end).filter(|r| !r.is_empty()) else {
+        return Ok(());
     };
-    let mut p = 0;
-    while let Some(n) = be16(names, p) {
-        out.put("tls.handshake.dname_len", || n.to_string());
-        out.put("tls.handshake.dname", || "1".to_string());
-        p += 2 + usize::from(n);
+    let node = |out: &mut Sink<'_>| out.put("tls.handshake", || "1".to_string());
+    let mut first = true;
+    let side = st.side(from.dir, from.server);
+    if let Some(mut held) = st.begun(side) {
+        node(out);
+        let (taken, complete) = held.feed(record, from.frame);
+        if !complete {
+            st.keep(side, held);
+            return Ok(());
+        }
+        at += taken;
+        out.put("tls.handshake.fragments", || "1".to_string());
+        for f in &held.frames {
+            out.put("tls.handshake.fragment", || f.to_string());
+        }
+        out.put("tls.handshake.fragment.count", || {
+            held.frames.len().to_string()
+        });
+        node(out);
+        let len = held.data.len();
+        message(&held.data, 0, len, st, from.dir, out)?;
+        first = false;
+    } else if record.len() >= 16 {
+        if looks_encrypted(record) {
+            node(out);
+            return Ok(());
+        }
+        let before = |c: &&mut Option<u32>| c.is_some_and(|frame| frame != from.frame);
+        if let Some(ccs) = st.ccs.get_mut(side).filter(before) {
+            if !starts_hello(record) {
+                node(out);
+                return Ok(());
+            }
+            // A new handshake on the same connection.
+            *ccs = None;
+        }
     }
+    while at < end {
+        let rest = d.get(at..end).unwrap_or_default();
+        let len = be24(rest, 1).filter(|n| rest.len() >= 4 + n);
+        // An unknown message (tshark takes it for encrypted) has a node only at the start.
+        if first || len.is_none() || rest.first().is_some_and(|&t| known_handshake(t)) {
+            node(out);
+        }
+        first = false;
+        let Some(len) = len else {
+            let begun = Fragments {
+                data: rest.to_vec(),
+                frames: vec![from.frame],
+            };
+            st.keep(side, begun);
+            return Ok(());
+        };
+        message(d, at, at + 4 + len, st, from.dir, out)?;
+        at += 4 + len;
+    }
+    Ok(())
 }
 
-/// FNV-1a of a session id (never 0, which stands for no id).
-fn sid_hash(b: &[u8]) -> u32 {
-    b.iter().fold(0x811c_9dc5_u32, |h, &c| {
-        (h ^ u32::from(c)).wrapping_mul(0x0100_0193)
-    }) | 1
+/// Whether a record starts with no message tshark can believe in: an unknown type, a length of
+/// 64 KiB and more, or five zero bytes (the nonce of an encrypted `Finished`, where it is the
+/// number of the record). A record below 16 bytes is always read.
+fn looks_encrypted(record: &[u8]) -> bool {
+    !record.first().is_some_and(|&t| known_handshake(t))
+        || record.get(1) != Some(&0)
+        || record.starts_with(&[0; 5])
 }
 
-fn hex(b: &[u8]) -> String {
+/// Whether a record that may be encrypted starts with a hello in the clear, whole or its first
+/// part. A message of 1024 bytes and more is taken for encrypted data.
+fn starts_hello(record: &[u8]) -> bool {
+    matches!(record.first(), Some(1 | 2))
+        && be24(record, 1).is_some_and(|n| n < 1024)
+        && be16(record, 4).is_some_and(version_ok)
+}
+
+/// One whole handshake message with its header.
+fn message(
+    d: &[u8],
+    at: usize,
+    end: usize,
+    st: &mut State,
+    dir: usize,
+    out: &mut Sink<'_>,
+) -> Result<(), Cut> {
+    let Some(&ty) = d.get(at).filter(|&&t| known_handshake(t)) else {
+        return Ok(());
+    };
+    out.put("tls.handshake.type", || ty.to_string());
+    out.put("tls.handshake.length", || (end - at - 4).to_string());
+    match ty {
+        1 => st.client = Some(u8::from(dir != 0)),
+        14 => st.short = false,
+        _ => {}
+    }
+    let compat = st.compat;
+    Msg::new(d, st, out, compat).message(ty, at + 4, end)
+}
+
+pub(crate) fn hex(b: &[u8]) -> String {
     crate::dissect::hex_text(b)
 }
 
-/// A `ClientHello` (`server` false) or `ServerHello` body.
-fn hello(b: &[u8], server: bool, st: &mut State, out: &mut Sink<'_>) {
-    let Some(version) = be16(b, 0) else { return };
-    out.put("tls.handshake.version", || format!("0x{version:04x}"));
-    // 2 bytes of version, 32 of random.
-    let Some(random) = b.get(2..34) else { return };
-    random_field(random, server, b, st, out);
-    let Some(&sid_len) = b.get(34) else { return };
-    out.put("tls.handshake.session_id_length", || sid_len.to_string());
-    let mut p = 35;
-    let sid_len = usize::from(sid_len);
-    if sid_len > 0 {
-        let Some(sid) = b.get(p..p + sid_len) else {
-            return;
-        };
-        out.put("tls.handshake.session_id", || hex(sid));
-        p += sid_len;
-        if server {
-            if st.client_sid == sid_hash(sid) && !chose_tls13(b) {
-                out.put("tls.resumed", || "1".to_string());
-            }
-        } else {
-            st.client_sid = sid_hash(sid);
-        }
-    } else if !server {
-        st.client_sid = 0;
-    }
-    if server {
-        let Some(suite) = be16(b, p) else { return };
-        st.suite = suite;
-        st.server_version = version;
-        out.put("tls.handshake.ciphersuite", || format!("0x{suite:04x}"));
-        let Some(&method) = b.get(p + 2) else { return };
-        out.put("tls.handshake.comp_method", || method.to_string());
-        p += 3;
+/// A byte string as `-T fields` shows it: an empty one is `<MISSING>`.
+pub(crate) fn bytes(b: &[u8]) -> String {
+    if b.is_empty() {
+        "<MISSING>".to_string()
     } else {
-        let Some(n) = be16(b, p) else { return };
-        out.put("tls.handshake.cipher_suites_length", || n.to_string());
-        p += 2;
-        let Some(suites) = b.get(p..p + usize::from(n)) else {
-            return;
-        };
-        for s in suites.chunks_exact(2) {
-            let v = be16(s, 0).unwrap_or_default();
-            out.put("tls.handshake.ciphersuite", || format!("0x{v:04x}"));
-        }
-        p += usize::from(n);
-        let Some(&n) = b.get(p) else { return };
-        out.put("tls.handshake.comp_methods_length", || n.to_string());
-        p += 1;
-        let Some(methods) = b.get(p..p + usize::from(n)) else {
-            return;
-        };
-        for m in methods {
-            out.put("tls.handshake.comp_method", || m.to_string());
-        }
-        p += usize::from(n);
-    }
-    let Some(n) = be16(b, p) else {
-        for (name, value) in crate::tls_ja::fingerprints(b, server, st.ja) {
-            out.put(name, || value);
-        }
-        return;
-    };
-    out.put("tls.handshake.extensions_length", || n.to_string());
-    let list = b.get(p + 2..).unwrap_or_default();
-    extensions(list.get(..usize::from(n)).unwrap_or(list), server, st, out);
-    for (name, value) in crate::tls_ja::fingerprints(b, server, st.ja) {
-        out.put(name, || value);
+        hex(b)
     }
 }
 
-/// The random of a hello: the whole value, and (as tshark does) its time and the rest, except in
-/// a TLS 1.3 `ServerHello` and in the `ClientHello` that answers a `HelloRetryRequest`.
-fn random_field(random: &[u8], server: bool, b: &[u8], st: &mut State, out: &mut Sink<'_>) {
-    /// The fixed random of a `HelloRetryRequest` (RFC 8446 section 4.1.3).
-    const HRR: [u8; 32] = [
-        0xcf, 0x21, 0xad, 0x74, 0xe5, 0x9a, 0x61, 0x11, 0xbe, 0x1d, 0x8c, 0x02, 0x1e, 0x65, 0xb8,
-        0x91, 0xc2, 0xa2, 0x11, 0x16, 0x7a, 0xbb, 0x8c, 0x5e, 0x07, 0x9e, 0x09, 0xe2, 0xc8, 0xa8,
-        0x33, 0x9c,
-    ];
-    out.put("tls.handshake.random", || hex(random));
-    let v13 = server && chose_tls13(b);
-    let split = if server { !v13 } else { !st.hrr };
-    if server && random == HRR {
-        st.hrr = true;
-    }
-    if split {
-        if let Some(t) = random.get(..4).and_then(|t| <[u8; 4]>::try_from(t).ok()) {
-            out.put("tls.handshake.random_time", || {
-                utc(u32::from_be_bytes(t), st.iso_time)
-            });
-        }
-        out.put("tls.handshake.random_bytes", || {
-            hex(random.get(4..).unwrap_or_default())
-        });
-    }
-}
-
-/// Whether a `ServerHello` body carries a `supported_versions` extension of TLS 1.3.
-fn chose_tls13(b: &[u8]) -> bool {
-    let Some(&sid) = b.get(34) else { return false };
-    let at = 35 + usize::from(sid) + 3;
-    let Some(n) = be16(b, at) else { return false };
-    let list = b.get(at + 2..).unwrap_or_default();
-    let list = list.get(..usize::from(n)).unwrap_or(list);
-    let mut p = 0;
-    while let (Some(ty), Some(len)) = (be16(list, p), be16(list, p + 2)) {
-        if ty == 43 {
-            return be16(list, p + 4) == Some(0x0304);
-        }
-        p += 4 + usize::from(len);
-    }
-    false
-}
-
-/// Seconds since 1970 as tshark prints an absolute time in UTC (`Jul 21, 2054 12:52:00.000000000 UTC`,
+/// Seconds and nanoseconds since 1970 as tshark prints an absolute time in UTC (`Jul 21, 2054 12:52:00.000000000 UTC`,
 /// or `2054-07-21T12:52:00.000000000+0000` from 4.6).
-fn utc(secs: u32, iso: bool) -> String {
+pub(crate) fn utc(secs: i64, nanos: u32, iso: bool) -> String {
     const MONTHS: [&str; 12] = [
         "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
     ];
-    let (days, rem) = (i64::from(secs / 86_400), secs % 86_400);
+    let days = secs.div_euclid(86_400);
+    let rem = secs.rem_euclid(86_400);
     // Civil date from days since 1970-01-01 (proleptic Gregorian).
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
@@ -708,263 +692,9 @@ fn utc(secs: u32, iso: bool) -> String {
         .unwrap_or_default();
     let (h, m, sec) = (rem / 3600, rem % 3600 / 60, rem % 60);
     if iso {
-        format!("{year:04}-{month:02}-{day:02}T{h:02}:{m:02}:{sec:02}.000000000+0000")
+        format!("{year:04}-{month:02}-{day:02}T{h:02}:{m:02}:{sec:02}.{nanos:09}+0000")
     } else {
-        format!("{name} {day:2}, {year:04} {h:02}:{m:02}:{sec:02}.000000000 UTC")
-    }
-}
-
-fn extensions(b: &[u8], server: bool, st: &mut State, out: &mut Sink<'_>) {
-    let mut p = 0;
-    while let (Some(ty), Some(len)) = (be16(b, p), be16(b, p + 2)) {
-        let Some(data) = b.get(p + 4..p + 4 + usize::from(len)) else {
-            return;
-        };
-        out.put("tls.handshake.extension.type", || ty.to_string());
-        out.put("tls.handshake.extension.len", || len.to_string());
-        match ty {
-            0 => server_name(data, out),
-            10 => supported_groups(data, out),
-            11 => ec_point_formats(data, out),
-            13 => signature_algorithms(data, out),
-            16 => alpn(data, server, st, out),
-            35 => out.put("tls.handshake.extensions.session_ticket", || {
-                // tshark's `-T fields` shows an empty byte string as <MISSING>
-                if data.is_empty() {
-                    "<MISSING>".to_string()
-                } else {
-                    hex(data)
-                }
-            }),
-            41 => pre_shared_key(data, server, out),
-            43 => supported_versions(data, server, st, out),
-            45 => psk_modes(data, out),
-            51 => key_share(data, server, len, out),
-            65281 => {
-                if let Some(&n) = data.first() {
-                    out.put("tls.handshake.extensions_reneg_info_len", || n.to_string());
-                }
-            }
-            _ => {}
-        }
-        p += 4 + usize::from(len);
-    }
-}
-
-/// RFC 8422 / 8446 `supported_groups`.
-fn supported_groups(d: &[u8], out: &mut Sink<'_>) {
-    let Some(n) = be16(d, 0) else { return };
-    out.put("tls.handshake.extensions_supported_groups_length", || {
-        n.to_string()
-    });
-    let list = d.get(2..).unwrap_or_default();
-    for g in list.get(..usize::from(n)).unwrap_or(list).chunks_exact(2) {
-        let g = be16(g, 0).unwrap_or_default();
-        out.put("tls.handshake.extensions_supported_group", || {
-            format!("0x{g:04x}")
-        });
-    }
-}
-
-/// RFC 8422 `ec_point_formats`.
-fn ec_point_formats(d: &[u8], out: &mut Sink<'_>) {
-    let Some(&n) = d.first() else { return };
-    out.put("tls.handshake.extensions_ec_point_formats_length", || {
-        n.to_string()
-    });
-    let list = d.get(1..).unwrap_or_default();
-    for f in list.get(..usize::from(n)).unwrap_or(list) {
-        out.put("tls.handshake.extensions_ec_point_format", || f.to_string());
-    }
-}
-
-/// RFC 8446 `signature_algorithms`: each scheme, then its hash and signature halves.
-fn signature_algorithms(d: &[u8], out: &mut Sink<'_>) {
-    let Some(n) = be16(d, 0) else { return };
-    out.put("tls.handshake.sig_hash_alg_len", || n.to_string());
-    let list = d.get(2..).unwrap_or_default();
-    for a in list.get(..usize::from(n)).unwrap_or(list).chunks_exact(2) {
-        let (h, s) = (
-            a.first().copied().unwrap_or(0),
-            a.get(1).copied().unwrap_or(0),
-        );
-        out.put("tls.handshake.sig_hash_alg", || format!("0x{h:02x}{s:02x}"));
-        out.put("tls.handshake.sig_hash_hash", || h.to_string());
-        out.put("tls.handshake.sig_hash_sig", || s.to_string());
-    }
-}
-
-/// RFC 8446 `psk_key_exchange_modes`.
-fn psk_modes(d: &[u8], out: &mut Sink<'_>) {
-    let Some(&n) = d.first() else { return };
-    out.put("tls.extension.psk_ke_modes_length", || n.to_string());
-    let list = d.get(1..).unwrap_or_default();
-    for m in list.get(..usize::from(n)).unwrap_or(list) {
-        out.put("tls.extension.psk_ke_mode", || m.to_string());
-    }
-}
-
-/// RFC 8446 `key_share`: a list of entries in a `ClientHello`, one entry in a `ServerHello`, only
-/// the selected group in a `HelloRetryRequest` (an extension of two bytes).
-fn key_share(d: &[u8], server: bool, len: u16, out: &mut Sink<'_>) {
-    let entries = if server {
-        if len == 2 {
-            if let Some(g) = be16(d, 0) {
-                out.put("tls.handshake.extensions_key_share_selected_group", || {
-                    g.to_string()
-                });
-            }
-            return;
-        }
-        d
-    } else {
-        let Some(n) = be16(d, 0) else { return };
-        out.put("tls.handshake.extensions_key_share_client_length", || {
-            n.to_string()
-        });
-        let list = d.get(2..).unwrap_or_default();
-        list.get(..usize::from(n)).unwrap_or(list)
-    };
-    let mut p = 0;
-    while let (Some(group), Some(n)) = (be16(entries, p), be16(entries, p + 2)) {
-        out.put("tls.handshake.extensions_key_share_group", || {
-            group.to_string()
-        });
-        out.put(
-            "tls.handshake.extensions_key_share_key_exchange_length",
-            || n.to_string(),
-        );
-        let Some(key) = entries.get(p + 4..p + 4 + usize::from(n)) else {
-            return;
-        };
-        out.put("tls.handshake.extensions_key_share_key_exchange", || {
-            // an empty byte string shows as <MISSING> in `-T fields`
-            if key.is_empty() {
-                "<MISSING>".to_string()
-            } else {
-                hex(key)
-            }
-        });
-        p += 4 + usize::from(n);
-    }
-}
-
-/// RFC 8446 `pre_shared_key`: the identities and binders of a `ClientHello`, the chosen identity
-/// of a `ServerHello`.
-fn pre_shared_key(d: &[u8], server: bool, out: &mut Sink<'_>) {
-    if server {
-        if let Some(i) = be16(d, 0) {
-            out.put("tls.handshake.extensions.psk.identity.selected", || {
-                i.to_string()
-            });
-        }
-        return;
-    }
-    let Some(n) = be16(d, 0) else { return };
-    out.put("tls.handshake.extensions.psk.identities.length", || {
-        n.to_string()
-    });
-    let rest = d.get(2..).unwrap_or_default();
-    let ids = rest.get(..usize::from(n)).unwrap_or(rest);
-    let mut p = 0;
-    while let Some(len) = be16(ids, p) {
-        out.put(
-            "tls.handshake.extensions.psk.identity.identity_length",
-            || len.to_string(),
-        );
-        let Some(id) = ids.get(p + 2..p + 2 + usize::from(len)) else {
-            return;
-        };
-        out.put("tls.handshake.extensions.psk.identity.identity", || hex(id));
-        let age = ids.get(p + 2 + usize::from(len)..p + 6 + usize::from(len));
-        let Some(age) = age.and_then(|a| <[u8; 4]>::try_from(a).ok()) else {
-            return;
-        };
-        out.put(
-            "tls.handshake.extensions.psk.identity.obfuscated_ticket_age",
-            || u32::from_be_bytes(age).to_string(),
-        );
-        p += 6 + usize::from(len);
-    }
-    if let Some(b) = be16(rest, usize::from(n)) {
-        out.put("tls.handshake.extensions.psk.binders_len", || b.to_string());
-        out.put("tls.handshake.extensions.psk.binders", || "1".to_string());
-    }
-}
-
-/// RFC 6066 `server_name`: a list of (type, length, name).
-fn server_name(d: &[u8], out: &mut Sink<'_>) {
-    let Some(n) = be16(d, 0) else { return };
-    out.put("tls.handshake.extensions_server_name_list_len", || {
-        n.to_string()
-    });
-    let list = d.get(2..).unwrap_or_default();
-    let list = list.get(..usize::from(n)).unwrap_or(list);
-    let mut p = 0;
-    while let (Some(&t), Some(len)) = (list.get(p), be16(list, p + 1)) {
-        out.put("tls.handshake.extensions_server_name_type", || {
-            t.to_string()
-        });
-        out.put("tls.handshake.extensions_server_name_len", || {
-            len.to_string()
-        });
-        let Some(name) = list.get(p + 3..p + 3 + usize::from(len)) else {
-            return;
-        };
-        out.put("tls.handshake.extensions_server_name", || {
-            String::from_utf8_lossy(name).into_owned()
-        });
-        p += 3 + usize::from(len);
-    }
-}
-
-/// RFC 7301 `application_layer_protocol_negotiation`: a list of length-prefixed names.
-fn alpn(d: &[u8], server: bool, st: &mut State, out: &mut Sink<'_>) {
-    let Some(n) = be16(d, 0) else { return };
-    out.put("tls.handshake.extensions_alpn_len", || n.to_string());
-    let list = d.get(2..).unwrap_or_default();
-    let list = list.get(..usize::from(n)).unwrap_or(list);
-    let mut p = 0;
-    while let Some(&len) = list.get(p) {
-        out.put("tls.handshake.extensions_alpn_str_len", || len.to_string());
-        let Some(name) = list.get(p + 1..p + 1 + usize::from(len)) else {
-            return;
-        };
-        out.put("tls.handshake.extensions_alpn_str", || {
-            String::from_utf8_lossy(name).into_owned()
-        });
-        if server {
-            st.alpn_app = match name {
-                b"h2" => 1,
-                b"http/1.1" => 2,
-                _ => 0,
-            };
-        }
-        p += 1 + usize::from(len);
-    }
-}
-
-/// RFC 8446 `supported_versions`: a list in a `ClientHello`, the chosen version in a `ServerHello`.
-fn supported_versions(d: &[u8], server: bool, st: &mut State, out: &mut Sink<'_>) {
-    if server {
-        if let Some(v) = be16(d, 0) {
-            out.put("tls.handshake.extensions.supported_version", || {
-                format!("0x{v:04x}")
-            });
-            st.v13 |= v == 0x0304;
-        }
-        return;
-    }
-    let Some(&n) = d.first() else { return };
-    out.put("tls.handshake.extensions.supported_versions_len", || {
-        n.to_string()
-    });
-    let list = d.get(1..).unwrap_or_default();
-    for v in list.get(..usize::from(n)).unwrap_or(list).chunks_exact(2) {
-        let v = be16(v, 0).unwrap_or_default();
-        out.put("tls.handshake.extensions.supported_version", || {
-            format!("0x{v:04x}")
-        });
+        format!("{name} {day:2}, {year} {h:02}:{m:02}:{sec:02}.{nanos:09} UTC")
     }
 }
 
@@ -973,12 +703,26 @@ mod tests {
     use super::*;
 
     fn run(d: &[u8], registered: bool, st: &mut State, dir: usize) -> Vec<(&'static str, String)> {
+        run_in(1, d, registered, st, dir)
+    }
+
+    /// The fields of a segment in this frame.
+    fn run_in(
+        frame: u32,
+        d: &[u8],
+        registered: bool,
+        st: &mut State,
+        dir: usize,
+    ) -> Vec<(&'static str, String)> {
         let mut v = Vec::new();
         dissect(
             d,
-            registered,
             st,
-            dir,
+            Origin {
+                dir,
+                server: registered.then_some(1),
+                frame,
+            },
             &mut Sink::List(&mut v, &FieldPlan::default()),
         );
         v
@@ -1013,6 +757,20 @@ mod tests {
         rec.extend(u16::try_from(hs.len()).unwrap().to_be_bytes());
         rec.extend(hs);
         rec
+    }
+
+    /// Behind a `ChangeCipherSpec` a hello is read only while its message is shorter than 1024 bytes.
+    #[test]
+    fn a_large_hello_may_be_encrypted_data() {
+        let hello = |ty: u8, n: usize| {
+            let mut d = vec![0; 4 + n];
+            d[..6].copy_from_slice(&[ty, 0, (n >> 8) as u8, n as u8, 3, 3]);
+            d
+        };
+        for ty in [1, 2] {
+            assert!(starts_hello(&hello(ty, 1023)));
+            assert!(!starts_hello(&hello(ty, 1024)));
+        }
     }
 
     #[test]
@@ -1062,20 +820,25 @@ mod tests {
     #[test]
     fn handshake_after_change_cipher_spec_is_encrypted() {
         let mut d = vec![20, 3, 3, 0, 1, 1];
-        d.extend([22, 3, 3, 0, 4, 14, 0, 0, 0]);
-        let v = run(&d, true, &mut State::default(), 0);
-        assert_eq!(get(&v, "tls.handshake.type"), [] as [&str; 0]);
+        d.extend(record(22, &message(14, &[0; 12])));
+        // what follows in the same frame is read
         let mut st = State::default();
-        let _ = run(&d[..6], true, &mut st, 0);
+        let v = run_in(1, &d, true, &mut st, 0);
+        assert_eq!(get(&v, "tls.handshake.type"), ["14"]);
+        let v = run_in(2, &d, true, &mut st, 0);
+        assert_eq!(get(&v, "tls.handshake.type"), [] as [&str; 0]);
         // the other direction is not affected
-        let v = run(&d[6..], true, &mut st, 1);
+        let v = run_in(3, &d[6..], true, &mut st, 1);
+        assert_eq!(get(&v, "tls.handshake.type"), ["14"]);
+        // a record below 16 bytes is too short to be encrypted
+        let v = run_in(4, &record(22, &message(14, &[])), true, &mut st, 0);
         assert_eq!(get(&v, "tls.handshake.type"), ["14"]);
     }
 
     #[test]
     fn random_and_extension_fields() {
         let d = client_hello("example.com");
-        let v = run(&d, true, &mut State::default(), 0);
+        let v = run(&d, true, &mut State::on_port(0, Compat::V42), 0);
         assert_eq!(get(&v, "tls.handshake.random").len(), 1);
         // the time is the first four bytes (0x07070707)
         assert_eq!(
@@ -1087,14 +850,15 @@ mod tests {
 
     #[test]
     fn alerts_change_cipher_spec_and_app_data() {
-        let mut st = State::on_port(443, false, 1);
+        let mut st = State::on_port(443, Compat::V42);
         let mut d = vec![21, 3, 3, 0, 2, 2, 48];
         d.extend([20, 3, 3, 0, 1, 1]);
         d.extend([21, 3, 3, 0, 2, 1, 0]);
         d.extend([23, 3, 3, 0, 3, 0xaa, 0xbb, 0xcc]);
         let v = run(&d, true, &mut st, 0);
-        assert_eq!(get(&v, "tls.alert_message.level"), ["2"]);
-        assert_eq!(get(&v, "tls.alert_message.desc"), ["48"]);
+        // (tshark reads an alert of two bytes also after a ChangeCipherSpec)
+        assert_eq!(get(&v, "tls.alert_message.level"), ["2", "1"]);
+        assert_eq!(get(&v, "tls.alert_message.desc"), ["48", "0"]);
         assert_eq!(get(&v, "tls.alert_message"), ["1", "1"]);
         assert_eq!(get(&v, "tls.change_cipher_spec"), ["1"]);
         assert_eq!(get(&v, "tls.app_data"), ["aabbcc"]);
@@ -1104,22 +868,359 @@ mod tests {
         );
     }
 
+    fn message(ty: u8, body: &[u8]) -> Vec<u8> {
+        let mut m = vec![ty, 0];
+        m.extend(u16::try_from(body.len()).unwrap().to_be_bytes());
+        m.extend(body);
+        m
+    }
+
+    fn record(ty: u8, body: &[u8]) -> Vec<u8> {
+        let mut r = vec![ty, 3, 3];
+        r.extend(u16::try_from(body.len()).unwrap().to_be_bytes());
+        r.extend(body);
+        r
+    }
+
+    /// A `ClientHello` with one extension.
+    fn hello_with(ty: u16, body: &[u8]) -> Vec<u8> {
+        let mut b = vec![3, 3];
+        b.extend([7; 32]);
+        b.extend([0, 0, 2, 0x13, 1, 1, 0]);
+        b.extend(u16::try_from(body.len() + 4).unwrap().to_be_bytes());
+        b.extend(ty.to_be_bytes());
+        b.extend(u16::try_from(body.len()).unwrap().to_be_bytes());
+        b.extend(body);
+        record(22, &message(1, &b))
+    }
+
+    fn server_hello(suite: u16) -> Vec<u8> {
+        let mut b = vec![3, 3];
+        b.extend([9; 32]);
+        b.push(0);
+        b.extend(suite.to_be_bytes());
+        b.push(0);
+        record(22, &message(2, &b))
+    }
+
+    #[test]
+    fn a_message_cut_into_records_is_put_together() {
+        // Three pieces, the second in the middle of the header, and a whole message behind them.
+        let request = message(13, &[1, 1, 0, 2, 4, 3, 0, 0]);
+        let mut st = State::on_port(443, Compat::V42);
+        let mut d = record(22, &request[..2]);
+        d.extend(record(22, &request[2..6]));
+        let v = run(&d, true, &mut st, 1);
+        assert_eq!(get(&v, "tls.handshake"), ["1", "1"]);
+        assert_eq!(get(&v, "tls.handshake.type"), [] as [&str; 0]);
+        let mut last = request[6..].to_vec();
+        last.extend(message(14, &[]));
+        let v = run(&record(22, &last), true, &mut st, 1);
+        assert_eq!(get(&v, "tls.handshake.type"), ["13", "14"]);
+        assert_eq!(get(&v, "tls.handshake.cert_type"), ["1"]);
+        assert_eq!(get(&v, "tls.handshake.sig_hash_alg"), ["0x0403"]);
+        assert_eq!(get(&v, "tls.handshake.fragment"), ["1", "1", "1"]);
+        assert_eq!(get(&v, "tls.handshake.fragment.count"), ["3"]);
+        assert_eq!(st.size(), 0);
+    }
+
+    #[test]
+    fn fragments_grow_by_what_arrives() {
+        // A message that says it has 60000 bytes holds only the bytes that came.
+        let mut st = State::default();
+        let _ = run(&record(22, &[11, 0, 0xea, 0x60, 1, 2, 3]), true, &mut st, 1);
+        assert_eq!(st.size(), 7 + 4);
+        for _ in 0..100 {
+            let _ = run(&record(22, &[0; 10]), true, &mut st, 1);
+        }
+        assert_eq!(st.size(), 1007 + 4 * 101);
+    }
+
+    #[test]
+    fn lengths_out_of_range_add_expert_items() {
+        let names = |ty: u16, body: &[u8]| {
+            let v = run(&hello_with(ty, body), true, &mut State::default(), 0);
+            let malformed = |(n, _): &&(&'static str, String)| n.starts_with("tls.malformed.");
+            v.iter()
+                .filter(malformed)
+                .map(|(n, _)| *n)
+                .collect::<Vec<_>>()
+        };
+        let (small, vector, trailing) = (
+            "tls.malformed.buffer_too_small",
+            "tls.malformed.vector_length",
+            "tls.malformed.trailing_data",
+        );
+        assert_eq!(names(12, &[2, b'm', b'e']), [] as [&str; 0]);
+        assert_eq!(names(12, &[]), [small]); // no room for the length
+        assert_eq!(names(12, &[3, b'm', b'e']), [small]); // the value is cut
+        assert_eq!(names(12, &[1, b'm', b'e']), [trailing]);
+        assert_eq!(names(27, &[0]), [vector]); // an empty list where one entry is needed
+    }
+
+    #[test]
+    fn a_field_behind_the_data_ends_the_segment() {
+        // The heartbeat mode lies behind the extension: tshark reads the next record's first byte.
+        let mut d = hello_with(15, &[]);
+        let v = run(&d, true, &mut State::default(), 0);
+        assert_eq!(
+            get(&v, "tls.handshake.extension.heartbeat.mode"),
+            [] as [&str; 0]
+        );
+        assert_eq!(get(&v, "tls.handshake.ja3"), [] as [&str; 0]);
+        d.extend(record(21, &[2, 40]));
+        let v = run(&d, true, &mut State::default(), 0);
+        assert_eq!(get(&v, "tls.handshake.extension.heartbeat.mode"), ["21"]);
+        assert_eq!(get(&v, "tls.malformed.buffer_too_small"), ["1"]);
+        assert_eq!(get(&v, "tls.alert_message.desc"), ["40"]);
+    }
+
+    #[test]
+    fn unknown_extensions_show_their_bytes() {
+        let v = run(&hello_with(0x1a1a, &[1, 2]), true, &mut State::default(), 0);
+        assert_eq!(get(&v, "tls.handshake.extension.data"), ["0102"]);
+        let v = run(&hello_with(0x1a1a, &[]), true, &mut State::default(), 0);
+        assert_eq!(get(&v, "tls.handshake.extension.data"), ["<MISSING>"]);
+    }
+
+    #[test]
+    fn key_exchange_depends_on_the_suite() {
+        let mut st = State::on_port(443, Compat::V44);
+        let _ = run(&server_hello(0x0090), true, &mut st, 1);
+        // DHE with a pre-shared key: hint, p, g, public value
+        let body = [0, 1, b'h', 0, 1, 5, 0, 1, 2, 0, 1, 3];
+        let v = run(&record(22, &message(12, &body)), true, &mut st, 1);
+        assert_eq!(get(&v, "tls.handshake.hint"), ["68"]);
+        assert_eq!(get(&v, "tls.handshake.ys"), ["03"]);
+        let v = run(
+            &record(22, &message(16, &[0, 1, b'i', 0, 1, 9])),
+            true,
+            &mut st,
+            0,
+        );
+        assert_eq!(get(&v, "tls.handshake.identity"), ["69"]);
+        assert_eq!(get(&v, "tls.handshake.yc"), ["09"]);
+        // 4.2 does not read them
+        let mut st = State::on_port(443, Compat::V42);
+        let _ = run(&server_hello(0x0090), true, &mut st, 1);
+        let v = run(&record(22, &message(12, &body)), true, &mut st, 1);
+        assert_eq!(get(&v, "tls.handshake.hint"), [] as [&str; 0]);
+    }
+
+    #[test]
+    fn a_change_cipher_spec_right_after_the_server_hello_resumes() {
+        let mut st = State::on_port(443, Compat::V42);
+        let _ = run(&hello_with(35, &[1, 2, 3]), true, &mut st, 0);
+        let v = run(&server_hello(0xc02f), true, &mut st, 1);
+        assert_eq!(get(&v, "tls.resumed"), [] as [&str; 0]);
+        let v = run(&record(20, &[1]), true, &mut st, 1);
+        assert_eq!(get(&v, "tls.resumed"), ["1"]);
+        // not after a full handshake
+        let _ = run(&server_hello(0xc02f), true, &mut st, 1);
+        let _ = run(&record(22, &message(14, &[])), true, &mut st, 1);
+        let v = run(&record(20, &[1]), true, &mut st, 1);
+        assert_eq!(get(&v, "tls.resumed"), [] as [&str; 0]);
+    }
+
+    #[test]
+    fn a_record_with_a_zero_nonce_is_encrypted() {
+        // ClientKeyExchange, ChangeCipherSpec and an encrypted Finished in one segment: the nonce
+        // of the first encrypted record is the number 0.
+        let mut d = record(22, &message(16, &[7; 32]));
+        d.extend(record(20, &[1]));
+        let mut finished = vec![0; 8];
+        finished.extend([0xa5; 32]);
+        d.extend(record(22, &finished));
+        let v = run(&d, true, &mut State::default(), 0);
+        assert_eq!(get(&v, "tls.handshake"), ["1", "1"]);
+        assert_eq!(get(&v, "tls.handshake.type"), ["16"]);
+        // four zero bytes are a HelloRequest
+        finished[4] = 0xa5;
+        let v = run(&record(22, &finished), true, &mut State::default(), 0);
+        assert_eq!(get(&v, "tls.handshake.type"), ["0"]);
+    }
+
+    #[test]
+    fn a_new_hello_after_change_cipher_spec_is_read() {
+        let mut st = State::on_port(443, Compat::V42);
+        let _ = run_in(1, &hello_with(23, &[]), true, &mut st, 0);
+        let _ = run_in(2, &record(20, &[1]), true, &mut st, 0);
+        let finished = record(22, &message(20, &[5; 12]));
+        let v = run_in(3, &finished, true, &mut st, 0);
+        assert_eq!(get(&v, "tls.handshake"), ["1"]);
+        assert_eq!(get(&v, "tls.handshake.type"), [] as [&str; 0]);
+        let v = run_in(4, &hello_with(23, &[]), true, &mut st, 0);
+        assert_eq!(get(&v, "tls.handshake.type"), ["1"]);
+        let v = run_in(5, &finished, true, &mut st, 0);
+        assert_eq!(get(&v, "tls.handshake.type"), ["20"]);
+        // a hello that several records carry
+        let hello = hello_with(23, &[]);
+        let _ = run_in(6, &record(20, &[1]), true, &mut st, 0);
+        let _ = run_in(7, &record(22, &hello[5..25]), true, &mut st, 0);
+        let v = run_in(8, &record(22, &hello[25..]), true, &mut st, 0);
+        assert_eq!(get(&v, "tls.handshake.type"), ["1"]);
+        // Only a hello of less than 1024 bytes, unless it is in the frame of the message.
+        let mut large = vec![20, 3, 3, 0, 1, 1];
+        large.extend(hello_with(21, &[0; 1100]));
+        let v = run_in(9, &large, true, &mut st, 0);
+        assert_eq!(get(&v, "tls.handshake.type"), ["1"]);
+        let v = run_in(10, &large, true, &mut st, 0);
+        assert_eq!(get(&v, "tls.handshake.type"), [] as [&str; 0]);
+    }
+
+    #[test]
+    fn heartbeats_check_the_payload_length() {
+        let mut body = vec![1, 0, 2, b'h', b'i'];
+        body.extend([0; 16]);
+        let v = run(&record(24, &body), true, &mut State::default(), 0);
+        assert_eq!(get(&v, "tls.heartbeat_message.payload"), ["6869"]);
+        assert_eq!(get(&v, "tls.heartbeat_message.padding"), ["00".repeat(16)]);
+        // the attack: a payload length far beyond the record
+        body[1] = 0x40;
+        let v = run(&record(24, &body), true, &mut State::default(), 0);
+        assert_eq!(
+            get(&v, "tls.heartbeat_message.payload_length.invalid"),
+            ["1"]
+        );
+        assert_eq!(get(&v, "tls.heartbeat_message.payload")[0].len(), 36);
+    }
+
+    #[test]
+    fn cut_messages_never_panic() {
+        // Every message type and extension, cut at every byte and with every length byte changed.
+        let mut inputs: Vec<Vec<u8>> = Vec::new();
+        for ty in 0..70 {
+            inputs.push(record(
+                22,
+                &message(ty, &[0, 9, 1, 0, 3, 0, 0, 2, 0, 1, 7, 0]),
+            ));
+        }
+        for ty in (0..60).chain([13172, 17513, 17613, 64768, 65037, 65281, 65486]) {
+            inputs.push(hello_with(ty, &[0, 9, 1, 0, 3, 0, 0, 2, 0, 1, 7, 0]));
+        }
+        for d in inputs {
+            for suite in [0x0005, 0x0033, 0xc02f, 0x00a8, 0xc035] {
+                for v13 in [false, true] {
+                    for end in 0..=d.len() {
+                        let mut st = State::on_port(443, Compat::V46);
+                        let _ = run(&server_hello(suite), true, &mut st, 1);
+                        st.v13 = v13;
+                        let _ = run(&d[..end], true, &mut st, 1);
+                    }
+                }
+            }
+            for at in 5..d.len() {
+                for b in [0, 1, 0x7f, 0xff] {
+                    let mut d = d.clone();
+                    d[at] = b;
+                    let _ = run(&d, true, &mut State::default(), 0);
+                }
+            }
+        }
+    }
+
     #[test]
     fn civil_time() {
-        assert_eq!(utc(0, false), "Jan  1, 1970 00:00:00.000000000 UTC");
-        assert_eq!(utc(951_782_400, true), "2000-02-29T00:00:00.000000000+0000");
+        assert_eq!(utc(0, 0, false), "Jan  1, 1970 00:00:00.000000000 UTC");
+        assert_eq!(
+            utc(951_782_400, 0, true),
+            "2000-02-29T00:00:00.000000000+0000"
+        );
     }
 
     #[test]
     fn certificate_list_has_a_length_and_bytes_per_certificate() {
-        // Two certificates of 2 and 1 bytes: list length (3 + 2) + (3 + 1) = 9.
-        let msg = [11, 0, 0, 12, 0, 0, 9, 0, 0, 2, 0xaa, 0xbb, 0, 0, 1, 0xcc];
-        let mut rec = vec![22, 3, 3, 0, 16];
-        rec.extend_from_slice(&msg);
-        let v = run(&rec, true, &mut State::default(), 0);
-        assert_eq!(get(&v, "tls.handshake.certificates_length"), ["9"]);
+        let list = |certificates: &[u8]| {
+            let len = u8::try_from(certificates.len()).expect("short");
+            let mut rec = vec![22, 3, 3, 0, len + 7, 11, 0, 0, len + 3, 0, 0, len];
+            rec.extend_from_slice(certificates);
+            run(&rec, true, &mut State::default(), 0)
+        };
+        let v = list(&[0, 0, 3, 4, 1, 0xaa, 0, 0, 2, 4, 0]);
+        assert_eq!(get(&v, "tls.handshake.certificates_length"), ["11"]);
         assert_eq!(get(&v, "tls.handshake.certificates"), ["1"]);
+        assert_eq!(get(&v, "tls.handshake.certificate_length"), ["3", "2"]);
+        assert_eq!(get(&v, "tls.handshake.certificate"), ["0401aa", "0400"]);
+        // The bytes are those of the DER element: here one that goes on after its certificate,
+        // then one that the segment ends in, which ends everything.
+        let v = list(&[0, 0, 2, 4, 3, 0, 0, 1, 4]);
         assert_eq!(get(&v, "tls.handshake.certificate_length"), ["2", "1"]);
-        assert_eq!(get(&v, "tls.handshake.certificate"), ["aabb", "cc"]);
+        assert_eq!(get(&v, "tls.handshake.certificate"), ["0403000001"]);
+    }
+
+    /// Lists whose entries hold an element that says it goes on to the end of the data: the work and
+    /// the fields have to stay linear in the size of the segment.
+    #[test]
+    fn overlong_elements_in_lists_are_bounded() {
+        type Entry = Box<dyn Fn(usize) -> Vec<u8>>;
+        fn v24(b: &[u8]) -> Vec<u8> {
+            let len = u32::try_from(b.len()).unwrap().to_be_bytes();
+            [len.get(1..).unwrap(), b].concat()
+        }
+        fn v16(b: &[u8]) -> Vec<u8> {
+            [&u16::try_from(b.len()).unwrap().to_be_bytes(), b].concat()
+        }
+        const SIZE: usize = 60_000;
+        // A header with this tag that ends at the end of the data, `left` bytes on, and what follows.
+        fn to_end(tag: &[u8], left: usize, more: &[u8]) -> Vec<u8> {
+            let len = u32::try_from(left).unwrap().to_be_bytes();
+            [tag, &[0x84], &len, more].concat()
+        }
+        /// Entries until the data is full.
+        fn fill(entry: &Entry) -> Vec<u8> {
+            let size = entry(0).len();
+            let count = SIZE / size;
+            (1..=count)
+                .flat_map(|k| entry((count - k) * size))
+                .collect()
+        }
+        let bodies: [fn(usize) -> Vec<u8>; 7] = [
+            |_| b"\x1f".to_vec(),
+            |_| b"\x30\x80".to_vec(),
+            |_| b"\x30\x80\x04\x82\x01\0".to_vec(),
+            |left| to_end(b"\x04", left, b""),
+            |left| to_end(b"\x30", left + 2, b"\x31\x07"),
+            |left| to_end(b"\x3f\x05", left, b""),
+            |left| to_end(b"\x1f\x81\x81\x05", left + 2, b"\x30\x80"),
+        ];
+        let mut all = 0;
+        for (i, body) in bodies.into_iter().enumerate() {
+            let certificates: Entry = Box::new(move |left| v24(&body(left)));
+            let names: Entry = Box::new(move |left| v16(&body(left)));
+            let known: Entry = Box::new(move |left| [vec![2], v16(&body(left))].concat());
+            let messages: Entry = Box::new(move |left| {
+                let list = v24(&v24(&body(left)));
+                [vec![11], v24(&list)].concat()
+            });
+            let answers = [vec![2], v24(&fill(&certificates))].concat();
+            for (what, data) in [
+                (
+                    "certificates",
+                    record(22, &message(11, &v24(&fill(&certificates)))),
+                ),
+                ("messages", record(22, &fill(&messages))),
+                (
+                    "requests",
+                    record(
+                        22,
+                        &message(13, &[&b"\x01\x01\0\0"[..], &v16(&fill(&names))].concat()),
+                    ),
+                ),
+                ("authorities", hello_with(3, &v16(&fill(&known)))),
+                ("answers", record(22, &message(22, &answers))),
+            ] {
+                crate::x509::STEPS.with(|n| n.set(0));
+                let mut st = State::on_port(0, Compat::V46);
+                let fields = run(&data, true, &mut st, 0);
+                let room: usize = fields.iter().map(|f| f.1.len()).sum();
+                let steps = crate::x509::STEPS.with(std::cell::Cell::get);
+                assert!(room < 4 * SIZE, "{what} {i}: {room} bytes");
+                assert!(fields.len() < 2 * SIZE, "{what} {i}: {}", fields.len());
+                assert!(steps < SIZE, "{what} {i}: {steps} elements");
+                all += fields.len();
+            }
+        }
+        // Most of the lists are read to their last entry.
+        assert!(all > 400_000, "{all}");
     }
 }

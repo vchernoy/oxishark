@@ -416,6 +416,8 @@ the per-conversation cost is in `docs/benchmarks.md`.
 **Web page.** The page keeps frames and dissects them on demand; the conversation state cannot be replayed for one frame,
 so `Session` works out what the earlier frames add to a frame once when it arrives and stores it (a `Note`: about 110
 bytes for a TCP segment, 24 or 48 for a UDP datagram, a DNS message or an echo reply) next to the frame.
+The note of a frame that ends a TLS Certificate message holds the certificates as `tls.handshake.certificate` does; the fields inside
+them are read again when the frame is shown or a filter asks for them, because their text takes a third more memory.
 
 Relative times in filters use decimal seconds. With tshark 4.6.10, run
 `tshark -r web/examples/varied.pcap -T fields -e frame.number -Y "tcp.analysis.ack_rtt == 0.000012000"`
@@ -4247,8 +4249,8 @@ scapy (`tools/corpus/gen_tls_dissect.py`); command `-r f -o tcp.desegment_tcp_st
   supported_versions extension 0x0304 was seen in the conversation, in the same segment too. Types 20, 21, 22 keep
   `content_type`. Type 24 in a TLS 1.3 conversation adds an expert info (not modelled).
 - Handshake messages: `tls.handshake.type` and `.length` appear for the types 0 to 6, 8, 11 to 16, 20 to 25 and 67 that
-  fit in the record; an unknown type, a message cut by the end of the record, or any handshake record after a
-  ChangeCipherSpec of the same direction (encrypted Finished) shows an empty `tls.handshake`.
+  fit in the record; an unknown type, a message cut by the end of the record, or an encrypted record
+  shows an empty `tls.handshake` (see "TLS handshake messages in detail").
 - ClientHello: version, session id length (id only when not empty), cipher suites length, one
   `tls.handshake.ciphersuite` per suite, compression methods length and methods, extensions length, then per extension
   `extension.type` and `extension.len` and for server_name / ALPN / supported_versions their own fields. ServerHello: version,
@@ -4269,9 +4271,7 @@ scapy (`tools/corpus/gen_tls_dissect.py`); command `-r f -o tcp.desegment_tcp_st
   decoded when the ClientHello is whole (segments of 210 bytes and more) and on port 443. Sweeping segment sizes 40 to
   720 on seven captures found no other difference on 4.2.2. Segments that start with text, such as `http/`
   (a mid-ClientHello ALPN name, `corpus` capture `tlsf_12_ecdhe_rsa.pcap` cut at 161 bytes), are not TLS (see the next
-  section). Not modelled: (1) 19 bytes and more of HTTP text hand the rest of the conversation to HTTP; (2) after a
-  ChangeCipherSpec of one direction a later Hello of that direction (a second handshake on the same connection) is
-  decoded, oxishark shows it encrypted.
+  section). Not modelled: 19 bytes and more of HTTP text hand the rest of the conversation to HTTP.
 - With reassembly, when fewer than 5 bytes of a record header were held at the end of a segment, `tcp.reassembled.length`
   of the completing segment is the held bytes plus the whole segment (the next records included), not just the record
   (`tls12_9443_split194.pcap`, frame 12: 51, not 6) and that frame has no second `tls` layer in `frame.protocols`; the
@@ -4312,6 +4312,10 @@ records of 0 to 200 bytes on port 443 and on port 9443, where only the heuristic
 - **A repeated segment** of a waiting record is listed and counted. A repeat of the first segment is not, unless it is flagged and
   reaches past the end of the record. After a repeat while fewer than 5 bytes are held, the next segment is listed twice and does not
   complete anything (as with HTTP). A spurious retransmission counts like a segment that is not flagged.
+- **A fast retransmission** that fills the hole of a waiting record completes it and shows it on all three releases (records of 60, 220 and
+  95 bytes, bytes 80 to 180 lost and sent again behind three duplicate ACKs: `tls.record.length` 220, `tcp.reassembled.length`
+  225), as it does for HTTP and DNS. When it also repeats the record behind that one, tshark up to 4.4 shows the first record only and
+  oxishark both. One that belongs to no waiting record is read up to 4.4, and on 4.6 only when its data is new.
 - **Reassembled data ends where the last whole record ended.** A later segment that starts before that point and reaches past it
   is looked at from that point on.
 - Rare differences are left (#836). An SSL 2 header at the start of a conversation is not modelled (#796).
@@ -4352,7 +4356,8 @@ key exchange, resumption with a ticket in TLS 1.2 and 1.3, a HelloRetryRequest, 
   per type, (TLS 1.2) the signature scheme list, `dnames_len`, and per name `dname_len` and `dname`. CertificateVerify:
   `sig_hash_alg` (TLS 1.2), `client_cert_vrfy.sig_len` and `.sig`. NewSessionTicket (TLS 1.2): `session_ticket_lifetime_hint`,
   `session_ticket_length`, `session_ticket`.
-- `tls.resumed` appears in the frame of the ServerHello of a TLS 1.2 session that repeats the ClientHello's session id.
+- `tls.resumed` appears in the frame of the ServerHello of a TLS 1.2 session that repeats the ClientHello's session id (and
+  in the server's ChangeCipherSpec of a resumption by ticket, see "TLS handshake messages in detail").
 
 ### TLS fingerprints: JA3, JA3S and JA4 (#732)
 
@@ -4365,6 +4370,145 @@ Observations:
 - JA4 `a` part: `t`, the highest non-GREASE `supported_versions` value else the hello version (`0304` 13, `0303` 12, `0302` 11, `0301` 10, `0300` `s3`, `0200` `s2`, anything else `00`; a draft such as `7f1c` is the maximum and gives `00`), `d` with an SNI extension else `i`, the number of ciphers and of extensions (each 2 digits, GREASE left out, SNI and ALPN counted), then the first and last character of the first ALPN name (`00` without ALPN; when either end is not an ASCII letter or digit, the first and last hex digit of the whole name: `ff 61 62` gives `f2`; a single character `x` gives `xx`; case is kept: `H2`).
 - `ja4_r` is `a_ciphers_extensions[_sigalgs]`: ciphers sorted as 4-digit hex joined by commas, extension types sorted (SNI `0000` and ALPN `0010` removed, duplicates kept), and the signature algorithms in packet order, the last part only when there are some. `ja4` is `a_` plus the first 12 hex digits of the SHA-256 of the cipher part and of the extension part (the extension part includes `_sigalgs`).
 - Version differences: an empty list hashes to `e3b0c44298fc` (SHA-256 of the empty string) on 4.2.2 and 4.2.6 and to `000000000000` from 4.4.19; GREASE signature algorithms stay in `ja4_r` (`0403,4a4a,0804`) up to 4.4.19 and are removed on 4.6.10; 4.6.4 (CI) still keeps them and still hashes an empty list to zeros (4.6.0 to 4.6.3 and 4.6.5 to 4.6.9 were not checked; oxishark treats them like 4.6.4).
+
+### TLS handshake messages in detail (#567)
+
+Observed with tshark 4.2.2, 4.4.7 and 4.6.4 on `corpus/synthetic/tls_ext.pcap`, `tls_ext_server.pcap`, `tls_messages.pcap` and
+`tls_hrr_ech.pcap` (hand-built, `tools/corpus/gen_tls_ext.py`), on the openssl captures `tlsf_*.pcap` (`tools/corpus/gen_tls_fields.py`) and on
+generated conversations with one message each (every cipher suite, every extension type in every message, lengths off by one, messages
+cut at any byte); commands `-T pdml` and `-T fields -e tls...`. In 88,000 frames of randomly damaged messages per release 99.9% agree
+in every `tls.*` field (`tls.stream` aside, which counts on from a conversation that oxishark gives to HTTP: a ServerHello with
+`http/1.1` and two line feeds behind it).
+
+**Records and messages.**
+
+- `tls.record` and `tls.handshake` are items without a value (`1` in `-T fields`), one per record and one per message.
+- A record with a zero length (alert and ChangeCipherSpec) or above 18432 bytes adds `tls.record.length.invalid`. A record that goes on in the
+  next segment shows its bytes so far as `tls.segment.data` (from 5 bytes on), and no record. Bytes that are no record add
+  `tls.ignored_unknown_record`, unless they are text or the connection has not settled on TLS 1.0 to 1.2 (by a ServerHello or a record other
+  than a ClientHello). In a settled connection, SSL 3.0 included, the version of a record is not looked at; before that, and in TLS 1.3, it
+  has to be 0x0300 to 0x0304. Bytes that look like the start of a cut SSL 2 record are `tls.segment.data`: first byte 0x80 and third byte 1,
+  and while the connection is not settled also a first byte above 0x80 and a third byte 0, 2 or 4 (sweep of 1752 segments in eight states). 4.4 and 4.6 also take record type 26.
+- A handshake message may be spread over records (`openssl s_server -max_send_frag 512`, `tlsf_12_fragments.pcap`). Each piece shows an empty
+  `tls.handshake`; the record that completes the message shows `tls.handshake.fragments`, a `tls.handshake.fragment` with the frame of
+  each piece, `tls.handshake.fragment.count`, one more `tls.handshake` and the message, then the messages behind it. The header itself may
+  be cut. Alerts and application data between the pieces do not matter.
+- After a ChangeCipherSpec of the same side a handshake record of 16 bytes and more is encrypted: an empty `tls.handshake`. A shorter one
+  is read. A record that starts with a ClientHello or ServerHello (version 0x0300 to 0x0304, message length below 1024), whole or its
+  first part, is read too and ends the encrypted state of that side. All this holds from the next frame on: what follows the
+  ChangeCipherSpec in its own frame is read, a hello of any length included, and ends nothing (2,864 scripted conversations, equal on
+  4.2.2, 4.4.7 and 4.6.4).
+- With or without a ChangeCipherSpec, a record of 16 bytes and more is taken for encrypted when its first message has an unknown type or
+  a length of 64 KiB and more, and when its first five bytes are zero (an encrypted Finished whose nonce is the number of the record,
+  as from Go programs). Four zero bytes and another one are a HelloRequest. An unknown message behind another one has no item.
+- The side is known from the ClientHello, before that from the port that belongs to TLS. On other ports both directions count as the client
+  until a ClientHello was read, which is why a cut ClientHello hides the server's messages (#617).
+- An alert record of two bytes is always read, also after a ChangeCipherSpec.
+- `tls.resumed` appears in a ServerHello that returns the client's session id, and otherwise in the server's ChangeCipherSpec when no
+  ServerHelloDone came since the ServerHello (a resumption by ticket).
+- Heartbeat records (type 24): type 1 and 2 are read, any other type is a label. The payload length must leave 16 bytes of padding, else
+  `tls.heartbeat_message.payload_length.invalid` appears and the rest of the record is the payload.
+- 4.6 numbers the TLS conversations (`tls.stream`), and shows the number twice in a segment that ends a reassembled record and holds more.
+- The random of a hello has its time and rest only while the connection is not known to use TLS 1.3 (a ServerHello that chose it, or early
+  data in a ClientHello). From 4.4 on a hello with a supported_versions extension has the expert item `tls.handshake.legacy_version`.
+
+**Lengths.** tshark reads the fields of a message from the whole data of the segment. A list or value with a length in front is checked:
+no room for the length, or a length past the end of the structure, adds `tls.malformed.buffer_too_small` and ends the structure; a length
+below the minimum of the specification adds `tls.malformed.vector_length`; bytes left over add `tls.malformed.trailing_data`. A field without such
+a check reads the bytes behind its message, and only the end of the segment's data stops it ("Malformed Packet", nothing more is shown). The
+parts of ServerKeyExchange and ClientKeyExchange are read without a check, except the signature.
+
+**Extensions.** `T` is `tls.handshake.`; "known" means that there is no item for the bytes.
+
+| Type | Fields | Where |
+|---|---|---|
+| 0 server_name | `T extensions_server_name*` | ClientHello |
+| 1, 28 | `T max_fragment_length`, `tls.record_size_limit` | any |
+| 3 trusted_ca_keys | `T trusted_ca.*` from 4.6, `T extension.data` before | any |
+| 5, 17 status_request | `T extensions_status_request_*` (request); the answer in a TLS 1.3 Certificate | ClientHello, Certificate |
+| 9, 19, 20 certificate types | `T cert_type.types_len`, `.types`, `.type` in a ClientHello, `.type` alone in an answer | hellos, EncryptedExtensions, Certificate |
+| 12 srp | `T extensions_srp_len`, `T extensions_srp_username` | any |
+| 13, 50 signature algorithms | `T sig_hash_alg*` | any |
+| 34 delegated credentials | a list of schemes in a ClientHello (and from 4.6 in a CertificateRequest), else `T cred.*` | any |
+| 15 heartbeat | `T extension.heartbeat.mode` | any |
+| 18 timestamps | `tls.sct.*`; the time is `... UTC`, `...Z` from 4.6 | ServerHello, EncryptedExtensions, Certificate |
+| 21 padding, 35 ticket | `T extensions_padding_data`, `T extensions.session_ticket` | any |
+| 24 token binding | `tls.token_binding.*` | hellos |
+| 27 compress_certificate | `tls.compress_certificate.algorithm*` | ClientHello, CertificateRequest |
+| 41 pre_shared_key | identities and `T extensions.psk.binders`; 4.6 adds `T extensions.psk.binder*` for each | ClientHello |
+| 42 early_data | known; `tls.early_data.max_early_data_size` in a ticket | |
+| 44 cookie, 45 modes, 47 authorities | `T extensions.cookie*`, `tls.extension.psk_ke_mode*`, `T dnames_len`, ... | any |
+| 51, 40 key_share | a list, one share, or `T extensions_key_share_selected_group` in a HelloRetryRequest | hellos |
+| 13172 | `T extensions_npn_str_len`, `T extensions_npn` | any |
+| 17513, 17613 (from 4.6) | `T extensions_alps_*` in a ClientHello, else known | |
+| 64768 (from 4.6) | `T extensions_ech_outer_extensions*`, one more `T extension.type` per type | any |
+| 65037 | `tls.ech.*`: outer hello, `tls.ech.confirmation` in a HelloRetryRequest, `tls.ech.retry_configs` in EncryptedExtensions | |
+| 65281 | `T extensions_reneg_info_len`, and `T extensions_reneg_info` when not empty | any |
+| 65486 | `tls.esni.*` and a key share | ClientHello |
+| 14, 22, 23, 43 elsewhere, 46, 49, 53, 54 | known | |
+| all others, GREASE included | `T extension.data`, `<MISSING>` when empty | |
+
+A type that is known but has nothing to show in a message counts its bytes as left over. From 4.4 on every extension has an item
+`tls.handshake.extension`.
+
+**Other messages.** CertificateStatus (22): `T extensions_status_request_type`, `T ocsp_response_list_len` for type 2, `T ocsp_response_len`.
+KeyUpdate: `T key_update.request_update`. Finished in the clear: `T verify_data`, without a value before 4.6. CompressedCertificate:
+`tls.compress_certificate.*`. Type 67: `T npn_*`. The certificate URL message: `T cert_url*`. After a ServerHello that chose TLS 1.3 the
+messages 4, 11 and 13 have their TLS 1.3 layout (`T certificate_request_context*`, `T session_ticket_age_add`, `T session_ticket_nonce*`).
+
+**Key exchange by cipher suite.** RSA suites: a ServerKeyExchange shows `T modulus*`, `T exponent*` and a signature. Anonymous DH: no signature.
+Fixed DH: only `T yc*` of the client. PSK and RSA-PSK: `T hint*`, `T identity*` (and `T epms*`); 4.2 shows the hint only when nothing
+follows it. DHE-PSK and ECDHE-PSK: 4.2 shows nothing, 4.4 and 4.6 the hint and identity and then the DHE or ECDHE fields.
+
+Not modelled: extension 48 (`oid_filters`) beyond its lengths, QUIC transport parameters (57), EC-JPAKE, SSL 2
+records, and `_ws.malformed` for TLS.
+
+### X.509 certificates (#733)
+
+Input: `corpus/synthetic/tls_x509.pcap` (95 certificates: key algorithms, name attributes and string types, dates, every extension with
+fields), `tls_x509_bad.pcap` and `tls_ocsp.pcap` (`tools/corpus/gen_tls_x509.py`), and once the 115 certificates of a system's store. Command:
+`tshark -r tls_x509.pcap -T pdml` and `-T fields` with every field below. Same on 4.2.2, 4.4.7 and 4.6.4 unless it says otherwise.
+
+- `tls.handshake.certificate` is the DER element at the start of the certificate, header included, whatever the length before it says; if
+  the segment ends inside that element nothing more of the segment is shown.
+  That holds for tags of several bytes too (`1f 05 02 61 62` shows five bytes; tags of up to seven bytes tried) and for an indefinite length, which
+  ends with the two zero bytes that belong to it (`30 80 02 01 05 00 00` shows seven bytes, nested ones likewise; without them
+  the segment ends in the element). A primitive element with length byte `80` ends the segment (probes on 4.2.2, 4.4.7 and 4.6.4).
+- **Hostile lists.** An element whose own length is longer than its entry covers the entries behind it, and each of those can do the same, so a
+  list of six-byte certificates, authority names or OCSP responses that all go on to the end of the message takes room by the square of its
+  size: for a capture of 70 KB that rule gives 2 GB of fields. In oxishark the elements of one segment may take, behind the ends of their entries,
+  as many bytes as the segment has. After that an element ends with its entry: `tls.handshake.certificate` is then shorter than
+  tshark's, and the fields of that certificate, name or response are left out.
+- An item without a value of its own ends in `_element` (`1` in `-T fields`); a `SEQUENCE OF` and a `SET OF` show how many elements they
+  have (`x509if.rdnSequence`, `x509af.extensions`, `x509ce.GeneralNames`), a `CHOICE` the number of the alternative (`x509af.notBefore` 0 for
+  `UTCTime` and 1 for `GeneralizedTime`, `x509ce.GeneralName` the tag number, `x509sat.DirectoryString` 0 teletex, 1 printable, 2 universal, 3
+  BMP, 4 UTF-8).
+- The issuer counts its names in `x509if.rdnSequence`, the subject in `x509af.rdnSequence`. The version is the number in the certificate (2 for
+  v3). `x509af.algorithm.id` comes three times: inner signature, key, outer signature.
+- `x509af.utcTime` is text, `2025-01-01 00:00:00 (UTC)`; the seconds are left out if the certificate has none and an offset is copied
+  (`(UTC+0130)`). One that does not decode is shown as it is up to 4.4 and not at all in 4.6. `x509af.generalizedTime` is an absolute time in the
+  format of the release.
+- Every bit string has `ber.bitstring.padding` before it, except the RSA key up to 4.4. Flags are `True` or `False` for all named bits.
+- Key parameters are in `pkcs1.*` up to 4.4 and `pkixalgs.*` in 4.6 (`modulus`, `publicExponent`, `namedCurve`, the numbers of an explicit
+  curve, RSASSA-PSS parameters). 4.6 adds `x509af.subjectPublicKey.rsa` and `.dsa`. The exponent is shown as a signed number of 32 bits.
+- The type of an attribute's value follows its object identifier. A country, a serial number, a telephone number is only shown as a
+  `PrintableString`, an e-mail address and a domain component only as an `IA5String`, a user id only as a `UTF8String`; the others are
+  `DirectoryString`. A value of another type, and an unknown attribute, shows only its `x509if.oid`. 2.5.4.97 is known from 4.4 on.
+- A `TeletexString` is read as ITU-T T.61: `0xe9` is `Ø`, an accent stands before its letter. Bytes above ASCII in the other one-byte types become
+  U+FFFD. Texts end at the first zero byte, the teletex one does not.
+- An address in a name is `x509ce.IPAddress.ipv4` or `.ipv6`; with a mask (8 or 32 bytes, name constraints) 4.2 shows nothing and later
+  releases add `.ipv4_mask` or `.ipv6_mask`. Other sizes are `x509ce.IPAddress.unknown` from 4.4 on.
+- The timestamps inside a certificate (1.3.6.1.4.1.11129.2.4.2) use the TLS fields `tls.sct.*` and `tls.handshake.sig_hash_*`, so these also appear
+  on Certificate messages.
+- A stapled response is dissected as `ocsp.*`; the certificates in it use the fields above and its extensions
+  `pkix1explicit.id` (`pkix1explicit.oid` in 4.6). The names in a CertificateRequest have `x509if.RDNSequence_item` and what is
+  below, without a count.
+- The protocols `x509af`, `x509ce` and so on never match as a display filter by themselves (`-Y x509af` shows no frame), their fields do.
+- oxishark leaves out: `ber.error.*` and `_ws.malformed`, Diffie-Hellman domain parameters, qualified certificate statements, Entrust's and
+  Microsoft's security identifier extensions, X.400 and EDI names. It reads certificates only when one of the fields is asked for.
+- Damaged certificates: with one or two random bytes changed in each of 2000 certificates, about 80% of the frames still agree in every
+  field. The rest differ in how much is shown behind the damage: tshark resumes, or gives up on the segment, by rules that depend on where
+  an element ends.
 
 ## TLS Certificate message (#567)
 

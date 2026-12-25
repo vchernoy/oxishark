@@ -1,6 +1,8 @@
 *|ah|AH
 *|arp|ARP/RARP
 *|ax25_arp|ARP/RARP
+4.2,4.4,4.6|ber|BER
+4.2,4.4,4.6|ber_file|BER
 *|dccp|DCCP
 *|dhcp|DHCP/BOOTP
 *|dhcpv6|DHCPv6
@@ -33,6 +35,8 @@
 *|ntp|NTP
 *|null|Null
 *|null.loop|Null
+4.2,4.4|ocsp_req|OCSP
+4.2,4.4|ocsp_res|OCSP
 *|ospf|OSPF
 *|ppp|PPP
 *|ppp_hdlc|PPP
@@ -53,3 +57,4 @@
 *|wlan_noqos|IEEE 802.11
 *|wlan_withfcs|IEEE 802.11
 *|wlan_withoutfcs|IEEE 802.11
+4.2,4.4,4.6|x509af|X509AF

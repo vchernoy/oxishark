@@ -51,6 +51,11 @@ fn field_counts_reflect_the_active_glossary() {
 
 #[test]
 fn reports_follow_the_profile_and_registry() {
+    let unread: std::collections::HashSet<_> = include_str!("data/fields_not_read_on_4.0.txt")
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+        .collect();
+    assert_eq!(unread.len(), 404);
     for version in ["4.0", "4.2", "4.4", "4.6"] {
         let rows = report(version, &["-G", "fields"]);
 
@@ -61,13 +66,19 @@ fn reports_follow_the_profile_and_registry() {
         assert!(fields.iter().all(|r| r.split('\t').count() == 8));
         for &name in oxishark_core::table::COLUMNS {
             let present = match name {
+                // (every other field, those of TLS too, has to have a row for 4.0)
+                name if version == "4.0" && unread.contains(name) => false,
                 "tcp.analysis.ambiguous_ack"
                 | "dns.opt.zoneversion.labelcount"
                 | "dns.opt.zoneversion.type"
                 | "dns.opt.zoneversion.soa"
                 | "dns.opt.zoneversion.version"
                 | "icmpv6.nd.ra.flag.s"
-                | "icmpv6.opt.prefix.flag.p" => version == "4.6",
+                | "icmpv6.opt.prefix.flag.p"
+                | "tls.stream"
+                | "x509af.subjectPublicKey.rsa"
+                | "x509af.subjectPublicKey.dsa"
+                | "pkix1explicit.oid" => version == "4.6",
                 "tcp.analysis.partial_ack" => matches!(version, "4.4" | "4.6"),
                 "dns.srv.instance"
                 | "dns.svcb.svcparam.dohpath"
@@ -76,6 +87,28 @@ fn reports_follow_the_profile_and_registry() {
                 | "tls.handshake.ja4_r" => version != "4.0",
                 "dns.svcb.svcparam.echconfig" => version == "4.0",
                 "dns.opt.agent_domain" => matches!(version, "4.4" | "4.6"),
+                "tls.handshake.extension" | "tls.handshake.legacy_version" => {
+                    matches!(version, "4.4" | "4.6")
+                }
+                "x509ce.IPAddress.ipv4_mask"
+                | "x509ce.IPAddress.ipv6_mask"
+                | "x509ce.IPAddress.unknown" => matches!(version, "4.4" | "4.6"),
+                name if [
+                    "trusted_ca.",
+                    "extensions.psk.binder",
+                    "extensions_ech_outer",
+                ]
+                .iter()
+                .any(|p| {
+                    name.strip_prefix("tls.handshake.").is_some_and(|n| {
+                        n.starts_with(p) && !n.ends_with("binders") && !n.ends_with("binders_len")
+                    })
+                }) =>
+                {
+                    version == "4.6"
+                }
+                name if name.starts_with("pkcs1.") => version != "4.6",
+                name if name.starts_with("pkixalgs.") => version == "4.6",
                 _ => true,
             };
             assert_eq!(names.contains(name), present, "{version} {name}");

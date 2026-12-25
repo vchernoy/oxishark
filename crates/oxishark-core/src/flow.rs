@@ -525,8 +525,8 @@ struct Conv {
     completeness: u8,
     /// What HTTP remembers, once a segment gave it something.
     web: Option<Box<Web>>,
-    /// What TLS has learned from the records so far.
-    tls: crate::tls::State,
+    /// What TLS has learned from the records so far, once it has seen one.
+    tls: Option<Box<crate::tls::State>>,
     /// tshark's heuristic took the conversation for HTTP: every segment of it goes to HTTP.
     http_bound: bool,
     /// The HTTP dissector handed the conversation to HTTP/2 or an upgraded protocol: no more
@@ -773,6 +773,13 @@ fn add_wanted(f: &mut Fields, pairs: &[(&'static str, String)]) {
 }
 
 impl Annotation {
+    /// See [`crate::Note::compact`].
+    pub(crate) fn compact(&mut self) {
+        if let Some(list) = &mut self.tls {
+            list.shrink_to_fit();
+        }
+    }
+
     /// The analysis flags of the segment (`flag::*`), 0 when the analysis is off.
     fn findings(&self) -> u16 {
         if self.analyze { self.ta.flags } else { 0 }
@@ -852,9 +859,9 @@ impl Annotation {
             let mut i = 0;
             f.0.retain(|(name, _)| {
                 i += 1;
-                i <= at || !name.starts_with("tls.")
+                i <= at || !crate::tls::is_field(name)
             });
-            add_wanted(f, t);
+            crate::tls::add_fields(f, t);
         }
         if let Some(r) = reasm.filter(|r| !self.drop_payload || r.show_flagged) {
             add_wanted(f, &r.http);
@@ -1024,7 +1031,7 @@ pub fn depends_on_flows(name: &str) -> bool {
                 | "icmpv6.resp_in"
                 | "icmpv6.no_resp"
         )
-        || name.starts_with("tls.")
+        || crate::tls::is_field(name)
 }
 
 /// The conversation table.
@@ -1043,6 +1050,8 @@ pub struct Flows {
     dns: crate::dns_match::Pairs,
     /// Streams numbered so far (also those since dropped).
     streams: u32,
+    /// TLS conversations numbered so far.
+    tls_streams: u32,
     /// Unacknowledged segments held over all conversations.
     segments: usize,
     /// Bytes held by the reassembly over all conversations.
@@ -1088,6 +1097,7 @@ impl Flows {
             dns: crate::dns_match::Pairs::new(limits.max_flows),
             map: HashMap::default(),
             streams: 0,
+            tls_streams: 0,
             segments: 0,
             reasm_bytes: 0,
             evicted: 0,
@@ -1427,7 +1437,7 @@ impl Flows {
                 dir,
                 (frame, payload, whole),
                 (prefs, tap),
-                plan,
+                (plan, &mut self.tls_streams),
                 &mut ann,
             );
         } else {
@@ -1436,7 +1446,7 @@ impl Flows {
                 dir,
                 (frame, payload, whole),
                 (prefs, tap),
-                plan,
+                (plan, &mut self.tls_streams),
                 &mut ann,
             );
             conv.open_tunnel(seg.compat, 0);
@@ -1477,7 +1487,7 @@ impl Conv {
         prefs: Prefs,
         ann: &mut Annotation,
     ) {
-        let http = self.web.as_ref().is_some_and(|w| w.tunnel.is_none()) && !self.tls.bound;
+        let http = self.web.as_ref().is_some_and(|w| w.tunnel.is_none()) && !self.tls_bound();
         let (d, _) = self.pair(dir);
         if ann.loose == Loose::Probe {
             // HTTP and DNS know which message has the byte; of the others only the last segment
@@ -1506,7 +1516,7 @@ impl Conv {
         dir: usize,
         (frame, payload, whole): (u32, Option<&[u8]>, Option<&[u8]>),
         (prefs, tap): (Prefs, Option<&mut Option<HttpInput>>),
-        plan: &FieldPlan,
+        (plan, streams): (&FieldPlan, &mut u32),
         ann: &mut Annotation,
     ) {
         // A protocol that may wait for whole messages: whether the byte of the probe belongs to
@@ -1538,7 +1548,14 @@ impl Conv {
             }
             return;
         }
-        self.tls(seg, dir, (frame, payload), prefs.desegment, plan, ann);
+        self.tls(
+            seg,
+            dir,
+            (frame, payload),
+            prefs.desegment,
+            (plan, streams),
+            ann,
+        );
     }
 
     /// Opens the tunnel if the segment just read granted a CONNECT request. `depth`: how many
@@ -1577,7 +1594,7 @@ impl Conv {
         dir: usize,
         (frame, payload, whole): (u32, Option<&[u8]>, Option<&[u8]>),
         (prefs, mut tap): (Prefs, Option<&mut Option<HttpInput>>),
-        plan: &FieldPlan,
+        (plan, streams): (&FieldPlan, &mut u32),
         ann: &mut Annotation,
     ) {
         let nests = seg.compat.is_46();
@@ -1686,7 +1703,7 @@ impl Conv {
             dir,
             (frame, payload, whole),
             (prefs, tap.as_deref_mut().filter(|_| !bound)),
-            plan,
+            (plan, streams),
             &mut note,
         );
         if let Some(Some(input)) = tap {
@@ -1694,7 +1711,9 @@ impl Conv {
         }
         if nests && tunnel.conv.http_bound {
             // HTTP found by the heuristic takes the conversation from TLS that was found by it.
-            tunnel.conv.tls.bound = false;
+            if let Some(tls) = tunnel.conv.tls.as_deref_mut() {
+                tls.bound = false;
+            }
         }
         tunnel.conv.open_tunnel(seg.compat, passed.len());
         if bytes.is_empty() && note.reasm.is_none() {
@@ -1991,9 +2010,19 @@ impl Conv {
         }
     }
 
+    /// Whether TLS has the conversation (see `State::bound`).
+    fn tls_bound(&self) -> bool {
+        self.tls.as_deref().is_some_and(|t| t.bound)
+    }
+
+    fn tls_state(&mut self, compat: Compat) -> &mut crate::tls::State {
+        self.tls
+            .get_or_insert_with(|| Box::new(crate::tls::State::on_port(0, compat)))
+    }
+
     /// Whether a TLS record of this direction waits for the segment.
     fn tls_waits(&self, seg: &TcpSeg, dir: usize, payload: Option<&[u8]>) -> bool {
-        (self.tls.bound || !self.http_bound)
+        (self.tls_bound() || !self.http_bound)
             && self
                 .dirs
                 .get(dir)
@@ -2012,7 +2041,7 @@ impl Conv {
         dir: usize,
         (frame, payload): (u32, Option<&[u8]>),
         desegment: bool,
-        plan: &FieldPlan,
+        (plan, streams): (&FieldPlan, &mut u32),
         ann: &mut Annotation,
     ) {
         use crate::tls_reasm::{Mark, Step};
@@ -2020,16 +2049,16 @@ impl Conv {
         let Some(payload) = payload.filter(|p| !p.is_empty()) else {
             return;
         };
-        if self.http_bound && !self.tls.bound {
+        if self.http_bound && !self.tls_bound() {
             // The heuristic bound the conversation to HTTP, also on a port TLS owns: TLS is not
             // tried again.
             ann.tls = Some(Box::default());
             return;
         }
         let mark = Mark::new(flagged, ann.findings(), seg.compat);
-        let seen = self.tls.seen;
+        let settled = self.tls.as_deref().is_some_and(crate::tls::State::settled);
         let step = match self.pair(dir).0.tls.as_deref_mut().filter(|_| desegment) {
-            Some(held) => held.feed((seg.seq, payload, frame), mark, seen),
+            Some(held) => held.feed((seg.seq, payload, frame), mark, settled),
             None if mark == Mark::Plain && (desegment || !flagged) => Step::Alone { skip: 0 },
             None => Step::Dropped,
         };
@@ -2039,6 +2068,8 @@ impl Conv {
         };
         // The bytes TLS reads and their sequence number.
         let joined: Vec<u8>;
+        // TLS is asked twice: for a reassembled record and for what follows it in the segment.
+        let mut twice = false;
         let (data, start) = match step {
             Step::Dropped => {
                 if !flagged {
@@ -2052,7 +2083,7 @@ impl Conv {
                 let text = crate::tls::is_text(data);
                 // (without reassembly what HART-IP leaves on its port stays without a protocol)
                 let hart = !desegment && !matches!(seg.hart, crate::http::Hart::No);
-                let bound = seg.tls_data && self.tls.bound && !text && !hart;
+                let bound = seg.tls_data && self.tls_bound() && !text && !hart;
                 ann.tls_chain = bound;
                 if seg.tls.is_none() && !bound {
                     return;
@@ -2071,11 +2102,23 @@ impl Conv {
                 let start = seg.seq.wrapping_add(skip as u32);
                 (data, start)
             }
-            Step::Waits { header, tail: None } => {
+            Step::Waits {
+                header,
+                tail: None,
+                shown,
+            } => {
+                let mut list = Vec::new();
                 if header {
                     note.chain.push("tls");
+                    let state = self.tls_state(seg.compat);
+                    state.number(streams);
+                    let mut sink = crate::tls::Sink::List(&mut list, plan);
+                    crate::tls::stream(state, &mut sink);
+                    if let Some(d) = shown {
+                        sink.put("tls.segment.data", || crate::tls::hex(&d));
+                    }
                 }
-                ann.tls = Some(Box::default());
+                ann.tls = Some(Box::new(list));
                 ann.reasm = Some(Box::new(note));
                 return;
             }
@@ -2109,25 +2152,42 @@ impl Conv {
                 note.chain.extend(["tls", "tcp.segments"]);
                 if joined.len() > length {
                     note.chain.push("tls");
+                    twice = true;
                 }
                 (&joined[..], start)
             }
         };
-        let registered = seg.tls.unwrap_or(true);
-        if registered && self.tls.app_port == 0 {
-            self.tls.app_port = seg.tls_app;
+        let registered = seg.tls.unwrap_or(seg.tls_app != 0);
+        let state = self.tls_state(seg.compat);
+        if registered && state.app_port == 0 {
+            state.app_port = seg.tls_app;
         }
+        state.number(streams);
         let mut list = Vec::new();
         let mut sink = crate::tls::Sink::List(&mut list, plan);
-        crate::tls::dissect(data, registered, &mut self.tls, dir, &mut sink);
+        if twice {
+            crate::tls::stream(state, &mut sink);
+        }
+        // The direction in which the port that TLS owns sends.
+        let server = match seg.tls_app {
+            0 => 1,
+            app if app == seg.sport => dir,
+            _ => 1 - dir,
+        };
+        let from = crate::tls::Origin {
+            dir,
+            server: registered.then_some(server),
+            frame,
+        };
+        crate::tls::dissect(data, state, from, &mut sink);
+        let settled = state.settled();
         if desegment && !matches!(mark, Mark::Flagged { .. }) {
-            let seen = self.tls.seen;
-            let (end, cut) = crate::tls::complete_end(data, seen);
+            let (end, cut) = crate::tls::complete_end(data, settled);
             if let Some(rest) = data.get(end..).filter(|_| cut) {
                 #[allow(clippy::cast_possible_truncation)]
                 let start = start.wrapping_add(end as u32);
                 let held = self.pair(dir).0.tls.get_or_insert_with(Box::default);
-                held.hold(start, rest.to_vec(), frame, seen);
+                held.hold(start, rest.to_vec(), frame, settled);
             }
         }
         if !note.chain.is_empty() {
@@ -2208,11 +2268,7 @@ impl Conv {
             dirs: [Dir::new(compat), Dir::new(compat)],
             completeness: 0,
             web: None,
-            tls: crate::tls::State::on_port(
-                0,
-                !compat.is_40_or_42() && compat != Compat::V44,
-                compat.ja_level(),
-            ),
+            tls: None,
             http_bound: false,
             http_upgraded: false,
             handshake_rtt: 0,
@@ -2246,6 +2302,7 @@ impl Conv {
                         .as_ref()
                         .map_or(0, |t| size_of::<Self>() + t.conv.reasm_size())
             })
+            + self.tls.as_deref().map_or(0, crate::tls::State::size)
     }
 
     /// Splits the two directions into (this segment's, the other one's).

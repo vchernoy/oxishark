@@ -53,7 +53,9 @@ impl Seg {
         tcp.extend(self.window.to_be_bytes());
         tcp.extend([0, 0, 0, 0]);
         tcp.extend(&self.options);
-        tcp.extend(std::iter::repeat_n(0x41, self.data));
+        // (not text on the port of TLS, which it leaves alone)
+        let fill = if self.from.1 == 443 { 0xaa } else { 0x41 };
+        tcp.extend(std::iter::repeat_n(fill, self.data));
         let total = ((20 + tcp.len()) as u16).to_be_bytes();
         let mut p = vec![2, 0, 0, 0, 0, 2, 2, 0, 0, 0, 0, 1, 8, 0];
         p.extend([0x45, 0, total[0], total[1], 0, 1, 0, 0, 64, 6, 0, 0]);
@@ -174,6 +176,28 @@ fn retransmission_and_the_unacked_data_it_repeats() {
         assert_eq!(r[3], ["", "", ""], "{compat:?}");
         assert_eq!(r[4], ["1", "0.270000000", "4"], "{compat:?}");
     }
+}
+
+/// 4.6 keeps a fast retransmission of data in front of what was read before from its dissector, here
+/// TLS (one that completes a message is read, see `tcp_loss.rs`).
+#[test]
+fn a_fast_retransmission_that_joins_nothing_is_not_dissected() {
+    let server = (2, 443);
+    let segs = vec![
+        (0, Seg::new(C, server, 100, 0, SYN, 0)),
+        (10, Seg::new(server, C, 500, 101, SYN | ACK, 0)),
+        (20, Seg::new(C, server, 101, 501, ACK, 0)),
+        (30, Seg::new(server, C, 501, 101, PSH | ACK, 100)),
+        (31, Seg::new(server, C, 701, 101, PSH | ACK, 100)),
+        (32, Seg::new(C, server, 101, 601, ACK, 0)),
+        (33, Seg::new(C, server, 101, 601, ACK, 0)),
+        (34, Seg::new(C, server, 101, 601, ACK, 0)),
+        (40, Seg::new(server, C, 601, 101, PSH | ACK, 100)),
+    ];
+    let names = ["tcp.analysis.fast_retransmission", "tls.stream"];
+    let r = run(Prefs::default(), Compat::V46, &segs, &names);
+    assert_eq!(r[3], ["", "0"]);
+    assert_eq!(r[8], ["1", ""]);
 }
 
 #[test]

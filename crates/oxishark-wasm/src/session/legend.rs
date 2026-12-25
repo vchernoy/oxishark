@@ -3,17 +3,36 @@
 //! the filters on fields already in hand, not another pass over the capture.
 
 use super::Session;
-use oxishark_core::dissect::Fields;
+use oxishark_core::dissect::{FieldPlan, Fields};
 use oxishark_filter::Filter;
 use wasm_bindgen::prelude::wasm_bindgen;
 
 /// The filters to count and how many frames passed each so far.
-#[derive(Default)]
 pub(super) struct Counter {
     filters: Vec<Filter>,
     counts: Vec<u32>,
+    /// What a frame that is indexed must be dissected for: the summary, and the filters.
+    pub(super) plan: FieldPlan,
     pub(super) interface: bool,
     pub(super) packet: bool,
+}
+
+impl Default for Counter {
+    fn default() -> Self {
+        Self {
+            filters: Vec::new(),
+            counts: Vec::new(),
+            plan: indexing(&[]),
+            interface: false,
+            packet: false,
+        }
+    }
+}
+
+/// The plan for the summary of a frame, which has nothing of certificates, and these filters.
+fn indexing(filters: &[Filter]) -> FieldPlan {
+    let filters = filters.iter().map(super::plan_of);
+    FieldPlan::all_but_unread(filters.chain([FieldPlan::without_certificates()]))
 }
 
 impl Counter {
@@ -39,6 +58,7 @@ impl Session {
         };
         self.store.counter = Counter {
             counts: vec![0; filters.len()],
+            plan: indexing(&filters),
             interface: filters.iter().any(|f| {
                 super::PacketInterface::COLUMNS
                     .iter()

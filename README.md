@@ -85,7 +85,7 @@ The released programs can be behind it; for changes made since the latest releas
 | Link layers | Ethernet with VLAN and QinQ tags, Linux cooked v1 and v2, BSD null and loopback, PPP, raw IP, radiotap with basic 802.11 headers |
 | Network | ARP, IPv4 with defragmentation, IPv6 with extension headers and defragmentation, ICMP and ICMPv6, tunnels (IP in IP, GRE, VXLAN up to the inner Ethernet header) |
 | Transport | UDP; TCP with streams, relative numbers, `tcp.analysis.*` and reassembly |
-| Applications | DNS over UDP and TCP, mDNS and LLMNR (record contents, EDNS, DNSSEC and SVCB), HTTP/1.x main fields, TLS handshake without decryption (server name, ALPN, versions, ciphers, JA3 and JA4), DHCPv4 |
+| Applications | DNS over UDP and TCP, mDNS and LLMNR (record contents, EDNS, DNSSEC and SVCB), HTTP/1.x main fields, TLS handshake without decryption (every message; the extensions, of which QUIC transport parameters, the values of `oid_filters` and EC-JPAKE are not read; X.509 certificates, stapled OCSP responses, JA3 and JA4), DHCPv4 |
 | First fields only | NTP, DHCPv6, SSDP, IGMP, OSPF, VRRP, SCTP, DCCP, MPLS, LLDP, AH, ESP |
 | tshark flags | `-r`, `-i` with `-f`, `-s`, `-p`, `-I`, `-B`, `-y`, `-a`, `-b`, `-D` and `-L`, `-Y`, `-T fields\|json\|ek\|pdml` with `-e` and `-E`, `-c`, `-w` and `-F`, `-x`, `-d`, `-G`, `--export-objects http`, and `-z` for conversations, endpoints, I/O, address trees, following a stream (TCP and UDP) and the protocol hierarchy (partial, [#199](../../issues/199)). Choose columns with `-e`: plain `oxishark -r file` has no summary output yet |
 | Browser | the same dissectors and nearly all the same filters, offline, with statistics, connections and alerts |
@@ -107,7 +107,7 @@ How this is checked. Every change is compared with tshark in CI, and the results
 ### Planned next
 
 - **HTTP:** `tcp.reassembled_in` ([#89](../../issues/89)).
-- **TLS:** the rest of the handshake ([#567](../../issues/567)), then decryption with a key log file ([#49](../../issues/49)).
+- **TLS:** decryption with a key log file ([#49](../../issues/49)).
 - **Output:** the default summary lines for every protocol and `-V` trees ([#61](../../issues/61)), full JSON trees ([#77](../../issues/77)).
 - **Live capture in `oxiwatch`**, as `oxishark -i` has it ([#51](../../issues/51)). Until then, pipe a capture in:
   `tcpdump -U -w - | oxiwatch -r - ...`.

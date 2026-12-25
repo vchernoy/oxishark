@@ -1847,3 +1847,43 @@ fn red_hat_records_are_recognised_in_a_file_and_not_on_a_pipe() {
     child.wait().unwrap();
     assert_eq!(row.as_deref(), Ok("ee:ee:ee:ee:ee:ee\n"));
 }
+
+/// Statistics leave out the fields of TLS and of certificates unless a filter or a column reads them.
+#[test]
+fn statistics_read_the_tls_fields_that_are_asked_for() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../corpus/synthetic/tls_x509.pcap"
+    );
+    let table = |args: &[&str]| {
+        let (code, out, err) = run(&[&["-r", path][..], args].concat(), b"");
+        assert_eq!(code, Some(0), "{args:?}: {err}");
+        out
+    };
+    // `-T fields` alone reads just its columns.
+    let columns = [
+        "-T",
+        "fields",
+        "-e",
+        "x509ce.dNSName",
+        "-e",
+        "tls.handshake.type",
+    ];
+    let shown = table(&columns);
+    let names = |part: usize| {
+        let cells = shown.lines().filter_map(|l| l.split('\t').nth(part));
+        cells.filter(|c| !c.is_empty()).count()
+    };
+    assert_eq!((names(0), names(1)), (5, 195));
+    for tap in ["io,phs", "conv,tcp"] {
+        let both = table(&[&columns[..], &["-z", tap]].concat());
+        assert!(both.starts_with(&shown), "{tap}");
+    }
+    for (filter, frames) in [("x509ce.dNSName", 5), ("tls.handshake.type", 195)] {
+        let tree = table(&["-q", "-z", &format!("io,phs,{filter}")]);
+        assert!(tree.contains(&format!("frames:{frames} ")), "{tree}");
+        let stat = table(&["-q", "-z", &format!("io,stat,0,{filter}")]);
+        assert!(stat.contains(&format!(" {frames} | ")), "{stat}");
+    }
+    assert!(table(&["-q", "-z", "io,phs"]).contains("tls  "));
+}

@@ -34,10 +34,12 @@ pub mod stats;
 pub mod table;
 mod text;
 mod tls;
+mod tls_handshake;
 mod tls_hash;
 mod tls_ja;
 mod tls_reasm;
 mod udpconv;
+mod x509;
 
 pub use capture::{
     Capture, CaptureError, CaptureReader, ChunkParser, Frame, OpenError, Poll, read_capture,

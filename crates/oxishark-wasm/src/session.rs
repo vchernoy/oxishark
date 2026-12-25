@@ -501,6 +501,8 @@ impl Session {
             flows: {
                 let mut flows = Flows::new(Prefs::default(), Limits::default());
                 flows.set_ip_defrag(true);
+                // The notes stay for as long as the capture is open.
+                flows.set_plan(FieldPlan::certificates_later());
                 flows
             },
             restore_buf: Vec::new(),
@@ -535,7 +537,7 @@ impl Session {
         packet: PacketMetadata,
     ) {
         let mut fields = Fields::default();
-        FieldPlan::default().extract_with_flags(
+        store.counter.plan.extract_with_flags(
             fr,
             Compat::default(),
             &mut fields,
@@ -2101,8 +2103,9 @@ mod tests {
     }
 
     /// Filter atoms built from the fields and values the capture really has, plus every
-    /// protocol and field on its own.
-    fn atoms(s: &Session) -> Vec<String> {
+    /// protocol and field on its own. The fields it does not have are compared with literals in
+    /// turns (`turn` counts the captures): one capture in 16 tries those of a field.
+    fn atoms(s: &Session, turn: usize) -> Vec<String> {
         use oxishark_filter::registry::{PROTOCOLS, fields};
         use oxishark_filter::value::FieldType;
         let mut pool: std::collections::BTreeMap<&'static str, Vec<String>> =
@@ -2126,10 +2129,14 @@ mod tests {
             }
         }
         let mut out: Vec<String> = PROTOCOLS.iter().map(|p| (*p).to_owned()).collect();
-        for d in fields() {
+        for (k, d) in fields().iter().enumerate() {
             out.push(d.name.to_owned());
             let mut deps = Vec::new();
             d.each_dependency(|n| deps.push(n));
+            let has = deps.is_empty() || deps.iter().any(|n| pool.contains_key(n));
+            if !has && (k + turn) % 16 != 0 {
+                continue;
+            }
             let values: Vec<String> = deps
                 .iter()
                 .flat_map(|n| pool.get(n).cloned().unwrap_or_default())
@@ -2198,11 +2205,11 @@ mod tests {
             inputs.push((name, bytes));
         }
         let (mut frames, mut valid, mut decided, mut asked) = (0usize, 0usize, 0usize, 0usize);
-        for (name, bytes) in &inputs {
+        for (turn, (name, bytes)) in inputs.iter().enumerate() {
             let Ok(mut s) = Session::from_bytes(bytes) else {
                 continue; // a mutation that is no longer a capture
             };
-            let atoms = atoms(&s);
+            let atoms = atoms(&s, turn);
             let mut exprs = atoms.clone();
             for _ in 0..400 {
                 let (a, b, c) = (

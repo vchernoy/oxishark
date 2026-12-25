@@ -134,7 +134,19 @@ impl Compat {
 /// The fields to keep of each frame: a value no one reads is not rendered. The default keeps
 /// everything. Cheap to clone.
 #[derive(Clone, Debug, Default)]
-pub struct FieldPlan(Option<Arc<Selection>>);
+pub struct FieldPlan(Option<Arc<Selection>>, Unread);
+
+/// What a [`FieldPlan`] leaves out although it keeps everything else.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+enum Unread {
+    #[default]
+    Nothing,
+    /// Nothing, but certificates are marked and not read (see [`FieldPlan::certificates_later`]).
+    Later,
+    Certificates,
+    /// All fields of TLS, those of certificates too.
+    Tls,
+}
 
 /// The names behind a [`FieldPlan`].
 #[derive(Debug)]
@@ -145,12 +157,24 @@ struct Selection {
     protocols: NameTable,
     /// One bit for each hash of `fields`: settles nearly every field that is not kept.
     bits: [u64; 64],
+    /// The fields of TLS that none of the names needs.
+    unread: Unread,
 }
 
 impl Selection {
     fn new(fields: NameTable, protocols: NameTable) -> Self {
         let mut bits = [0; 64];
+        let mut unread = if protocols.number("tls").is_some() {
+            Unread::Certificates
+        } else {
+            Unread::Tls
+        };
         for name in fields.iter() {
+            if crate::tls::in_certificate(name) {
+                unread = Unread::Nothing;
+            } else if crate::tls::is_field(name) {
+                unread = unread.min(Unread::Certificates);
+            }
             let hash = name_hash(name);
             if let Some(word) = bits.get_mut((hash >> 6 & 63) as usize) {
                 *word |= 1 << (hash & 63);
@@ -160,6 +184,7 @@ impl Selection {
             fields,
             protocols,
             bits,
+            unread,
         }
     }
 
@@ -171,6 +196,12 @@ impl Selection {
                     .number(name.split('.').next().unwrap_or(name))
                     .is_some())
     }
+}
+
+/// Whether only the certificates of a TLS handshake can give the field `name`.
+#[must_use]
+pub fn depends_on_certificates(name: &str) -> bool {
+    crate::tls::in_certificate(name)
 }
 
 impl FieldPlan {
@@ -190,10 +221,11 @@ impl FieldPlan {
         protocols: impl Iterator<Item = &'a str>,
     ) -> Self {
         let internal = ["http.request.method", "http.response.code"];
-        Self(Some(Arc::new(Selection::new(
+        let selection = Selection::new(
             NameTable::new(names.chain(internal)),
             NameTable::new(protocols),
-        ))))
+        );
+        Self(Some(Arc::new(selection)), Unread::Nothing)
     }
 
     /// Keeps what either plan keeps.
@@ -233,10 +265,61 @@ impl FieldPlan {
         self.may_want(hash) && self.keeps(hash, name)
     }
 
+    /// Whether the plan has no list of the fields to keep.
+    #[must_use]
+    pub fn keeps_everything(&self) -> bool {
+        self.0.is_none()
+    }
+
+    /// The fields of TLS that the plan does not keep.
+    fn unread(&self) -> Unread {
+        self.0.as_ref().map_or(self.1, |s| s.unread)
+    }
+
+    /// Whether certificates have to be read for the fields that are kept.
+    pub(crate) fn wants_certificates(&self) -> bool {
+        self.unread() <= Unread::Later
+    }
+
+    /// See [`FieldPlan::certificates_later`].
+    pub(crate) fn reads_later(&self) -> bool {
+        self.unread() == Unread::Later
+    }
+
+    /// The plan for a conversation table whose notes are kept ([`crate::Flows::set_plan`]). It keeps
+    /// every field, but a note does not hold those of a certificate, which take much more room than
+    /// the certificate: [`crate::Note::apply`] reads them when the frame's plan keeps them, with the
+    /// same result.
+    #[must_use]
+    pub fn certificates_later() -> Self {
+        Self(None, Unread::Later)
+    }
+
+    /// Whether a field of TLS is kept.
+    pub(crate) fn wants_tls(&self) -> bool {
+        self.unread() != Unread::Tls
+    }
+
+    /// The plan that keeps every field but those of certificates (see
+    /// [`depends_on_certificates`]), which take longer to read than all the rest of a handshake.
+    #[must_use]
+    pub fn without_certificates() -> Self {
+        Self(None, Unread::Certificates)
+    }
+
+    /// The plan that keeps every field, those of TLS only when one of `readers` keeps any, and those
+    /// of certificates only when one of them does. For what reads other fields than the plans say,
+    /// but none of TLS (statistics do).
+    #[must_use]
+    pub fn all_but_unread(readers: impl IntoIterator<Item = Self>) -> Self {
+        let unread = readers.into_iter().map(|plan| plan.unread()).min();
+        Self(None, unread.unwrap_or(Unread::Tls))
+    }
+
     /// Whether both are the same plan object (or keep everything).
     fn same(&self, other: &Self) -> bool {
         match (&self.0, &other.0) {
-            (None, None) => true,
+            (None, None) => self.1 == other.1,
             (Some(a), Some(b)) => Arc::ptr_eq(a, b),
             _ => false,
         }
@@ -912,6 +995,26 @@ impl Fields {
         if !self.thrown() {
             self.11.push(name);
         }
+    }
+
+    /// See [`FieldPlan::wants_tls`].
+    pub(crate) fn wants_tls(&self) -> bool {
+        self.8.wants_tls()
+    }
+
+    /// Counts an item of the tree whose field is not kept.
+    pub(crate) fn skip_item(&mut self) {
+        self.15 += 1;
+    }
+
+    /// See [`FieldPlan::reads_later`].
+    pub(crate) fn reads_later(&self) -> bool {
+        self.8.reads_later()
+    }
+
+    /// See [`FieldPlan::wants_certificates`].
+    pub(crate) fn wants_certificates(&self) -> bool {
+        self.8.wants_certificates()
     }
 
     /// How many layers `frame.protocols` of tshark lists up to here (without `frame`).
@@ -4068,15 +4171,16 @@ fn tls_payload(payload: &[u8], registered: bool, ports: (u16, u16), f: &mut Fiel
         sg.tls = Some(registered);
         sg.tls_app = app_port;
     }
+    let mut state = crate::tls::State::on_port(app_port, f.compat());
+    state.alone = true;
     crate::tls::dissect(
         payload,
-        registered,
-        &mut crate::tls::State::on_port(
-            app_port,
-            !f.compat().is_40_or_42() && f.compat() != Compat::V44,
-            f.compat().ja_level(),
-        ),
-        0,
+        &mut state,
+        crate::tls::Origin {
+            dir: 0,
+            server: registered.then_some(usize::from(app_port != ports.0)),
+            frame: 0,
+        },
         &mut crate::tls::Sink::Frame(f),
     );
 }

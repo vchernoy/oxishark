@@ -31,6 +31,18 @@ pub(crate) fn compile(text: Option<&str>) -> Result<Option<Filter>, ExitCode> {
     }
 }
 
+fn plan_of(needs: &oxishark_filter::partial::Needs) -> FieldPlan {
+    FieldPlan::with_protocols(
+        needs.fields.iter().copied(),
+        needs.protocols.iter().copied(),
+    )
+}
+
+/// The plan that keeps the fields and protocols the filter reads.
+pub(crate) fn plan(filter: &Filter) -> FieldPlan {
+    plan_of(&filter.needs())
+}
+
 /// How `-Y` frames are dissected when only the fields the filter reads are needed to decide
 /// (issue #35, lazy dissection): a first dissection that keeps just those, and a second, of the
 /// frames that pass, with what the output needs.
@@ -68,10 +80,7 @@ impl<'f> Lazy<'f> {
         let needs = filter.needs();
         Self {
             filter,
-            probe: FieldPlan::with_protocols(
-                needs.fields.iter().copied(),
-                needs.protocols.iter().copied(),
-            ),
+            probe: plan_of(&needs),
             plan,
             flows: needs.flows || output_flows,
             printed,
