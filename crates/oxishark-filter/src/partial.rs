@@ -126,6 +126,8 @@ fn collect_needs(e: &Expr, out: &mut Needs) {
             "ipv6.hopopts" | "ipv6.routing" | "ipv6.fraghdr" | "ipv6.dstopts" => {
                 out.protocols.push("ipv6");
             }
+            // Matches no frame, so no protocol has to be dissected for it.
+            "x509af" | "x509ce" | "x509sat" => {}
             other => out.protocols.push(other),
         },
         Expr::Test(t) => {

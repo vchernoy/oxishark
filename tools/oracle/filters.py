@@ -493,7 +493,7 @@ FIXED = [
     "tls",
     "x509ce",
     "x509af",
-    "pkcs-1 || tls.handshake.type == 11",
+    "x509sat || tls.handshake.type == 11",
     "not x509sat",
     "tls.handshake.type == 1",
     "tls.handshake.type == 2",

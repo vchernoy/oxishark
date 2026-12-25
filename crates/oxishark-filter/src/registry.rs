@@ -270,11 +270,7 @@ pub const PROTOCOLS: &[&str] = &[
     // A bare filter on them matches no frame (observed on 4.2.2 and 4.6.x), see `protocol_present`.
     "x509af",
     "x509ce",
-    "x509if",
     "x509sat",
-    "pkcs-1",
-    "pkix1explicit",
-    "pkix1implicit",
     // The exceptions tshark adds to the tree: the frame ended before a dissector's data
     // (`_ws.malformed`) or the capture did (`_ws.short`).
     "_ws.malformed",
@@ -348,8 +344,7 @@ pub fn protocol_present(name: &str, fields: &Fields) -> bool {
                 && !fields.chain().contains(&"ssdp")
         }
         "tls" => fields.chain().contains(&"tls") || has_prefix(fields, "tls"),
-        "x509af" | "x509ce" | "x509if" | "x509sat" | "pkcs-1" | "pkix1explicit"
-        | "pkix1implicit" => false,
+        "x509af" | "x509ce" | "x509sat" => false,
         "_ws.malformed" | "_ws.short" => fields.chain().contains(&name),
         _ => fields.fieldless_protocol(name) || has_prefix(fields, name),
     }
