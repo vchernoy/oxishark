@@ -415,12 +415,14 @@ fn content_length(value: &[u8]) -> Option<u64> {
 /// The `Content-Length` headers as the reassembly reads them, not always as the fields show them.
 /// Observed on 4.2.2: only a number below 2^31 counts as a length, but once there was one, the
 /// last header decides: one that is no number is 0, a bigger number never ends, and a negative one
-/// makes the packet malformed (one below -2^31 never ends either).
+/// makes the packet malformed. One of -2^31 or below never ends either, nor does one that is above
+/// that by no more than the bytes that are there behind the headers (#870).
 #[derive(Debug, Default, Clone, Copy)]
 struct Awaited {
     seen: bool,
     length: u64,
-    negative: bool,
+    /// How much a negative number is above -2^31.
+    negative: Option<u64>,
 }
 
 impl Awaited {
@@ -438,7 +440,9 @@ impl Awaited {
             Some(n) if !minus || n == 0 => n,
             _ => u64::MAX,
         };
-        self.negative = number && minus && small.is_some_and(|n| n > 0);
+        self.negative = small
+            .filter(|&n| number && minus && n > 0)
+            .map(|n| (1 << 31) - n);
         self.seen |= number && small.is_some_and(|n| !minus || n == 0);
     }
 
@@ -564,7 +568,7 @@ fn awaited(d: &[u8], start: usize, reply: Reply) -> Option<(Need, usize)> {
         };
     }
     if let Some(n) = length.get() {
-        if length.negative {
+        if length.negative.is_some_and(|n| n > (d.len() - body) as u64) {
             return Some((Need::Nothing, 0)); // hides the message, but is no exception
         }
         let end = body.saturating_add(usize::try_from(n).unwrap_or(usize::MAX));

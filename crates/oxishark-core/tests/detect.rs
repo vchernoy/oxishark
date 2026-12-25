@@ -292,3 +292,26 @@ fn port_9955_keeps_taking_what_follows_in_that_direction_with_reassembly_on() {
     let rows = run(40001, 9955, true, &[GET, post]);
     assert_eq!(methods(&rows), ["GET", "POST"]);
 }
+
+/// Port 4556 is TCPCL's: no TLS is read there (#870).
+#[test]
+fn tls_records_on_the_port_of_tcpcl_are_not_tls() {
+    for (compat, port, found) in [
+        (Compat::V42, 4556, ""),
+        (Compat::V46, 4556, ""),
+        (Compat::V42, 4557, "23"),
+    ] {
+        let data = segment(40001, port, 1, b"\x17\x03\x03\x00\x04abcd");
+        let fr = Frame {
+            number: 1,
+            ts_sec: 1000,
+            ts_nsec: 0,
+            orig_len: data.len() as u32,
+            linktype: 1,
+            data: &data,
+        };
+        let f = Flows::new(Prefs::default(), Limits::default()).dissect(&fr, compat);
+        let types: Vec<_> = f.get_all("tls.record.content_type").collect();
+        assert_eq!(types.join("|"), found, "{compat:?} {port}");
+    }
+}

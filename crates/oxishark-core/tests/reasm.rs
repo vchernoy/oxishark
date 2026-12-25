@@ -611,6 +611,13 @@ fn lengths_that_are_no_plain_number() {
     ];
     let r = run(Prefs::default(), &stream(true, parts), NAMES);
     assert_eq!([row(&r[0]), row(&r[1])], [",,,,,", "GET,,,,,"]);
+    // Just above -2^31 it never ends if the bytes behind the headers make up for it (#870).
+    let never = b"POST / HTTP/1.1\r\nContent-Length: 3\r\nContent-Length: -2147483646\r\n\r\nab";
+    let odd = b"POST / HTTP/1.1\r\nContent-Length: 3\r\nContent-Length: -2147483645\r\n\r\nab";
+    for (head, next) in [(never, ",,,,,"), (odd, "GET,,,,,")] {
+        let r = run(Prefs::default(), &stream(true, &[head, parts[1]]), NAMES);
+        assert_eq!([row(&r[0]), row(&r[1])], [",,,,,", next]);
+    }
 }
 
 #[test]

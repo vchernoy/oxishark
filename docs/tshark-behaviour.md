@@ -468,7 +468,8 @@ observed, not necessarily its intent.
   for. Any other value counts as if the header were not there, unless a good value came before it: then a value that is no
   number (`5 5` is none here) means a body of 0 bytes (as does `-0`, alone too), one from 2147483648 on or down to -2147483648 and below is a body that never
   ends, and a negative one in between makes the packet malformed: it shows nothing, nothing is waited for and the next
-  segment is read on its own.
+  segment is read on its own. With n bytes behind the headers the values up to -2147483648 + n never end either (`HUGE_CASES`; n of 0, 1, 5 and 40
+  with 200 values each, 4.2.2 and 4.6.4, #870).
 - A chunked body waits for the last chunk (`0` and the trailer). With a `Content-Length` the body is waited for
   exactly; the length is then exact and bytes after it start a new message. A response without length runs to the
   FIN: the frame with the FIN completes it (a FIN that arrives when the headers were completed by a later segment and
@@ -582,6 +583,9 @@ observed, not necessarily its intent.
   **FIN.** A response that runs to the FIN whose headers were completed by a later segment, with no new data after that one, does not
   end at the FIN. The layers of a message that a FIN ends come behind the reassembly's (`tcp.segments` in front of `http`), on 4.6 only when
   the FIN has no data of its own.
+- **TLS on port 4556** (TCPCL's; #870): on 4.2.2 a ClientHello, its reply and application data show no `tls.*`, every segment is `tcpcl`'s. On 4.4.7 and
+  4.6.4 the first segment is `tcpcl`'s and, unless it is text or a TCPCL header, the ones behind it are TLS (`tls.record.content_type` 23). oxishark leaves all
+  of them to `tcpcl` there too.
 - **Protocols whose messages start with a length of four bytes** (SAP on ports 3200 and 40000, Kerberos on 88; 21 payloads, 4.2.2, 4.4.7 and
   4.6.4): with reassembly on a first segment shorter than its first message shows no layer above `tcp`, so `GET /` on port 40000 shows nothing.
 - **Channels of RPC over HTTP** (#856; 4.2.2 and 4.6.4): `RPC_IN_DATA` and `RPC_OUT_DATA` requests with a `Content-Length` of 131072 or more
@@ -769,7 +773,9 @@ also writes no file for a body that would decode to more than 256 MiB (a guard; 
 **Names.** A request's own URI names its body; a response is named after the newest request of its conversation
 that no response took yet (one request answers one response: with pipelined requests the first response takes the
 last request and the others have none). A `1xx` response takes no request; `NOTIFY`, `SUBSCRIBE` and `UNSUBSCRIBE`
-are not tracked (their responses have no request and their own bodies are named as if they had none). Continuation
+are not tracked (their responses have no request and their own bodies are named as if they had none), but behind a
+response in the same frame that answers no request their own URI names their body, and behind such a `1xx` response the next
+response too (`100 Continue` and `NOTIFY /told`, then `200 OK`: `told`, `told(1)`; #870). Continuation
 data and header lines with no request or status line take the request of an earlier message in the same frame, if
 any. The name is the last component of the URI as `basename` gives it: trailing slashes dropped, a URI of slashes
 only is `/`, the query is not treated apart (`/a/b/` gives `b`, `/c.txt?x=1&y=/z` gives `z`, `/q?name=1` gives

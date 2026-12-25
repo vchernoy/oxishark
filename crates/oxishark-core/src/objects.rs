@@ -76,6 +76,10 @@ struct Shared {
     /// The request of the last message read in frame `info_frame`.
     info: Option<Request>,
     info_frame: u64,
+    /// A response in frame `info_frame` answers no request: `info` is `None`, but a NOTIFY behind it
+    /// takes the place (observed). `Some(true)`: it is a `1xx` response, so the next one is named
+    /// after the NOTIFY too.
+    info_open: Option<bool>,
     /// How the responses are read (see `reasm::Heads`).
     heads: Heads,
     /// The conversation went over to another protocol (HTTP/2, an upgrade).
@@ -348,11 +352,12 @@ impl Out<'_> {
         let mut parsed = Parsed::new(m, self.compat);
         if sh.info_frame != frame {
             sh.info = None;
+            sh.info_open = None;
             sh.info_frame = frame;
         }
         // NOTIFY and its kin are not tracked: no response takes them, and their own bodies are
-        // named like those of messages with no request (observed). Behind another request in the
-        // same frame they take its place, though (4.2.2 and 4.6.4).
+        // named like those of messages with no request (observed). Behind another request or a
+        // response in the same frame they take its place, though (4.2.2, 4.4.7 and 4.6.4).
         if matches!(
             request_method(m),
             Some(b"NOTIFY" | b"SUBSCRIBE" | b"UNSUBSCRIBE")
@@ -362,6 +367,14 @@ impl Out<'_> {
                 info.host.clone_from(&parsed.host);
                 if let Some(slot) = &mut sh.slot {
                     slot.clone_from(info);
+                }
+            } else if let (Kind::Request(uri), Some(interim)) = (&parsed.kind, sh.info_open) {
+                sh.info = Some(Request {
+                    uri: uri.clone(),
+                    host: parsed.host.clone(),
+                });
+                if interim && sh.slot.is_none() {
+                    sh.slot.clone_from(&sh.info);
                 }
             }
             parsed.kind = Kind::Headers;
@@ -378,6 +391,9 @@ impl Out<'_> {
             Kind::Response(code) if (100..200).contains(code) => sh.info.clone_from(&sh.slot),
             Kind::Response(_) => sh.info = sh.slot.take(),
             Kind::Headers => {}
+        }
+        if let Kind::Response(code) = parsed.kind {
+            sh.info_open = Some((100..200).contains(&code));
         }
         // A body read as chunked is an object even when it holds no data (an empty file); any
         // other body only when it is not empty. A response to HEAD and the codes with no body

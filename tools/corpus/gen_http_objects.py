@@ -471,6 +471,38 @@ def cuts_and_tunnels(p: Ports) -> None:
         c.close()
 
 
+def names_and_ends(p: Ports) -> None:
+    """NOTIFY behind a reply (#870), where HTTP ends (#890), and a tiny segment on TLS's port."""
+    notify = req("NOTIFY", "/told", [*H, "Content-Length: 5"], b"event")
+    interim = resp("100 Continue", [])
+    # A reply that answers no request leaves its place to the NOTIFY behind it in the frame, a 1xx
+    # one also the name of the next reply.
+    for first in (ok(b"alone") + notify, interim + notify, interim + notify.replace(b"/", b"/re-")):
+        c = p.conn()
+        c.send(1, first)
+        c.send(1, ok(b"next"))
+        c.close()
+    preface = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
+    upgrade = resp("101 Switching Protocols", ["Upgrade: websocket"])
+    for inside in (preface, upgrade):
+        c = p.conn()
+        c.send(0, req("POST", "/around", [*H, f"Content-Length: {len(inside) + 3}"], b"ab"))
+        c.send(0, inside + b"c")
+        c.send(0, req("POST", "/still-http", [*H, "Content-Length: 1"], b"d"))
+        c.close()
+    c = p.conn()
+    c.send(0, req("GET", "/upgrade", H))
+    c.send(1, upgrade[:20])
+    c.send(1, upgrade[20:])
+    c.send(0, req("POST", "/no-http", [*H, "Content-Length: 1"], b"e"))
+    c.close()
+    c = p.conn(sport=443)
+    c.send(0, b"PO")
+    c.send(0, req("POST", "/tiny-start", [*H, "Content-Length: 3"], b"fgh")[2:])
+    c.send(1, ok(b"seen"))
+    c.close()
+
+
 def scenarios(cap: Capture) -> None:
     p = Ports(cap)
     names(p)
@@ -483,6 +515,7 @@ def scenarios(cap: Capture) -> None:
     udp(cap)
     odd_lines(p)
     cuts_and_tunnels(p)
+    names_and_ends(p)
 
 
 def main() -> None:

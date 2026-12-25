@@ -787,6 +787,13 @@ TEXT_CASES = [
     )
 ]
 
+# A second length just above -2^31 never ends when the bytes behind the headers reach it (#870).
+HUGE_CASES = [
+    _sent(POST + b"Content-Length: %d" % (above - 2**31) + END + END + b"abcde"[:here], NEXT, NEXT)
+    for here in (0, 1, 5)
+    for above in (0, 1, 2, 5, 6)
+]
+
 
 def _again(n, to, *more):
     """A tunnel to h<n>:31000, and one to `to` inside it.
@@ -1079,6 +1086,7 @@ CASES = [
     *CODING_CASES,
     *SWITCH_CASES,
     *TEXT_CASES,
+    *HUGE_CASES,
 ]
 
 
