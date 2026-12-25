@@ -246,6 +246,7 @@ GROUPS = {
     "dnssec": (46, 48, 43, 47, 50, 59, 60),
     "svcb": (64, 65),
     "uri": (256,),
+    "aclass": (1,),
 }
 
 
@@ -254,7 +255,16 @@ def odd(group):
     the message and bytes after the last record."""
     out = []
     if group == "types":
-        strings = [b"a\0b", b"\x01\x7f", b"\xc3\xa9", b"\xff", b"a b\\c", b"\x1b\x01", b"\0", b""]
+        strings = [
+            b"a\0b",
+            b"\x01\x7f",
+            b"\xc3\xa9",
+            b"\xff",
+            b"a b\\c",
+            b"\x1b\x01",
+            b"\0",
+            b"",
+        ]
         for text in strings:
             out.append(message(13, chars(text, text)))
             out.append(message(35, naptr(1, 2, text, text, text, b"\0")))
@@ -285,7 +295,36 @@ def odd(group):
     return [datagram(body) if isinstance(body, bytes) else body for body in out]
 
 
+def a_classes():
+    """An `A` record of every kind of class: Internet (an address), CHAOS (a domain and an octal
+    address) and the others (undecoded), with data of every shape, on the DNS and mDNS ports."""
+    out = []
+    host = b"\x04host\x05local\x00"
+    datas = [
+        bytes([1, 2, 3, 4]),
+        host + b"\x01\x02",
+        host + b"\x01\x02zz",
+        host,
+        host + b"\x01",
+        b"\x00\x00\x08",
+        name("a.b") + b"\x00\x40",
+        b"\xc0\x0c\x01\x02",
+        b"\xc0\x0c\x01",
+        b"\x01\x02",
+        b"",
+    ]
+    classes = (0, 1, 2, 3, 4, 254, 255, 256, 0x8001, 0x8003, 0xFFFF)
+    for port in (53, 5353):
+        for rclass in classes:
+            for data in datas:
+                body = header(1, 0x8400, 0, 1, 0, 0) + record(host, 1, rclass, 120, data)
+                out.append(datagram(body, port, 40000))
+    return out
+
+
 def build(group):
+    if group == "aclass":
+        return a_classes()
     out = []
     cases = {t: v for t, v in cases_all().items() if t in GROUPS[group]}
     for rtype, items in cases.items():
