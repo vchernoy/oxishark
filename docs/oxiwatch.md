@@ -87,7 +87,7 @@ lines (`#open`/`#close` are the current UTC time, as Zeek writes the local time)
 | `ts`, `duration` | first packet; time of the latest packet minus the first, as doubles. TCP packets after both sides have closed (FIN or RST) do not extend it. Times are cut to microseconds (Zeek reads captures with microsecond precision). A zero duration (one packet) leaves `duration` and the byte counts unset (`-`). |
 | `uid` | `C` + 17 base-62 characters, derived from the connection, so the same capture always gives the same ids. Zeek's are random; they are never compared. |
 | `id.*`, `proto` | the outermost IP and transport headers, read as Zeek reads them: the protocol the IP header names, at the place its header length says (IPv4 addresses from the header, not the last hop of a source route). ICMP uses the type and the reply type as ports (8/0, 13/14, 15/16, 17/18; ICMPv6 128/129, 133/134, 135/136), otherwise type and code. Other IP protocols, and an IPv6 extension header cut short, are `unknown_transport` with ports 0. |
-| originator | the sender of the first packet, unless: it comes from one of Zeek's `likely_server_ports` and goes to one that is not (TCP: not a plain SYN; both likely: towards the lower port), which flips it at once (`^` first in `history`); a TCP connection that starts with a SYN-ACK is flipped when an ACK or data follows (`^h`); an ICMP reply seen first; a UDP connection on a DNS port whose first message, from the originator, is a DNS response (`^` after the first letter; the counters stay). |
+| originator | the sender of the first packet, unless: it comes from one of Zeek's `likely_server_ports` and goes to one that is not (TCP: not a plain SYN; both likely: towards the lower port), which flips it at once (`^` first in `history`); a TCP connection that starts with a SYN-ACK is flipped when an ACK or data follows (`^h`); an ICMP reply seen first; a UDP connection on a DNS port whose first message, from the originator, is a DNS response (`^` after the first letter; the counters stay). A connection to `255.255.255.255` is not flipped for its ports: the sender stays the originator (`IPBasedAnalyzer::NewConn` in Zeek's `src/packet_analysis/protocol/ip/IPBasedAnalyzer.cc`). |
 | `service` | what the analyzer of a protocol log recognised in the connection: `dns`, `http`, `ssl`, `ssh`, `ftp`, `ftp-data`, `dhcp` or `ntp` (see the sections on these logs). |
 | `orig_bytes`, `resp_bytes` | TCP: the sequence space each side used, from its first sequence number to the highest one sent or acknowledged (SYN and FIN not counted); UDP: the sum of the UDP length fields minus 8; ICMP: bytes after the 8-byte header. |
 | `conn_state` | TCP: Zeek's endpoint states (inactive, SYN sent, SYN-ACK sent, partial, established, closed, reset) moved by every segment, then mapped to `S0`, `S1`, `SF`, `REJ`, `S2`, `S3`, `RSTO`, `RSTR`, `RSTOS0`, `RSTRH`, `SH`, `SHR`, `OTH` as Zeek's `conn_state` script function does. UDP: `SF` when both sides sent, `S0` (originator only), `SHR` (responder only), `OTH` (neither: a UDP length below 8 does not count). ICMP and others: `OTH`. |
@@ -159,7 +159,8 @@ this repository, most of them synthetic edge cases (Zeek reads 135; it refuses t
 Most of the missing `conn.log` rows have an extra row beside them: the connection is there with originator and
 responder exchanged. That is so for 25 DNS connections over TCP that start with the answer (#642, and 25 of the
 missing `dns.log` rows), 29 DHCP broadcasts (#643), 2 NTP connections (#644) and most of the 18 ICMP and ICMPv6
-rows. The rest are link layers that Zeek decodes differently (see below).
+rows. The rest are link layers that Zeek decodes differently (see below). The 29 DHCP rows have been fixed since
+that run.
 
 `tests/zeek.rs` keeps Zeek's logs for 15 captures (`tests/data/*.zeek-conn.log`, the generated
 captures next to them) and fails on any new difference.
@@ -197,8 +198,8 @@ handling):
   other, so a handshake, data and close read at a glance;
 - sorting by any column; the page's display filter restricts the frames counted (filters on
   connection columns such as `conn_state == "REJ"` would come later);
-- clicking a connection sets a display filter for its packets (both addresses and both ports;
-  connections split by timeouts on the same ports are not told apart yet);
+- clicking a connection sets a display filter for its packets: both addresses, both ports and the
+  range of its frame numbers, `frame.number in {first..last}` (see [below](#the-packets-of-a-row));
 - a "Download conn.log" button that saves the exact text `oxiwatch` writes, for Zeek tooling;
 - a **Log** picker for the protocol logs of the same pass (`dns.log`, `http.log`, `ssl.log`,
   `x509.log`, `files.log`, `ftp.log`, `ssh.log`, `dhcp.log`, the NTP logs): Zeek's columns, sorting, a download of the same text as
@@ -206,6 +207,31 @@ handling):
   (by `uid`, or every connection of a `dhcp.log` row's `uids`; an `x509.log` row names none and leads to the
   first connection whose chain in `ssl.log` lists its fingerprint). The rows come from
   `Logs::finish_with_conns`, so they are the ones `oxiwatch` writes at the end of the capture.
+
+### The packets of a row
+
+Several connections may use the same addresses and ports, one after the other. `oxiwatch` keeps the
+numbers of the first and the last frame of each (`Conn::frames`, 12 bytes; no column of a log shows
+them), and `log::selector` adds them to the filter.
+
+Between connections on the same endpoints this is exact: every packet goes to the one connection
+that is open on them, so their frames never overlap, also when a late packet of the old connection
+comes after the SYN of the new one. Such a packet counts for the new row, as in Zeek, and is among
+the packets that the row shows. `tcp.stream` would not do: it goes on where Zeek's timers have
+split a connection. A fragmented datagram counts from its first fragment on, which may come before the
+last frame of the connection before.
+
+On the captures in this repository 2699 of 2731 rows select exactly the frames that they count
+(2477 with addresses and ports alone). The others still show packets of the same time from
+
+- a connection between the same hosts with the two ports exchanged (`A:1 > B:2` and `B:1 > A:2`), or
+  of another ICMP type;
+- frames with these addresses and ports that no row counts, as Zeek drops them (a wrong length in the
+  header, for example).
+
+An alert or a `dhcp.log` row of several connections selects the packets of all of them. The ranges of
+connections on the same endpoints are in one list: `frame.number in {21..25, 26}`. For more than 1000
+connections the filter has only the addresses and ports, as it would become too long.
 
 ## dns.log
 
@@ -1329,8 +1355,6 @@ capture with Zeek's `dhcp.log` and `conn.log`.
 
 ### Known differences
 
-- `conn.log` turns a server's broadcast to `255.255.255.255` around; Zeek keeps the server as the
-  originator (#643). `dhcp.log` is not affected.
 - After a message that fails in the middle of its options Zeek keeps the options read so far for
   the next message of that direction; this is not reproduced, but Zeek stops the analyzer after
   such a message unless the connection carried more than 10 KiB.

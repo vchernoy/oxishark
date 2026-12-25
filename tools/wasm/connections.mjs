@@ -4,7 +4,7 @@
 // the tab's log picker (dns.log, http.log, ssl.log, x509.log, files.log, ftp.log, ssh.log, dhcp.log, ntp*.log) must have
 // one row per line of `oxiwatch -r <capture> --stdout --log <name>` and download exactly that text. A click
 // on a row (of conn.log or of a protocol log) must set its connection's display filter and show
-// exactly the packets `oxishark -Y <filter>` selects, and on a 390 px phone screen the tab strip and
+// exactly the packets `oxishark -Y <filter>` selects (not those of another connection on the same ports), and on a 390 px phone screen the tab strip and
 // the page must fit while the table scrolls in its own container.
 // Usage: node tools/wasm/connections.mjs [chromium|webkit] [file.pcap ...]
 // Needs `playwright` with the browser, target/release/oxishark and target/release/oxiwatch.
@@ -155,6 +155,23 @@ async function checkClick(page, file) {
   await page.fill("#filter", "");
 }
 
+/** Connections one after the other on the same ports: each row shows its own packets only (#779). */
+async function checkSamePorts(page, file) {
+  await open(page, file);
+  await connections(page, "");
+  const rows = await page.$$eval("#stats-table tbody tr", (r) => r.map((x) => x.dataset.filter));
+  const first = rows.findIndex((f) => f.includes("tcp.port == 40001"));
+  for (const [row, packets] of [[first, 8], [first + 1, 1]]) {
+    assert.ok(rows[row].includes("tcp.port == 40001"), "two rows on port 40001");
+    await connections(page, "");
+    await page.click(`#stats-table tbody tr:nth-child(${row + 1})`);
+    await page.waitForFunction((w) => !document.getElementById("grid").hidden && Number(document.getElementById("range").textContent.split(" of ")[1]) === w, packets, { timeout: 30000 });
+    assert.equal(await page.inputValue("#filter"), rows[row]);
+  }
+  await page.fill("#filter", "");
+  console.log(`[${browserName}] two connections on the same ports: 8 packets and 1 packet`);
+}
+
 async function checkPhone(browser, file) {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   page.on("pageerror", (e) => fail("page error", String(e)));
@@ -195,6 +212,7 @@ try {
   await page.goto(base);
   for (const f of files) await checkFile(page, f);
   await checkClick(page, join(root, "web/examples/varied.pcap"));
+  await checkSamePorts(page, join(root, "crates/oxiwatch/tests/data/conn_timers.pcap"));
   await page.close();
   await checkPhone(browser, join(root, "web/examples/varied.pcap"));
 } finally {
