@@ -843,6 +843,13 @@ with it on the two seeds `make oracle` uses) and with probe captures that vary o
   - a `101` response with an `Upgrade` header (the last one of the message, name in any case, no space before the colon, non-empty value):
     `h2c` goes to HTTP/2, `websocket` to WebSocket, any other value to nothing. A `101` without it, or another code with it, changes nothing.
   The segment that carries the preface or the `101` itself keeps its own fields.
+  With reassembly the messages decide, not the segments (4.2.2, 4.4.7 and 4.6.4, ports 80 and 5001, `SWITCH_CASES` in `gen_tcp_cases.py`, #890):
+  - a `101` cut in two ends HTTP when its second half comes, `POST /b` behind it shows nothing;
+  - the preface or a `101` inside a body of known length changes nothing, also at the start of a segment (`Content-Length: 30`, 5 bytes, then the
+    preface and one byte: the next `POST` is shown), but at the start of a body with no length (`NOTIFY /n HTTP/1.1` or `Host: h`, blank line, the
+    preface; with reassembly off also behind a `200` with no length) it ends HTTP;
+  - a second response behind the `101` in its segment is not read (with reassembly on and off);
+  - not followed: from 4.4 on the rest of a preface cut behind its first line shows `tcp.reassembled.length` 24, which is HTTP/2's doing.
 - **TCP ports 500 and 199 take a segment by its payload** (issue #210; identical on 4.2.2, 4.4.19 and 4.6.10 in every probe; 4.6.4 could not be
   fetched, the PPA keeps only the newest build). These ports are not in the table of owned ports: a segment they do not take goes on to the
   other port and to the HTTP heuristic, as on a free port. Probes: one request per stream, client port 40001, `-T fields -e http.request.method`.

@@ -489,3 +489,41 @@ fn from_4_6_on_http_takes_the_tunnel_from_tls() {
         assert_eq!(r, [",,23,", "GET,,,", ",,,", ",200,,"]);
     }
 }
+
+/// HTTP ends at the HTTP/2 preface and behind a 101 with `Upgrade`, not at the same bytes in the
+/// middle of a body (#890).
+#[test]
+fn http_ends_by_the_messages_not_by_the_segments() {
+    const PREFACE: &[u8] = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
+    const UPGRADE: &[u8] = b"HTTP/1.1 101 S\r\nUpgrade: websocket\r\n\r\n";
+    let get = (CLIENT, GET);
+    let reply = (SERVER, REPLY);
+    let body = [
+        b"POST / HTTP/1.1\r\nContent-Length: 27\r\n\r\nab",
+        PREFACE,
+        b"c",
+    ]
+    .concat();
+    let (first, second) = body.split_at(body.len() - 25);
+    let two = [UPGRADE, REPLY].concat();
+    let bare = [b"Host: h\r\n\r\n", PREFACE].concat();
+    for port in [80, 5001] {
+        let rows = |segments: &[(bool, &[u8])]| {
+            let mut all = vec![get, reply];
+            all.extend(segments);
+            all.extend([get, reply]);
+            let mut rows = run(port, true, &all);
+            assert_eq!(rows[..2], ["GET,,,", ",200,,"]);
+            rows.split_off(2)
+        };
+        assert_eq!(rows(&[(CLIENT, PREFACE)]), [",,,"; 3]);
+        assert_eq!(rows(&[(CLIENT, &bare)]), [",,,"; 3]);
+        assert_eq!(rows(&[(SERVER, &two)]), [",101,,", ",,,", ",,,"]);
+        for at in [20, 30] {
+            let r = rows(&[(SERVER, &UPGRADE[..at]), (SERVER, &UPGRADE[at..])]);
+            assert_eq!(r, [",,,", ",101,,2", ",,,", ",,,"]);
+        }
+        let r = rows(&[(CLIENT, first), (CLIENT, second)]);
+        assert_eq!(r, [",,,", "POST,,,2", "GET,,,", ",200,,"]);
+    }
+}

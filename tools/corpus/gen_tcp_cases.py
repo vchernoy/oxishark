@@ -720,6 +720,57 @@ LATE_CASES = [
 ]
 
 
+def _on(port, *parts):
+    """`_sent` with another port of the server."""
+    sent = _sent(*parts)
+
+    def case(c):
+        c.sp = port
+        sent(c)
+
+    return case
+
+
+PREFACE = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
+UPGRADE = b"HTTP/1.1 101 S\r\nUpgrade: websocket\r\n\r\n"
+ASK, ASKED = b"POST /b HTTP/1.1\r\nHost: h\r\n" + NO_BODY, (OK + NO_BODY,)
+AFTER = (ASK, ASKED)
+
+
+def _body(ahead, inside, behind=b""):
+    """The body of a request has `inside` at the start of a segment."""
+    head = b"POST /c HTTP/1.1\r\nContent-Length: %d\r\n\r\n"
+    return [head % len(ahead + inside + behind) + ahead, inside + behind, *AFTER]
+
+
+# Where HTTP ends (#890): at the HTTP/2 preface and behind a 101 with `Upgrade`, wherever the
+# segments are cut, but not at the same bytes inside a body whose length is known.
+SWITCH_CASES = [
+    _on(port, *parts)
+    for port in (80, 5001)
+    for parts in (
+        [ASK, ASKED, PREFACE, *AFTER],
+        [ASK, ASKED, (PREFACE,), *AFTER],
+        [ASK, ASKED, END + PREFACE, *AFTER],
+        [ASK + PREFACE, *AFTER],
+        [ASK[:20], ASK[20:] + PREFACE, *AFTER],
+        [ASK, (UPGRADE,), *AFTER],
+        [ASK, (UPGRADE[:20],), (UPGRADE[20:],), *AFTER],
+        [ASK, (UPGRADE[:30],), (UPGRADE[30:],), *AFTER],
+        [ASK, (UPGRADE + ASKED[0],), *AFTER],
+        [ASK, (ASKED[0] + UPGRADE,), *AFTER],
+        _body(b"abcde", PREFACE),
+        _body(b"abcde", PREFACE, b"x"),
+        _body(b"ab", b"cd" + PREFACE),
+        _body(b"abcde", UPGRADE, b"x"),
+        [ASK, HOST + END + PREFACE, *AFTER],  # a body with no length
+        [ASK, HOST + END + b"z" + PREFACE, *AFTER],
+        [b"NOTIFY /n HTTP/1.1\r\n\r\n" + PREFACE, *AFTER],
+        [ASK, b"no header\r\n\r\n" + PREFACE, *AFTER],
+    )
+]
+
+
 def _again(n, to, *more):
     """A tunnel to h<n>:31000, and one to `to` inside it.
 
@@ -1009,6 +1060,7 @@ CASES = [
     *AGAIN_CASES,
     *LOSS_CASES,
     *CODING_CASES,
+    *SWITCH_CASES,
 ]
 
 

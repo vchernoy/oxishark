@@ -19,6 +19,13 @@ fn h2_start(d: &[u8], compat: Compat) -> bool {
     }
 }
 
+/// Whether a body that takes the rest of the data is the start of an HTTP/2 connection, which ends
+/// HTTP like one behind a message (observed for `NOTIFY` and header lines with no start line, #890;
+/// not in a body whose length is known).
+fn body_is_h2(d: &[u8], body: usize, compat: Compat) -> bool {
+    d.get(body..).is_some_and(|b| h2_start(b, compat))
+}
+
 /// What the messages of one payload say about the conversation: tshark's HTTP dissector hands a
 /// conversation to HTTP/2 when it meets the connection preface, and after a `101` response with
 /// an `Upgrade` header to the protocol named there (`h2c`, `websocket`; for any other value
@@ -1163,7 +1170,11 @@ pub(crate) fn dissect(d: &[u8], single: bool, cut: bool, f: &mut Fields) {
                 f.7.read.rest = !cut || d.len() > 1;
                 return;
             }
-            Step::Rest { .. } | Step::Incomplete(_) | Step::Odd => return,
+            Step::Rest { body, .. } => {
+                f.7.switched |= body_is_h2(d, body, f.compat());
+                return;
+            }
+            Step::Incomplete(_) | Step::Odd => return,
             Step::Next(at) => pos = at,
             Step::Done(end) => {
                 if single {
@@ -1171,6 +1182,9 @@ pub(crate) fn dissect(d: &[u8], single: bool, cut: bool, f: &mut Fields) {
                 }
                 if f.7.broken {
                     return f.exception(cut);
+                }
+                if f.7.switched {
+                    return; // what is behind a 101 is the other protocol's
                 }
                 pos = end;
             }
@@ -1215,9 +1229,10 @@ pub(crate) fn extent(d: &[u8], reply: Reply, f: &mut Fields) -> (Extent, usize, 
             response: true,
             body,
         } => Extent::More(Need::Fin(body.saturating_sub(start))),
-        Step::Rest {
-            response: false, ..
-        } => Extent::Complete(d.len()),
+        Step::Rest { body, .. } => {
+            f.7.switched |= body_is_h2(d, body, f.compat());
+            Extent::Complete(d.len())
+        }
         Step::Odd => {
             // Rare: what is waited for and what is shown differ. Read the lines again, for each.
             f.0.truncate(fields);
@@ -1235,6 +1250,10 @@ pub(crate) fn extent(d: &[u8], reply: Reply, f: &mut Fields) -> (Extent, usize, 
                 match message(d, pos, (false, false, reply), f) {
                     Step::Next(at) => pos = at,
                     Step::Done(end) => break end.min(d.len()),
+                    Step::Rest { body, .. } => {
+                        f.7.switched |= need.is_none() && body_is_h2(d, body, f.compat());
+                        break d.len();
+                    }
                     _ => break d.len(),
                 }
             };

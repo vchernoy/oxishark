@@ -736,6 +736,8 @@ pub(crate) struct Outcome {
     pub found: bool,
     /// The segment is flagged by the analysis, yet it shows the message it completes.
     pub show_flagged: bool,
+    /// The conversation is no longer HTTP from the next segment on (`Switch::switched`).
+    pub switched: bool,
     /// The packet is malformed (`Switch::broken`).
     broken: bool,
     /// The chunks of the message that ends run past the end of the data (`Walk::lost`).
@@ -821,6 +823,8 @@ fn scan(
                 });
             }
         }
+        // (a start line among the headers may show an upgrade that is not over yet)
+        out.switched |= tmp.7.switched && !matches!(ext, Extent::More(_));
         match ext {
             Extent::NotMessage => {
                 if heads.seen && !tmp.7.switched {
@@ -837,6 +841,9 @@ fn scan(
                 out.http.extend(tmp.0);
                 if tmp.7.broken {
                     out.malformed();
+                    break;
+                }
+                if tmp.7.switched {
                     break;
                 }
                 off += e.max(1);
@@ -1242,7 +1249,7 @@ fn feed_rest(
     heads: &mut Heads,
     out: &mut Outcome,
 ) {
-    if rest.payload.is_empty() {
+    if rest.payload.is_empty() || out.switched {
         return;
     }
     let rest = Input {
@@ -1255,6 +1262,7 @@ fn feed_rest(
     out.http.extend(tail.http);
     out.chain.extend(tail.chain);
     out.found |= tail.found;
+    out.switched |= tail.switched;
     out.taken.extend(tail.taken);
     out.too_big += tail.too_big;
 }

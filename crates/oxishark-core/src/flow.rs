@@ -1858,7 +1858,10 @@ impl Conv {
         if upgraded {
             ann.strip_http = true;
         }
-        self.http_upgraded |= seg.http_switch && !dropped;
+        // With reassembly the messages say so, not the segment: its bytes may be the middle of a body
+        // or of the headers (#890).
+        let by_message = desegment && payload.is_some() && (candidate || self.http_bound);
+        self.http_upgraded |= seg.http_switch && !dropped && !by_message;
         if let Some(payload) = payload.filter(|_| desegment && !upgraded) {
             let input = crate::reasm::Input {
                 frame,
@@ -1904,6 +1907,7 @@ impl Conv {
                 crate::reasm::Outcome::default()
             };
             ann.joined |= o.joined;
+            self.http_upgraded |= o.switched;
             if ann.drop_chain && !o.touched {
                 ann.strip_http = true;
             }
