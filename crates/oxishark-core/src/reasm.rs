@@ -23,7 +23,7 @@ use std::collections::BTreeMap;
 pub(crate) type Pairs = Vec<(&'static str, String)>;
 
 /// The segments of a message: the offset of the data and the frame of each, and how many took part.
-pub(crate) type Segments = (Vec<(usize, u32)>, usize);
+pub(crate) type Segments = (Vec<(usize, u32)>, u32);
 
 /// The most bytes held for one message while its headers (or chunks) are not complete. A message
 /// that needs more is given up (its segments then show no HTTP fields).
@@ -49,7 +49,7 @@ pub(crate) struct Pending {
     /// Byte ranges received beyond the ones in order (merged, sorted): segments that came early.
     ahead: Vec<(usize, usize)>,
     /// Segments that took part.
-    count: usize,
+    count: u32,
     need: Need,
     /// The request the message is, once its headers are read.
     asked: Asked,
@@ -95,7 +95,7 @@ pub(crate) struct Pending {
     /// How it is read, if it is a response, and where its last start line is (a start line among
     /// the headers begins the message anew).
     reply: Reply,
-    line: usize,
+    line: u32,
     /// The headers are not complete: the lines of `held` read so far have no blank one among them
     /// (see [`Pending::still_open`]). `None`: not known.
     open_line: Option<http::OpenLine>,
@@ -229,7 +229,7 @@ impl Pending {
     fn taken(&self, end: usize, lost: bool) -> Option<Taken> {
         let data = &self.body.as_deref()?.data;
         Some(Taken {
-            data: data.get(self.line..end.min(data.len()))?.to_vec(),
+            data: data.get(self.line as usize..end.min(data.len()))?.to_vec(),
             reply: self.reply,
             message: true,
             lost,
@@ -521,7 +521,7 @@ impl Pending {
         let (extent, _, line) = http::extent(&self.held, reply, &mut tmp);
         self.asked = tmp.7.read.asked;
         self.reply = reply;
-        self.line = line;
+        self.line = u32::try_from(line).unwrap_or(0); // (in what is held)
         match extent {
             Extent::Complete(_) | Extent::NotMessage => Step::Whole(0),
             Extent::More(Need::Chunks) if tmp.7.body > 0 => {
@@ -895,7 +895,7 @@ fn scan(
                 p.asked = tmp.7.read.asked;
                 p.response = response;
                 p.reply = reply;
-                p.line = line.saturating_sub(start_in_rest);
+                p.line = u32::try_from(line.saturating_sub(start_in_rest)).unwrap_or(0);
                 p.ctype = tmp.7.ctype;
                 if out.keep > 0 {
                     if tail.len() > out.keep {

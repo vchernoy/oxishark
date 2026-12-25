@@ -2,6 +2,7 @@
 //! `tcp.desegment_tcp_streams` off): request line, status code, `Host` and `Content-Length`.
 
 use crate::dissect::{Compat, Fields, bool_text};
+use std::num::NonZeroU32;
 
 /// The start of every HTTP/2 connection, sent in the clear (RFC 9113, section 3.4).
 const H2_MAGIC: &[u8] = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
@@ -612,13 +613,13 @@ fn blank_line(d: &[u8], mut pos: usize) -> Option<(usize, Awaited, bool)> {
     }
 }
 
-/// The last line of headers whose blank line is still to come.
+/// The last line of headers whose blank line is still to come. Small, as many messages may wait.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct OpenLine {
     /// Where it starts.
-    start: usize,
+    start: u32,
     /// How many bytes were there; it does not end in them (the last one may be a CR).
-    seen: usize,
+    seen: NonZeroU32,
 }
 
 impl OpenLine {
@@ -626,15 +627,17 @@ impl OpenLine {
     /// ([`Need::OneMore`]). As long as no blank line comes, `extent` says so again when more bytes
     /// follow: only the first line and the blank one decide it (see [`awaited`]).
     pub(crate) fn of_headers(d: &[u8]) -> Option<Self> {
-        let start = skip_blank(d, 0);
-        Self { start, seen: start }.still_open(d)
+        Self::from(d, skip_blank(d, 0), 0)
     }
 
     /// The same after more bytes came: `None` when one of the lines behind it is blank.
     pub(crate) fn still_open(self, d: &[u8]) -> Option<Self> {
-        let mut start = self.start;
+        Self::from(d, self.start as usize, self.seen.get() as usize)
+    }
+
+    fn from(d: &[u8], mut start: usize, seen: usize) -> Option<Self> {
         // (a long line that comes in many pieces is not searched from its start again)
-        let new = d.get(self.seen.saturating_sub(1).max(start)..)?;
+        let new = d.get(seen.saturating_sub(1).max(start)..)?;
         if memchr::memchr2(b'\r', b'\n', new).is_some() {
             while let Some((t, n)) = line(d, start).filter(|(t, n)| terminated(d, start, t, *n)) {
                 if t.is_empty() {
@@ -643,8 +646,10 @@ impl OpenLine {
                 start = n;
             }
         }
-        let seen = d.len();
-        Some(Self { start, seen })
+        Some(Self {
+            start: u32::try_from(start).ok()?,
+            seen: u32::try_from(d.len()).ok().and_then(NonZeroU32::new)?,
+        })
     }
 }
 

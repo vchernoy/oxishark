@@ -37,7 +37,7 @@ pub(crate) struct Record {
     frames: Vec<(usize, u32)>,
     /// The segments that took part. One whose bytes differ from the held ones is counted and not
     /// listed.
-    count: usize,
+    count: u32,
     /// A segment already held came again while the header was not known: the next one is taken
     /// twice.
     twice: bool,
