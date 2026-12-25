@@ -144,6 +144,9 @@ impl CaptureWriter {
             }
             let length = u32::try_from(self.packet_len(size))
                 .map_err(|_| io::Error::other("snoop record overflow"))?;
+            // A fraction of a second of one million microseconds or more (a corrupt capture) is not valid
+            // snoop; tshark writes zero there for the reference input.
+            let fraction = if fraction >= 1_000_000 { 0 } else { fraction };
             // The fourth word is the cumulative drop count, unavailable in pcap.
             for value in [frame.orig_len, size, length, 0, seconds, fraction] {
                 out.write_all(&value.to_be_bytes())?;
@@ -281,6 +284,20 @@ mod tests {
         }
     }
 
+    #[test]
+    fn snoop_fraction_stays_below_one_million() {
+        let w = CaptureWriter::new(Format::Snoop, false);
+        let mut out = Vec::new();
+        w.header(&mut out, 1, 65535, &[]).unwrap();
+        let mut record = frame(&[0; 4]);
+        (record.ts_sec, record.ts_nsec) = (10, 4_294_967_000);
+        w.packet(&mut out, &record).unwrap();
+        let cap = crate::read_capture(&out).unwrap();
+        assert_eq!(cap.warning, None);
+        assert_eq!(cap.frames.len(), 1);
+        assert_eq!((cap.frames[0].ts_sec, cap.frames[0].ts_nsec), (10, 0));
+    }
+
     /// Writes `records` of (original length, data) as Red Hat 6.1 pcap and reads them back.
     fn red_hat(
         sec: u64,
@@ -318,9 +335,11 @@ mod tests {
         for (snap, orig) in [(1_862_188_067, 218_157_724), (134, max + 1), (7, 8), (0, 8)] {
             let (rows, warning) = red_hat(1_000_000_000, snap, &[(orig, &short), (134, &long)]);
             assert_eq!(rows, [(orig, 8)], "{snap} {orig}");
+            // The second record header is read from the middle of the first one's data, so tshark
+            // 4.2.2 ends with the "bigger than maximum" error (#859) where it used to be cut short.
             assert_eq!(
                 warning.as_deref(),
-                Some("truncated record after frame 1"),
+                Some("pcap: File has 1000000000-byte packet, bigger than maximum of 262144"),
                 "{snap} {orig}"
             );
         }

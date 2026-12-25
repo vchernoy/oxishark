@@ -315,10 +315,16 @@ fn push_other(
 fn append(out: &mut Vec<u8>, body: &[u8], o: &Options, compat: Compat) {
     let legacy = compat.legacy_cli();
     for &c in body {
-        // The controls from BEL to CR are written as C escapes (by every release).
+        // The controls from BEL to CR are written as C escapes. Observed exceptions: 4.0 and 4.2
+        // write BEL (7) as it is, and 4.0 also writes VT (11) as it is (#686, #835).
+        let raw = match compat {
+            Compat::V40 => c == 7 || c == 11,
+            Compat::V42 => c == 7,
+            _ => false,
+        };
         if let Some(letter) = b"abtnvfr"
             .get(usize::from(c.wrapping_sub(7)))
-            .filter(|_| (7..=13).contains(&c))
+            .filter(|_| (7..=13).contains(&c) && !raw)
         {
             out.extend_from_slice(&[b'\\', *letter]);
             continue;

@@ -683,8 +683,7 @@ pub struct Annotation {
     /// of a segment that does not look like HTTP by itself.
     bound_http: Vec<(&'static str, String)>,
     /// The TLS fields of the segment, read with the conversation's state.
-    #[allow(clippy::box_collection)] // keeps the annotation small
-    tls: Option<Box<Vec<(&'static str, String)>>>,
+    tls: Option<Box<crate::tls::Packed>>,
     /// The payload shown as `data` is TLS's, as the conversation is.
     tls_chain: bool,
 }
@@ -773,13 +772,6 @@ fn add_wanted(f: &mut Fields, pairs: &[(&'static str, String)]) {
 }
 
 impl Annotation {
-    /// See [`crate::Note::compact`].
-    pub(crate) fn compact(&mut self) {
-        if let Some(list) = &mut self.tls {
-            list.shrink_to_fit();
-        }
-    }
-
     /// The analysis flags of the segment (`flag::*`), 0 when the analysis is off.
     fn findings(&self) -> u16 {
         if self.analyze { self.ta.flags } else { 0 }
@@ -1648,16 +1640,17 @@ impl Conv {
                 break (tunnel, port);
             }
         };
-        let mut show = |chain: Vec<&'static str>, tcp, fields, show_flagged| {
-            ann.tls = Some(Box::new(fields));
-            ann.reasm = Some(Box::new(ReasmNote {
-                tcp,
-                chain,
-                show_flagged,
-                tunnel: true,
-                ..ReasmNote::default()
-            }));
-        };
+        let mut show =
+            |chain: Vec<&'static str>, tcp, fields: Vec<(&'static str, String)>, show_flagged| {
+                ann.tls = Some(Box::new(crate::tls::Packed::new(&fields)));
+                ann.reasm = Some(Box::new(ReasmNote {
+                    tcp,
+                    chain,
+                    show_flagged,
+                    tunnel: true,
+                    ..ReasmNote::default()
+                }));
+            };
         let bound = !nests && tunnel.conv.http_bound;
         let waiting = prefs.desegment && tunnel.conv.pair(dir).0.reasm.is_some();
         // tshark does not read HTTP inside HTTP: not on a port of its own, and not once the
@@ -2118,7 +2111,7 @@ impl Conv {
                         sink.put("tls.segment.data", || crate::tls::hex(&d));
                     }
                 }
-                ann.tls = Some(Box::new(list));
+                ann.tls = Some(Box::new(crate::tls::Packed::new(&list)));
                 ann.reasm = Some(Box::new(note));
                 return;
             }
@@ -2193,7 +2186,7 @@ impl Conv {
         if !note.chain.is_empty() {
             ann.reasm = Some(Box::new(note));
         }
-        ann.tls = Some(Box::new(list));
+        ann.tls = Some(Box::new(crate::tls::Packed::new(&list)));
     }
 
     /// DNS over TCP. Without reassembly a message whose length runs past the end of a segment

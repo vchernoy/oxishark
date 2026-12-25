@@ -64,7 +64,7 @@ crates/oxishark-wasm   cdylib: `Session` (push a capture in chunks, set a displa
                        parse_capture(bytes) -> JSON (whole table at once; used by check.mjs)
 web/                   index.html, app.js (virtual table, filter box, list of stored captures), legend.mjs and legend-ui.mjs (row-color legend chips), rules.mjs and rules-ui.mjs (user coloring rules), worker.js (reads the file, spools it to OPFS, scans with the filter, serves rows), store.js (stored captures in OPFS: manifest, forget, purge, eviction)
 web/examples/          sixteen built-in examples: small.pcap, reassembly.pcap, retransmission.pcap, nxdomain.pcap, arp.pcap, icmp.pcap, ndp.pcap, dhcp.pcap, fragments.pcap, portscan.pcap, teardown.pcap, vlan.pcap, httppipe.pcap, tls.pcap, varied.pcap, bad.pcap (in git)
-tools/wasm/            build.sh, check.mjs (Node), browser.mjs (Chromium), measure.mjs (sizes and timings), serve.mjs (static server), stamp.py (deploy)
+tools/wasm/            build.sh, check.mjs (Node), hostile.mjs (Node, memory of a hostile TLS capture), browser.mjs (Chromium), measure.mjs (sizes and timings), serve.mjs (static server), stamp.py (deploy)
 ```
 
 - The web build enables the optional `compression` feature of `oxishark-core` for
@@ -84,7 +84,7 @@ tools/wasm/            build.sh, check.mjs (Node), browser.mjs (Chromium), measu
 rustup target add wasm32-unknown-unknown
 cargo install wasm-bindgen-cli --version =0.2.130 --locked   # same version as the wasm-bindgen crate
 make wasm            # tools/wasm/build.sh -> web/pkg/ (not in git)
-make wasm-check      # + cargo build --release + node tools/wasm/check.mjs
+make wasm-check      # + cargo build --release + node tools/wasm/check.mjs and hostile.mjs
 node tools/wasm/serve.mjs 8080   # http://127.0.0.1:8080/
 node tools/wasm/browser.mjs corpus/synthetic/tcp_http.pcap shot.png   # needs playwright
 node tools/wasm/browser.mjs --examples shots/   # clicks all three example buttons, saves a screenshot of each in shots/
@@ -94,6 +94,9 @@ node tools/wasm/browser.mjs --examples shots/   # clicks all three example butto
 `oxishark table` row by row, cell by cell, through `parse_capture` and through `Session.streaming()` with chunks of
 1, 7, 64 and 4096 bytes and 1 MiB (plus every truncation point of the small files, rows and warning) (32 files, 1619 frames in the repository; with `corpus/generated`
 and `corpus/detect` generated locally, 69 files and 57,935 frames: 0 differences). A file the CLI rejects must also be rejected by Wasm. In CI this is the `wasm` job.
+
+`hostile.mjs` streams a generated TLS capture whose Certificate messages hold thousands of four-byte certificates and
+checks that Wasm memory stays under 8 times the capture (#903) and that filters on the certificates pick the CLI's frames.
 
 ### Verify a build
 

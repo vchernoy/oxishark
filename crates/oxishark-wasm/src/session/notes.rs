@@ -108,7 +108,7 @@ impl Notes {
             return at;
         }
         let at = NoteRef::new(self.wide.len(), 0);
-        self.wide.push(note.compact());
+        self.wide.push(note);
         at
     }
 

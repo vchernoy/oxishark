@@ -214,7 +214,8 @@ pub(crate) fn run(path: &str) -> ExitCode {
             }
         }
     }
-    if let Some(warning) = reader.warning() {
+    let cut_short = reader.warning();
+    if let Some(warning) = &cut_short {
         eprintln!("oxishark: warning: {warning}");
     }
     match super::sink(
@@ -223,6 +224,8 @@ pub(crate) fn run(path: &str) -> ExitCode {
             .write_all(&summary.render(flows.evicted())),
     ) {
         super::Sink::Failed(code) => code,
+        // A capture that ends inside a packet is partial: same status as `-T fields` (#798).
+        _ if cut_short.is_some() => ExitCode::from(compat.truncated_exit_code()),
         _ => ExitCode::SUCCESS,
     }
 }
