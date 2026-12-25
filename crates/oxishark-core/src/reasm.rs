@@ -894,6 +894,13 @@ pub(crate) enum Place {
     Alone { cut: bool },
 }
 
+/// How much of a message from `start` to `end` is left at `seq`, `None` if `seq` is not in it.
+pub(crate) fn inside((start, end): (u32, u32), seq: u32) -> Option<usize> {
+    let into = seq.checked_sub(start)?;
+    let len = end.wrapping_sub(start);
+    (into < len).then(|| (len - into) as usize)
+}
+
 /// Finds the message a segment belongs to and puts it in the slot. A segment that starts inside
 /// the last message put together from several segments is looked at from the end of that message on
 /// (observed): `i` is cut there.
@@ -932,13 +939,7 @@ pub(crate) fn place(
     if joins(i) {
         return Place::Joins;
     }
-    #[allow(clippy::cast_possible_wrap)]
-    let over = done.and_then(|(start, end)| {
-        let to_end = end.wrapping_sub(i.seq) as i32;
-        usize::try_from(to_end)
-            .ok()
-            .filter(|&n| i.seq >= start && n > 0)
-    });
+    let over = done.and_then(|done| inside(done, i.seq));
     if let Some(over) = over {
         *i = i.after(over);
         if !i.payload.is_empty() && joins(i) {

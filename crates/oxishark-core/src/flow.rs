@@ -486,9 +486,13 @@ impl Dir {
 
     /// The sequence number tshark shows. The reassembly orders the segments by it, so what was sent
     /// before the first byte seen (a capture that starts in the middle) counts as far behind
-    /// (observed).
-    fn relative(&self, seq: u32) -> u32 {
-        seq.wrapping_sub(self.base_seq)
+    /// (observed). Without relative numbers that is the number in the packet.
+    fn relative(&self, seq: u32, prefs: Prefs) -> u32 {
+        if prefs.analyze && prefs.relative {
+            seq.wrapping_sub(self.base_seq)
+        } else {
+            seq
+        }
     }
 
     /// Whether data right in front of `seq` or past it was handed to a dissector before (observed:
@@ -1445,7 +1449,7 @@ impl Flows {
             }
         }
         if let Some(payload) = payload.filter(|p| prefs.desegment && !p.is_empty()) {
-            conv.note_joined(seg, dir, payload, &mut ann);
+            conv.note_joined(seg, dir, payload, prefs, &mut ann);
         }
         let after = conv.dirs.iter().map(|d| d.unacked.len()).sum::<usize>();
         let after_reasm = conv.reasm_size();
@@ -1465,16 +1469,23 @@ impl Flows {
 impl Conv {
     /// A keep-alive repeats the last byte of its direction: when that byte is part of a message
     /// of several segments, tshark leaves the probe to the reassembly and shows no `data`.
-    fn note_joined(&mut self, seg: &TcpSeg, dir: usize, payload: &[u8], ann: &mut Annotation) {
+    fn note_joined(
+        &mut self,
+        seg: &TcpSeg,
+        dir: usize,
+        payload: &[u8],
+        prefs: Prefs,
+        ann: &mut Annotation,
+    ) {
         let http = self.web.as_ref().is_some_and(|w| w.tunnel.is_none()) && !self.tls.bound;
         let (d, _) = self.pair(dir);
         if ann.loose == Loose::Probe {
             // HTTP and DNS know which message has the byte; of the others only the last segment
             // with data is looked at.
-            let seq = d.relative(seg.seq);
+            let seq = d.relative(seg.seq, prefs);
             let inside = d
                 .reasm_done
-                .is_some_and(|(start, end)| seq >= start && lt(seq, end));
+                .is_some_and(|done| crate::reasm::inside(done, seq).is_some());
             if ann.joined || inside || !http && d.marks.has(Marks::JOINED) {
                 ann.loose = Loose::None;
             }
@@ -1517,14 +1528,7 @@ impl Conv {
         let pending = prefs.desegment && self.pair(dir).0.reasm.is_some();
         // The middle of a TLS record is not looked at by HTTP, whatever its bytes spell.
         if !(prefs.desegment && self.tls_waits(seg, dir, payload)) {
-            self.http(
-                seg,
-                dir,
-                (frame, payload, whole),
-                (prefs.desegment, tap),
-                plan,
-                ann,
-            );
+            self.http(seg, dir, (frame, payload, whole), (prefs, tap), plan, ann);
         }
         self.dns(seg, dir, (frame, payload, whole), prefs, plan, ann);
         if pending && ann.strip_http {
@@ -1745,10 +1749,11 @@ impl Conv {
         seg: &TcpSeg,
         dir: usize,
         (frame, payload, whole): (u32, Option<&[u8]>, Option<&[u8]>),
-        (desegment, mut tap): (bool, Option<&mut Option<HttpInput>>),
+        (prefs, mut tap): (Prefs, Option<&mut Option<HttpInput>>),
         plan: &FieldPlan,
         ann: &mut Annotation,
     ) {
+        let desegment = prefs.desegment;
         let mut rest_at = None;
         // A message HTTP is waiting for the rest of takes the next segments of the direction
         // whole: HART-IP does not get to see them.
@@ -1845,7 +1850,7 @@ impl Conv {
         if let Some(payload) = payload.filter(|_| desegment && !upgraded) {
             let input = crate::reasm::Input {
                 frame,
-                seq: self.pair(dir).0.relative(seq),
+                seq: self.pair(dir).0.relative(seq, prefs),
                 fin: seg.flags & FIN != 0,
                 payload,
                 candidate: candidate || self.http_bound,
@@ -2152,7 +2157,7 @@ impl Conv {
             return;
         };
         let (fwd, _) = self.pair(dir);
-        let rel = fwd.relative(seg.seq);
+        let rel = fwd.relative(seg.seq, prefs);
         let st = fwd.dns.get_or_insert_with(Box::default);
         let mut scratch = crate::dissect::Fields::scratch_for(seg.compat, plan);
         let mut note = ReasmNote::default();
