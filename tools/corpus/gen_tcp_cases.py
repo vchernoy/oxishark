@@ -769,8 +769,7 @@ LOSS_BLOBS = {
     "dns": b"".join(_dns(n, True, size) for n, size in enumerate((0, 150, 0, 200, 0))),
     # (whatever byte of the filler is taken for the start of a message, it has a length and an id)
     "answers": b"".join(
-        _dns(n, True, size, b"\x00\x5a\x01\x09\x00")
-        for n, size in enumerate((0, 150, 0, 200, 0))
+        _dns(n, True, size, b"\x00\x5a\x01\x09\x00") for n, size in enumerate((0, 150, 0, 200, 0))
     ),
 }
 # The pieces the server's data is cut into: in the headers, in the body, in the next message.

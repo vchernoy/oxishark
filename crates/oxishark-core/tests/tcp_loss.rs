@@ -277,3 +277,58 @@ fn a_fast_retransmission_completes_the_message_it_belongs_to() {
         }
     }
 }
+
+/// A server that sends the same response again and again, far apart: the numbers may be more than
+/// 2^31 behind a message that was put together from several segments.
+#[test]
+fn messages_more_than_2_gib_after_a_reassembled_one() {
+    let reply = b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello";
+    let mut t = Talk {
+        flows: Flows::new(Prefs::default(), Limits::default()),
+        compat: Compat::V42,
+        port: 80,
+        frames: 0,
+        now: 0,
+        seen: String::new(),
+    };
+    t.send(true, (1000, 0), SYN, b"", 0);
+    t.send(false, (5000, 1001), SYN | ACK, b"", 0);
+    t.send(true, (1001, 5001), ACK, b"", 0);
+    t.send(false, (5001, 1001), ACK | PSH, &reply[..20], usize::MAX);
+    t.send(false, (5021, 1001), ACK | PSH, &reply[20..], usize::MAX);
+    for offset in [1 << 30, (1 << 31) - 100, (1 << 31) + 1000, 3 << 30] {
+        t.send(true, (1001, 5001 + offset), ACK, b"", 0);
+        let at = (5001 + offset, 1001);
+        t.send(false, at, ACK | PSH, reply, usize::MAX);
+    }
+    assert_eq!(t.seen, "5=200:43:4,5 7=200:: 9=200:: 11=200:: 13=200::");
+}
+
+/// Segments are ordered by the number that tshark shows, which is the one in the packet when
+/// relative numbers or the analysis are off.
+#[test]
+fn an_ack_in_front_of_the_data_with_the_numbers_of_the_packets() {
+    let reply = b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello";
+    let shown = |analyze, relative| {
+        let prefs = Prefs {
+            analyze,
+            relative,
+            ..Prefs::default()
+        };
+        let mut t = Talk {
+            flows: Flows::new(prefs, Limits::default()),
+            compat: Compat::V42,
+            port: 80,
+            frames: 0,
+            now: 0,
+            seen: String::new(),
+        };
+        t.send(true, (1001, 5011), ACK, b"", 0);
+        t.send(false, (5001, 1001), ACK | PSH, &reply[..20], usize::MAX);
+        t.send(false, (5021, 1001), ACK | PSH, &reply[20..], usize::MAX);
+        t.seen
+    };
+    assert_eq!(shown(true, true), "");
+    assert_eq!(shown(true, false), "3=200:43:2,3");
+    assert_eq!(shown(false, true), "3=200:43:2,3");
+}

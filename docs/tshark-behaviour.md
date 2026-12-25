@@ -565,6 +565,7 @@ observed, not necessarily its intent.
   - "In front" goes by the relative sequence numbers, and the ones below 0 (a capture that starts in the middle, its first ACK ahead of data
     that comes later: the ACK sets the base) count as very large. So a message that begins below 0 is in front of no segment that begins at
     0 or above, and such a segment is read on its own (`ACK 30`, then a response in two segments of 50 bytes: it shows nothing).
+    With `tcp.relative_sequence_numbers` or `tcp.analyze_sequence_numbers` off, the numbers in the packets are compared.
   - A message whose length is known but that has a hole: the bytes of a segment behind the end of it are read as the next message at
     once (unless the segment was sent again). Lost segments so hide one message, not the ones after it.
 
