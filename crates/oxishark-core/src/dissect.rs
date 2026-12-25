@@ -2797,6 +2797,11 @@ fn ipv4_layer<'a>(
     };
     let payload = d.get(hl..end).unwrap_or(&[]);
     let reported = total.checked_sub(hl);
+    // A quoted copy of a complete first fragment is not reassembled and not dissected either:
+    // tshark shows plain data, which the protocol hierarchy does not count (#888, #693).
+    if quoted && whole_fragment {
+        return None;
+    }
     if !quoted && reported == Some(0) && matches!(proto, 1 | 6 | 17) {
         return None;
     }

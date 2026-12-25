@@ -4696,3 +4696,12 @@ after it are split as for IPv4: zero padding up to the 60 byte minimum (`eth.pad
 last four bytes of a frame of 64 bytes or more are `eth.fcs`. A length of 0 or one that exceeds the frame leaves
 no padding, trailer or FCS. The 4.2.2 rule that a non-zero byte inside the padding window turns the whole tail
 into a trailer applies as well.
+
+## An ICMP error that quotes a whole first IPv4 fragment (#888, #693)
+
+Observed on tshark 4.0.17, 4.2.2, 4.4.19, 4.6.4 and 4.6.10 with `tools/oracle/icmp.py` (every version alike). When the copy
+quoted inside an ICMP error has "more fragments" set, offset 0 and all its bytes are captured (the quoted `ip.len` fits the quote),
+tshark does not dissect the upper layer: the chain ends `ip:data`, for UDP, TCP, ICMP and other protocols alike, so `udp.srcport`,
+`tcp.srcport` and the like are absent. The protocol hierarchy statistics do not count that data. Once the quote is cut short (4 or
+20 bytes missing) the transport header is dissected as for any other quote. The quote of a non-first fragment shows no upper layer
+either, as before.

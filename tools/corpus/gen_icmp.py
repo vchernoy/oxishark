@@ -32,6 +32,17 @@ def quoted_tcp():
     return bytes(IP(src=B, dst=A, id=9, ttl=1) / TCP(sport=40000, dport=80, seq=1000, flags="S"))
 
 
+def quoted_first_fragment(proto, cut):
+    """An IPv4 first fragment (MF set) of `proto`, `cut` bytes short of its length."""
+    payload = {
+        17: bytes(UDP(sport=33434, dport=53, len=13)) + b"hello",
+        6: bytes(TCP(sport=40000, dport=80, flags="S")) + b"abcd",
+        1: bytes(ICMP(type=8, id=1, seq=1)) + b"abcd",
+    }[proto]
+    packet = bytes(IP(src=B, dst=A, id=7, ttl=64, proto=proto, flags="MF") / Raw(payload))
+    return packet[: len(packet) - cut]
+
+
 def csum(data):
     """The Internet checksum of `data`."""
     if len(data) % 2:
@@ -135,6 +146,10 @@ def v4():
     add(M2, with_extension(3, 1, extension(ifinfo)))
     add(M2, with_extension(3, 1, extension(ifinfo, good=False)))
     add(M2, with_extension(12, 0, extension([(1, 1, mpls)])))
+    # Quoted copies of a first fragment (MF set, offset 0, #888 and #693): tshark shows plain data
+    # when the whole fragment is quoted and the transport header once the quote is cut.
+    for proto, cut in ((17, 0), (17, 4), (17, 20), (6, 0), (6, 4), (1, 0), (1, 4)):
+        add(M2, ICMP(type=3, code=3) / Raw(quoted_first_fragment(proto, cut)))
     # An unassigned type, with data after the header word.
     add(M1, ICMP(type=200, code=7) / Raw(b"\x01\x02\x03\x04rest"))
     return out

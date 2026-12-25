@@ -21,6 +21,8 @@ sys.path.insert(0, str(ROOT / "tools/corpus"))
 import gen_icmp  # noqa: E402
 
 V4 = [
+    "udp.srcport",
+    "tcp.srcport",
     "icmp.type",
     "icmp.code",
     "icmp.checksum",
