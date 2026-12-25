@@ -399,7 +399,8 @@ rule TLS::Known_Bad_Client {
   missing from the capture there is no value, as there is no field.
 - With several hellos (a `HelloRetryRequest`) the client's are those of its first `ClientHello`, which
   does not depend on the server, and `ja3s` is that of the `ServerHello` that follows the retry.
-  A server whose SYN-ACK is missing has no `ja3s`, as it has no other column.
+  A server whose SYN-ACK is missing has no `ja3s`, as it has no other column, and neither has one whose
+  client's hello has a segment missing from the capture.
 - An unset column is `-`. A side that sent no KEXINIT, or one that the parser did not reach (see
   [ssh.log](#sshlog)), has no HASSH.
 - The names are those of the Zeek packages, by their documentation (`zkg install ja3`, `foxio/ja4` and

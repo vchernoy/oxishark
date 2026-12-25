@@ -294,14 +294,19 @@ mod tests {
     }
 
     #[test]
-    fn completions_have_every_log() {
+    fn completions_have_every_log_and_option() {
         let all = format!("all {}", save::names().join(" "));
+        let options = ["log", "rules", "fingerprints", "log-dir", "log-format"];
         for script in [
             include_str!("../completions/oxishark.bash"),
             include_str!("../completions/oxishark.zsh"),
             include_str!("../completions/oxishark.fish"),
         ] {
             assert!(script.contains(&all), "{all}");
+            for option in options {
+                let given = [format!("--ox-{option} "), format!("-l ox-{option}")];
+                assert!(given.iter().any(|o| script.contains(o)), "{option}");
+            }
         }
     }
 }

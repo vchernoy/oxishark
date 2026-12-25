@@ -1,7 +1,8 @@
 //! `--fingerprints`: JA3, JA3S and JA4 in `ssl.log`, HASSH in `ssh.log`, and rules on them.
 //!
 //! `tests/data/fingerprints.pcap` is written by `tools/corpus/gen_fingerprints.py`, which hashes the
-//! lists it sends on its own and prints the values below; tshark 4.6.4 shows the same ones. That the
+//! lists it sends on its own and prints the values below; tshark 4.6.4 shows the same ones (the
+//! KEXINIT that comes out of order with `-o tcp.reassemble_out_of_order:TRUE`). That the
 //! columns equal the packet fields on every capture is tested in
 //! `crates/oxishark-cli/tests/ox_log.rs`.
 
