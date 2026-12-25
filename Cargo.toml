@@ -4,7 +4,7 @@ members = ["crates/*"]
 exclude = ["fuzz"]
 
 [workspace.package]
-version = "0.0.3"
+version = "0.0.4"
 edition = "2024"
 rust-version = "1.85"
 license = "MIT OR Apache-2.0"
@@ -12,10 +12,10 @@ repository = "https://github.com/vchernoy/oxishark"
 publish = false
 
 [workspace.dependencies]
-oxishark-core = { path = "crates/oxishark-core", version = "0.0.3" }
-oxishark-filter = { path = "crates/oxishark-filter", version = "0.0.3" }
-oxishark-input = { path = "crates/oxishark-input", version = "0.0.3" }
-oxiwatch = { path = "crates/oxiwatch", version = "0.0.3", default-features = false }
+oxishark-core = { path = "crates/oxishark-core", version = "0.0.4" }
+oxishark-filter = { path = "crates/oxishark-filter", version = "0.0.4" }
+oxishark-input = { path = "crates/oxishark-input", version = "0.0.4" }
+oxiwatch = { path = "crates/oxiwatch", version = "0.0.4", default-features = false }
 
 # Parser hardening: untrusted bytes in, so no unsafe and no panicking constructs outside tests.
 [workspace.lints.rust]
