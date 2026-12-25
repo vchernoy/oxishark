@@ -1,6 +1,7 @@
 //! Zeek's tab-separated log format, for `conn.log`.
 use crate::conn::{Conn, Uid};
 use crate::writer::{Builder, Row, UNSET};
+use std::collections::HashMap;
 use std::io::{self, Write};
 use std::net::IpAddr;
 use std::sync::OnceLock;
@@ -295,9 +296,80 @@ pub fn row(out: &mut impl Write, c: &Conn) -> io::Result<()> {
     writeln!(out, "{}", cells(c).join("\t"))
 }
 
-/// A display filter (the language of `oxishark -Y`) that selects the packets of a connection.
+/// A display filter (the language of `oxishark -Y`) that selects the packets of a connection: its
+/// addresses and ports, between its first and its last frame ([`Conn::frames`]), as another
+/// connection may use the same addresses and ports before or after it.
 #[must_use]
 pub fn selector(c: &Conn) -> String {
+    format!("{} && {}", endpoints(c), numbers(&[c.frames()]))
+}
+
+/// The most connections for which [`selector_of`] adds the frame numbers: a filter may have 5000
+/// operators, and a pair of endpoints takes four without them.
+const MAX_BOUNDED: usize = 1000;
+
+/// A display filter that selects the packets of all these connections; empty for none. For more than
+/// 1000 of them it has only the addresses and ports.
+#[must_use]
+pub fn selector_of(conns: &[&Conn]) -> String {
+    if let [one] = conns {
+        return selector(one);
+    }
+    let mut places: HashMap<Box<str>, usize> = HashMap::new();
+    // The connections of the same endpoints share one part, in the order of the first of them.
+    let mut parts: Vec<(String, Vec<(u64, u64)>)> = Vec::new();
+    let mut count = 0;
+    for c in conns {
+        let ends = endpoints(c);
+        let at = *places.entry(ends.as_str().into()).or_insert(parts.len());
+        if at == parts.len() {
+            parts.push((ends, Vec::new()));
+        }
+        // A connection may be there more than once.
+        if let Some((_, frames)) = parts.get_mut(at) {
+            if count <= MAX_BOUNDED && !frames.contains(&c.frames()) {
+                frames.push(c.frames());
+                count += 1;
+            }
+        }
+    }
+    if count <= MAX_BOUNDED {
+        for (part, frames) in &mut parts {
+            part.push_str(" && ");
+            part.push_str(&numbers(frames));
+        }
+    }
+    match parts.as_slice() {
+        [(one, _)] => one.clone(),
+        many => {
+            let many: Vec<String> = many.iter().map(|(p, _)| format!("({p})")).collect();
+            many.join(" || ")
+        }
+    }
+}
+
+/// The filter for a frame number in one of the `ranges`.
+fn numbers(ranges: &[(u64, u64)]) -> String {
+    if let [(first, last)] = ranges {
+        if first == last {
+            return format!("frame.number == {first}");
+        }
+    }
+    let mut out = String::from("frame.number in {");
+    for (i, (first, last)) in ranges.iter().enumerate() {
+        out.push_str(if i > 0 { ", " } else { "" });
+        out.push_str(&first.to_string());
+        if first != last {
+            out.push_str("..");
+            out.push_str(&last.to_string());
+        }
+    }
+    out.push('}');
+    out
+}
+
+/// The filter for a connection's addresses and ports.
+fn endpoints(c: &Conn) -> String {
     let v6 = c.orig.0.is_ipv6();
     let addr = if v6 { "ipv6.addr" } else { "ip.addr" };
     let hosts = format!("{addr} == {} && {addr} == {}", c.orig.0, c.resp.0);

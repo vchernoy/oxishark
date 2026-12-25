@@ -67,6 +67,10 @@ pub(crate) struct Frag {
 /// One IP packet, reduced to what `conn.log` reports.
 #[derive(Debug, Clone)]
 pub(crate) struct Packet {
+    /// The frame's number in the file; for a reassembled datagram, of the fragment that completed it.
+    pub(crate) frame: u64,
+    /// The same, but for a reassembled datagram the frame of the fragment that came first.
+    pub(crate) first_frame: u64,
     /// Capture time in nanoseconds since the Unix epoch.
     pub(crate) ts: u64,
     pub(crate) src: IpAddr,
@@ -379,6 +383,8 @@ pub(crate) fn extract(frame: &Frame<'_>, f: &Fields) -> Option<Packet> {
         None => None,
     };
     let mut packet = Packet {
+        frame: frame.number,
+        first_frame: frame.number,
         ts,
         src,
         dst,
