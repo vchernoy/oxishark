@@ -764,6 +764,53 @@ mod tests {
         );
     }
 
+    /// Conditions on two columns, and what the page says about mistakes in them.
+    #[test]
+    fn columns_and_calculations() {
+        let (s, bytes) = pass("varied.pcap");
+        let text = "rule My::Same { where orig_pkts == resp_pkts; group uid; above 0 }
+                    rule My::Fast { where (orig_bytes + resp_bytes) * 8 / duration > 1000 * 1000
+                                    group uid; above 0 }";
+        let capture = oxishark_core::capture::read_capture(&bytes).unwrap_or_default();
+        let mut logs = Logs::default();
+        for f in &capture.frames {
+            logs.frame(f);
+        }
+        let rules = Rules::parse(text).unwrap_or_default();
+        let want = rules.notices(&logs.finish());
+        let off = "Conn::Repeated_Failures";
+        let got = s.stats_notices(off, "", text, vec![], vec![]);
+        let mut log = String::from("\"log\":");
+        let stamp = log::stamp(0);
+        push_json_str(
+            &mut log,
+            &writer::text(&rules::SPEC, &want.rows, &stamp, &stamp),
+        );
+        assert!(got.ends_with(&format!("{log}}}")), "{got}");
+        assert!(
+            got.contains("My::Same") && got.contains("My::Fast"),
+            "{got}"
+        );
+        for (cond, message) in [
+            (
+                "id.orig_h - 1 > 2",
+                "id.orig_h is an address: it cannot be calculated with",
+            ),
+            ("duration > orig_byte / 2", "unknown column 'orig_byte'"),
+        ] {
+            let text = format!("rule My::X {{\n where {cond}\n above 0 }}");
+            let got = s.stats_notices("", "", &text, vec![], vec![]);
+            let want = format!(
+                "{{\"ok\":false,\"message\":\"your rules: line 2: in where: {message} (conn.log)\"}}"
+            );
+            assert_eq!(got, want);
+        }
+        let text = "rule My::X {\n log http\n where username == password\n above 0 }";
+        let got = s.stats_notices("", "", text, vec![], vec![]);
+        let remark = "\"remark\":\"line 3: in where: 'password' is the column here";
+        assert!(got.contains(remark), "{got}");
+    }
+
     #[test]
     fn notices_equal_oxiwatch() {
         for (capture, fired) in [
@@ -851,9 +898,9 @@ mod tests {
         let (s, _) = pass("portscan.pcap");
         let lib = s.stats_library();
         assert!(lib.starts_with("{\"ok\":true,\"rules\":["), "{lib}");
-        // 3 built-in and 13 example rules; the same names are told apart by their keys.
+        // 3 built-in and 16 example rules; the same names are told apart by their keys.
         assert_eq!(lib.matches("\"source\":\"built-in\"").count(), 3, "{lib}");
-        assert_eq!(lib.matches("\"source\":\"example\"").count(), 13, "{lib}");
+        assert_eq!(lib.matches("\"source\":\"example\"").count(), 16, "{lib}");
         assert!(
             lib.contains("\"key\":\"Example::Scan::Port_Scan\""),
             "{lib}"

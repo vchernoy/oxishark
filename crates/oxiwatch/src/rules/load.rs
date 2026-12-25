@@ -1,6 +1,6 @@
 //! Rules and their lists from files.
 
-use super::Rules;
+use super::{Rules, parse};
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
@@ -36,7 +36,9 @@ pub fn load(paths: &[PathBuf]) -> Result<Rules, String> {
                     files.push(dir.join(file));
                     list(&dir.join(file))
                 };
-                let mut r = Rules::parse_with(&text, &mut load).map_err(|e| e.to_string())?;
+                let (mut r, remarks) = parse::parse(&text, &mut load).map_err(|e| e.to_string())?;
+                let remarks = remarks.iter().map(|e| format!("{}: {e}", path.display()));
+                r.notes.extend(remarks);
                 if r.is_empty() {
                     r.notes
                         .push(format!("{}: no rules in the file", path.display()));
