@@ -152,7 +152,7 @@ dependencies = [
 
 [[package]]
 name = "oxishark-core"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "brotli-decompressor",
  "flate2",
@@ -163,7 +163,7 @@ dependencies = [
 
 [[package]]
 name = "oxishark-filter"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "oxishark-core",
 ]
@@ -180,7 +180,7 @@ dependencies = [
 
 [[package]]
 name = "oxishark-wasm"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "oxishark-core",
  "oxishark-filter",
@@ -190,7 +190,7 @@ dependencies = [
 
 [[package]]
 name = "oxiwatch"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "flate2",
  "oxishark-core",
