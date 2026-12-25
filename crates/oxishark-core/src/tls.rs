@@ -325,7 +325,7 @@ pub(crate) fn complete_end(d: &[u8], settled: bool) -> (usize, bool) {
 pub(crate) const LATER: &str = "tls.handshake.certificate later";
 
 /// The fields of a note, packed: one byte string holds, for each field, the index of its name
-/// (one byte, `0xff` and two more for a rare index above 254), the length of its value (a LEB128
+/// (one byte, `0xff` and four more bytes for a rare index above 254), the length of its value (a LEB128
 /// number) and the value. A field takes two bytes and its value, so that a hostile list of
 /// thousands of tiny certificates in each frame does not take dozens of times the size of the
 /// file in memory.

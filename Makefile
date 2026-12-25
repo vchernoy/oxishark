@@ -234,6 +234,7 @@ wasm:
 wasm-check: wasm
 	cargo build --release
 	node tools/wasm/check.mjs
+	node tools/wasm/hostile.mjs
 
 ci: markers fmt-check lint test doc deny oracle
 

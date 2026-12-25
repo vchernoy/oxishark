@@ -78,7 +78,7 @@ const memory = wasm.memory.buffer.byteLength;
 const ratio = memory / bytes.length;
 console.log(`${bytes.length} bytes, ${session.frames()} frames, Wasm memory ${memory} (${ratio.toFixed(1)} times)`);
 // Without the packed notes this was 15 times the file; the page's own copies take about 4.
-assert(ratio < 10, `Wasm memory is ${ratio.toFixed(1)} times the capture`);
+assert(ratio < 8, `Wasm memory is ${ratio.toFixed(1)} times the capture`);
 
 // The certificates are still there when the frames are looked at: the frames that the filters pick
 // are those of the command line.

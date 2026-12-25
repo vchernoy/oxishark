@@ -683,7 +683,6 @@ pub struct Annotation {
     /// of a segment that does not look like HTTP by itself.
     bound_http: Vec<(&'static str, String)>,
     /// The TLS fields of the segment, read with the conversation's state.
-    #[allow(clippy::box_collection)] // keeps the annotation small
     tls: Option<Box<crate::tls::Packed>>,
     /// The payload shown as `data` is TLS's, as the conversation is.
     tls_chain: bool,
