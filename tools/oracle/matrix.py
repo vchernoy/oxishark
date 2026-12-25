@@ -90,6 +90,9 @@ class Release:
         listing = subprocess.check_output([version.exe, "-G", "fields"], env=version.env)
         known = {ln.split(b"\t")[2] for ln in listing.splitlines() if ln.startswith(b"F\t")}
         self.fields = [n for n in registry() if n.encode() in known]
+        protocols = {ln.split(b"\t")[2] for ln in listing.splitlines() if ln.startswith(b"P\t")}
+        # (pkixalgs has a filter name since tshark 4.6)
+        self.protocols = [n for n in registry("P") if n.encode() in protocols]
         self.unregistered = [n for n in registry() if n.encode() not in known]
         self.failures = []
 
@@ -187,7 +190,7 @@ def compare_json(release, path, fmt):
 def compare_protocols(release, path):
     """Per protocol, in how many frames tshark finds it, in how many either program does, and on
     how many they disagree. tshark prints them as columns, oxishark gets one filter for each."""
-    names = registry("P")
+    names = release.protocols
     data = path.read_bytes()
     args = ["-n", "-T", "fields", "-E", f"separator={SEP}", "-e", "frame.protocols"]
     rc, out, err = release.version.run([*args, *selection(names)], data)
@@ -196,7 +199,7 @@ def compare_protocols(release, path):
     rows = [ln.split(SEP.encode()) for ln in out.split(b"\n")[:-1]]
     others = Counter()
     for row in rows:
-        others.update({p.decode() for p in row[0].split(b":")} - set(names))
+        others.update({p.decode() for p in row[0].split(b":")} - set(registry("P")))
     result = {"frames": len(rows), "seen": Counter(), "either": Counter()}
     result |= {"wrong": Counter(), "others": others, "refused": Counter()}
     for column, name in enumerate(names, 1):

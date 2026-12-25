@@ -32,7 +32,7 @@ KNOWN = [
         [796, 836],
     ),
     ("`_ws.malformed` and `_ws.short`: which damaged or cut-short packets are marked", [726]),
-    ("HTTP messages with lost, repeated or reordered segments", [87, 720]),
+    ("HTTP messages with lost, repeated or reordered segments", [720]),
     (
         "tshark 4.4 and 4.6 repeat `http.request.uri` on the response. In captures without loss "
         "this is the only reassembly difference",

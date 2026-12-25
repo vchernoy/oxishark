@@ -126,33 +126,31 @@ The precise limits of each feature are described with it below and under [Known 
 
 ## Latest test results
 
-**Built from source, oxishark is 10 to 14 times faster than tshark on three captures of 100 to 500 MB, on Linux and on
-macOS.** Measured on 2026-12-23 at commit `2f824d81`: median time in seconds for 38 fields, with TCP sessions on in both
+**Built from source, oxishark is 10 to 13 times faster than tshark on three captures of 100 to 500 MB, on Linux and on
+macOS.** Measured on 2026-12-25 at commit `58cee7e5`: median time in seconds for 38 fields, with TCP sessions on in both
 tools. The two largest captures:
 
 | Capture | Linux: oxishark | tshark 4.2.2 | macOS: oxishark | tshark 5.0.0 |
 | --- | ---: | ---: | ---: | ---: |
-| Generated HTTP and DNS, 500 MB | 1.84 | 21.38 | 1.29 | 15.28 |
-| Public bigFlows sample, 107 MB | 0.51 | 7.09 | 0.33 | 4.05 |
-| Peak memory on the 500 MB file | 17 MiB | 929 MiB | 18 MiB | 1077 MiB |
+| Generated HTTP and DNS, 500 MB | 1.18 | 12.27 | 1.77 | 19.63 |
+| Public bigFlows sample, 107 MB | 0.33 | 4.29 | 0.44 | 4.78 |
+| Peak memory on the 500 MB file | 19 MiB | 929 MiB | 19 MiB | 1082 MiB |
 
 On Linux the output is byte-identical to tshark's on both captures. On macOS some cells differ: Homebrew
 installs tshark 5.0.0, oxishark follows 4.0 to 4.6 so far, and the differences are not analysed yet ([#822](../../issues/822)).
 
-With 516 fields in place of 38, a 70 MB part of bigFlows takes 0.83 s against 8.91 s for tshark (Linux). The slowdown that `main` had on
-2026-12-22 (3.89 s in the same run) is fixed by [#790](https://github.com/vchernoy/oxishark/pull/790); [#313](../../issues/313) stays open until the nightly check
-confirms it.
+With 516 fields in place of 38, a 70 MB part of bigFlows took 0.83 s against 8.91 s for tshark (Linux, 2026-12-23,
+[details](docs/benchmarks.md#516-fields-before-and-after-790)).
 
 **Agreement:** on a public capture that was never used for development, at commit `0b496a3`, 99.52% of the non-empty
 values of 515 fields equal those of tshark 4.2.2 packet by packet, 99.56% with TCP analysis on and 99.45% with TCP
 reassembly on. Nearly all of the differences are in fields added the same day: the 174 older ones match at 100%, 100% and 99.96%.
 
-The published Linux binary of release 0.0.2 took about twice as long as a source build of `main`: 3.31 s on the 500 MB
-capture, still about 6.5 times faster than tshark. Release 0.0.3 has a change for this ([#767](../../issues/767)); it is
-not measured here yet. The macOS binary of 0.0.2 was 8.1 to 8.6 times faster than tshark.
+The published Linux binary of release 0.0.3 takes about a third longer than a source build of `main`: 1.59 s on the 500 MB
+capture, still 7.7 times faster than tshark. On macOS the published binary and a source build do not differ measurably.
 
 Methods and earlier runs: [blind checks](docs/blind-checks.md), [speed history](docs/speed-history.md) and
-[benchmarks](docs/benchmarks.md#linux-and-macos-2026-12-23). Results on different captures are not comparable with each other.
+[benchmarks](docs/benchmarks.md#linux-and-macos-2026-12-25). Results on different captures are not comparable with each other.
 
 ## The idea
 
@@ -1256,8 +1254,8 @@ aggregate percentages that are safe to paste into a bug report. Method and repro
 `-T fields` arguments; results and conclusions are in [docs/benchmarks.md](docs/benchmarks.md). In brief: with the same `-T fields` output and TCP sessions on in both, in the
 `make bench-repro` run of 2026-12-21 oxishark, built from source, was 9.8 to 11.9 times faster than tshark 4.2.2 on
 captures of 100 to 500 MB and used 24 to 66 times less memory (about 13 MiB, 10 of them the measuring
-helper, against 300 to 930 MiB), because it reads the capture as a stream. The run of 2026-12-23 gave
-10.3 to 14.0 times on Linux and macOS ([tables](docs/benchmarks.md#linux-and-macos-2026-12-23)).
+helper, against 300 to 930 MiB), because it reads the capture as a stream. The run of 2026-12-25 gave
+10.4 to 12.9 times on Linux and macOS ([tables](docs/benchmarks.md#linux-and-macos-2026-12-25)).
 [Method, captures and conditions](docs/benchmarks.md#reproduce-same-output-tcp-sessions-on-in-both).
 
 ## Structure

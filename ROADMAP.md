@@ -29,7 +29,7 @@ recorded in `docs/tshark-behaviour.md`). The agreement threshold in `make oracle
 - **TCP reassembly of HTTP** ([#31](../../issues/31)): `tcp.reassembled.length`, `tcp.segment.count`, `tcp.segment`,
   `tcp.segments` and `http.*` on the frame that completes a message (Content-Length, chunked, to the FIN, HEAD,
   heuristic binding), `-o tcp.desegment_tcp_streams` TRUE/FALSE. 100% on the generated conversations of `corpus/reasm`
-  (tshark 4.2.2 and 4.6.10), 99.97% on `corpus/reasm_edge` (pipelining, loss, reordering: [#86](../../issues/86),
+  (tshark 4.2.2 and 4.6.10) and on `corpus/reasm_edge` (4.2.2 and 4.6.4; pipelining, loss, reordering: [#86](../../issues/86),
   [#87](../../issues/87), [#88](../../issues/88)); held bytes bounded (64 MiB), see `docs/benchmarks.md`. Not done:
   `tcp.reassembled_in` ([#89](../../issues/89)), port 443 ([#90](../../issues/90)).
 
@@ -42,17 +42,17 @@ recorded in `docs/tshark-behaviour.md`). The agreement threshold in `make oracle
   `-G` reports, `-d` Decode As for DNS and NTP, offline `-N n -H`, `-l`/`-Q`, `-z conv,*`, `endpoints,*`, `io,stat`, `plen,tree`, `ptype,tree` and `ip_hosts,tree`.
 
 - **IPv4 defragmentation** ([#624](../../issues/624)): `ip.fragment*`, `ip.reassembled.length` and the upper layers on the completing frame.
-- **TLS handshake without decryption, first part** ([#566](../../issues/566), [#618](../../issues/618)): records, ClientHello and ServerHello with
-  server name, ALPN, versions, ciphers and extensions, alerts, JA3 and JA4, with reassembly of split records.
+- **TLS handshake without decryption** ([#566](../../issues/566), [#567](../../issues/567)): records, every handshake message with its extensions,
+  X.509 certificates, stapled OCSP responses, alerts, JA3 and JA4, with reassembly of split records.
 - **DHCPv4 options, ICMP and ICMPv6 messages** ([#554](../../issues/554), [#626](../../issues/626), [#627](../../issues/627)). How many of tshark's
   fields each protocol has: [`docs/protocol-coverage.md`](docs/protocol-coverage.md).
 - **Releases** ([#562](../../issues/562)): binaries for Linux, macOS and Windows (x64 and ARM64), install scripts, Homebrew, crates.io.
 
 ## Next: parsing coverage
 
-1. **Stage 1: HTTP/1.1**, the rest of reassembly (`tcp.reassembled_in`, loss, reordering and random segment sizes: #87-#90). The conversation table, TCP reassembly of HTTP and `-z conv,tcp` exist now (#31, #27).
+1. **Stage 1: HTTP/1.1**, the rest of reassembly (`tcp.reassembled_in`, #89, and port 443, #90). The conversation table, TCP reassembly of HTTP and `-z conv,tcp` exist now (#31, #27).
 2. IPv6 defragmentation ([#689](../../issues/689)).
-3. The rest of the TLS handshake ([#567](../../issues/567)), then decryption with a key log file ([#49](../../issues/49)).
+3. TLS over UDP ([#902](../../issues/902)), and decryption with a key log file ([#49](../../issues/49)).
 
 ## tshark-compatible flags and output formats
 

@@ -204,6 +204,69 @@ Peak RSS, MiB, tshark / oxishark (source build). It includes the measuring helpe
   musl build alone costs about 2 times (#767, table above). On macOS there is no musl, so there the gap probably comes
   from the older code: 0.0.2 does not have #790. The two causes were not measured separately.
 
+### Linux and macOS, 2026-12-25
+
+The sources of `58cee7e5` ([#904](https://github.com/vchernoy/oxishark/pull/904), the last change of Milestone 2 in
+[#339](https://github.com/vchernoy/oxishark/issues/339)); the run was made at `bfc76f60`, which adds only the column of evicted
+conversations to `tools/bench/repro.py`. Manual `Benchmark (manual)` workflow
+([run](https://github.com/vchernoy/oxishark/actions/runs/51706278150)):
+`python3 tools/bench/repro.py --captures gen100,gen500,bigflows --no-trimmed --released PATH`, the median of 5 runs (3 over 200 MB).
+
+| | Linux | macOS |
+|---|---|---|
+| machine | GitHub `ubuntu-24.04`: AMD EPYC 9V45, 4 logical CPUs, 16 GB | GitHub `macos-15`: Apple M1 (virtual), 3 logical CPUs, 7 GB, macOS 15.8.3 |
+| tshark | 4.2.2 (Ubuntu package) | 5.0.0 (Homebrew) |
+| oxishark, source build | `cargo build --release`, rustc 1.101.0, x86_64-unknown-linux-gnu | the same, aarch64-apple-darwin |
+| oxishark, released | 0.0.3, x86_64-unknown-linux-musl | 0.0.3, aarch64-apple-darwin |
+
+Wall time, median s (min-max).
+
+| system | capture | MB | mode | tshark | oxishark, source build | speedup | released 0.0.3 | speedup |
+|---|---|---:|---|---|---|---:|---|---:|
+| Linux | gen100 | 100 | sessions-on | 2.45 (2.44-2.47) | 0.23 (0.23-0.24) | 10.5x | 0.32 (0.32-0.32) | 7.6x |
+| Linux | gen100 | 100 | sessions-off | 2.43 (2.43-2.45) | 0.19 (0.19-0.23) | 12.7x | 0.24 (0.24-0.27) | 10.1x |
+| Linux | gen500 | 500 | sessions-on | 12.27 (12.17-12.28) | 1.18 (1.18-1.19) | 10.4x | 1.59 (1.59-1.60) | 7.7x |
+| Linux | gen500 | 500 | sessions-off | 12.08 (12.05-12.28) | 0.93 (0.92-0.94) | 12.9x | 1.22 (1.18-1.25) | 9.9x |
+| Linux | bigflows | 107 | sessions-on | 4.29 (4.24-4.31) | 0.33 (0.33-0.34) | 12.9x | 0.44 (0.43-0.45) | 9.7x |
+| Linux | bigflows | 107 | sessions-off | 3.35 (3.30-3.38) | 0.26 (0.25-0.26) | 12.9x | 0.33 (0.32-0.33) | 10.2x |
+| macOS | gen100 | 100 | sessions-on | 3.44 (3.19-4.05) | 0.29 (0.28-0.31) | 12.0x | 0.28 (0.27-0.29) | 12.1x |
+| macOS | gen100 | 100 | sessions-off | 2.79 (2.61-3.54) | 0.26 (0.25-0.27) | 10.9x | 0.27 (0.24-0.28) | 10.4x |
+| macOS | gen500 | 500 | sessions-on | 19.63 (18.32-20.66) | 1.77 (1.62-1.80) | 11.1x | 1.48 (1.44-1.81) | 13.3x |
+| macOS | gen500 | 500 | sessions-off | 16.79 (13.27-18.58) | 1.10 (1.04-1.13) | 15.3x | 1.17 (0.93-1.24) | 14.3x |
+| macOS | bigflows | 107 | sessions-on | 4.78 (4.52-5.27) | 0.44 (0.43-0.49) | 11.0x | 0.52 (0.43-0.65) | 9.2x |
+| macOS | bigflows | 107 | sessions-off | 3.82 (3.31-4.08) | 0.30 (0.28-0.31) | 12.7x | 0.33 (0.29-0.35) | 11.5x |
+
+Peak RSS, MiB, tshark / oxishark (source build), and conversations that oxishark forgot at its limits (`flow_evictions` of
+`oxishark summary`, see [TCP history](tcp-history.md)). RSS includes the measuring helper, about 10 MiB on Linux.
+
+| capture | mode | Linux | macOS | evicted |
+|---|---|---:|---:|---:|
+| gen100 | sessions-on | 303 / 10.8 | 299 / 6.9 | 0 |
+| gen100 | sessions-off | 167 / 10.8 | 152 / 6.4 | - |
+| gen500 | sessions-on | 929 / 19.0 | 1082 / 18.8 | 0 |
+| gen500 | sessions-off | 254 / 15.4 | 355 / 16.8 | - |
+| bigflows | sessions-on | 330 / 10.8 | 418 / 9.5 | 0 |
+| bigflows | sessions-off | 174 / 10.8 | 181 / 7.7 | - |
+
+- **Output:** on Linux byte-identical to tshark 4.2.2 in all six cells. On macOS none is identical, because tshark 5.0.0 is newer than
+  the releases oxishark knows ([#822](https://github.com/vchernoy/oxishark/issues/822)), so those speedups are for a slightly
+  different output.
+- **Noise:** on macOS the spread of a cell reaches 43%, so differences between the source build and the release there mean
+  nothing. On Linux it stays below 5% except for one cell of 0.2 s.
+- **Memory** on gen500 is 2.4 MiB higher than on 2026-12-23. It does not grow with the capture: twice the file needs the same.
+
+Instructions and allocations against release 0.0.3 (`Performance check` workflow, [run](https://github.com/vchernoy/oxishark/actions/runs/51702064662),
+the branch of #904 against `v0.0.3`, 20,000 frames, 1,000 conversations):
+
+| workload | instructions | allocated bytes | peak heap |
+|---|---:|---:|---:|
+| 13 fields, no conversations | -0.7% | +10.7% | +0.7% |
+| TCP analysis | +4.1% | +3.8% | -6.4% |
+| HTTP reassembly | -36.8% | +1.8% | +0.9% |
+
+The web page needs 26.5 MB after opening the test capture, 35.3 MB in 0.0.3. The 4% on TCP analysis are the sum of the
+changes since 0.0.3 that follow tshark in more cases (lost and late segments, chunked bodies, ICMP quotes, TLS in segments).
+
 ### 516 fields, before and after #790
 
 The table above asks for 38 fields. This one asks for 516 fields that `0b496a3` and tshark 4.2.2 both know, sessions on, on
