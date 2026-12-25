@@ -54,16 +54,27 @@ def build():
             )
             out.append(datagram(body, port, 40000 if port != 40000 else 5353))
     # The class bit in questions and in records of every section, per port, UDP and TCP.
-    classes = (0x0001, 0x0003, 0x8003, 0x8001, 0x8000, 0x0000, 0xFFFF, 0x00FF, 0x8004, 0x8255, 0x7FFF)
+    classes = (
+        0x0001,
+        0x0003,
+        0x8003,
+        0x8001,
+        0x8000,
+        0x0000,
+        0xFFFF,
+        0x00FF,
+        0x8004,
+        0x8255,
+        0x7FFF,
+    )
     for port in (53, 5353, 5355):
         for qclass in classes:
             for fl in (0x0000, 0x8400):
                 body = header(1, fl, 1, 0, 0, 0) + question(qclass)
                 out.append(datagram(body, 40000, port))
                 out.append(datagram(body, port, 40000))
-                if port != 5355:
-                    out.append(datagram(body, 40000, port, tcp=True))
-                    out.append(datagram(body, port, 40000, tcp=True))
+                out.append(datagram(body, 40000, port, tcp=True))
+                out.append(datagram(body, port, 40000, tcp=True))
             for sections in ((1, 0, 0), (0, 1, 0), (0, 0, 1), (2, 1, 1)):
                 body = header(1, 0x8400, 1, *sections) + question(1)
                 for count in sections:
@@ -71,8 +82,7 @@ def build():
                         body += record(b"\xc0\x0c", 1, qclass, 120, bytes([1, 2, 3, 4]))
                 out.append(datagram(body, port, 40000))
                 out.append(datagram(body, 40000, port))
-                if port != 5355:
-                    out.append(datagram(body, port, 40000, tcp=True))
+                out.append(datagram(body, port, 40000, tcp=True))
         # An OPT record has no class bit: its class is the payload size.
         body = (
             header(1, 0x8400, 1, 0, 0, 1)
