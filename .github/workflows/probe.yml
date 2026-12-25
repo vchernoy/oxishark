@@ -1,0 +1,17 @@
+name: Probe
+on:
+  push:
+    branches: [claude/live-macos-poll]
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix: { os: [macos-15, ubuntu-24.04] }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 probe.py
+      - uses: Swatinem/rust-cache@v2
+      - run: |
+          for i in 1 2 3 4 5; do RUST_BACKTRACE=1 cargo test -p oxishark --test live a_closed_output 2>&1 | grep -E 'result|panicked|live.rs:' ; done; true
