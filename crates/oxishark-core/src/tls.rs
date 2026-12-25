@@ -324,13 +324,97 @@ pub(crate) fn complete_end(d: &[u8], settled: bool) -> (usize, bool) {
 /// [`FieldPlan::certificates_later`]): they are read from its value.
 pub(crate) const LATER: &str = "tls.handshake.certificate later";
 
+/// The fields of a note, packed: one byte string holds, for each field, the index of its name
+/// (one byte, `0xff` and four more bytes for a rare index above 254), the length of its value (a LEB128
+/// number) and the value. A field takes two bytes and its value, so that a hostile list of
+/// thousands of tiny certificates in each frame does not take dozens of times the size of the
+/// file in memory.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub(crate) struct Packed {
+    /// The distinct names, in the order they first appear.
+    names: Vec<&'static str>,
+    bytes: Vec<u8>,
+}
+
+impl std::fmt::Debug for Packed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_list().entries(self.iter()).finish()
+    }
+}
+
+impl Packed {
+    /// Packs `list`.
+    pub(crate) fn new(list: &[(&'static str, String)]) -> Self {
+        let mut packed = Self::default();
+        packed
+            .bytes
+            .reserve_exact(list.iter().map(|(_, v)| v.len() + 2).sum());
+        for (name, value) in list {
+            let at = packed
+                .names
+                .iter()
+                .position(|n| n == name)
+                .unwrap_or_else(|| {
+                    packed.names.push(name);
+                    packed.names.len() - 1
+                });
+            match u8::try_from(at) {
+                Ok(at) if at != 0xff => packed.bytes.push(at),
+                _ => {
+                    packed.bytes.push(0xff);
+                    packed.bytes.extend((at as u32).to_le_bytes());
+                }
+            }
+            let mut len = value.len();
+            while len >= 0x80 {
+                packed.bytes.push((len & 0x7f) as u8 | 0x80);
+                len >>= 7;
+            }
+            packed.bytes.push(len as u8);
+            packed.bytes.extend_from_slice(value.as_bytes());
+        }
+        packed.names.shrink_to_fit();
+        packed
+    }
+
+    /// The fields in order.
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (&'static str, &str)> {
+        let mut at = 0;
+        std::iter::from_fn(move || {
+            let b = &self.bytes;
+            let first = *b.get(at)?;
+            at += 1;
+            let index = if first == 0xff {
+                let n: [u8; 4] = b.get(at..at + 4)?.try_into().ok()?;
+                at += 4;
+                u32::from_le_bytes(n) as usize
+            } else {
+                usize::from(first)
+            };
+            let (mut len, mut shift) = (0usize, 0);
+            loop {
+                let byte = *b.get(at)?;
+                at += 1;
+                len |= usize::from(byte & 0x7f) << shift;
+                shift += 7;
+                if byte < 0x80 {
+                    break;
+                }
+            }
+            let value = std::str::from_utf8(b.get(at..at + len)?).ok()?;
+            at += len;
+            Some((self.names.get(index).copied()?, value))
+        })
+    }
+}
+
 /// Adds the TLS fields of a note that the plan of `f` keeps.
-pub(crate) fn add_fields(f: &mut Fields, pairs: &[(&'static str, String)]) {
+pub(crate) fn add_fields(f: &mut Fields, pairs: &Packed) {
     let mut before = "";
-    for (name, value) in pairs {
-        if *name != LATER {
+    for (name, value) in pairs.iter() {
+        if name != LATER {
             if f.wants_field(name) {
-                f.0.push((name, value.clone()));
+                f.0.push((name, value.to_string()));
             }
         } else if f.reads_later() {
             f.0.push((LATER, String::new()));
@@ -701,6 +785,35 @@ pub(crate) fn utc(secs: i64, nanos: u32, iso: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn packed_fields_come_back_as_they_went_in() {
+        let long = "x".repeat(70_000);
+        let names = [
+            "tls.a", "tls.b", "tls.c", "tls.d", "tls.e", "tls.f", "tls.g", "tls.h", "tls.i",
+        ];
+        let list: Vec<(&'static str, String)> = (0..5000)
+            .map(|i| {
+                (
+                    names[i % names.len()],
+                    if i % 7 == 0 {
+                        String::new()
+                    } else {
+                        i.to_string()
+                    },
+                )
+            })
+            .chain([("tls.long", long), ("tls.a", "é".to_string())])
+            .collect();
+        let packed = Packed::new(&list);
+        let back: Vec<_> = packed.iter().map(|(n, v)| (n, v.to_string())).collect();
+        assert_eq!(back, list);
+        assert_eq!(Packed::new(&[]).iter().count(), 0);
+        // Two bytes and the text for each field, not a name and a string.
+        let tiny: Vec<(&'static str, String)> =
+            (0..1000).map(|_| ("tls.a", "01020304".into())).collect();
+        assert!(Packed::new(&tiny).bytes.len() <= 1000 * 10);
+    }
 
     fn run(d: &[u8], registered: bool, st: &mut State, dir: usize) -> Vec<(&'static str, String)> {
         run_in(1, d, registered, st, dir)
