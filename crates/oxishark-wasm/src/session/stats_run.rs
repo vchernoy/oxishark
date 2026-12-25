@@ -388,7 +388,8 @@ impl Session {
 #[wasm_bindgen]
 impl Session {
     /// Starts a statistics pass, dropping the one in progress. `spec` is `conv,<type>`,
-    /// `conn,<unix seconds>` (Zeek-style connections, the page's clock for the log header),
+    /// `conn,<unix seconds>[,fingerprints]` (Zeek-style connections, the page's clock for the log
+    /// header, and whether `ssl.log` and `ssh.log` have their fingerprint columns),
     /// `io,phs`, `endpoints,<type>` (`eth`, `ip`, `ipv6`, `tcp`, `udp`), `io,stat,<interval>` (seconds,
     /// 0 for the whole capture) or one of the "More statistics" (see `more_stats::SPECS`;
     /// `hosts;<capture name>`), the arguments of the CLI's `-z`, or `problems` (the Problems tab,
@@ -409,10 +410,18 @@ impl Session {
         };
         let text = (!filter.is_empty()).then(|| filter.to_owned());
         let (stat, fragments) = if let Some(rest) = spec.strip_prefix("conn") {
-            // `conn,<unix seconds>`: the page's clock for the `#open`/`#close` lines.
-            let secs = rest.trim_start_matches(',').parse::<u64>().unwrap_or(0);
+            // `conn,<unix seconds>[,fingerprints]`: the page's clock for the `#open`/`#close` lines.
+            let rest = rest.trim_start_matches(',');
+            let (secs, more) = rest.split_once(',').unwrap_or((rest, ""));
+            let secs = secs.parse::<u64>().unwrap_or(0);
             let stamp = oxiwatch::log::stamp(secs);
-            (Stat::Conn(Box::new(super::watch::Watch::new(stamp))), None)
+            (
+                Stat::Conn(Box::new(super::watch::Watch::new(
+                    stamp,
+                    more == "fingerprints",
+                ))),
+                None,
+            )
         } else if spec == "io,phs" {
             (Stat::Phs(Hierarchy::new(text)), None)
         } else if let Some(io) = IoSpec::parse(spec, Compat::default()) {

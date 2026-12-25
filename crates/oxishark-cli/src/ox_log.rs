@@ -11,7 +11,7 @@ use std::io::BufWriter;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-/// What `--ox-log`, `--ox-rules`, `--ox-log-dir` and `--ox-log-format` ask for.
+/// What `--ox-log`, `--ox-rules`, `--ox-fingerprints`, `--ox-log-dir` and `--ox-log-format` ask for.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct Spec {
     /// The logs to write; `None` until `--ox-log` was given.
@@ -20,6 +20,8 @@ pub(crate) struct Spec {
     rules: Vec<PathBuf>,
     dir: Option<PathBuf>,
     json: Option<bool>,
+    /// `--ox-fingerprints`.
+    fingerprints: bool,
 }
 
 impl Spec {
@@ -48,6 +50,11 @@ impl Spec {
             },
             _ => return None,
         })
+    }
+
+    /// `--ox-fingerprints`: the columns that `oxiwatch --fingerprints` adds.
+    pub(crate) fn add_fingerprints(&mut self) {
+        self.fingerprints = true;
     }
 
     fn add(&mut self, value: &str) -> Result<(), String> {
@@ -103,6 +110,8 @@ impl Spec {
         if !self.on() {
             return if *self == Self::default() {
                 Ok(())
+            } else if self.fingerprints {
+                Err("--ox-fingerprints requires --ox-log or --ox-rules")
             } else {
                 Err("--ox-log-dir and --ox-log-format require --ox-log or --ox-rules")
             };
@@ -192,10 +201,14 @@ impl<'a> Run<'a> {
                 }
             }
         }
+        let mut logs = Logs::default();
+        if spec.fingerprints || !rules.fingerprints().is_empty() {
+            logs = logs.with_fingerprints();
+        }
         Ok(Some(Self {
             options: o,
             spec,
-            logs: Some(Box::default()),
+            logs: Some(Box::new(logs)),
             rules,
             begun: false,
             opened: save::now(),

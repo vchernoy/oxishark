@@ -18,6 +18,7 @@ mod parse;
 mod sequence;
 
 use crate::Output;
+use crate::analyzers::FINGERPRINTS;
 use crate::writer::{EMPTY, LogSpec, Row, UNSET, ascii_cell};
 use std::borrow::Cow;
 use std::collections::{HashMap, VecDeque};
@@ -139,6 +140,43 @@ impl Entry {
                 .map(|step| (step.log, step.cond.as_ref()))
                 .to_vec(),
         }
+    }
+
+    /// The columns that the rule names, with their log.
+    fn columns(&self) -> Vec<(&'static LogSpec, usize)> {
+        let mut out = Vec::new();
+        for (log, cond) in self.steps() {
+            if let Some(cond) = cond {
+                cond.columns(&mut |i| out.push((log, i)));
+            }
+        }
+        let (first, then, msg, sub) = match self {
+            Entry::Count(r) => {
+                let counted = match r.agg {
+                    Agg::Rows => None,
+                    Agg::Distinct(i) | Agg::Sum(i) => Some(i),
+                };
+                out.extend(r.group.iter().copied().chain(counted).map(|i| (r.log, i)));
+                (r.log, r.log, &r.msg, &r.sub)
+            }
+            Entry::Sequence(s) => {
+                let by = s.by.iter();
+                out.extend(by.flat_map(|(a, b)| [(s.first.log, *a), (s.then.log, *b)]));
+                (s.first.log, s.then.log, &s.msg, &s.sub)
+            }
+        };
+        out.extend(
+            [msg, sub]
+                .into_iter()
+                .flatten()
+                .flatten()
+                .filter_map(|p| match p {
+                    Part::Column(i) => Some((then, *i)),
+                    Part::First(i) => Some((first, *i)),
+                    _ => None,
+                }),
+        );
+        out
     }
 }
 
@@ -733,6 +771,20 @@ impl Rules {
         for (log, _) in self.list.iter().flat_map(Entry::steps) {
             if !out.contains(&log.path) {
                 out.push(log.path);
+            }
+        }
+        out
+    }
+
+    /// The fingerprint columns ([`FINGERPRINTS`]) that the rules name, each once, as (log, column).
+    /// With any, the logs of a capture have to be made with [`crate::Logs::with_fingerprints`].
+    #[must_use]
+    pub fn fingerprints(&self) -> Vec<(&'static str, &'static str)> {
+        let mut out = Vec::new();
+        for (log, i) in self.list.iter().flat_map(Entry::columns) {
+            let name = log.fields.get(i).map_or("", |(name, _)| *name);
+            if FINGERPRINTS.contains(&name) && !out.contains(&(log.path, name)) {
+                out.push((log.path, name));
             }
         }
         out
