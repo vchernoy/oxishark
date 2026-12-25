@@ -337,11 +337,10 @@ mod tests {
             assert_eq!(rows, [(orig, 8)], "{snap} {orig}");
             // The second record header is read from the middle of the first one's data, so tshark
             // 4.2.2 ends with the "bigger than maximum" error (#859) where it used to be cut short.
-            assert!(
-                warning
-                    .as_deref()
-                    .is_some_and(|w| w.starts_with("truncated record") || w.contains("bigger than")),
-                "{snap} {orig}: {warning:?}"
+            assert_eq!(
+                warning.as_deref(),
+                Some("pcap: File has 1000000000-byte packet, bigger than maximum of 262144"),
+                "{snap} {orig}"
             );
         }
     }

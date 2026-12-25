@@ -3015,7 +3015,8 @@ Observed with `tshark -r FILE -T fields -e frame.cap_len -e frame.len` on
   are. Versions 0.x and 1.x are refused ("contains record data that TShark
   doesn't support", exit 3).
 - Nano-second (`a1b23c4d`), modified (`a1b2cd34`) and Red Hat 6.1 files
-  follow the same rule.
+  also swap for these versions (checked for 2.2 and 2.3, with garbage
+  after the first swapped record that oxishark does not reproduce).
 - A record with a captured length above 262144 ends the file with "pcap:
   File has 262145-byte packet, bigger than maximum of 262144" (exit 2,
   earlier records are printed). 262144 itself is read. The limit is the
@@ -3031,7 +3032,7 @@ Observed with `tshark -r FILE -T fields -e frame.cap_len -e frame.len` on
 
 Observed with `tshark -r FILE -T fields -e frame.len` on 4.2.2, changing
 the trailing length of one block of a file with a section header, one
-interface and two enhanced packets (any block type gives the same):
+interface and two enhanced packets (any block type gives the same message):
 
 - The read stops at that block with "The file appears to be damaged or
   corrupt. (pcapng: total block lengths (first 68 and second 100) don't
