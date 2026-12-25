@@ -198,7 +198,8 @@ fn protocol_bits(fields: &Fields) -> u64 {
             || (p.starts_with("_ws.") && fields.chain().contains(p));
         let on = any
             && match *p {
-                "ip" | "ipv6" | "dns" | "mdns" | "llmnr" | "http" | "ssdp" | "tls" => {
+                "ip" | "ipv6" | "dns" | "mdns" | "llmnr" | "http" | "ssdp" | "tls" | "x509af"
+                | "x509ce" | "x509if" | "x509sat" | "pkix1explicit" | "pkix1implicit" => {
                     protocol_present(p, fields)
                 }
                 _ if dotted => protocol_present(p, fields),
