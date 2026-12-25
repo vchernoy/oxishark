@@ -1042,3 +1042,36 @@ fn the_long_body_of_an_rpc_channel_is_not_waited_for() {
         }
     }
 }
+
+/// Data behind a TCP header that is cut or wrong was not read, so the same data sent again is new
+/// and 4.6 reads it (#728).
+#[test]
+fn data_behind_a_broken_header_was_not_read() {
+    let get = b"GET /a HTTP/1.1\r\n\r\n";
+    // (length of the header, bytes captured of the 59, whether its data counts as read)
+    for (header, kept, read) in [(28u8, 46, false), (12, 59, false), (28, 59, true)] {
+        for compat in [Compat::V42, Compat::V46] {
+            let mut flows = Flows::new(Prefs::default(), Limits::default());
+            let mut broken = segment(true, 1000, ACK | PSH, get);
+            broken[14 + 20 + 12] = header / 4 << 4;
+            broken.truncate(14 + kept);
+            let good = segment(true, 1000, ACK | PSH, get);
+            let mut method = String::new();
+            for (n, data) in (1..).zip([&broken, &good]) {
+                let fr = Frame {
+                    number: n,
+                    ts_sec: 1000 + n,
+                    ts_nsec: 0,
+                    orig_len: u32::try_from(good.len()).unwrap(),
+                    linktype: 1,
+                    data,
+                };
+                let f = flows.dissect(&fr, compat);
+                method = f.get_all("http.request.method").collect();
+            }
+            let shown = compat == Compat::V46 && !read;
+            let want = if shown { "GET" } else { "" };
+            assert_eq!(method, want, "{compat:?}, {header} bytes, {kept} captured");
+        }
+    }
+}

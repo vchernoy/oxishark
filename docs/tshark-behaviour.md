@@ -553,7 +553,8 @@ observed, not necessarily its intent.
     (`ACK 336`, then `HTTP/1.1 200 OK ...` with bytes 0 to 336), tshark calls the data a spurious retransmission and still reads it. Only
     what follows the end of the message in such a segment is lost. Up to 4.4 a segment out of order counts as read, a retransmission does not.
     A keep-alive in front of all data counts as read too (the byte in front of the first one, then `ACK 336` and the response: it shows
-    nothing), and a segment cut short by the capture never does.
+    nothing), and a segment cut short by the capture never does, nor one whose TCP header is wrong (a length of 12) or cut (28, with 26 bytes
+    captured): a `GET` at the same place after it is flagged as a retransmission and on 4.6.4 shown (`edge_seed100.pcap` frame 124, #728).
   - A segment **cut short by the capture** (snaplen) and the **first fragment** of an IP datagram (`ip.defragment:FALSE`) are left out of
     the reassembly: they are read alone, as with reassembly off, also when they are repeats. Chunks are walked in a cut segment from 4.4 on.
 
@@ -818,8 +819,7 @@ reassembly, `reasm::feed`). Also observed (4.2.2, 4.4.7 and 4.6.4, #87):
   chunk; on 4.2 a chunked message in it is none.
 
 **Known differences** (each its own issue): a body dissector that throws (`image/png` that is no PNG) ends HTTP for the rest of the
-segment in tshark (#719); a direction whose first data segment comes after a gap is `data` in tshark (#720); `object124` of
-`edge_seed100.pcap` on 4.6 (#728); a size line that is no number at the start of a chunked body. On the repository captures and the cases
+segment in tshark (#719); a direction whose first data segment comes after a gap is `data` in tshark (#720); a size line that is no number at the start of a chunked body. On the repository captures and the cases
 above the files are identical, and on the seeded corpora of `gen_reasm.py` (one of 7,000 files differs), `gen_overlap.py`, `gen_detect.py`
 and `gen_http_header.py` too; the differences looked at on `gen_http.py` and `gen_http_zeek.py --random` are odd requests and cases of
 those issues.

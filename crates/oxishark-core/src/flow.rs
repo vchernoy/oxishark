@@ -1443,8 +1443,9 @@ impl Flows {
             );
             conv.open_tunnel(seg.compat, 0);
         }
-        // (observed: what the capture cut short does not count as read)
-        let left_out = seg.cut && prefs.desegment;
+        // (observed: what the capture cut short does not count as read, nor does what is behind a
+        // header that is cut or wrong, #728)
+        let left_out = (seg.cut || !seg.app) && prefs.desegment;
         if let Some(len) = seg.seglen.filter(|&n| n > 0 && !left_out) {
             if ann.role == Role::Plain || ann.joined || ann.loose == Loose::Probe {
                 conv.pair(dir).0.sent(seg.seq.wrapping_add(len));
