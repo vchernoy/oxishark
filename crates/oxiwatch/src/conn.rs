@@ -532,6 +532,12 @@ impl Table {
         })
     }
 
+    /// The connections that there was room for at the same time.
+    #[cfg(test)]
+    pub(crate) fn places_used(&self) -> usize {
+        self.conns.len()
+    }
+
     /// Reassembles IP fragments: returns the packet unchanged when it is not a fragment, the
     /// whole datagram when this fragment completes one, and `None` otherwise.
     pub(crate) fn defrag(&mut self, p: Packet) -> Option<Packet> {

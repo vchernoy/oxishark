@@ -112,20 +112,31 @@ impl Logs {
         let Some(out) = &mut self.finished else {
             return;
         };
+        // Nearly always there is nothing: this runs for every packet.
         let mut add = |spec, order, rows: Vec<Row>| {
-            out.extend(rows.into_iter().map(|row| Finished { spec, row, order }));
+            if !rows.is_empty() {
+                out.extend(rows.into_iter().map(|row| Finished { spec, row, order }));
+            }
         };
-        if let Some(conn) = self.conn.take(ended) {
-            let row = log::row_in(&mut writer::Builder::default(), &conn);
-            add(&log::SPEC, ended, vec![row]);
+        if ended != 0 {
+            if let Some(conn) = self.conn.take(ended) {
+                let row = log::row_in(&mut writer::Builder::default(), &conn);
+                add(&log::SPEC, ended, vec![row]);
+            }
         }
         for (place, a) in (0..).zip(&mut self.analyzers) {
-            add(a.spec(), ended, take(a.as_mut()));
+            let rows = take(a.as_mut());
+            if !rows.is_empty() {
+                add(a.spec(), ended, rows);
+            }
             for Output { spec, rows } in a.finish_others() {
                 add(spec, 0, rows);
             }
-            let files = a.finish_files().into_iter().map(|(_, row)| row);
-            add(&analyzers::files::SPEC, place, files.collect());
+            let files = a.finish_files();
+            if !files.is_empty() {
+                let files = files.into_iter().map(|(_, row)| row).collect();
+                add(&analyzers::files::SPEC, place, files);
+            }
         }
     }
 }
@@ -143,5 +154,85 @@ pub fn in_file_order(rows: &mut [Finished]) {
             rows.sort_by_cached_key(|r| (r.time(), r.order));
         }
         _ => rows.sort_by_cached_key(Finished::time),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SECOND: u64 = 1_000_000_000;
+
+    /// A UDP packet from 10.0.0.1:`sport` to 10.0.0.2:`dport`.
+    fn udp(stream: &mut Stream, at: u64, sport: u16, dport: u16, payload: &[u8]) {
+        let mut data = vec![2, 0, 0, 0, 0, 2, 2, 0, 0, 0, 0, 1, 8, 0, 0x45, 0];
+        let len = u16::try_from(payload.len()).unwrap();
+        data.extend((28 + len).to_be_bytes());
+        data.extend([0, 1, 0, 0, 64, 17, 0, 0, 10, 0, 0, 1, 10, 0, 0, 2]);
+        for field in [sport, dport, 8 + len, 0] {
+            data.extend(field.to_be_bytes());
+        }
+        data.extend(payload);
+        stream.frame(&Frame {
+            number: 1,
+            ts_sec: at / SECOND,
+            ts_nsec: u32::try_from(at % SECOND).unwrap(),
+            orig_len: u32::try_from(data.len()).unwrap(),
+            linktype: 1,
+            data: &data,
+        });
+    }
+
+    fn names(stream: &mut Stream) -> Vec<&'static str> {
+        stream.finished().map(|f| f.spec.path).collect()
+    }
+
+    #[test]
+    fn memory_follows_the_open_connections() {
+        let mut stream = Stream::new(false);
+        let mut rows = 0;
+        for i in 0..5000_u16 {
+            udp(&mut stream, u64::from(i) * SECOND, i, 9999, b"data");
+            rows += names(&mut stream).len();
+        }
+        // Those of the last two minutes, and what the sweep of every 10 s leaves.
+        assert!(stream.0.conn.places_used() <= 131, "{rows}");
+        assert!(rows >= 5000 - 131);
+        stream.end();
+        assert_eq!(rows + names(&mut stream).len(), 5000);
+        assert_eq!(stream.0.len(), 5000);
+    }
+
+    #[test]
+    fn silence_ends_a_quiet_connection() {
+        let mut stream = Stream::new(false);
+        stream.idle(SECOND);
+        udp(&mut stream, 1000 * SECOND, 1, 9999, b"data");
+        stream.idle(1119 * SECOND);
+        assert!(names(&mut stream).is_empty());
+        stream.idle(1130 * SECOND);
+        assert_eq!(names(&mut stream), ["conn"]);
+        // The clock of the logs is still that of the packets.
+        assert_eq!(stream.now(), 1000 * SECOND);
+        stream.end();
+        assert!(!stream.has_finished());
+    }
+
+    /// The row of a DNS query does not wait for the end of the connection.
+    #[test]
+    fn a_dns_row_comes_with_the_answer() {
+        let mut stream = Stream::new(false);
+        let query = b"\0\x01\x01\0\0\x01\0\0\0\0\0\0\x01a\0\0\x01\0\x01";
+        let mut reply = query.to_vec();
+        reply[2] = 0x81;
+        for (i, at) in [10, 12].into_iter().enumerate() {
+            udp(&mut stream, at * SECOND, 1000, 53, query);
+            assert!(!stream.has_finished(), "{i}");
+            // Not a reply, as it goes the same way: the script takes it for one all the same.
+            udp(&mut stream, (at + 1) * SECOND, 1000, 53, &reply);
+            assert_eq!(names(&mut stream), ["dns"], "{i}");
+        }
+        stream.end();
+        assert_eq!(names(&mut stream), ["conn"]);
     }
 }

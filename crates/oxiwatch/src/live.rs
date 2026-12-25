@@ -19,7 +19,7 @@ const DELIVERY: Duration = Duration::from_secs(1);
 
 /// A log that has been begun.
 struct Open {
-    lines: Lines,
+    lines: Lines<'static>,
     out: BufWriter<Box<dyn Write>>,
     path: Option<PathBuf>,
 }

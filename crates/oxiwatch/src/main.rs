@@ -80,9 +80,10 @@ enum Command {
     Help,
     Version,
     Interfaces,
-    Run(Options),
+    Run(Box<Options>),
 }
 
+#[allow(clippy::struct_excessive_bools)] // one bool per command-line switch
 struct Options {
     input: Input,
     dir: PathBuf,
@@ -211,7 +212,7 @@ fn parse(args: &[String]) -> Result<Command, String> {
             follow_output: stdout,
             ..CaptureOptions::default()
         });
-        return Ok(Command::Run(Options {
+        return Ok(Command::Run(Box::new(Options {
             input,
             dir,
             stdout,
@@ -220,7 +221,7 @@ fn parse(args: &[String]) -> Result<Command, String> {
             json,
             rules,
             live: true,
-        }));
+        })));
     }
     let input = match (input, logs) {
         (Some(_), Some(_)) => return Err("-r and --logs do not go together".into()),
@@ -240,7 +241,7 @@ fn parse(args: &[String]) -> Result<Command, String> {
             return Err("no capture given (use -r <capture|-> or -i <interface>)".into());
         }
     };
-    Ok(Command::Run(Options {
+    Ok(Command::Run(Box::new(Options {
         input,
         dir,
         stdout,
@@ -249,7 +250,7 @@ fn parse(args: &[String]) -> Result<Command, String> {
         json,
         rules,
         live,
-    }))
+    })))
 }
 
 fn open(capture: &str) -> Result<Reader, String> {

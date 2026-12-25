@@ -946,6 +946,7 @@ impl Capturer {
     }
 
     /// See [`Reader::wait_for_more`].
+    #[cfg_attr(unix, allow(clippy::unnecessary_wraps))]
     #[cfg_attr(not(unix), allow(unused_variables, clippy::unused_self))]
     pub(crate) fn wait_for_more(&self, time: Duration) -> Option<bool> {
         #[cfg(unix)]

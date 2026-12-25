@@ -216,7 +216,7 @@ pub fn ascii<'a>(spec: &LogSpec, row: &'a Row) -> impl Iterator<Item = Cow<'a, s
 
 /// The whole log text: header, rows and `#close`.
 #[must_use]
-pub fn text(spec: &'static LogSpec, rows: &[Row], opened: &str, closed: &str) -> String {
+pub fn text(spec: &LogSpec, rows: &[Row], opened: &str, closed: &str) -> String {
     let mut out = Vec::new();
     // Writing to memory does not fail.
     let _ = write_text(&mut out, spec, rows, opened, || closed.to_string());
@@ -230,7 +230,7 @@ pub fn text(spec: &'static LogSpec, rows: &[Row], opened: &str, closed: &str) ->
 /// Any write error.
 pub fn write_text(
     out: &mut impl io::Write,
-    spec: &'static LogSpec,
+    spec: &LogSpec,
     rows: &[Row],
     opened: &str,
     closed: impl FnOnce() -> String,
@@ -244,8 +244,8 @@ pub fn write_text(
 }
 
 /// Writes a log row by row, tab-separated or as JSON lines.
-pub struct Lines {
-    spec: &'static LogSpec,
+pub struct Lines<'s> {
+    spec: &'s LogSpec,
     json: bool,
     /// How the first columns are printed; the last of these stands for all the others, which are
     /// printed as they are.
@@ -253,10 +253,10 @@ pub struct Lines {
     line: String,
 }
 
-impl Lines {
+impl<'s> Lines<'s> {
     /// A writer for one log.
     #[must_use]
-    pub fn new(spec: &'static LogSpec, json: bool) -> Self {
+    pub fn new(spec: &'s LogSpec, json: bool) -> Self {
         let mut prints: Vec<Print> = spec.fields.iter().map(|(_, ty)| Print::of(ty)).collect();
         let changed = prints.iter().rposition(|p| !matches!(p, Print::AsIs));
         prints.truncate(changed.map_or(0, |i| i + 1));
@@ -271,7 +271,7 @@ impl Lines {
 
     /// The log.
     #[must_use]
-    pub fn spec(&self) -> &'static LogSpec {
+    pub fn spec(&self) -> &'s LogSpec {
         self.spec
     }
 
@@ -345,11 +345,7 @@ pub fn json(spec: &LogSpec, rows: &[Row]) -> String {
 ///
 /// # Errors
 /// Any write error.
-pub fn write_json(
-    out: &mut impl io::Write,
-    spec: &'static LogSpec,
-    rows: &[Row],
-) -> io::Result<()> {
+pub fn write_json(out: &mut impl io::Write, spec: &LogSpec, rows: &[Row]) -> io::Result<()> {
     let mut lines = Lines::new(spec, true);
     rows.iter().try_for_each(|row| lines.row(out, row))
 }
