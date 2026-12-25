@@ -735,6 +735,9 @@ pub(crate) struct TapUdp {
     pub(crate) error: bool,
 }
 
+/// A stretch of a dissection: the lengths of its fields, chain and labels where it begins or ends.
+pub(crate) type Span = ((usize, usize, usize), (usize, usize, usize));
+
 /// The packets the statistics taps of tshark (`-z conv,*`, `-z endpoints,*`) receive from one frame.
 /// A dissector queues its packet only once it got past the header checks that can throw.
 #[derive(Debug, Default, Clone)]
@@ -746,6 +749,9 @@ pub(crate) struct Taps {
     /// Source, destination, ports of every UDP header that reached its tap.
     pub(crate) udp: Vec<TapUdp>,
     pub(crate) echo: Option<crate::stats::icmp::Echo>,
+    /// The lengths of the fields, the chain and the labels where the upper layers of a quoted whole
+    /// first fragment begin and end.
+    pub(crate) quoted_fragment: Option<Span>,
     /// The DNS messages of the frame, for the pairing of requests and responses.
     pub(crate) dns: Vec<crate::dns_match::Tx>,
     pub(crate) fragment: Option<crate::stats::fragments::Fragment>,
@@ -1032,6 +1038,19 @@ impl Fields {
         self.8.wants(name)
     }
 
+    /// Removes the fields, the chain entries and the labels of one stretch of the dissection.
+    pub(crate) fn cut_span(&mut self, start: (usize, usize, usize), end: (usize, usize, usize)) {
+        self.0
+            .drain(start.0.min(self.0.len())..end.0.min(self.0.len()));
+        self.11
+            .drain(start.1.min(self.11.len())..end.1.min(self.11.len()));
+        if let Some(labels) = &mut self.13 {
+            labels
+                .0
+                .drain(start.2.min(labels.0.len())..end.2.min(labels.0.len()));
+        }
+        self.clear_upper_layers();
+    }
     pub(crate) fn truncate_chain(&mut self, len: usize) {
         self.11.truncate(len);
     }
@@ -1279,6 +1298,7 @@ fn prepare(fields: &mut Fields, compat: Compat, collect_stats: bool) {
     next.5.ip.clear();
     next.5.udp.clear();
     next.5.echo = None;
+    next.5.quoted_fragment = None;
     next.5.dns.clear();
     next.5.fragment = None;
     next.5.defrag = [None, None];
@@ -2797,11 +2817,10 @@ fn ipv4_layer<'a>(
     };
     let payload = d.get(hl..end).unwrap_or(&[]);
     let reported = total.checked_sub(hl);
-    // A quoted copy of a complete first fragment is not reassembled and not dissected either:
-    // tshark shows plain data, which the protocol hierarchy does not count (#888, #693).
-    if quoted && whole_fragment {
-        return None;
-    }
+    // A quoted copy of a complete first fragment is not dissected above IP when IPv4 defragmentation
+    // is on (the default): tshark shows plain data, which the protocol hierarchy does not count
+    // (#888, #693). The dissection is complete here; `Flows::defrag` cuts it back, or not.
+    let quoted_at = (quoted && whole_fragment).then(|| (f.0.len(), f.11.len(), f.labels_len()));
     if !quoted && reported == Some(0) && matches!(proto, 1 | 6 | 17) {
         return None;
     }
@@ -2815,6 +2834,9 @@ fn ipv4_layer<'a>(
         quoted,
         f,
     );
+    if let Some(at) = quoted_at {
+        f.5.quoted_fragment = Some((at, (f.0.len(), f.11.len(), f.labels_len())));
+    }
     // What a first fragment lacks is in the other fragments, unless the capture lost it.
     if more_fragments && f.11.len() > depth {
         if let Some(last) = f.11.last_mut().filter(|last| **last == "_ws.malformed") {

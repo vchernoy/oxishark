@@ -1136,6 +1136,9 @@ impl Flows {
 
     /// What the IP defragmentation adds to a frame, without the TCP conversation table.
     pub fn defrag(&mut self, fr: &Frame<'_>, f: &Fields) -> Option<Note> {
+        if f.5.quoted_fragment.is_some() && self.defrag_on[0] {
+            return Some(Note::fragment(crate::ipdefrag::Note::quoted(), None));
+        }
         if matches!(f.5.defrag, [None, None]) {
             return None;
         }
