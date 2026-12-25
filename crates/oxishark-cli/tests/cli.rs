@@ -1975,3 +1975,81 @@ fn statistics_read_the_tls_fields_that_are_asked_for() {
     }
     assert!(table(&["-q", "-z", "io,phs"]).contains("tls  "));
 }
+
+#[test]
+fn summary_of_a_cut_short_capture_fails_like_fields() {
+    let mut cut = sample_pcap();
+    cut.truncate(cut.len() - 3);
+    let (code, out, err) = run(&["summary", "-"], &cut);
+    assert!(out.contains("\"frames\":1"), "{out}");
+    assert!(err.contains("truncated"), "{err}");
+    let (fields_code, _, _) = run(&["-r", "-", "-T", "fields", "-e", "frame.number"], &cut);
+    assert_eq!(code, fields_code);
+    assert_ne!(code, Some(0));
+    let (code, _, _) = run_as("4.6", &["summary", "-"], &cut);
+    assert_eq!(code, Some(14));
+    let (code, _, _) = run(&["summary", "-"], &sample_pcap());
+    assert_eq!(code, Some(0));
+}
+
+#[test]
+fn stats_file_dash_is_refused_without_creating_a_file() {
+    let dir = std::env::temp_dir().join(format!("oxishark-stats-dash-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_oxishark"))
+        .current_dir(&dir)
+        .args(["-r", "-", "-q", "--stats-file", "-"])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("not supported yet"));
+    assert!(!dir.join("-").exists());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// One DNS answer with a TXT string `x<byte>y` per frame (the bytes 7, 8, 11 and 12).
+fn txt_controls_pcap() -> Vec<u8> {
+    let mut p = vec![0xd4, 0xc3, 0xb2, 0xa1, 2, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    p.extend([0xff, 0xff, 0, 0, 1, 0, 0, 0]);
+    for (i, byte) in [7u8, 8, 11, 12].into_iter().enumerate() {
+        let mut dns = vec![
+            0, 1, 0x81, 0x80, 0, 1, 0, 1, 0, 0, 0, 0, 1, b'a', 0, 0, 16, 0, 1,
+        ];
+        dns.extend([
+            0xc0, 0x0c, 0, 16, 0, 1, 0, 0, 0, 60, 0, 4, 3, b'x', byte, b'y',
+        ]);
+        let udp_len = u16::try_from(8 + dns.len()).unwrap().to_be_bytes();
+        let ip_len = u16::try_from(28 + dns.len()).unwrap().to_be_bytes();
+        let mut frame = vec![0xaa, 0xbb, 0xcc, 0, 0, 1, 0xaa, 0xbb, 0xcc, 0, 0, 2, 8, 0];
+        frame.extend([0x45, 0, ip_len[0], ip_len[1], 0, 1, 0, 0, 64, 17, 0, 0]);
+        frame.extend([
+            192, 0, 2, 2, 192, 0, 2, 1, 0, 53, 0x15, 0xb3, udp_len[0], udp_len[1], 0, 0,
+        ]);
+        frame.extend(dns);
+        let len = u32::try_from(frame.len()).unwrap().to_le_bytes();
+        p.extend([u8::try_from(i).unwrap(), 0, 0, 0, 0, 0, 0, 0]);
+        p.extend(len);
+        p.extend(len);
+        p.extend(frame);
+    }
+    p
+}
+
+#[test]
+fn fields_escape_bel_bs_vt_ff_like_each_release() {
+    // Observed with tshark 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10: only the first two write
+    // BEL raw (4.0 also VT); BS and FF are escaped everywhere.
+    let pcap = txt_controls_pcap();
+    let args = ["-n", "-r", "-", "-T", "fields", "-e", "dns.txt"];
+    let expect = |compat: &str, rows: &[&[u8]]| {
+        let (code, out, _) = run_as(compat, &args, &pcap);
+        assert_eq!(code, Some(0), "{compat}");
+        let want: Vec<u8> = rows.iter().flat_map(|r| [*r, b"\n"].concat()).collect();
+        assert_eq!(out.as_bytes(), want.as_slice(), "{compat}");
+    };
+    expect("4.0.17", &[b"x\x07y", b"x\\by", b"x\x0by", b"x\\fy"]);
+    expect("4.2.2", &[b"x\x07y", b"x\\by", b"x\\vy", b"x\\fy"]);
+    expect("4.4.19", &[b"x\\ay", b"x\\by", b"x\\vy", b"x\\fy"]);
+    expect("4.6.10", &[b"x\\ay", b"x\\by", b"x\\vy", b"x\\fy"]);
+}

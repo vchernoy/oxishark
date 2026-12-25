@@ -4678,6 +4678,16 @@ Observed with 4.2.2, 4.4.7 and 4.6.4 on `lo`:
 oxishark asks dumpcap for the format, so `-F pcap` has the time stamps that the installed dumpcap writes. With the 4.4
 profile it writes `x.gz` with gzip, as with the 4.6 one, instead of refusing it.
 
+## `-T fields`: control bytes BEL to CR in a string value (#686, #835)
+
+Observation: a DNS TXT string `x<byte>y` for each byte, `tshark -n -r FILE -T fields -e dns.txt | od -c`
+(tshark 4.0.17, 4.2.2, 4.2.6, 4.4.19, 4.6.10). Tab, LF and CR are written as `\t \n \r` by every release.
+BS and FF are written as `\b` and `\f` by every release. BEL (7) is written as the raw byte by 4.0.17,
+4.2.2 and 4.2.6 and as `\a` by 4.4.19 and 4.6.10. VT (11) is written as the raw byte by 4.0.17 only
+and as `\v` by the others. Bytes 1 to 6 and 14 to 31 are written raw by all of them. The oracle
+normalisation of these controls in `tools/oracle/tshark_table.py` still hides the difference.
+The escaping was observed on `dns.txt` only and is assumed to apply to every string field.
+
 ## Ethernet padding after an XNS IDP packet (#794)
 
 Observation (tshark 4.2.2 only; 4.6.4 shows the same on the corpus frame): for EtherType 0x0600 the length at
