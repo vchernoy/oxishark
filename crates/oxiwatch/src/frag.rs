@@ -39,6 +39,8 @@ struct Datagram {
     header: u64,
     /// Time of the first fragment, for the timeout.
     created: u64,
+    /// The frame of the first fragment.
+    frame: u64,
     /// Order of arrival, to drop the oldest when there are too many.
     order: u64,
 }
@@ -151,6 +153,7 @@ impl Defrag {
             proto: frag.proto,
             header: frag.header,
             created: p.ts,
+            frame: p.frame,
             order,
             ..Datagram::default()
         });
@@ -171,6 +174,7 @@ impl Defrag {
         }
         let payload = d.whole()?;
         let (header, proto) = (d.header, d.proto);
+        p.first_frame = d.frame;
         self.open.remove(&key);
         p.ip_bytes = header + u64::try_from(payload.len()).unwrap_or(0);
         reassembled(p, proto, frag.v6, payload)
