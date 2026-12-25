@@ -794,10 +794,11 @@ where any(san.dns) == certificate.issuer
   or time compared with a text (`id.resp_p == ssh`), a time compared with a duration, a division by a
   zero that is written there.
 - A word that may be meant in the other way is noted on the standard error (in the web page, under the
-  rules), and the rule runs: a column such as `password` compared with a text column (up to
-  0.0.3 the word was the text), a column's name in a set, a word that begins like a column (`id.source`), and an
-  address or `T`/`F` column compared with something it can never equal. Quotes make the first three
-  texts, without a note.
+  rules), and the rule runs: a column such as `password` compared with a text column, or any
+  column after `contains`, `startswith` and `endswith` (up to 0.0.4 these words were the text), a
+  column's name in a set, a word that begins like a column (`id.source`), and an address or `T`/`F`
+  column compared with something it can never equal. Quotes make all but the last a text, without a
+  note.
 - Limits: 100 levels of parentheses and `not`, 100 numbers and columns in a calculation. A chain of
   `and` or `or` may have any length.
 

@@ -938,8 +938,9 @@ impl Parser<'_> {
             (Address, Address | Text) | (Text, Address) => Same::Address,
             _ => return Err(self.mismatch(l, &format!("{name}, {}", right.name()))),
         };
-        // Before columns could be compared, the word was a text.
-        if matches!(left, Text | List) && !name.contains(['.', '_']) {
+        // Before columns could be compared, the word was a text. A search for part of a text can
+        // mean any word; a whole text that reads like `id.orig_h` or `status_code` is unlikely.
+        if op.searches() || (matches!(left, Text | List) && !name.contains(['.', '_'])) {
             self.notes.push(format!(
                 "'{name}' is the column here, not the text (put it in quotes for the text)"
             ));
@@ -976,7 +977,11 @@ impl Parser<'_> {
                     _ => matches!(text.as_str(), "T" | "F"),
                 };
                 if !fits && !quoted && self.like_column(text) {
-                    return Err(format!("unknown column '{text}'"));
+                    return Err(if self.position(text).is_some() {
+                        format!("'{text}' is a column, which cannot stand in a set")
+                    } else {
+                        format!("unknown column '{text}'")
+                    });
                 }
                 if !fits {
                     let name = self.name(operand.column());

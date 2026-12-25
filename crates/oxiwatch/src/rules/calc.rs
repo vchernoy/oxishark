@@ -503,6 +503,10 @@ mod tests {
             ("ts + 30d -5 > end", "unexpected '-5' (+, - and /"),
             ("id.orig_h == id.rsp_h", "unknown column 'id.rsp_h'"),
             (
+                "id.orig_h in {id.resp_h, 10.0.0.1}",
+                "'id.resp_h' is a column, which cannot stand in a set",
+            ),
+            (
                 "orig_bytes == host",
                 "orig_bytes is a number: it cannot be compared with host, a text",
             ),
@@ -556,6 +560,14 @@ mod tests {
         for (src, want) in [
             ("cert.subject == host", "'host' is the column here"),
             ("answers contains host", "'host' is the column here"),
+            (
+                "host contains orig_bytes",
+                "'orig_bytes' is the column here",
+            ),
+            (
+                "host endswith cert.issuer",
+                "'cert.issuer' is the column here",
+            ),
             ("host in {a, host}", "'host' in a set is the text"),
             ("host == cert.isuer", "'cert.isuer' is no column"),
             ("local_orig == true", "never equal to 'true'"),
