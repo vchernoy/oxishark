@@ -115,7 +115,8 @@ async function checkSwitches(page, file) {
   await redrawn(page, () => page.check("#alert-rules input[value='Scan::Port_Scan']"));
   assert.deepEqual((await rowsOf(page)).map(([n]) => n), before, "rule on again");
   // The user's own rules: notices equal oxiwatch with the same file, a mistake is reported.
-  const mine = "rule My::Rejects {\n    where conn_state == REJ\n    group id.orig_h\n    above 4\n}\n";
+  const mine = "rule My::Rejects {\n    where conn_state == REJ\n    group id.orig_h\n    above 4\n}\n"
+    + "rule My::Small {\n    where (orig_bytes + resp_bytes) / 1000 < orig_pkts and ts + duration < ts + 1h\n    group uid\n    above 0\n}\n";
   await page.click("#alert-own summary");
   await page.fill("#alert-custom", mine);
   await redrawn(page, () => page.click("#alert-apply"));
@@ -126,6 +127,9 @@ async function checkSwitches(page, file) {
   await page.fill("#alert-custom", "rule Broken {\n    above\n}\n");
   await redrawn(page, () => page.click("#alert-apply"));
   assert.match(await page.textContent("#stats-note"), /your rules: line \d+/, "a mistake is reported");
+  await page.fill("#alert-custom", "rule Broken {\n    where conn_state - 1 > 2\n    above 1\n}\n");
+  await redrawn(page, () => page.click("#alert-apply"));
+  assert.match(await page.textContent("#stats-note"), /your rules: line 2: in where: conn_state is a text: it cannot be calculated with/);
   await page.fill("#alert-custom", "");
   await redrawn(page, () => page.click("#alert-apply"));
   assert.deepEqual((await rowsOf(page)).map(([n]) => n), before, "own rules removed");
@@ -146,10 +150,10 @@ async function checkLibrary(page, file) {
     count: r.querySelector(".alert-count").textContent,
     about: r.querySelector(".alert-about").textContent,
   })));
-  assert.equal(list.length, 16, "3 built-in and 13 example rules");
-  assert.equal(new Set(list.map((r) => r.key)).size, 16, "the keys are unique");
+  assert.equal(list.length, 19, "3 built-in and 16 example rules");
+  assert.equal(new Set(list.map((r) => r.key)).size, 19, "the keys are unique");
   assert.equal(list.filter((r) => r.label.startsWith("built-in / ")).length, 3);
-  assert.equal(list.filter((r) => r.label.startsWith("example / ")).length, 13);
+  assert.equal(list.filter((r) => r.label.startsWith("example / ")).length, 16);
   assert.deepEqual(list.filter((r) => r.on).map((r) => r.label).sort(),
     ["built-in / Conn::Repeated_Failures", "built-in / DNS::NXDOMAIN_Storm", "built-in / Scan::Port_Scan"], "only the built-in rules are on");
   assert.ok(list.every((r) => r.about.length > 20), "every rule has a description");
@@ -191,7 +195,7 @@ async function checkLibrary(page, file) {
   assert.equal(await page.$$eval("#alert-mine .rule", (r) => r.length), 2, "My rules are remembered");
   await page.fill("#alert-custom", "");
   await redrawn(page, () => page.click("#alert-apply"));
-  console.log(`[${browserName}] library: 3 built-in + 13 example rules, hints first, Edit copies and the original stays`);
+  console.log(`[${browserName}] library: 3 built-in + 16 example rules, hints first, Edit copies and the original stays`);
 }
 
 /** Alerts over alerts: "combined" opens what is behind them, a list file is picked, a missing rule is named. */
