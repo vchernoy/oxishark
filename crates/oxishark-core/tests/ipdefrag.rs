@@ -155,3 +155,79 @@ fn an_endless_datagram_costs_no_other_one() {
         assert_eq!(last.get("udp.srcport"), Some("5000"));
     }
 }
+
+/// An IPv4 fragment of a datagram of the given protocol, behind an 802.1Q tag unless `vlan` is 0.
+fn tagged_fragment(vlan: u16, id: u16, proto: u8, offset: u16, more: bool, body: &[u8]) -> Vec<u8> {
+    let total = u16::try_from(20 + body.len()).expect("length");
+    let word = (offset / 8) | if more { 0x2000 } else { 0 };
+    let mut frame = vec![2; 12];
+    if vlan != 0 {
+        frame.extend([0x81, 0]);
+        frame.extend(vlan.to_be_bytes());
+    }
+    frame.extend([8, 0, 0x45, 0]);
+    for part in [total, id, word, 0x4000 | u16::from(proto), 0] {
+        frame.extend(part.to_be_bytes());
+    }
+    frame.extend([10, 0, 0, 1, 10, 0, 0, 2]);
+    frame.extend(body);
+    frame
+}
+
+fn dissect_frames(frames: &[Vec<u8>]) -> Vec<oxishark_core::Fields> {
+    let mut flows = Flows::new(Prefs::default(), Limits::default());
+    flows.set_ip_defrag(true);
+    frames
+        .iter()
+        .zip(1..)
+        .map(|(data, number)| {
+            let fr = oxishark_core::Frame {
+                number,
+                ts_sec: 1,
+                ts_nsec: 0,
+                orig_len: u32::try_from(data.len()).expect("length"),
+                linktype: 1,
+                data,
+            };
+            let mut f = dissect_as(&fr, Compat::V42);
+            if let Some(note) = flows.annotate(&fr, &f) {
+                note.apply(&mut f);
+            }
+            f
+        })
+        .collect()
+}
+
+/// tshark joins fragments whose `id ^ protocol ^ VLAN ID` agree (#887, observed on 4.2.2).
+#[test]
+fn the_key_mixes_identification_protocol_and_vlan() {
+    let mut udp = vec![0x13, 0x88, 0x17, 0x70, 0, 16, 0, 0];
+    udp.resize(16, 1);
+    let icmp = [8, 0, 0, 0, 0, 1, 0, 1];
+    // UDP id 0x10 (17 ^ 0x10 = 1) and ICMP id 0 (0 ^ 1 = 1) share a key.
+    let frames = dissect_frames(&[
+        tagged_fragment(0, 0x10, 17, 0, true, &udp[..8]),
+        tagged_fragment(0, 0, 1, 0, true, &icmp),
+        tagged_fragment(0, 0x10, 17, 8, false, &udp[8..]),
+        tagged_fragment(0, 0, 1, 8, false, &icmp),
+    ]);
+    assert_eq!(
+        frames[2].get_all("ip.fragment").collect::<Vec<_>>(),
+        ["1", "3"]
+    );
+    assert_eq!(
+        frames[2].get_all("ip.fragment.error").collect::<Vec<_>>(),
+        ["2"]
+    );
+    assert_eq!(frames[2].get("udp.srcport"), Some("5000"));
+    assert_eq!(frames[3].get("ip.fragment"), None);
+    // Id 1 in VLAN 6 and id 2 in VLAN 5 are one datagram, the same id in two VLANs two.
+    let frames = dissect_frames(&[
+        tagged_fragment(6, 1, 17, 0, true, &udp[..8]),
+        tagged_fragment(5, 2, 17, 8, false, &udp[8..]),
+        tagged_fragment(5, 7, 17, 0, true, &udp[..8]),
+        tagged_fragment(6, 7, 17, 8, false, &udp[8..]),
+    ]);
+    assert_eq!(frames[1].get("udp.srcport"), Some("5000"));
+    assert_eq!(frames[3].get("udp.srcport"), None);
+}

@@ -156,6 +156,33 @@ fn oxiwatch(args: &[&str]) -> (Option<i32>, String, String) {
     (out.status.code(), text(&out.stdout), text(&out.stderr))
 }
 
+/// `-d` creates a directory that is missing, parents included, but only when there is a log to write.
+#[test]
+fn a_missing_output_directory_is_created() {
+    let top = std::env::temp_dir().join(format!("oxiwatch-new-{}", std::process::id()));
+    let dir = top.join("a").join("b");
+    let capture = common::root().join(CAPTURE);
+    let run = |capture: &str| oxiwatch(&["-r", capture, "-d", dir.to_str().unwrap()]);
+    assert_eq!(run("no-such.pcap").0, Some(2));
+    assert!(!top.exists());
+    for _ in 0..2 {
+        let (code, _, stderr) = run(capture.to_str().unwrap());
+        assert_eq!(code, Some(0), "{stderr}");
+        assert!(dir.join("conn.log").is_file());
+    }
+    // A file in the way is an error that names it.
+    let file = dir.join("conn.log");
+    let (code, _, stderr) = oxiwatch(&[
+        "-r",
+        capture.to_str().unwrap(),
+        "-d",
+        file.to_str().unwrap(),
+    ]);
+    assert_eq!(code, Some(2));
+    assert!(stderr.contains("cannot create the directory"), "{stderr}");
+    std::fs::remove_dir_all(top).unwrap();
+}
+
 /// `--logs`: the rules on logs in files, written by oxiwatch and by Zeek.
 #[test]
 fn rules_on_a_directory_of_logs() {
@@ -188,6 +215,13 @@ fn rules_on_a_directory_of_logs() {
     assert_eq!(body(&notice, None), want);
     assert_eq!(std::fs::read(ours.join("conn.log")).unwrap(), before);
     let (code, _, stderr) = run(&["--logs", &ours_dir, "-d", &ours_dir]);
+    assert!(
+        code == Some(2) && stderr.contains("is there already"),
+        "{stderr}"
+    );
+    // Nor through a directory that is only created by this run.
+    let around = path(&dir.join("new").join("..").join("ours"));
+    let (code, _, stderr) = run(&["--logs", &ours_dir, "-d", &around]);
     assert!(
         code == Some(2) && stderr.contains("is there already"),
         "{stderr}"
