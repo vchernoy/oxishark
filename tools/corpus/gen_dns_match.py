@@ -177,8 +177,8 @@ def scenarios(w):
     w.tcp(answer(93), s, c, (53, 40000), seq=300)
     c = w.start()
     s = server_of(c)
-    # Lengths below 5 and 11 are left out: tshark's protocol hierarchy differs there (#738).
-    for length in (5, 12, 13, 100, 65535):
+    # Length prefixes from nothing to more than the segment holds.
+    for length in (*range(14), 29, 30, 100, 65535):
         pkt = struct.pack(">H", length) + query(95)
         w.clock += 0.25
         packet = (
