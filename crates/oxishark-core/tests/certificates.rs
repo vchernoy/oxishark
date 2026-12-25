@@ -70,7 +70,7 @@ fn a_note_without_certificates_shows_the_same() {
         let capture = std::fs::read(format!("{CORPUS}tls_x509.pcap")).unwrap();
         let (count, [whole, later]) = compare(&capture, compat);
         assert!(count > 3000, "{count}");
-        assert_eq!((whole, later), (95, 0));
+        assert_eq!((whole, later), (97, 0));
     }
 }
 
