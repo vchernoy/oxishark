@@ -1,6 +1,6 @@
 # Live and never-ending input: design note
 
-Status: implemented (issues #315 and #316), except `--stats-file -` and `--messages-file`: stopping on SIGINT, SIGTERM and SIGHUP (point 1 of the proposal); the flush policy (point 5 of the proposal: `-l`, `--flush-lines`, `--flush-interval`); the statistics snapshots (points 2 to 4: SIGUSR1/SIGINFO, `--stats-interval`, `--stats-file`), in `oxishark-input` (`snapshot.rs`) on top of the signal handling of #558; and live capture from an interface (issue #51, [below](#live-capture-from-an-interface)).
+Status: implemented (issues #315 and #316), except `--stats-file -` (refused: "not supported yet") and `--messages-file`: stopping on SIGINT, SIGTERM and SIGHUP (point 1 of the proposal); the flush policy (point 5 of the proposal: `-l`, `--flush-lines`, `--flush-interval`); the statistics snapshots (points 2 to 4: SIGUSR1/SIGINFO, `--stats-interval`, `--stats-file`), in `oxishark-input` (`snapshot.rs`) on top of the signal handling of #558; and live capture from an interface (issue #51, [below](#live-capture-from-an-interface)).
 
 ## Use cases
 

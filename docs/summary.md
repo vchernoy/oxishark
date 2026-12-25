@@ -2,7 +2,9 @@
 
 Run `oxishark summary <file|->` to read a capture once and emit one compact
 JSON object. Standard input is `-`. Check the exit status before using the
-result. No packet payloads, hostnames or application text are included.
+result: a capture that ends in the middle of a packet is still summarised
+(what was read), but the status is the one `-T fields` gives for it (2, or 14
+when imitating tshark 4.6) and a warning goes to standard error. No packet payloads, hostnames or application text are included.
 IP addresses and port numbers can still be sensitive.
 
 ```sh

@@ -323,6 +323,12 @@ fn flush_option<'a>(
         "flush-interval" => opts.flush_interval = Some(interval(value, name)?),
         "stats-interval" => opts.stats_interval = Some(interval(value, name)?),
         _ if value.is_empty() => return Err(bad("--stats-file requires a file name")),
+        // Standard output is not implemented; do not create a file called "-" (#862).
+        _ if value == "-" => {
+            return Err(unsupported(
+                "--stats-file - (standard output) is not supported yet",
+            ));
+        }
         _ => opts.stats_file = Some(value.into()),
     }
     Ok(None)
