@@ -273,9 +273,9 @@ def gaps(data):
     out = [
         f"**Fields without an example.** tshark never printed {len(silent)} of the fields, so this "
         f"page says nothing about them: {per_protocol}. [All names](#fields-without-an-example).",
-        f"**Protocols without an example** (no frame matches the name as a filter in tshark either): "
-        f"{names(quiet)}. `make oracle` compares most of these and the DHCP options on packets built "
-        "in memory; the certificate protocols have their fields in the table above.",
+        "**Protocols without an example** (no frame matches the name as a filter in tshark "
+        f"either): {names(quiet)}. `make oracle` compares most of these and the DHCP options on "
+        "packets built in memory; the certificate protocols have their fields in the table above.",
         f"**Listed, but not accepted as a filter:** {names(refused)} ({issues([797])}).",
         "**Not decoded.** tshark also found these in the same captures, oxishark does not know "
         f"them: {names(others)}.",
