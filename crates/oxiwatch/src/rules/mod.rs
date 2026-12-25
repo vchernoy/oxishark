@@ -10,6 +10,7 @@
 //! used, by its column names, and `conn.log` itself is not changed. A rule may also read the alerts
 //! of the others (`alerts`), or look for a row of one log after a row of another (`sequence`).
 mod alerts;
+mod calc;
 mod expr;
 mod list;
 mod load;
@@ -681,7 +682,9 @@ impl Rules {
         text: &str,
         load: &mut dyn FnMut(&str) -> Result<String, String>,
     ) -> Result<Rules, RuleError> {
-        parse::parse(text, load)
+        let (mut rules, remarks) = parse::parse(text, load)?;
+        rules.notes.extend(remarks.iter().map(ToString::to_string));
+        Ok(rules)
     }
 
     /// What to tell the user about the rules, such as entries of a list file that were left out.

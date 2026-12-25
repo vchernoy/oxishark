@@ -369,3 +369,38 @@ fn wrong_options() {
     assert!(dir.join("dns.log").is_file());
     fs::remove_dir_all(dir).unwrap();
 }
+
+/// Conditions on two columns, with what `--ox-rules` says about them.
+#[test]
+fn rules_that_calculate() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let capture = root.join("web/examples/tls.pcap");
+    let dir = scratch("rules-calculate");
+    let file = dir.join("my.rules");
+    let run = |cond: &str| {
+        let text = format!("rule A {{\n log x509\n where {cond}\n above 0 }}");
+        fs::write(&file, text).unwrap();
+        let args = ["-q", "--ox-log-dir=-", "--ox-rules", file.to_str().unwrap()];
+        let out = oxishark(&capture, &args);
+        let alerts = String::from_utf8(out.stdout).unwrap();
+        let alerts = alerts.lines().filter(|l| !l.starts_with('#')).count();
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        (out.status.code(), alerts, stderr)
+    };
+    let quiet = String::new();
+    for (cond, alerts) in [
+        ("certificate.not_valid_before > ts", 1),
+        ("certificate.not_valid_before - 10000d > ts", 0),
+        ("certificate.not_valid_after < ts", 0),
+    ] {
+        assert_eq!(run(cond), (Some(0), alerts, quiet.clone()), "{cond}");
+    }
+    let (code, _, stderr) = run("certificate.subject - 1 > ts");
+    let want = "my.rules: line 3: in where: certificate.subject is a text: it cannot be";
+    assert!(code == Some(1) && stderr.contains(want), "{stderr}");
+    let (code, _, stderr) = run("certificate.subject == fingerprint");
+    let want = "note: ";
+    assert!(code == Some(0) && stderr.contains(want), "{stderr}");
+    assert!(stderr.contains("my.rules: line 3: in where: 'fingerprint' is the column"));
+    fs::remove_dir_all(dir).unwrap();
+}
