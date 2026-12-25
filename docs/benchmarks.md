@@ -250,10 +250,12 @@ Peak RSS, MiB, tshark / oxishark (source build), and conversations that oxishark
 
 - **Output:** on Linux byte-identical to tshark 4.2.2 in all six cells. On macOS none is identical, because tshark 5.0.0 is newer than
   the releases oxishark knows ([#822](https://github.com/vchernoy/oxishark/issues/822)), so those speedups are for a slightly
-  different output.
+  different output. There the output for `bigflows` with sessions on also differs from that of release 0.0.3.
 - **Noise:** on macOS the spread of a cell reaches 43%, so differences between the source build and the release there mean
-  nothing. On Linux it stays below 5% except for one cell of 0.2 s.
-- **Memory** on gen500 is 2.4 MiB higher than on 2026-12-23. It does not grow with the capture: twice the file needs the same.
+  nothing. On Linux it stays below 7% except for two cells of about 0.2 s (12% and 21%).
+- **Memory** on gen500 is 2.4 MiB higher than on 2026-12-23. It grows with the number
+  of conversations, not with the bytes, up to the limit of 100,000: files of 1, 2 and 4 GB from the same generator need 33, 60 and
+  109 MiB with sessions on, and the last one forgets 10,000 conversations.
 
 Instructions and allocations against release 0.0.3 (`Performance check` workflow, [run](https://github.com/vchernoy/oxishark/actions/runs/51702064662),
 the branch of #904 against `v0.0.3`, 20,000 frames, 1,000 conversations):

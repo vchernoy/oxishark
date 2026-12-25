@@ -105,7 +105,8 @@ jobs:
         if: needs.changes.outputs.rust == 'true'
 
   completion-macos:
-    # macOS ships bash 3.2 as /bin/bash; the bash completion script must load there (#603).
+    # What behaves differently on macOS: its /bin/bash is 3.2, and the bash completion script must
+    # load there (#603); live capture (#908).
     name: shell completion and live capture on macOS
     runs-on: macos-15
     needs: changes
