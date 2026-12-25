@@ -617,6 +617,19 @@ fn start_bytes(prog: &[Inst], at_start: bool) -> Option<Box<[bool; 256]>> {
             Inst::Split(a, b) => stack.extend([*a, *b]),
             Inst::Start if !at_start => {}
             Inst::Start | Inst::End | Inst::WordB(_) => stack.push(pc + 1),
+            // (by far the most frequent one in large patterns)
+            Inst::Byte(c, fold) => {
+                let other = if *fold {
+                    [c.to_ascii_lowercase(), c.to_ascii_uppercase()]
+                } else {
+                    [*c; 2]
+                };
+                for b in other {
+                    if let Some(hit) = set.get_mut(usize::from(b)) {
+                        *hit = true;
+                    }
+                }
+            }
             inst => {
                 // A lead byte may begin a longer character, which only a negated class takes.
                 let wide = matches!(inst, Inst::Class(_, true, _));
