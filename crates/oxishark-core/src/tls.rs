@@ -615,17 +615,20 @@ fn handshake(
     Ok(())
 }
 
-/// Whether a record starts with no message tshark can believe in: an unknown type or a length of
-/// 64 KiB and more. (A shorter record is always read.)
+/// Whether a record starts with no message tshark can believe in: an unknown type, a length of
+/// 64 KiB and more, or five zero bytes (the nonce of an encrypted `Finished`, where it is the
+/// number of the record). A record below 16 bytes is always read.
 fn looks_encrypted(record: &[u8]) -> bool {
-    !record.first().is_some_and(|&t| known_handshake(t)) || record.get(1) != Some(&0)
+    !record.first().is_some_and(|&t| known_handshake(t))
+        || record.get(1) != Some(&0)
+        || record.starts_with(&[0; 5])
 }
 
-/// Whether a record that may be encrypted starts with a whole hello in the clear. A message of 1024
-/// bytes and more is taken for encrypted data.
+/// Whether a record that may be encrypted starts with a hello in the clear, whole or its first
+/// part. A message of 1024 bytes and more is taken for encrypted data.
 fn starts_hello(record: &[u8]) -> bool {
     matches!(record.first(), Some(1 | 2))
-        && be24(record, 1).is_some_and(|n| n < 1024 && 4 + n <= record.len())
+        && be24(record, 1).is_some_and(|n| n < 1024)
         && be16(record, 4).is_some_and(version_ok)
 }
 
@@ -1020,6 +1023,24 @@ mod tests {
     }
 
     #[test]
+    fn a_record_with_a_zero_nonce_is_encrypted() {
+        // ClientKeyExchange, ChangeCipherSpec and an encrypted Finished in one segment: the nonce
+        // of the first encrypted record is the number 0.
+        let mut d = record(22, &message(16, &[7; 32]));
+        d.extend(record(20, &[1]));
+        let mut finished = vec![0; 8];
+        finished.extend([0xa5; 32]);
+        d.extend(record(22, &finished));
+        let v = run(&d, true, &mut State::default(), 0);
+        assert_eq!(get(&v, "tls.handshake"), ["1", "1"]);
+        assert_eq!(get(&v, "tls.handshake.type"), ["16"]);
+        // four zero bytes are a HelloRequest
+        finished[4] = 0xa5;
+        let v = run(&record(22, &finished), true, &mut State::default(), 0);
+        assert_eq!(get(&v, "tls.handshake.type"), ["0"]);
+    }
+
+    #[test]
     fn a_new_hello_after_change_cipher_spec_is_read() {
         let mut st = State::on_port(443, Compat::V42);
         let _ = run_in(1, &hello_with(23, &[]), true, &mut st, 0);
@@ -1032,12 +1053,18 @@ mod tests {
         assert_eq!(get(&v, "tls.handshake.type"), ["1"]);
         let v = run_in(5, &finished, true, &mut st, 0);
         assert_eq!(get(&v, "tls.handshake.type"), ["20"]);
+        // a hello that several records carry
+        let hello = hello_with(23, &[]);
+        let _ = run_in(6, &record(20, &[1]), true, &mut st, 0);
+        let _ = run_in(7, &record(22, &hello[5..25]), true, &mut st, 0);
+        let v = run_in(8, &record(22, &hello[25..]), true, &mut st, 0);
+        assert_eq!(get(&v, "tls.handshake.type"), ["1"]);
         // Only a hello of less than 1024 bytes, unless it is in the frame of the message.
         let mut large = vec![20, 3, 3, 0, 1, 1];
         large.extend(hello_with(21, &[0; 1100]));
-        let v = run_in(6, &large, true, &mut st, 0);
+        let v = run_in(9, &large, true, &mut st, 0);
         assert_eq!(get(&v, "tls.handshake.type"), ["1"]);
-        let v = run_in(7, &large, true, &mut st, 0);
+        let v = run_in(10, &large, true, &mut st, 0);
         assert_eq!(get(&v, "tls.handshake.type"), [] as [&str; 0]);
     }
 

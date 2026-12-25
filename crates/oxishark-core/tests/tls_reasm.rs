@@ -267,3 +267,43 @@ fn the_middle_of_a_record_is_not_http_whatever_it_spells() {
         ["tls  ", "  ", "tls:tcp.segments:tls 100,10 1,2,3"]
     );
 }
+
+/// A conversation on a port of the heuristic whose `ClientHello` is not in the capture: both
+/// directions count as the client's, also for a segment that starts with a `ChangeCipherSpec`,
+/// which the heuristic alone does not take.
+#[test]
+fn a_change_cipher_spec_counts_for_its_side_on_a_port_of_the_heuristic() {
+    let mut finished = vec![22, 3, 3, 0, 16, 20, 0, 0, 12];
+    finished.resize(21, 5);
+    let segments = [
+        (false, record(10)),
+        (true, vec![20, 3, 3, 0, 1, 1]),
+        (true, finished),
+    ];
+    let mut flows = Flows::new(Prefs::default(), Limits::default());
+    let mut next = [1, 1];
+    let mut out = Vec::new();
+    for (number, (back, payload)) in (1..).zip(&segments) {
+        let seq = next.get_mut(usize::from(*back)).expect("two sides");
+        let mut data = segment(*seq, payload);
+        *seq += u32::try_from(payload.len()).expect("small");
+        let ends = data.get_mut(12..24).expect("addresses and ports");
+        ends.copy_from_slice(if *back {
+            &[10, 0, 0, 2, 10, 0, 0, 1, 0x24, 0xe3, 0x9c, 0x41]
+        } else {
+            &[10, 0, 0, 1, 10, 0, 0, 2, 0x9c, 0x41, 0x24, 0xe3]
+        });
+        let fr = Frame {
+            number,
+            ts_sec: 1,
+            ts_nsec: 0,
+            orig_len: u32::try_from(data.len()).expect("small"),
+            linktype: 101,
+            data: &data,
+        };
+        let f = flows.dissect(&fr, Compat::V46);
+        let all = |n: &str| f.get_all(n).collect::<Vec<_>>().join(",");
+        out.push([all("tls.record.content_type"), all("tls.handshake.type")]);
+    }
+    assert_eq!(out, [["23", ""], ["20", ""], ["22", ""]]);
+}

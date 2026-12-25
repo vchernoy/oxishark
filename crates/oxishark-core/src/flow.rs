@@ -2157,7 +2157,7 @@ impl Conv {
                 (&joined[..], start)
             }
         };
-        let registered = seg.tls.unwrap_or(true);
+        let registered = seg.tls.unwrap_or(seg.tls_app != 0);
         let state = self.tls_state(seg.compat);
         if registered && state.app_port == 0 {
             state.app_port = seg.tls_app;
