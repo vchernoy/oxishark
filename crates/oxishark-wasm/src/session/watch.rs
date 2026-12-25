@@ -30,9 +30,9 @@ pub(super) struct Finished {
     conns: Vec<Conn>,
     /// `conn.log`, then each protocol log that has rows (the order of `oxiwatch`'s files).
     outputs: Vec<Output>,
-    /// The display filter of each connection, by uid, and for each certificate the filter of the
-    /// first connection that showed it, by fingerprint (a row of x509.log names no connection).
-    by_uid: HashMap<String, String>,
+    /// The place in `conns` of each connection, by uid, and for each certificate that of the first
+    /// connection that showed it, by fingerprint (a row of x509.log names no connection).
+    places: HashMap<Box<str>, usize>,
 }
 
 impl Finished {
@@ -44,6 +44,15 @@ impl Finished {
         let col = uid_column(o.spec);
         let cells = t.rows.iter();
         cells.filter_map(|&r| o.rows.get(r)?.get(col?)).collect()
+    }
+
+    /// The display filter for the connections that these cells name (a cell with `uids` names
+    /// several); empty when there are none.
+    fn selector(&self, cells: &[&str]) -> String {
+        let uids = cells.iter().flat_map(|cell| cell.split(','));
+        let places = uids.filter_map(|u| self.places.get(u));
+        let conns: Vec<&Conn> = places.filter_map(|&i| self.conns.get(i)).collect();
+        log::selector_of(&conns)
     }
 }
 
@@ -71,18 +80,16 @@ impl Watch {
         self.done.get_or_init(|| {
             let logs = std::mem::take(&mut *self.logs.borrow_mut());
             let (conns, outputs) = logs.finish_with_conns();
-            let mut by_uid: HashMap<String, String> = outputs
-                .first()
-                .map_or(&[][..], |o| &o.rows[..])
+            let mut places: HashMap<Box<str>, usize> = conns
                 .iter()
-                .zip(&conns)
-                .filter_map(|(row, c)| Some((row.get(1)?.to_string(), log::selector(c))))
+                .enumerate()
+                .map(|(i, c)| (c.uid.as_str().into(), i))
                 .collect();
-            by_certificate(&outputs, &mut by_uid);
+            by_certificate(&outputs, &mut places);
             Finished {
                 conns,
                 outputs,
-                by_uid,
+                places,
             }
         })
     }
@@ -93,7 +100,6 @@ impl Watch {
     /// (no rows and an empty `log` when the capture has none, as `oxiwatch --stdout --log dns`).
     pub(super) fn push_result(&self, out: &mut String) {
         let f = self.finished();
-        let by_uid = &f.by_uid;
         let conn = f.outputs.first().map_or(&[][..], |o| &o.rows[..]);
         out.push_str("\"kind\":\"conn\",\"rows\":[");
         push_rows(out, &log::SPEC, conn);
@@ -119,7 +125,7 @@ impl Watch {
                 .iter()
                 .find(|o| o.spec.path == spec.path)
                 .map_or(&[][..], |o| &o.rows[..]);
-            push_log(out, spec, rows, by_uid, &self.stamp);
+            push_log(out, spec, rows, f, &self.stamp);
         }
         out.push(']');
     }
@@ -167,7 +173,7 @@ impl Watch {
             for t in t.iter().chain(below.flatten()) {
                 uids.extend(f.uids(t));
             }
-            push_json_str(out, &selector(&uids.join(","), &f.by_uid));
+            push_json_str(out, &f.selector(&uids));
         }
         out.push_str("],\"triggers\":[");
         for (k, t) in triggers.iter().enumerate() {
@@ -195,7 +201,7 @@ impl Watch {
                     let _ = write!(out, ",\"alerts\":[{}]}}", alerts.join(","));
                 } else {
                     let _ = write!(out, ",\"rows\":{},\"selector\":", t.rows.len());
-                    push_json_str(out, &selector(&f.uids(t).join(","), &f.by_uid));
+                    push_json_str(out, &f.selector(&f.uids(t)));
                     out.push('}');
                 }
             }
@@ -512,9 +518,9 @@ fn blocks(file: &str) -> Vec<Block<'_>> {
     out
 }
 
-/// Adds the filter of the first connection in ssl.log whose certificate chains list each
+/// Adds the place of the first connection in ssl.log whose certificate chains list each
 /// fingerprint.
-fn by_certificate(outputs: &[Output], filters: &mut HashMap<String, String>) {
+fn by_certificate(outputs: &[Output], places: &mut HashMap<Box<str>, usize>) {
     let Some(ssl) = outputs.iter().find(|o| o.spec.path == "ssl") else {
         return;
     };
@@ -525,13 +531,13 @@ fn by_certificate(outputs: &[Output], filters: &mut HashMap<String, String>) {
         .collect();
     let uid = uid_column(ssl.spec);
     for row in &ssl.rows {
-        let Some(filter) = uid.and_then(|i| filters.get(row.get(i)?)).cloned() else {
+        let Some(&place) = uid.and_then(|i| places.get(row.get(i)?)) else {
             continue;
         };
         for fingerprint in chains.iter().filter_map(|&i| row.get(i)) {
             for f in fingerprint.split(',') {
-                if ![writer::UNSET, writer::EMPTY].contains(&f) && !filters.contains_key(f) {
-                    filters.insert(f.to_string(), filter.clone());
+                if ![writer::UNSET, writer::EMPTY].contains(&f) && !places.contains_key(f) {
+                    places.insert(f.into(), place);
                 }
             }
         }
@@ -577,7 +583,7 @@ fn push_log(
     out: &mut String,
     spec: &writer::LogSpec,
     rows: &[writer::Row],
-    by_uid: &HashMap<String, String>,
+    finished: &Finished,
     stamp: &str,
 ) {
     out.push_str("{\"name\":");
@@ -595,7 +601,7 @@ fn push_log(
             out.push(',');
         }
         let cell = uid.and_then(|i| row.get(i)).unwrap_or_default();
-        push_json_str(out, &selector(cell, by_uid));
+        push_json_str(out, &finished.selector(&[cell]));
     }
     out.push_str("],\"log\":");
     if rows.is_empty() {
@@ -604,26 +610,6 @@ fn push_log(
         push_json_str(out, &writer::text(spec, rows, stamp, stamp));
     }
     out.push('}');
-}
-
-/// The display filter for a row's `uid` (or `uids`, a set): its connection's, or the connections
-/// joined with `||`; empty when no connection has that uid.
-fn selector(uids: &str, by_uid: &HashMap<String, String>) -> String {
-    let mut parts: Vec<&str> = Vec::new();
-    for u in uids.split(',') {
-        match by_uid.get(u) {
-            Some(s) if !parts.contains(&s.as_str()) => parts.push(s),
-            _ => {}
-        }
-    }
-    match parts.as_slice() {
-        [one] => (*one).to_owned(),
-        many => many
-            .iter()
-            .map(|s| format!("({s})"))
-            .collect::<Vec<_>>()
-            .join(" || "),
-    }
 }
 
 #[cfg(test)]
@@ -778,6 +764,53 @@ mod tests {
         );
     }
 
+    /// Conditions on two columns, and what the page says about mistakes in them.
+    #[test]
+    fn columns_and_calculations() {
+        let (s, bytes) = pass("varied.pcap");
+        let text = "rule My::Same { where orig_pkts == resp_pkts; group uid; above 0 }
+                    rule My::Fast { where (orig_bytes + resp_bytes) * 8 / duration > 1000 * 1000
+                                    group uid; above 0 }";
+        let capture = oxishark_core::capture::read_capture(&bytes).unwrap_or_default();
+        let mut logs = Logs::default();
+        for f in &capture.frames {
+            logs.frame(f);
+        }
+        let rules = Rules::parse(text).unwrap_or_default();
+        let want = rules.notices(&logs.finish());
+        let off = "Conn::Repeated_Failures";
+        let got = s.stats_notices(off, "", text, vec![], vec![]);
+        let mut log = String::from("\"log\":");
+        let stamp = log::stamp(0);
+        push_json_str(
+            &mut log,
+            &writer::text(&rules::SPEC, &want.rows, &stamp, &stamp),
+        );
+        assert!(got.ends_with(&format!("{log}}}")), "{got}");
+        assert!(
+            got.contains("My::Same") && got.contains("My::Fast"),
+            "{got}"
+        );
+        for (cond, message) in [
+            (
+                "id.orig_h - 1 > 2",
+                "id.orig_h is an address: it cannot be calculated with",
+            ),
+            ("duration > orig_byte / 2", "unknown column 'orig_byte'"),
+        ] {
+            let text = format!("rule My::X {{\n where {cond}\n above 0 }}");
+            let got = s.stats_notices("", "", &text, vec![], vec![]);
+            let want = format!(
+                "{{\"ok\":false,\"message\":\"your rules: line 2: in where: {message} (conn.log)\"}}"
+            );
+            assert_eq!(got, want);
+        }
+        let text = "rule My::X {\n log http\n where username == password\n above 0 }";
+        let got = s.stats_notices("", "", text, vec![], vec![]);
+        let remark = "\"remark\":\"line 3: in where: 'password' is the column here";
+        assert!(got.contains(remark), "{got}");
+    }
+
     #[test]
     fn notices_equal_oxiwatch() {
         for (capture, fired) in [
@@ -865,9 +898,9 @@ mod tests {
         let (s, _) = pass("portscan.pcap");
         let lib = s.stats_library();
         assert!(lib.starts_with("{\"ok\":true,\"rules\":["), "{lib}");
-        // 3 built-in and 13 example rules; the same names are told apart by their keys.
+        // 3 built-in and 16 example rules; the same names are told apart by their keys.
         assert_eq!(lib.matches("\"source\":\"built-in\"").count(), 3, "{lib}");
-        assert_eq!(lib.matches("\"source\":\"example\"").count(), 13, "{lib}");
+        assert_eq!(lib.matches("\"source\":\"example\"").count(), 16, "{lib}");
         assert!(
             lib.contains("\"key\":\"Example::Scan::Port_Scan\""),
             "{lib}"
@@ -904,21 +937,90 @@ mod tests {
         assert!(bad.starts_with("{\"ok\":true"), "{bad}");
     }
 
+    /// Finishes a Connections pass over a capture of the repository.
+    fn connections(capture: &str) -> Session {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let bytes = std::fs::read(root.join(capture)).unwrap_or_default();
+        let mut s = Session::from_bytes(&bytes).unwrap_or_else(|_| unreachable!());
+        assert!(s.stats_begin("conn,0", "").starts_with("{\"ok\":true"));
+        while s.stats_progress()[2] == 0.0 {
+            assert!(s.stats_step(5) > 0);
+        }
+        s
+    }
+
+    /// The numbers of the frames that pass `filter`.
+    fn frames(s: &mut Session, filter: &str) -> Vec<u32> {
+        let set = s.set_filter(filter);
+        assert!(!set.contains("\"ok\":false"), "{filter}: {set}");
+        let hits = s.scan(0, s.frames());
+        hits.iter().map(|i| i + 1).collect()
+    }
+
+    #[test]
+    fn a_row_selects_its_own_packets() {
+        let mut reused = 0;
+        for (capture, repeats) in [
+            // Connections that timers, a reset or a close split on the same ports.
+            ("crates/oxiwatch/tests/data/conn_timers.pcap", 6),
+            ("crates/oxiwatch/tests/data/conn_tcp_history.pcap", 1),
+            ("crates/oxiwatch/tests/data/rules_events.pcap", 0),
+            ("web/examples/portscan.pcap", 0),
+            ("web/examples/teardown.pcap", 0),
+        ] {
+            let mut s = connections(capture);
+            let rows: Vec<(String, u64)> = {
+                let f = s.stats.as_ref().and_then(|r| r.watch()).unwrap().finished();
+                let one = |c: &Conn| (log::selector(c), c.pkts[0] + c.pkts[1]);
+                f.conns.iter().map(one).collect()
+            };
+            let mut seen = std::collections::HashSet::new();
+            let mut ends = std::collections::HashSet::new();
+            for (filter, packets) in &rows {
+                let own = frames(&mut s, filter);
+                assert_eq!(own.len() as u64, *packets, "{capture}: {filter}");
+                assert!(own.iter().all(|&n| seen.insert(n)), "{capture}: {filter}");
+                if !ends.insert(filter.split(" && frame.number").next()) {
+                    reused += 1;
+                }
+            }
+            assert_eq!(rows.len() - ends.len(), repeats, "{capture}");
+        }
+        assert_eq!(reused, 7);
+    }
+
+    #[test]
+    fn an_alert_selects_the_packets_of_all_its_rows() {
+        let mut s = connections("crates/oxiwatch/tests/data/conn_timers.pcap");
+        // Two connections from port 40005, before and after a reset.
+        let rule = "rule My::Split { where id.orig_p == 40005; group id.orig_h; above 1 }";
+        let off = "Conn::Repeated_Failures\nScan::Port_Scan\nDNS::NXDOMAIN_Storm";
+        let got = s.stats_notices(off, "", rule, vec![], vec![]);
+        let filter = "ip.addr == 10.5.0.1 && ip.addr == 10.5.0.2 && tcp.port == 40005 \
+                      && tcp.port == 80 && frame.number in {21..25, 26}";
+        assert!(
+            got.contains(&format!("\"selectors\":[\"{filter}\"]")),
+            "{got}"
+        );
+        assert_eq!(frames(&mut s, filter), [21, 22, 23, 24, 25, 26]);
+    }
+
     #[test]
     fn selectors_of_uids() {
-        let by_uid: HashMap<String, String> = [
-            ("Ca".to_owned(), "udp.port == 67".to_owned()),
-            ("Cb".to_owned(), "udp.port == 68".to_owned()),
-        ]
-        .into_iter()
-        .collect();
-        assert_eq!(selector("Ca", &by_uid), "udp.port == 67");
+        let s = connections("web/examples/dhcp.pcap");
+        let f = s.stats.as_ref().and_then(|r| r.watch()).unwrap().finished();
+        let uid = |i: usize| f.conns.get(i).map_or("", |c| c.uid.as_str());
+        let one = |i: usize| f.conns.get(i).map_or(String::new(), log::selector);
+        assert!(one(0).starts_with("ip.addr == ") && one(0) != one(1));
+        assert_eq!(f.selector(&[uid(0)]), one(0));
+        let both = format!("({}) || ({})", one(0), one(1));
+        assert_eq!(f.selector(&[uid(0), uid(1), uid(0)]), both);
         assert_eq!(
-            selector("Ca,Cb,Ca", &by_uid),
-            "(udp.port == 67) || (udp.port == 68)"
+            f.selector(&[format!("{},{}", uid(0), uid(1)).as_str()]),
+            both
         );
-        assert_eq!(selector("-", &by_uid), "");
-        assert_eq!(selector("", &by_uid), "");
+        assert_eq!(f.selector(&["-", ""]), "");
+        assert_eq!(f.selector(&[]), "");
     }
 
     #[test]
@@ -940,18 +1042,16 @@ mod tests {
             .find(|s| s.path == "ssl")
             .unwrap();
         assert_eq!(spec.fields[15].0, "cert_chain_fps");
-        let mut filters: HashMap<String, String> = [("Ca", "a"), ("Cb", "b")]
-            .map(|(k, v)| (k.to_owned(), v.to_owned()))
-            .into();
+        let mut places: HashMap<Box<str>, usize> = [("Ca".into(), 0), ("Cb".into(), 1)].into();
         by_certificate(
             &[Output {
                 spec,
                 rows: rows.into_iter().map(writer::Row::from).collect(),
             }],
-            &mut filters,
+            &mut places,
         );
-        let mut got: Vec<_> = filters.iter().map(|(k, v)| format!("{k}={v}")).collect();
+        let mut got: Vec<_> = places.iter().map(|(k, v)| format!("{k}={v}")).collect();
         got.sort();
-        assert_eq!(got, ["Ca=a", "Cb=b", "aa=a", "bb=a", "cc=b", "dd=b"]);
+        assert_eq!(got, ["Ca=0", "Cb=1", "aa=0", "bb=0", "cc=1", "dd=1"]);
     }
 }

@@ -87,7 +87,7 @@ lines (`#open`/`#close` are the current UTC time, as Zeek writes the local time)
 | `ts`, `duration` | first packet; time of the latest packet minus the first, as doubles. TCP packets after both sides have closed (FIN or RST) do not extend it. Times are cut to microseconds (Zeek reads captures with microsecond precision). A zero duration (one packet) leaves `duration` and the byte counts unset (`-`). |
 | `uid` | `C` + 17 base-62 characters, derived from the connection, so the same capture always gives the same ids. Zeek's are random; they are never compared. |
 | `id.*`, `proto` | the outermost IP and transport headers, read as Zeek reads them: the protocol the IP header names, at the place its header length says (IPv4 addresses from the header, not the last hop of a source route). ICMP uses the type and the reply type as ports (8/0, 13/14, 15/16, 17/18; ICMPv6 128/129, 133/134, 135/136), otherwise type and code. Other IP protocols, and an IPv6 extension header cut short, are `unknown_transport` with ports 0. |
-| originator | the sender of the first packet, unless: it comes from one of Zeek's `likely_server_ports` and goes to one that is not (TCP: not a plain SYN; both likely: towards the lower port), which flips it at once (`^` first in `history`); a TCP connection that starts with a SYN-ACK is flipped when an ACK or data follows (`^h`); an ICMP reply seen first; a UDP connection on a DNS port whose first message, from the originator, is a DNS response (`^` after the first letter; the counters stay). |
+| originator | the sender of the first packet, unless: it comes from one of Zeek's `likely_server_ports` and goes to one that is not (TCP: not a plain SYN; both likely: towards the lower port), which flips it at once (`^` first in `history`); a TCP connection that starts with a SYN-ACK is flipped when an ACK or data follows (`^h`); an ICMP reply seen first; a UDP connection on a DNS port whose first message, from the originator, is a DNS response (`^` after the first letter; the counters stay). A connection to `255.255.255.255` is not flipped for its ports: the sender stays the originator (`IPBasedAnalyzer::NewConn` in Zeek's `src/packet_analysis/protocol/ip/IPBasedAnalyzer.cc`). |
 | `service` | what the analyzer of a protocol log recognised in the connection: `dns`, `http`, `ssl`, `ssh`, `ftp`, `ftp-data`, `dhcp` or `ntp` (see the sections on these logs). |
 | `orig_bytes`, `resp_bytes` | TCP: the sequence space each side used, from its first sequence number to the highest one sent or acknowledged (SYN and FIN not counted); UDP: the sum of the UDP length fields minus 8; ICMP: bytes after the 8-byte header. |
 | `conn_state` | TCP: Zeek's endpoint states (inactive, SYN sent, SYN-ACK sent, partial, established, closed, reset) moved by every segment, then mapped to `S0`, `S1`, `SF`, `REJ`, `S2`, `S3`, `RSTO`, `RSTR`, `RSTOS0`, `RSTRH`, `SH`, `SHR`, `OTH` as Zeek's `conn_state` script function does. UDP: `SF` when both sides sent, `S0` (originator only), `SHR` (responder only), `OTH` (neither: a UDP length below 8 does not count). ICMP and others: `OTH`. |
@@ -159,7 +159,8 @@ this repository, most of them synthetic edge cases (Zeek reads 135; it refuses t
 Most of the missing `conn.log` rows have an extra row beside them: the connection is there with originator and
 responder exchanged. That is so for 25 DNS connections over TCP that start with the answer (#642, and 25 of the
 missing `dns.log` rows), 29 DHCP broadcasts (#643), 2 NTP connections (#644) and most of the 18 ICMP and ICMPv6
-rows. The rest are link layers that Zeek decodes differently (see below).
+rows. The rest are link layers that Zeek decodes differently (see below). The 29 DHCP rows have been fixed since
+that run.
 
 `tests/zeek.rs` keeps Zeek's logs for 15 captures (`tests/data/*.zeek-conn.log`, the generated
 captures next to them) and fails on any new difference.
@@ -197,8 +198,8 @@ handling):
   other, so a handshake, data and close read at a glance;
 - sorting by any column; the page's display filter restricts the frames counted (filters on
   connection columns such as `conn_state == "REJ"` would come later);
-- clicking a connection sets a display filter for its packets (both addresses and both ports;
-  connections split by timeouts on the same ports are not told apart yet);
+- clicking a connection sets a display filter for its packets: both addresses, both ports and the
+  range of its frame numbers, `frame.number in {first..last}` (see [below](#the-packets-of-a-row));
 - a "Download conn.log" button that saves the exact text `oxiwatch` writes, for Zeek tooling;
 - a **Log** picker for the protocol logs of the same pass (`dns.log`, `http.log`, `ssl.log`,
   `x509.log`, `files.log`, `ftp.log`, `ssh.log`, `dhcp.log`, the NTP logs): Zeek's columns, sorting, a download of the same text as
@@ -206,6 +207,31 @@ handling):
   (by `uid`, or every connection of a `dhcp.log` row's `uids`; an `x509.log` row names none and leads to the
   first connection whose chain in `ssl.log` lists its fingerprint). The rows come from
   `Logs::finish_with_conns`, so they are the ones `oxiwatch` writes at the end of the capture.
+
+### The packets of a row
+
+Several connections may use the same addresses and ports, one after the other. `oxiwatch` keeps the
+numbers of the first and the last frame of each (`Conn::frames`, 12 bytes; no column of a log shows
+them), and `log::selector` adds them to the filter.
+
+Between connections on the same endpoints this is exact: every packet goes to the one connection
+that is open on them, so their frames never overlap, also when a late packet of the old connection
+comes after the SYN of the new one. Such a packet counts for the new row, as in Zeek, and is among
+the packets that the row shows. `tcp.stream` would not do: it goes on where Zeek's timers have
+split a connection. A fragmented datagram counts from its first fragment on, which may come before the
+last frame of the connection before.
+
+On the captures in this repository 2699 of 2731 rows select exactly the frames that they count
+(2477 with addresses and ports alone). The others still show packets of the same time from
+
+- a connection between the same hosts with the two ports exchanged (`A:1 > B:2` and `B:1 > A:2`), or
+  of another ICMP type;
+- frames with these addresses and ports that no row counts, as Zeek drops them (a wrong length in the
+  header, for example).
+
+An alert or a `dhcp.log` row of several connections selects the packets of all of them. The ranges of
+connections on the same endpoints are in one list: `frame.number in {21..25, 26}`. For more than 1000
+connections the filter has only the addresses and ports, as it would become too long.
 
 ## dns.log
 
@@ -725,7 +751,10 @@ rule Scan::Port_Scan {
   compared as numbers when both sides read as numbers (`id.resp_p < 1024`, `duration >= 0.5`; an
   unset `-` is never a number), as address ranges when the value is a CIDR block
   (`id.orig_h in 10.0.0.0/8`, `id.resp_h == 192.168.0.0/16`), as addresses when both are
-  addresses, and otherwise as text (`conn_state == REJ`, `local_orig == T`).
+  addresses, and otherwise as text (`conn_state == REJ`, `local_orig == T`). `<` and the others need
+  a number on the right; for a duration also `5m` and the like.
+- A condition can also compare two columns and calculate, see
+  [Columns and calculations](#columns-and-calculations).
 - `matches "<pattern>"` in a condition: the cell has a match of the regular expression anywhere in
   it, in the syntax of oxishark's display filters (any case unless the pattern has `(?-i)`; time
   grows linearly with the text for every pattern). Backslashes in the pattern stand as they are.
@@ -751,6 +780,53 @@ rule Scan::Port_Scan {
   row that crossed the threshold (`{{`/`}}` for literal braces). The default `msg` says
   what was counted, the value, the threshold, the group and the window. `sub` is `-` when not
   given.
+
+### Columns and calculations
+
+Both sides of a comparison may be columns, and may calculate with numbers, times and durations:
+
+```
+where certificate.not_valid_after < ts                  # expired when it was seen
+where certificate.not_valid_after < ts + 30d            # expires within 30 days (or has expired)
+where certificate.not_valid_before > ts                 # not valid yet
+where certificate.subject == certificate.issuer         # subject and issuer are the same
+where orig_bytes * 8 / duration > 50000000              # faster than 50 Mbit/s
+where (orig_bytes + resp_bytes) * 8 / duration > 50000000
+where any(san.dns) == certificate.issuer
+```
+
+- **A bare word that is a column of the log is the column; a word in quotes is a text.** This holds on
+  both sides of `==`, `!=`, `<`, `<=`, `>`, `>=`, `contains`, `startswith` and `endswith`. In a set
+  (`in {a, b}`) every word is a text.
+- `+`, `-`, `*`, `/` and parentheses, with `*` and `/` first. `+`, `-` and `/` need **spaces around
+  them**, because a bare word may contain them (`x-y`, `text/html`, `10.0.0.0/8`): `ts+30d` is one
+  word, and an error.
+- Numbers are the `count`, `port` and `double` columns and `len(..)`; times and durations are the
+  `time` and `interval` columns, and durations such as `30d`, `5m` or `200ms`. With a time or a
+  duration, a plain number is seconds (`duration > 0.5`, `ts + 60`).
+- A time minus a time is a duration, a time plus or minus a duration is a time. Durations are added,
+  subtracted, and multiplied and divided by numbers; a duration divided by a duration is a number, and
+  a number divided by a duration is a number per second. Anything else, such as `ts * 2`, is an error.
+- Times are compared to the microsecond, also after adding and subtracting. Other calculations are
+  those of 64-bit floating-point numbers, so `duration / 3 * 3 == duration` may not hold.
+- **No value, no match.** The condition does not hold, whatever the operator, when a column that it
+  compares or calculates with is unset or `(empty)`, or when the result is no finite number (a division
+  by zero). So `a != b` for two columns needs both to be set, and `not a == b` does not. For
+  one column and a value nothing has changed: `duration != 5` holds for an unset cell.
+- Texts and `T`/`F` can only be equal or not (and texts searched). An address equals an address in any
+  spelling, and also a text column that holds one (`host == id.resp_h`: a request to a bare address).
+- A list column stands on the left, as `any(<column>)`.
+- Mistakes stop with file and line: an unknown column, a text or an address in a calculation, a number
+  or time compared with a text (`id.resp_p == ssh`), a time compared with a duration, a division by a
+  zero that is written there.
+- A word that may be meant in the other way is noted on the standard error (in the web page, under the
+  rules), and the rule runs: a column such as `password` compared with a text column, or any
+  column after `contains`, `startswith` and `endswith` (up to 0.0.4 these words were the text), a
+  column's name in a set, a word that begins like a column (`id.source`), and an address or `T`/`F`
+  column compared with something it can never equal. Quotes make all but the last a text, without a
+  note.
+- Limits: 100 levels of parentheses and `not`, 100 numbers and columns in a calculation. A chain of
+  `and` or `or` may have any length.
 
 ### Lists
 
@@ -889,7 +965,7 @@ oxiwatch -r capture.pcap --rules rules/examples.rules --rules rules/combined.rul
 - Several notices at the same time are written in the order of the rules in the file, those of
   rules over alerts last.
 - The cells of a log are made once for all rules that read it, so rules that do not match cost
-  little: on 80,000 connections, 50 such rules add 40 to 60% to the run (they were 10 times the run,
+  little, and conditions that calculate cost about as much as others: on 80,000 connections, 50 such rules add 40 to 60% to the run (they were 10 times the run,
   #777).
 
 ### notice.log columns
@@ -928,6 +1004,12 @@ rule fired, as Zeek does.
 | `HTTP::SQL_Injection_Attacker` | http | requests with SQL behind a quote in a parameter per client, above 50 in 5 min |
 | `SSH::Password_Guessing` | ssh | connections that reached the key exchange and did not log in per client, above 30 in 30 min (broader than Zeek's rule of this name, see the comment in the file) |
 | `DNS::Many_Long_Names` | dns | distinct names of more than 60 characters per client, above 50 in 5 min |
+| `SSL::Certificate_Expired` | x509 | certificates that had expired when they were seen |
+| `SSL::Certificate_Expires_Soon` | x509 | certificates that were valid and expire within 30 days |
+| `SSL::Certificate_Not_Valid_Yet` | x509 | certificates that were seen before they are valid |
+
+x509.log has no addresses, so the three alerts about certificates name the certificate and have no `src`;
+the web page opens the connection that showed it.
 
 `SSH::Many_Connections` counts connections, not failed logins. The login result in `ssh.log` is a guess
 from packet sizes, and in the recordings of OpenSSH 9.6 (`tests/data/zeek_ssh_live.pcap.gz`) a wrong password
@@ -1329,8 +1411,6 @@ capture with Zeek's `dhcp.log` and `conn.log`.
 
 ### Known differences
 
-- `conn.log` turns a server's broadcast to `255.255.255.255` around; Zeek keeps the server as the
-  originator (#643). `dhcp.log` is not affected.
 - After a message that fails in the middle of its options Zeek keeps the options read so far for
   the next message of that direction; this is not reproduced, but Zeek stops the analyzer after
   such a message unless the connection carried more than 10 KiB.

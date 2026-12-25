@@ -9,7 +9,7 @@ use crate::packet::{Packet, TCP_ACK, TCP_SYN, Transport};
 use crate::tcp::{History, Scaled, Segment, Signals, State, Tcp};
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, VecDeque};
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr};
 
 /// Zeek's default inactivity timeouts, in nanoseconds.
 const TCP_TIMEOUT: u64 = 300_000_000_000;
@@ -189,9 +189,39 @@ pub struct Conn {
     pub missed: u64,
     /// Order of creation, to break ties in the output.
     pub index: u64,
+    /// The frames of the first and of the latest packet ([`Conn::frames`]).
+    first_frame: FrameNumber,
+    last_frame: FrameNumber,
     /// The connection id (`uid` column), fixed when the connection is created so that the rows
     /// of other logs can name it.
     pub uid: Uid,
+}
+
+impl Conn {
+    /// The numbers in the file (`frame.number`) of the connection's first frame and of its last one,
+    /// whatever that frame added to the other columns: a packet after both sides have closed, or
+    /// one with a bad checksum, counts here too. A fragmented datagram counts from its first
+    /// fragment. The connections of one pair of endpoints follow each other, so their frames do not
+    /// overlap, except that a datagram's fragments may start before the previous connection ends.
+    #[must_use]
+    pub fn frames(&self) -> (u64, u64) {
+        (self.first_frame.get(), self.last_frame.get())
+    }
+}
+
+/// A frame number in six bytes, which keeps [`Conn`] small: captures have fewer than 2^48 frames.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FrameNumber([u8; 6]);
+
+impl FrameNumber {
+    fn new(n: u64) -> Self {
+        let [_, _, n @ ..] = n.min((1 << 48) - 1).to_be_bytes();
+        FrameNumber(n)
+    }
+
+    fn get(self) -> u64 {
+        self.0.iter().fold(0, |n, b| n << 8 | u64::from(*b))
+    }
 }
 
 /// A connection id: `C` and 17 base-62 characters (see [`crate::log::uid`]).
@@ -479,7 +509,11 @@ impl Table {
         let new = found.is_none();
         let index = found.unwrap_or_else(|| {
             let index = self.conns.len() as u64 + 1;
-            let flipped = reply || flipped_at_start(p, sender.1, receiver.1);
+            // Zeek does not turn a connection to 255.255.255.255 around: nobody there can have
+            // opened it (observed for UDP, #643; for every protocol in `IPBasedAnalyzer::NewConn`
+            // of its `src/packet_analysis/protocol/ip/IPBasedAnalyzer.cc`).
+            let broadcast = receiver.0 == IpAddr::V4(Ipv4Addr::BROADCAST);
+            let flipped = reply || (!broadcast && flipped_at_start(p, sender.1, receiver.1));
             let (orig, resp) = if flipped {
                 (receiver, sender)
             } else {
@@ -515,6 +549,7 @@ impl Table {
                 pkts: 0,
             };
         };
+        conn.last_frame = FrameNumber::new(p.frame);
         let side = usize::from(sender != conn.orig);
         let side = update(conn, live, &mut self.timers, side, p, self.checksums);
         for (at, timer) in self.timers.drain(..) {
@@ -683,6 +718,8 @@ fn begin(
         history: String::new(),
         missed: 0,
         index,
+        first_frame: FrameNumber::new(p.first_frame),
+        last_frame: FrameNumber::new(p.frame),
         uid: Uid([b'0'; 18]),
     };
     conn.uid = crate::log::uid(&conn);
@@ -1101,6 +1138,8 @@ mod tests {
 
     fn datagram(at: u64, client: u32) -> Packet {
         Packet {
+            frame: at,
+            first_frame: at,
             ts: at * 1_000_000_000,
             src: IpAddr::from((0x0a00_0000 + client).to_be_bytes()),
             dst: IpAddr::from([192, 168, 0, 1]),
@@ -1120,6 +1159,122 @@ mod tests {
             dns_head: None,
             frag: None,
             data: None,
+        }
+    }
+
+    /// A TCP segment as frame number `n`, a second after the one before it.
+    fn segment(n: u64, from: ([u8; 4], u16), to: ([u8; 4], u16), flags: u16, seq: u32) -> Packet {
+        Packet {
+            src: IpAddr::from(from.0),
+            dst: IpAddr::from(to.0),
+            ip_proto: 6,
+            transport: Transport::Tcp {
+                sport: from.1,
+                dport: to.1,
+                flags,
+                seq,
+                ack: 0,
+                window: 1000,
+                len: 0,
+                captured: true,
+                bad_header: false,
+            },
+            ..datagram(n, 0)
+        }
+    }
+
+    #[test]
+    fn frames_of_connections_on_the_same_ports() {
+        use crate::packet::TCP_FIN;
+        let (a, b) = (([10, 0, 0, 1], 4000), ([10, 0, 0, 2], 7777));
+        let mut t = Table::default();
+        for p in [
+            segment(3, a, b, TCP_SYN, 100),
+            segment(4, b, a, TCP_SYN | TCP_ACK, 500),
+            segment(5, a, b, TCP_ACK, 101),
+            segment(6, a, b, TCP_FIN | TCP_ACK, 101),
+            segment(7, b, a, TCP_FIN | TCP_ACK, 501),
+            // Both sides have closed: no longer duration, but the packet is the connection's.
+            segment(9, a, b, TCP_ACK, 102),
+            // The ports are used again. A late packet of the old connection counts for the new one,
+            // as in Zeek, so the new one's frames hold it.
+            segment(10, a, b, TCP_SYN, 90_000),
+            segment(11, b, a, TCP_ACK, 502),
+            segment(12, b, a, TCP_SYN | TCP_ACK, 70_000),
+        ] {
+            t.add(&p);
+        }
+        let rows = t.finish();
+        let got: Vec<_> = rows
+            .iter()
+            .map(|c| (c.frames(), c.pkts, c.last / 1_000_000_000))
+            .collect();
+        assert_eq!(got, [((3, 9), [4, 2], 7), ((10, 12), [1, 2], 12)]);
+        let filters: Vec<_> = rows.iter().map(crate::log::selector).collect();
+        let ends =
+            "ip.addr == 10.0.0.1 && ip.addr == 10.0.0.2 && tcp.port == 4000 && tcp.port == 7777";
+        assert_eq!(filters[0], format!("{ends} && frame.number in {{3..9}}"));
+        assert_eq!(filters[1], format!("{ends} && frame.number in {{10..12}}"));
+        // Both together, one of them twice.
+        assert_eq!(
+            crate::log::selector_of(&[&rows[1], &rows[0], &rows[1]]),
+            format!("{ends} && frame.number in {{10..12, 3..9}}")
+        );
+        assert_eq!(crate::log::selector_of(&[]), "");
+    }
+
+    #[test]
+    fn many_connections_make_a_filter_without_frames() {
+        let mut t = Table::default();
+        for client in 0..1001 {
+            t.add(&datagram(10, client));
+        }
+        let rows = t.finish();
+        let rows: Vec<&Conn> = rows.iter().collect();
+        let some = crate::log::selector_of(&rows[1..]);
+        assert_eq!(some.matches(" && frame.number == 10)").count(), 1000);
+        let all = crate::log::selector_of(&rows);
+        assert_eq!(all.matches("udp.port == 9999)").count(), 1001);
+    }
+
+    #[test]
+    fn frame_numbers() {
+        for n in [0, 1, 255, 1 << 32, (1 << 48) - 1] {
+            assert_eq!(FrameNumber::new(n).get(), n);
+        }
+        assert_eq!(FrameNumber::new(u64::MAX).get(), (1 << 48) - 1);
+    }
+
+    #[test]
+    fn broadcasts_are_not_turned_around() {
+        let sent = |dst: [u8; 4], tcp: bool| {
+            let mut p = datagram(1, 1);
+            if tcp {
+                p = segment(1, ([10, 0, 0, 1], 80), (dst, 68), TCP_ACK, 1);
+            } else {
+                p.dst = IpAddr::from(dst);
+                p.transport = Transport::Udp {
+                    sport: 67,
+                    dport: 68,
+                    payload: 4,
+                    ulen: Some(12),
+                    bad: false,
+                };
+            }
+            let mut t = Table::default();
+            t.add(&p);
+            let rows = t.finish();
+            (
+                rows[0].orig == (p.src, if tcp { 80 } else { 67 }),
+                rows[0].history.clone(),
+            )
+        };
+        for tcp in [false, true] {
+            let letter = if tcp { "A" } else { "D" };
+            assert_eq!(sent([255; 4], tcp), (true, letter.to_owned()));
+            let turned = (false, format!("^{}", letter.to_lowercase()));
+            assert_eq!(sent([224, 0, 0, 9], tcp), turned);
+            assert_eq!(sent([10, 0, 0, 255], tcp), turned);
         }
     }
 
