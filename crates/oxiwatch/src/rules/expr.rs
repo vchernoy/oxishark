@@ -4,8 +4,11 @@
 //!
 //! Cells are Zeek's text (`-` unset, `(empty)` empty, sets joined by `,`), so values are compared
 //! as text, as numbers when both sides read as numbers, and as address ranges when the value is a
-//! CIDR block.
+//! CIDR block. Two columns can be compared too, and numbers and times calculated with
+//! ([`super::calc`]): a bare word that is a column's name is the column.
+use super::calc::{self, Arith, Calc, Num, Sum, Unit};
 use super::list::List;
+use super::parse::duration;
 use oxishark_filter::regex::Regex;
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -15,14 +18,18 @@ use std::sync::Arc;
 /// A parsed condition.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Expr {
-    /// Both hold.
-    And(Box<Expr>, Box<Expr>),
-    /// Either holds.
-    Or(Box<Expr>, Box<Expr>),
+    /// All hold. A long chain is one list, not nested, so that it needs no deep stack.
+    All(Vec<Expr>),
+    /// One holds.
+    AnyOf(Vec<Expr>),
     /// The inner condition does not hold.
     Not(Box<Expr>),
     /// The operand compared with a value.
     Cmp(Operand, Op, Value),
+    /// The operand compared with another column, as texts or addresses; both have to be set.
+    Columns(Operand, Op, usize, Same),
+    /// Two calculations compared.
+    Calc(Box<Calc>),
     /// The operand equals one of the values.
     In(Operand, Vec<Value>),
     /// The operand is in a named list.
@@ -57,14 +64,7 @@ impl Operand {
         match self {
             Operand::Cell(_) => test(cell),
             Operand::Any(_) => is_set(cell) && cell.split(',').any(|e| e != "-" && test(e)),
-            Operand::Len(_, list) => {
-                let len = match (is_set(cell), list) {
-                    (false, _) => 0,
-                    (true, true) => cell.split(',').count(),
-                    (true, false) => cell.chars().count(),
-                };
-                test(&len.to_string())
-            }
+            Operand::Len(_, list) => test(&calc::len(cell, list).to_string()),
         }
     }
 }
@@ -85,6 +85,79 @@ pub(crate) enum Op {
     Contains,
     StartsWith,
     EndsWith,
+}
+
+impl Op {
+    /// As it is written.
+    fn sign(self) -> &'static str {
+        match self {
+            Op::Eq => "==",
+            Op::Ne => "!=",
+            Op::Lt => "<",
+            Op::Le => "<=",
+            Op::Gt => ">",
+            Op::Ge => ">=",
+            Op::Contains => "contains",
+            Op::StartsWith => "startswith",
+            Op::EndsWith => "endswith",
+        }
+    }
+
+    /// Whether it looks for a part of a text.
+    fn searches(self) -> bool {
+        matches!(self, Op::Contains | Op::StartsWith | Op::EndsWith)
+    }
+
+    /// `b op a` for `a op b`.
+    fn flipped(self) -> Op {
+        match self {
+            Op::Lt => Op::Gt,
+            Op::Le => Op::Ge,
+            Op::Gt => Op::Lt,
+            Op::Ge => Op::Le,
+            op => op,
+        }
+    }
+
+    /// Whether `a op b` holds for numbers.
+    pub(super) fn orders(self, a: f64, b: f64) -> bool {
+        #[allow(clippy::float_cmp)]
+        match self {
+            Op::Eq => a == b,
+            Op::Ne => a != b,
+            Op::Lt => a < b,
+            Op::Le => a <= b,
+            Op::Gt => a > b,
+            Op::Ge => a >= b,
+            Op::Contains | Op::StartsWith | Op::EndsWith => false,
+        }
+    }
+}
+
+/// How two cells are equal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Same {
+    /// The same text.
+    Text,
+    /// The same text or the same address (`::1` and `0:0::1`).
+    Address,
+}
+
+impl Same {
+    fn holds(self, op: Op, a: &str, b: &str) -> bool {
+        let same = || {
+            let address = |s: &str| s.parse::<IpAddr>().ok();
+            a == b || self == Same::Address && address(a).is_some_and(|a| address(b) == Some(a))
+        };
+        match op {
+            Op::Eq => same(),
+            Op::Ne => !same(),
+            Op::Contains => a.contains(b),
+            Op::StartsWith => a.starts_with(b),
+            Op::EndsWith => a.ends_with(b),
+            Op::Lt | Op::Le | Op::Gt | Op::Ge => false,
+        }
+    }
 }
 
 /// A literal on the right of a comparison.
@@ -110,6 +183,16 @@ impl Value {
             number,
             net,
             addr,
+        }
+    }
+
+    /// The value of a calculation without columns.
+    fn of(number: f64) -> Self {
+        Value {
+            text: number.to_string(),
+            number: Some(number),
+            net: None,
+            addr: None,
         }
     }
 
@@ -162,10 +245,12 @@ impl Expr {
     /// Gives `take` every column that the condition reads.
     pub(crate) fn columns(&self, take: &mut impl FnMut(usize)) {
         match self {
-            Expr::And(a, b) | Expr::Or(a, b) => {
-                a.columns(take);
-                b.columns(take);
+            Expr::All(e) | Expr::AnyOf(e) => e.iter().for_each(|e| e.columns(take)),
+            Expr::Columns(o, _, i, _) => {
+                take(o.column());
+                take(*i);
             }
+            Expr::Calc(calc) => calc.columns(take),
             Expr::Not(a) => a.columns(take),
             Expr::Set(i) => take(*i),
             Expr::In(o, _) | Expr::Cmp(o, _, _) | Expr::Listed(o, _) | Expr::Matches(o, _) => {
@@ -178,10 +263,7 @@ impl Expr {
     /// a `not`.
     pub(crate) fn wanted(&self, column: usize, take: &mut impl FnMut(&str)) {
         match self {
-            Expr::And(a, b) | Expr::Or(a, b) => {
-                a.wanted(column, take);
-                b.wanted(column, take);
-            }
+            Expr::All(e) | Expr::AnyOf(e) => e.iter().for_each(|e| e.wanted(column, take)),
             Expr::In(Operand::Cell(i), values) if *i == column => {
                 for v in values {
                     take(&v.text);
@@ -195,12 +277,17 @@ impl Expr {
     /// Whether the condition holds for a row (cells in the order of the log's columns).
     pub(crate) fn matches(&self, row: &[Cow<'_, str>]) -> bool {
         match self {
-            Expr::And(a, b) => a.matches(row) && b.matches(row),
-            Expr::Or(a, b) => a.matches(row) || b.matches(row),
+            Expr::All(e) => e.iter().all(|e| e.matches(row)),
+            Expr::AnyOf(e) => e.iter().any(|e| e.matches(row)),
             Expr::Not(a) => !a.matches(row),
             Expr::Set(i) => row.get(*i).is_some_and(|c| is_set(c)),
             Expr::In(o, values) => o.holds(row, |c| values.iter().any(|v| v.equals(c))),
             Expr::Cmp(o, op, v) => o.holds(row, |c| compare(c, *op, v)),
+            Expr::Columns(o, op, i, same) => row
+                .get(*i)
+                .filter(|b| is_set(b))
+                .is_some_and(|b| o.holds(row, |a| is_set(a) && same.holds(*op, a, b))),
+            Expr::Calc(calc) => calc.matches(row),
             Expr::Listed(o, list) => o.holds(row, |c| is_set(c) && list.has(c)),
             Expr::Matches(o, regex) => o.holds(row, |c| is_set(c) && regex.is_match(c.as_bytes())),
         }
@@ -253,8 +340,8 @@ fn pattern(src: &str) -> Result<(String, usize), String> {
 }
 
 fn tokens(src: &str) -> Result<Vec<Tok>, String> {
-    const SYMS: [&str; 14] = [
-        "==", "!=", "<=", ">=", "&&", "||", "<", ">", "!", "(", ")", "{", "}", ",",
+    const SYMS: [&str; 15] = [
+        "==", "!=", "<=", ">=", "&&", "||", "<", ">", "!", "(", ")", "{", "}", ",", "*",
     ];
     let mut out = Vec::new();
     let mut rest = src;
@@ -323,10 +410,86 @@ pub(super) struct Names<'a> {
     pub(super) lists: &'a HashMap<String, Arc<List>>,
 }
 
+/// What the cells of a column hold, to tell a comparison that makes sense from one that never
+/// holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Number,
+    Time,
+    Duration,
+    Text,
+    Address,
+    Bool,
+    List,
+}
+
+impl Kind {
+    /// The kind of a column with this Zeek type.
+    fn of(ty: &str) -> Kind {
+        match ty {
+            "count" | "int" | "double" | "port" => Kind::Number,
+            "time" => Kind::Time,
+            "interval" => Kind::Duration,
+            "addr" => Kind::Address,
+            "bool" => Kind::Bool,
+            _ if ty.starts_with("set[") || ty.starts_with("vector[") => Kind::List,
+            _ => Kind::Text,
+        }
+    }
+
+    /// What a calculation has for it.
+    fn unit(self) -> Option<Unit> {
+        match self {
+            Kind::Number => Some(Unit::Number),
+            Kind::Time => Some(Unit::Time),
+            Kind::Duration => Some(Unit::Duration),
+            Kind::Text | Kind::Address | Kind::Bool | Kind::List => None,
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Kind::Number => "a number",
+            Kind::Time => "a time",
+            Kind::Duration => "a duration",
+            Kind::Text => "a text",
+            Kind::Address => "an address",
+            Kind::Bool => "T or F",
+            Kind::List => "a list",
+        }
+    }
+}
+
+/// The number or duration that a bare word is.
+fn constant(word: &str) -> Option<Sum> {
+    if let Some(n) = Value::new(word.to_string()).number {
+        return Some(Sum::new(Num::Const(n), Unit::Number));
+    }
+    #[allow(clippy::cast_precision_loss)]
+    let micros = duration(word).ok()? as f64;
+    Some(Sum::new(Num::Const(micros), Unit::Duration))
+}
+
+/// One side of a comparison.
+enum Side {
+    Column(Operand),
+    /// A word that is no column's name, or a string (`true`).
+    Literal(String, bool),
+    Calc(Sum),
+}
+
+/// Of `ts+30d`, which is one word.
+const SPACES: &str = " (+, - and / need spaces around them)";
+
+/// How deep parentheses and `not` may be nested: it bounds the stack that a rules file can use.
+const MAX_DEPTH: usize = 100;
+
 struct Parser<'a> {
     toks: Vec<Tok>,
     pos: usize,
+    depth: usize,
     names: Names<'a>,
+    notes: &'a mut Vec<String>,
 }
 
 impl Parser<'_> {
@@ -352,50 +515,85 @@ impl Parser<'_> {
         hit
     }
 
-    fn or(&mut self) -> Result<Expr, String> {
-        let mut e = self.and()?;
-        while self.keyword(&["or"], &["||"]) {
-            e = Expr::Or(Box::new(e), Box::new(self.and()?));
+    /// `parse`, one level deeper.
+    fn nested<T>(
+        &mut self,
+        parse: impl FnOnce(&mut Self) -> Result<T, String>,
+    ) -> Result<T, String> {
+        if self.depth == MAX_DEPTH {
+            return Err(format!("nested more than {MAX_DEPTH} deep"));
         }
-        Ok(e)
+        self.depth += 1;
+        let out = parse(self);
+        self.depth -= 1;
+        out
+    }
+
+    fn or(&mut self) -> Result<Expr, String> {
+        let first = self.and()?;
+        let mut all = vec![first];
+        while self.keyword(&["or"], &["||"]) {
+            all.push(self.and()?);
+        }
+        Ok(one_or(all, Expr::AnyOf))
     }
 
     fn and(&mut self) -> Result<Expr, String> {
-        let mut e = self.not()?;
+        let first = self.not()?;
+        let mut all = vec![first];
         while self.keyword(&["and"], &["&&"]) {
-            e = Expr::And(Box::new(e), Box::new(self.not()?));
+            all.push(self.not()?);
         }
-        Ok(e)
+        Ok(one_or(all, Expr::All))
     }
 
     fn not(&mut self) -> Result<Expr, String> {
         if self.keyword(&["not"], &["!"]) {
-            return Ok(Expr::Not(Box::new(self.not()?)));
+            return Ok(Expr::Not(Box::new(self.nested(Self::not)?)));
         }
         self.primary()
     }
 
-    fn value(&mut self) -> Result<Value, String> {
-        match self.next() {
-            Some(Tok::Word(w) | Tok::Str(w)) => Ok(Value::new(w)),
-            Some(Tok::Sym(s)) => Err(format!("expected a value, found '{s}'")),
-            Some(t) => Err(t.unexpected()),
-            None => Err("expected a value at the end".into()),
-        }
+    fn position(&self, name: &str) -> Option<usize> {
+        self.names.columns.iter().position(|(n, _)| *n == name)
     }
 
     fn column(&self, name: &str) -> Result<usize, String> {
-        self.names
-            .columns
-            .iter()
-            .position(|(n, _)| *n == name)
-            .ok_or_else(|| format!("unknown column '{name}'"))
+        let unknown = || format!("unknown column '{name}'{}", self.hint(name));
+        self.position(name).ok_or_else(unknown)
     }
 
-    /// Whether the cells of a column are lists.
-    fn is_list(&self, at: usize) -> bool {
-        let ty = self.names.columns.get(at).map_or("", |(_, ty)| *ty);
-        ty.starts_with("set[") || ty.starts_with("vector[")
+    /// What to add to the message about a word such as `ts+30d`.
+    fn hint(&self, word: &str) -> &'static str {
+        let (first, rest) = word
+            .find(['+', '-', '/'])
+            .map_or((word, ""), |i| word.split_at(i));
+        if !rest.is_empty() && self.position(first).is_some() {
+            SPACES
+        } else {
+            ""
+        }
+    }
+
+    fn name(&self, at: usize) -> &'static str {
+        self.names.columns.get(at).map_or("?", |(n, _)| *n)
+    }
+
+    fn kind(&self, at: usize) -> Kind {
+        Kind::of(self.names.columns.get(at).map_or("", |(_, ty)| *ty))
+    }
+
+    /// The kind of what is compared: for `any(..)`, of an element.
+    fn operand_kind(&self, operand: Operand) -> Kind {
+        match operand {
+            Operand::Cell(at) => self.kind(at),
+            Operand::Len(..) => Kind::Number,
+            Operand::Any(at) => {
+                let ty = self.names.columns.get(at).map_or("", |(_, ty)| *ty);
+                let element = ty.split_once('[').and_then(|(_, t)| t.strip_suffix(']'));
+                Kind::of(element.unwrap_or_default())
+            }
+        }
     }
 
     /// `any(column)` or `len(column)`, with `(` next.
@@ -408,7 +606,7 @@ impl Parser<'_> {
         if self.next() != Some(Tok::Sym(")")) {
             return Err(format!("expected ')' after {name}({column}"));
         }
-        let list = self.is_list(at);
+        let list = self.kind(at) == Kind::List;
         match name {
             "any" if list => Ok(Operand::Any(at)),
             "any" => Err(format!(
@@ -420,57 +618,416 @@ impl Parser<'_> {
     }
 
     fn primary(&mut self) -> Result<Expr, String> {
-        match self.next() {
-            Some(Tok::Sym("(")) => {
-                let e = self.or()?;
+        match self.peek() {
+            Some(Tok::Sym("(")) if !self.calculates() => {
+                self.pos += 1;
+                let e = self.nested(Self::or)?;
                 match self.next() {
                     Some(Tok::Sym(")")) => Ok(e),
                     _ => Err("expected ')'".into()),
                 }
             }
-            Some(Tok::Word(name)) => {
-                let function = self.peek() == Some(&Tok::Sym("("));
-                let operand = if function {
-                    self.function(&name)?
-                } else {
-                    Operand::Cell(self.column(&name)?)
-                };
-                let op = match self.peek() {
-                    Some(Tok::Sym("==")) => Op::Eq,
-                    Some(Tok::Sym("!=")) => Op::Ne,
-                    Some(Tok::Sym("<")) => Op::Lt,
-                    Some(Tok::Sym("<=")) => Op::Le,
-                    Some(Tok::Sym(">")) => Op::Gt,
-                    Some(Tok::Sym(">=")) => Op::Ge,
-                    Some(Tok::Word(w)) if w == "contains" => Op::Contains,
-                    Some(Tok::Word(w)) if w == "startswith" => Op::StartsWith,
-                    Some(Tok::Word(w)) if w == "endswith" => Op::EndsWith,
-                    Some(Tok::Word(w)) if w == "in" => {
-                        self.pos += 1;
-                        return self.set(operand);
-                    }
-                    Some(Tok::Word(w)) if w == "matches" => {
-                        self.pos += 1;
-                        return match self.next() {
-                            Some(Tok::Pattern(p)) => match Regex::new(&p) {
-                                Ok(regex) => Ok(Expr::Matches(operand, Box::new(regex))),
-                                Err(e) => Err(format!("in the pattern \"{p}\": {}", e.0)),
-                            },
-                            _ => Err("matches needs a pattern in quotes".into()),
-                        };
-                    }
-                    _ if function => {
-                        return Err(format!("{name}(..) needs a comparison"));
-                    }
-                    _ => return Ok(Expr::Set(operand.column())),
-                };
-                self.pos += 1;
-                Ok(Expr::Cmp(operand, op, self.value()?))
-            }
+            Some(Tok::Sym("(") | Tok::Word(_)) => self.comparison(),
             Some(Tok::Str(s)) => Err(format!("expected a column name, found \"{s}\"")),
             Some(Tok::Sym(s)) => Err(format!("expected a column name, found '{s}'")),
             Some(t) => Err(t.unexpected()),
             None => Err("the condition ends too early".into()),
+        }
+    }
+
+    /// Whether the parentheses that open here hold a part of a calculation, not a condition: what
+    /// follows them tells.
+    fn calculates(&self) -> bool {
+        let mut open = 0_usize;
+        let mut rest = self.toks.iter().skip(self.pos);
+        for t in rest.by_ref() {
+            match t {
+                Tok::Sym("(") => open += 1,
+                Tok::Sym(")") => open -= 1,
+                _ => {}
+            }
+            if open == 0 {
+                break;
+            }
+        }
+        match rest.next() {
+            Some(Tok::Sym(s)) => matches!(*s, "==" | "!=" | "<" | "<=" | ">" | ">=" | "*"),
+            Some(Tok::Word(w)) => matches!(
+                w.as_str(),
+                "+" | "-" | "/" | "contains" | "startswith" | "endswith" | "in" | "matches"
+            ),
+            _ => false,
+        }
+    }
+
+    fn comparison(&mut self) -> Result<Expr, String> {
+        let left = self.sum()?;
+        if let Side::Literal(word, quoted) = &left {
+            if *quoted {
+                return Err(format!("expected a column name, found \"{word}\""));
+            }
+            if constant(word).is_none() {
+                self.column(word)?;
+            }
+        }
+        let op = match self.peek() {
+            Some(Tok::Sym("==")) => Op::Eq,
+            Some(Tok::Sym("!=")) => Op::Ne,
+            Some(Tok::Sym("<")) => Op::Lt,
+            Some(Tok::Sym("<=")) => Op::Le,
+            Some(Tok::Sym(">")) => Op::Gt,
+            Some(Tok::Sym(">=")) => Op::Ge,
+            Some(Tok::Word(w)) => match w.as_str() {
+                "contains" => Op::Contains,
+                "startswith" => Op::StartsWith,
+                "endswith" => Op::EndsWith,
+                word @ ("in" | "matches") => {
+                    let Side::Column(operand) = left else {
+                        return Err(format!("'{word}' needs a column on its left"));
+                    };
+                    let set = word == "in";
+                    self.pos += 1;
+                    return if set {
+                        self.set(operand)
+                    } else {
+                        self.pattern(operand)
+                    };
+                }
+                _ => return self.alone(left),
+            },
+            _ => return self.alone(left),
+        };
+        self.pos += 1;
+        let right = self.sum()?;
+        self.compare(left, op, right)
+    }
+
+    /// A side without a comparison after it.
+    fn alone(&self, side: Side) -> Result<Expr, String> {
+        let name = match side {
+            Side::Column(Operand::Cell(at)) => return Ok(Expr::Set(at)),
+            Side::Column(Operand::Any(_)) => "any(..)".into(),
+            Side::Column(Operand::Len(..)) => "len(..)".into(),
+            Side::Literal(word, _) => return Err(format!("unknown column '{word}'")),
+            Side::Calc(_) => match self.peek() {
+                Some(t @ Tok::Word(w)) if w.starts_with(['+', '-', '/']) => {
+                    return Err(t.unexpected());
+                }
+                _ => "a calculation".to_string(),
+            },
+        };
+        Err(format!("{name} needs a comparison"))
+    }
+
+    fn pattern(&mut self, operand: Operand) -> Result<Expr, String> {
+        match self.next() {
+            Some(Tok::Pattern(p)) => match Regex::new(&p) {
+                Ok(regex) => Ok(Expr::Matches(operand, Box::new(regex))),
+                Err(e) => Err(format!("in the pattern \"{p}\": {}", e.0)),
+            },
+            _ => Err("matches needs a pattern in quotes".into()),
+        }
+    }
+
+    /// Values with `+` and `-` between them. These and `/` are signs only as words of their own: a
+    /// bare word may hold them.
+    fn sum(&mut self) -> Result<Side, String> {
+        let mut side = self.product()?;
+        loop {
+            let op = match self.peek() {
+                Some(Tok::Word(w)) if w == "+" => Arith::Add,
+                Some(Tok::Word(w)) if w == "-" => Arith::Sub,
+                _ => return Ok(side),
+            };
+            self.pos += 1;
+            let left = self.calc(side)?;
+            let right = self.product()?;
+            side = Side::Calc(left.then(op, self.calc(right)?)?);
+        }
+    }
+
+    fn product(&mut self) -> Result<Side, String> {
+        let mut side = self.atom()?;
+        loop {
+            let op = match self.peek() {
+                Some(Tok::Sym("*")) => Arith::Mul,
+                Some(Tok::Word(w)) if w == "/" => Arith::Div,
+                _ => return Ok(side),
+            };
+            self.pos += 1;
+            let left = self.calc(side)?;
+            let right = self.atom()?;
+            side = Side::Calc(left.then(op, self.calc(right)?)?);
+        }
+    }
+
+    fn atom(&mut self) -> Result<Side, String> {
+        match self.next() {
+            Some(Tok::Sym("(")) => {
+                let side = self.nested(Self::sum)?;
+                match self.next() {
+                    Some(Tok::Sym(")")) => Ok(side),
+                    Some(t) => Err(format!("expected ')', {}", t.unexpected())),
+                    None => Err("expected ')'".into()),
+                }
+            }
+            Some(Tok::Word(w)) => Ok(if self.peek() == Some(&Tok::Sym("(")) {
+                Side::Column(self.function(&w)?)
+            } else if let Some(at) = self.position(&w) {
+                Side::Column(Operand::Cell(at))
+            } else {
+                Side::Literal(w, false)
+            }),
+            Some(Tok::Str(s)) => Ok(Side::Literal(s, true)),
+            Some(Tok::Sym(s)) => Err(format!("expected a value, found '{s}'")),
+            Some(t) => Err(t.unexpected()),
+            None => Err("expected a value at the end".into()),
+        }
+    }
+
+    /// A side as a calculation.
+    fn calc(&self, side: Side) -> Result<Sum, String> {
+        let wrong = |what: &str| Err(format!("{what} cannot be calculated with"));
+        match side {
+            Side::Calc(sum) => Ok(sum),
+            Side::Column(Operand::Any(at)) => wrong(&format!("any({})", self.name(at))),
+            Side::Column(Operand::Len(at, list)) => Ok(Sum::new(Num::Len(at, list), Unit::Number)),
+            Side::Column(Operand::Cell(at)) => {
+                let kind = self.kind(at);
+                match kind.unit() {
+                    Some(Unit::Number) => Ok(Sum::new(Num::Cell(at), Unit::Number)),
+                    Some(unit) => Ok(Sum::new(Num::CellMicros(at), unit)),
+                    None => wrong(&format!("{} is {}: it", self.name(at), kind.name())),
+                }
+            }
+            Side::Literal(text, true) => wrong(&format!("the text \"{text}\"")),
+            Side::Literal(word, false) => match constant(&word) {
+                Some(sum) => Ok(sum),
+                None if Value::new(word.clone()).is_plain() => {
+                    wrong(&format!("the address {word}"))
+                }
+                None => {
+                    self.column(&word)?;
+                    wrong(&word)
+                }
+            },
+        }
+    }
+
+    fn compare(&mut self, left: Side, op: Op, right: Side) -> Result<Expr, String> {
+        let kind = |side: &Side| match side {
+            Side::Column(o) => Some(self.operand_kind(*o)),
+            _ => None,
+        };
+        let numeric = |side: &Side| kind(side).is_none_or(|k| k.unit().is_some());
+        match (left, right) {
+            (Side::Column(l), Side::Literal(text, quoted)) => {
+                Ok(Expr::Cmp(l, op, self.literal(l, op, text, quoted)?))
+            }
+            (left, right) if op.searches() => match (left, right) {
+                (Side::Column(l), Side::Column(Operand::Cell(r))) => self.columns(l, op, r),
+                _ => Err(format!(
+                    "{} needs a column on its left and a text or a column on its right",
+                    op.sign()
+                )),
+            },
+            (_, Side::Column(Operand::Any(at))) => Err(format!(
+                "any({}) stands on the left of a comparison",
+                self.name(at)
+            )),
+            (left, right) if numeric(&left) && numeric(&right) => self.numbers(left, op, right),
+            (Side::Column(l), Side::Column(Operand::Cell(r))) => self.columns(l, op, r),
+            (Side::Column(l), _) => Err(self.mismatch(l, "a number")),
+            (_, Side::Column(r)) => Err(self.mismatch(r, "a number")),
+            _ => Err("nothing to compare".into()),
+        }
+    }
+
+    fn mismatch(&self, operand: Operand, other: &str) -> String {
+        let kind = self.operand_kind(operand).name();
+        format!(
+            "{} is {kind}: it cannot be compared with {other}",
+            self.name(operand.column())
+        )
+    }
+
+    /// Two numbers, times or durations.
+    fn numbers(&mut self, left: Side, op: Op, right: Side) -> Result<Expr, String> {
+        let column = |side: &Side| match side {
+            Side::Column(o) => Some(*o),
+            _ => None,
+        };
+        let (lone_left, lone_right) = (column(&left), column(&right));
+        let (any, a) = match left {
+            Side::Column(o @ Operand::Any(at)) => {
+                let unit = self.operand_kind(o).unit().unwrap_or(Unit::Number);
+                (Some(at), Sum::new(Num::Cell(at), unit))
+            }
+            side => (None, self.calc(side)?),
+        };
+        let b = self.calc(right)?;
+        let units = (a.unit, b.unit);
+        let seconds = |s: &Sum| {
+            let n = s.constant()?;
+            Some(Value::of(if s.unit == Unit::Number { n } else { n / 1e6 }))
+        };
+        // A number that is calculated is the number: `!=` holds for an unset cell as for `!= 10`.
+        let plain = match (lone_left, seconds(&a), lone_right, seconds(&b)) {
+            (Some(o), _, _, Some(v)) => Some(Expr::Cmp(o, op, v)),
+            (_, Some(v), Some(o), _) => Some(Expr::Cmp(o, op.flipped(), v)),
+            (_, Some(_), _, Some(_)) => {
+                return Err("no column in the comparison".into());
+            }
+            _ => None,
+        };
+        let calc = Calc::new(a, any, op, b).ok_or_else(|| {
+            let name = |unit| match unit {
+                Unit::Number => Kind::Number.name(),
+                Unit::Time => Kind::Time.name(),
+                Unit::Duration => Kind::Duration.name(),
+            };
+            format!("{} is compared with {}", name(units.0), name(units.1))
+        })?;
+        Ok(plain.unwrap_or_else(|| Expr::Calc(Box::new(calc))))
+    }
+
+    /// `l op r` for two columns that are not both numbers.
+    fn columns(&mut self, l: Operand, op: Op, r: usize) -> Result<Expr, String> {
+        use Kind::{Address, Bool, List, Text};
+        let (left, right) = (self.operand_kind(l), self.kind(r));
+        let name = self.name(r);
+        if right == List {
+            return Err(format!(
+                "{name} is a list: it can only stand on the left, as any({name})"
+            ));
+        }
+        let same = match (left, right) {
+            _ if op.searches() => Same::Text,
+            (List, _) => {
+                let list = self.name(l.column());
+                return Err(format!("{list} is a list: write any({list})"));
+            }
+            _ if !matches!(op, Op::Eq | Op::Ne) => {
+                let kind = if left.unit().is_none() { left } else { right };
+                return Err(format!(
+                    "{} compares numbers, not {}",
+                    op.sign(),
+                    kind.name()
+                ));
+            }
+            (Text, Text) | (Bool, Bool) => Same::Text,
+            (Address, Address | Text) | (Text, Address) => Same::Address,
+            _ => return Err(self.mismatch(l, &format!("{name}, {}", right.name()))),
+        };
+        // Before columns could be compared, the word was a text.
+        if matches!(left, Text | List) && !name.contains(['.', '_']) {
+            self.notes.push(format!(
+                "'{name}' is the column here, not the text (put it in quotes for the text)"
+            ));
+        }
+        Ok(Expr::Columns(l, op, r, same))
+    }
+
+    /// A text on the right of `operand op`. One with which the comparison can never hold (or, for
+    /// `!=`, always holds) is a mistake.
+    fn literal(
+        &mut self,
+        operand: Operand,
+        op: Op,
+        text: String,
+        quoted: bool,
+    ) -> Result<Value, String> {
+        let kind = self.operand_kind(operand);
+        let value = Value::new(text);
+        if op.searches() {
+            self.looks_like_column(&value.text, quoted);
+            return Ok(value);
+        }
+        let equality = matches!(op, Op::Eq | Op::Ne);
+        let text = &value.text;
+        let fits = match kind {
+            _ if equality && !is_set(text) => true,
+            Kind::Text | Kind::List if equality => {
+                self.looks_like_column(text, quoted);
+                true
+            }
+            Kind::Address | Kind::Bool if equality => {
+                let fits = match kind {
+                    Kind::Address => value.net.is_some() || value.addr.is_some(),
+                    _ => matches!(text.as_str(), "T" | "F"),
+                };
+                if !fits && !quoted && self.like_column(text) {
+                    return Err(format!("unknown column '{text}'"));
+                }
+                if !fits {
+                    let name = self.name(operand.column());
+                    let kind = kind.name();
+                    self.notes.push(format!(
+                        "{name} is {kind}, so it is never equal to '{text}'"
+                    ));
+                }
+                true
+            }
+            Kind::Address | Kind::Bool => {
+                return Err(format!(
+                    "{} compares numbers, not {}",
+                    op.sign(),
+                    kind.name()
+                ));
+            }
+            _ => value.number.is_some(),
+        };
+        if fits {
+            return Ok(value);
+        }
+        if quoted {
+            let other = format!("the text \"{text}\"");
+            return Err(if equality || kind.unit().is_some() {
+                self.mismatch(operand, &other)
+            } else {
+                format!("{} compares numbers, not {other}", op.sign())
+            });
+        }
+        if let Ok(micros) = duration(text) {
+            #[allow(clippy::cast_precision_loss)]
+            return match kind {
+                Kind::Duration => Ok(Value::of(micros as f64 / 1e6)),
+                _ => Err(self.mismatch(operand, &format!("the duration {text}"))),
+            };
+        }
+        if self.position(text).is_some() {
+            return Err(format!("'{text}' is a column: write == {text}, not a set"));
+        }
+        let wanted = if equality || kind.unit().is_some() {
+            kind.name()
+        } else {
+            Kind::Number.name()
+        };
+        let hint = self.hint(text);
+        Err(format!("'{text}' is neither {wanted} nor a column{hint}"))
+    }
+
+    /// Whether the word is no column but begins like one: `id.source`.
+    fn like_column(&self, word: &str) -> bool {
+        let group = |name: &str| name.rsplit_once('.').map(|(group, _)| group.to_owned());
+        let of_word = group(word);
+        let mut columns = self.names.columns.iter();
+        of_word.is_some() && columns.any(|(n, _)| group(n) == of_word)
+    }
+
+    /// Notes a bare word that is taken as a text but reads like a column.
+    fn looks_like_column(&mut self, word: &str, quoted: bool) {
+        if quoted {
+            return;
+        }
+        if self.position(word).is_some() {
+            self.notes.push(format!(
+                "'{word}' in a set is the text, not the column (put it in quotes)"
+            ));
+        } else if self.like_column(word) {
+            self.notes.push(format!(
+                "'{word}' is no column, so it is a text (put it in quotes if it is meant)"
+            ));
         }
     }
 
@@ -480,13 +1037,11 @@ impl Parser<'_> {
             Some(Tok::List(name)) => {
                 let list = self.names.lists.get(name).cloned();
                 let list = list.ok_or_else(|| format!("there is no list ${name}"))?;
-                let column = |i: usize| self.names.columns.get(i).map_or("", |(n, _)| *n);
-                let wrong = match operand {
-                    Operand::Cell(at) if self.is_list(at) => Some(column(at)),
-                    _ => None,
-                };
-                if let Some(c) = wrong {
-                    return Err(format!("{c} is a list itself: write any({c}) in ${name}"));
+                if let Operand::Cell(at) = operand {
+                    if self.kind(at) == Kind::List {
+                        let c = self.name(at);
+                        return Err(format!("{c} is a list itself: write any({c}) in ${name}"));
+                    }
                 }
                 self.pos += 1;
                 return Ok(Expr::Listed(operand, list));
@@ -494,17 +1049,19 @@ impl Parser<'_> {
             // `id.orig_h in 10.0.0.0/8`: one value, typically a network. A bare word would be a
             // list that does not exist, so it has to say that it is a text.
             Some(Tok::Word(w)) if !Value::new(w.clone()).is_plain() => {
-                return Err(if w.contains('/') {
+                return Err(if self.position(w).is_some() {
+                    format!("'{w}' is a column, not a list (write == {w})")
+                } else if w.contains('/') {
                     format!("'{w}' is no network")
                 } else {
                     format!("'{w}' is a text, not a list (write ${w} or == \"{w}\")")
                 });
             }
-            _ => return Ok(Expr::Cmp(operand, Op::Eq, self.value()?)),
+            _ => return Ok(Expr::Cmp(operand, Op::Eq, self.value(operand)?)),
         }
         let mut values = Vec::new();
         loop {
-            values.push(self.value()?);
+            values.push(self.value(operand)?);
             match self.next() {
                 Some(Tok::Sym(",")) => {}
                 Some(Tok::Sym("}")) => return Ok(Expr::In(operand, values)),
@@ -512,11 +1069,36 @@ impl Parser<'_> {
             }
         }
     }
+
+    /// One value of a set.
+    fn value(&mut self, operand: Operand) -> Result<Value, String> {
+        match self.next() {
+            Some(Tok::Word(w)) => self.literal(operand, Op::Eq, w, false),
+            Some(Tok::Str(s)) => self.literal(operand, Op::Eq, s, true),
+            Some(Tok::Sym(s)) => Err(format!("expected a value, found '{s}'")),
+            Some(t) => Err(t.unexpected()),
+            None => Err("expected a value at the end".into()),
+        }
+    }
+}
+
+/// The only condition, or all of them as one.
+pub(super) fn one_or(mut all: Vec<Expr>, many: fn(Vec<Expr>) -> Expr) -> Expr {
+    match all.pop() {
+        Some(e) if all.is_empty() => e,
+        last => {
+            all.extend(last);
+            many(all)
+        }
+    }
 }
 
 impl Tok {
     fn unexpected(&self) -> String {
         match self {
+            Tok::Word(w) if w.len() > 1 && w.starts_with(['+', '-', '/']) => {
+                format!("unexpected '{w}'{SPACES}")
+            }
             Tok::Word(w) | Tok::Str(w) => format!("unexpected '{w}'"),
             Tok::Pattern(p) => format!("unexpected \"{p}\""),
             Tok::List(name) => format!("unexpected '${name}' (a list stands after 'in')"),
@@ -525,12 +1107,14 @@ impl Tok {
     }
 }
 
-/// Parses a condition.
-pub(super) fn parse(src: &str, names: Names<'_>) -> Result<Expr, String> {
+/// Parses a condition. `notes` gets what the user should know about it.
+pub(super) fn parse(src: &str, names: Names<'_>, notes: &mut Vec<String>) -> Result<Expr, String> {
     let mut p = Parser {
         toks: tokens(src)?,
         pos: 0,
+        depth: 0,
         names,
+        notes,
     };
     let e = p.or()?;
     p.next().map_or(Ok(e), |t| Err(t.unexpected()))
@@ -581,6 +1165,7 @@ mod tests {
                 columns,
                 lists: &lists,
             },
+            &mut Vec::new(),
         )
     }
 

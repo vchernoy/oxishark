@@ -150,7 +150,7 @@ fn valid_name(name: &str) -> bool {
 
 /// A duration: a number with `us`, `ms`, `s`, `m`, `min`, `h` or `d` (seconds without a unit),
 /// in microseconds.
-fn duration(text: &str) -> Result<i64, String> {
+pub(super) fn duration(text: &str) -> Result<i64, String> {
     let split = text
         .find(|c: char| !(c.is_ascii_digit() || c == '.'))
         .unwrap_or(text.len());
@@ -371,6 +371,26 @@ fn window(text: &str) -> Result<Window, String> {
 
 type Lists = HashMap<String, Arc<List>>;
 
+/// Parses a condition on the rows of `log` that stands on line `line`. `remarks` gets what the user
+/// should know about it.
+fn condition(
+    text: &str,
+    log: &LogSpec,
+    lists: &Lists,
+    line: usize,
+    remarks: &mut Vec<RuleError>,
+) -> Result<expr::Expr, String> {
+    let columns = log.fields;
+    let mut notes = Vec::new();
+    let cond = expr::parse(text, expr::Names { columns, lists }, &mut notes)
+        .map_err(|m| format!("in where: {m} ({}.log)", log.path))?;
+    remarks.extend(notes.into_iter().map(|m| RuleError {
+        line,
+        message: format!("in where: {m} ({}.log)", log.path),
+    }));
+    Ok(cond)
+}
+
 /// Gives the text of a list file, by its path as the rules file has it.
 pub(super) type Load<'a> = dyn FnMut(&str) -> Result<String, String> + 'a;
 
@@ -442,9 +462,15 @@ fn set(
     Ok(())
 }
 
-fn build(name: String, line: usize, b: Block, lists: &Lists) -> Result<Entry, RuleError> {
+fn build(
+    name: String,
+    line: usize,
+    b: Block,
+    lists: &Lists,
+    remarks: &mut Vec<RuleError>,
+) -> Result<Entry, RuleError> {
     if b.first.is_some() || b.then.is_some() || b.by.is_some() || b.within.is_some() {
-        let rule = sequence(name, line, b, lists)?;
+        let rule = sequence(name, line, b, lists, remarks)?;
         return Ok(Entry::Sequence(Box::new(rule)));
     }
     let err = |line: usize, message: String| RuleError { line, message };
@@ -459,19 +485,11 @@ fn build(name: String, line: usize, b: Block, lists: &Lists) -> Result<Entry, Ru
         column(log, name)
             .ok_or_else(|| err(at, format!("unknown column '{name}' in {}.log", log.path)))
     };
-    let mut cond: Option<expr::Expr> = None;
+    let mut conds = Vec::new();
     for (at, text) in b.wheres {
-        let names = expr::Names {
-            columns: log.fields,
-            lists,
-        };
-        let e = expr::parse(&text, names)
-            .map_err(|m| err(at, format!("in where: {m} ({}.log)", log.path)))?;
-        cond = Some(match cond {
-            Some(c) => expr::Expr::And(Box::new(c), Box::new(e)),
-            None => e,
-        });
+        conds.push(condition(&text, log, lists, at, remarks).map_err(|m| err(at, m))?);
     }
+    let cond = (!conds.is_empty()).then(|| expr::one_or(conds, expr::Expr::All));
     let mut group = Vec::new();
     if let Some((at, text)) = &b.group {
         for name in text.split(|c: char| c == ',' || c.is_whitespace()) {
@@ -526,7 +544,12 @@ fn build(name: String, line: usize, b: Block, lists: &Lists) -> Result<Entry, Ru
 }
 
 /// `first`/`then <log> [where <condition>]`.
-fn step(text: &str, lists: &Lists) -> Result<Step, String> {
+fn step(
+    text: &str,
+    lists: &Lists,
+    line: usize,
+    remarks: &mut Vec<RuleError>,
+) -> Result<Step, String> {
     let (name, rest) = text
         .split_once(char::is_whitespace)
         .map_or((text, ""), |(name, rest)| (name, rest.trim()));
@@ -539,15 +562,18 @@ fn step(text: &str, lists: &Lists) -> Result<Step, String> {
         .strip_prefix("where")
         .filter(|c| c.starts_with([' ', '\t', '(']))
         .ok_or("use '<log>' or '<log> where <condition>'")?;
-    let columns = log.fields;
-    let cond = expr::parse(cond, expr::Names { columns, lists })
-        .map_err(|m| format!("in where: {m} ({}.log)", log.path))?;
-    let cond = Some(cond);
+    let cond = Some(condition(cond, log, lists, line, remarks)?);
     Ok(Step { log, cond })
 }
 
 /// A rule with `first` and `then`.
-fn sequence(name: String, line: usize, b: Block, lists: &Lists) -> Result<Sequence, RuleError> {
+fn sequence(
+    name: String,
+    line: usize,
+    b: Block,
+    lists: &Lists,
+    remarks: &mut Vec<RuleError>,
+) -> Result<Sequence, RuleError> {
     let err = |line: usize, message: String| RuleError { line, message };
     let other = [&b.log, &b.group, &b.count, &b.above, &b.window];
     let other = other.into_iter().flatten().map(|(at, _)| *at);
@@ -563,9 +589,9 @@ fn sequence(name: String, line: usize, b: Block, lists: &Lists) -> Result<Sequen
         })
     };
     let (at, text) = need("first", b.first)?;
-    let first = step(&text, lists).map_err(|m| err(at, format!("in first: {m}")))?;
+    let first = step(&text, lists, at, remarks).map_err(|m| err(at, format!("in first: {m}")))?;
     let (at, text) = need("then", b.then)?;
-    let then = step(&text, lists).map_err(|m| err(at, format!("in then: {m}")))?;
+    let then = step(&text, lists, at, remarks).map_err(|m| err(at, format!("in then: {m}")))?;
     let (at, text) = need("by", b.by)?;
     let mut by = Vec::new();
     for pair in text.split(',') {
@@ -636,10 +662,12 @@ fn take_lists(
     Ok((stmts, lists))
 }
 
-pub(super) fn parse(src: &str, load: &mut Load<'_>) -> Result<Rules, RuleError> {
+/// The rules of a file, and remarks about its lines.
+pub(super) fn parse(src: &str, load: &mut Load<'_>) -> Result<(Rules, Vec<RuleError>), RuleError> {
     let err = |line: usize, message: String| RuleError { line, message };
     let mut rules = Vec::new();
     let mut notes = Vec::new();
+    let mut remarks = Vec::new();
     let (stmts, lists) = take_lists(src, load, &mut notes)?;
     let mut stmts = stmts.into_iter();
     while let Some(s) = stmts.next() {
@@ -727,9 +755,9 @@ pub(super) fn parse(src: &str, load: &mut Load<'_>) -> Result<Rules, RuleError> 
         if !closed {
             return Err(err(s.line, format!("rule {name} is not closed with '}}'")));
         }
-        rules.push(build(name.to_string(), s.line, b, &lists)?);
+        rules.push(build(name.to_string(), s.line, b, &lists, &mut remarks)?);
     }
-    Ok(Rules::new(rules, notes))
+    Ok((Rules::new(rules, notes), remarks))
 }
 
 #[cfg(test)]
@@ -760,7 +788,7 @@ mod tests {
                     .into(),
             )
         };
-        let r = super::parse(text, &mut load).unwrap();
+        let r = super::parse(text, &mut load).unwrap().0;
         assert_eq!(r.len(), 2);
         let note = "hosts.txt: 1 entries of other types are not in the list hosts (1 are)";
         assert_eq!(r.notes(), [note]);
@@ -833,7 +861,7 @@ mod tests {
     }
 
     fn parse(text: &str) -> Result<Rules, RuleError> {
-        super::parse(text, &mut |_| Err("no files here".into()))
+        super::parse(text, &mut |_| Err("no files here".into())).map(|(rules, _)| rules)
     }
 
     #[test]

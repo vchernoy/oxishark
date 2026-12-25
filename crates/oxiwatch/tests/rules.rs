@@ -84,8 +84,8 @@ fn ours() -> Vec<Output> {
 #[test]
 fn examples_parse() {
     let rules = Rules::parse(EXAMPLES).unwrap();
-    assert_eq!(rules.len(), 11);
-    assert_eq!(rules.logs(), ["conn", "dns", "http", "ssh"]);
+    assert_eq!(rules.len(), 14);
+    assert_eq!(rules.logs(), ["conn", "dns", "http", "ssh", "x509"]);
 }
 
 #[test]
@@ -180,7 +180,11 @@ fn rules_on_a_directory_of_logs() {
     assert_eq!(want.len(), 6);
     let (code, text, stderr) = run(&["--logs", &ours_dir, "--stdout"]);
     assert_eq!((code, body(&text, None)), (Some(0), want.clone()));
-    assert_eq!(stderr.lines().count(), 1, "only no http.log: {stderr}");
+    let missing: Vec<&str> = stderr.lines().collect();
+    assert!(
+        matches!(missing[..], [a, b] if a.contains("no http.log") && b.contains("no x509.log")),
+        "{stderr}"
+    );
     // Into the same directory: notice.log and nothing else; then it is in the way.
     let before = std::fs::read(ours.join("conn.log")).unwrap();
     assert_eq!(run(&["--logs", &ours_dir, "-d", &ours_dir]).0, Some(0));
@@ -591,4 +595,176 @@ fn lists_from_files() {
         );
     }
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The certificates in a capture and in Zeek's x509.log of it: which rules raise how many alerts.
+#[test]
+fn certificates() {
+    const CASES: &str = "x509_cases.pcap.gz";
+    let mut text = String::from(
+        "rule C::Self { log x509; where certificate.subject == certificate.issuer
+                        group fingerprint; above 0 }
+         rule C::Soon { log x509; where certificate.not_valid_after < ts + 30d
+                        group fingerprint; above 0 }\n",
+    );
+    text.push_str(&EXAMPLES[EXAMPLES.find("rule SSL::Certificate_Expired").unwrap()..]);
+    let dir = std::env::temp_dir().join(format!("oxiwatch-x509-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let rules = dir.join("x509.rules");
+    std::fs::write(&rules, text).unwrap();
+    let zeek = data(&format!("tls/{CASES}.zeek-x509.log"));
+    std::fs::write(dir.join("x509.log"), &zeek).unwrap();
+
+    // The same, said in Rust.
+    let spec = oxiwatch::analyzers::specs();
+    let spec = spec.iter().find(|s| s.path == "x509").unwrap();
+    let mut want = std::collections::BTreeMap::new();
+    for row in &output(&zeek, spec).rows {
+        let cell = |name: &str| {
+            let at = spec.fields.iter().position(|(n, _)| *n == name).unwrap();
+            row.get(at).filter(|c| !["-", "(empty)"].contains(c))
+        };
+        let time = |name: &str| cell(name).map(|c| c.parse::<f64>().unwrap());
+        let (ts, day) = (time("ts").unwrap(), 86_400.0);
+        let until = time("certificate.not_valid_after");
+        let names = cell("certificate.subject").zip(cell("certificate.issuer"));
+        for (rule, holds) in [
+            ("C::Self", names.is_some_and(|(a, b)| a == b)),
+            ("C::Soon", until.is_some_and(|t| t < ts + 30.0 * day)),
+            ("SSL::Certificate_Expired", until.is_some_and(|t| t < ts)),
+            (
+                "SSL::Certificate_Not_Valid_Yet",
+                time("certificate.not_valid_before").is_some_and(|t| t > ts),
+            ),
+        ] {
+            *want.entry(rule.to_owned()).or_insert(0) += u32::from(holds);
+        }
+    }
+    let counts: Vec<u32> = want.values().copied().collect();
+    assert_eq!(counts, [12, 15, 15, 5], "of 158 certificates: {want:?}");
+
+    let capture = common::root()
+        .join("crates/oxiwatch/tests/data/tls")
+        .join(CASES);
+    let path = |p: &Path| p.to_str().unwrap().to_owned();
+    for input in [["-r", &path(&capture)], ["--logs", &path(&dir)]] {
+        let args = ["--rules", &path(&rules), "--stdout", "--log", "notice"];
+        let (code, text, stderr) = oxiwatch(&[&input[..], &args].concat());
+        assert_eq!((code, stderr.as_str()), (Some(0), ""));
+        let mut got = std::collections::BTreeMap::new();
+        for row in body(&text, None) {
+            let note = row.split('\t').nth(10).unwrap().to_owned();
+            *got.entry(note).or_insert(0) += 1;
+        }
+        assert_eq!(got, want, "{input:?}");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Each condition with a row that raises an alert, and harmless ones that do not.
+#[test]
+fn conditions_on_two_columns() {
+    let rule = |log: &str, cond: &str| {
+        Rules::parse(&format!("rule A {{ log {log}; where {cond}; above 0 }}")).unwrap()
+    };
+    let until = "certificate.not_valid_after";
+    let from = "certificate.not_valid_before";
+    let (subject, issuer) = ("certificate.subject", "certificate.issuer");
+    // `ts` is 1700000000.
+    for (cond, bad, fine) in [
+        (
+            "certificate.not_valid_after < ts",
+            vec![(until, "1699999999.999999")],
+            [vec![(until, "1700000000.000000")], vec![(until, "-")]],
+        ),
+        (
+            "certificate.not_valid_after < ts + 30d",
+            vec![(until, "1702591999.999999")],
+            [vec![(until, "1702592000.000000")], vec![]],
+        ),
+        (
+            "certificate.not_valid_before > ts",
+            vec![(from, "1700000000.000001")],
+            [
+                vec![(from, "1700000000.000000")],
+                vec![(until, "1800000000.0")],
+            ],
+        ),
+        (
+            "certificate.subject == certificate.issuer",
+            vec![(subject, "CN=a"), (issuer, "CN=a")],
+            [vec![(subject, "CN=a"), (issuer, "CN=b")], vec![]],
+        ),
+    ] {
+        let rules = rule("x509", cond);
+        assert_eq!(fired("x509", &[&bad], &rules), ["A"], "{cond}");
+        for row in fine {
+            assert_eq!(fired("x509", &[&row], &rules), [""; 0], "{cond}: {row:?}");
+        }
+    }
+
+    // Faster than 50 Mbit/s: 10 MB in 1 s and in 2 s, on a conn.log.
+    let rules = rule("conn", "orig_bytes * 8 / duration > 50000000");
+    let conn = |bytes: &str, duration: &str| {
+        let text =
+            format!("#fields\tts\tduration\torig_bytes\n1700000000.000000\t{duration}\t{bytes}\n");
+        let log = oxiwatch::read::log(&oxiwatch::log::SPEC, text.as_bytes()).unwrap();
+        rules.notices(&[log]).rows.len()
+    };
+    assert_eq!(conn("10000000", "1.000000"), 1);
+    for (bytes, duration) in [
+        ("10000000", "2.000000"),
+        ("10000000", "0.000000"),
+        ("10000000", "-"),
+        ("-", "0.000001"),
+    ] {
+        assert_eq!(conn(bytes, duration), 0, "{bytes} {duration}");
+    }
+
+    // Both steps of a sequence.
+    let text = "rule A { first x509 where certificate.not_valid_after < ts
+                         then x509 where certificate.subject == certificate.issuer
+                         by fingerprint; within 1h }";
+    let rules = Rules::parse(text).unwrap();
+    let old = [("fingerprint", "f"), (until, "1.0")];
+    let own = [("fingerprint", "f"), (subject, "CN=a"), (issuer, "CN=a")];
+    assert_eq!(fired("x509", &[&old, &own], &rules), ["A"]);
+    assert_eq!(fired("x509", &[&own, &old], &rules), [""; 0]);
+}
+
+/// Mistakes stop with file and line, words that may be meant as texts are noted.
+#[test]
+fn messages_about_columns() {
+    let dir = std::env::temp_dir().join(format!("oxiwatch-columns-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let rules = dir.join("my.rules");
+    let run = |cond: &str| {
+        let text = format!("rule A {{\n  log http\n  where {cond}\n  above 0\n}}\n");
+        std::fs::write(&rules, text).unwrap();
+        let capture = common::root().join("web/examples/small.pcap");
+        let (code, _, stderr) = oxiwatch(&[
+            "-r",
+            capture.to_str().unwrap(),
+            "--rules",
+            rules.to_str().unwrap(),
+            "--stdout",
+            "--log",
+            "notice",
+        ]);
+        (code, stderr)
+    };
+    let (code, stderr) = run("host - 1 > 2");
+    let want =
+        "my.rules: line 3: in where: host is a text: it cannot be calculated with (http.log)";
+    assert!(code == Some(1) && stderr.contains(want), "{stderr}");
+    let (code, stderr) = run("username == password");
+    let want = "note: ";
+    assert!(code == Some(0) && stderr.contains(want), "{stderr}");
+    let want = "my.rules: line 3: in where: 'password' is the column here";
+    assert!(stderr.contains(want), "{stderr}");
+    assert_eq!(run("username == \"password\""), (Some(0), String::new()));
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    let rules = Rules::parse("rule A { log http\n where username == password; above 0 }").unwrap();
+    assert!(rules.notes()[0].starts_with("line 2: in where: 'password'"));
 }
