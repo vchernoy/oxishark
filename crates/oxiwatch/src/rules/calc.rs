@@ -56,11 +56,38 @@ pub(super) fn micros(seconds: f64) -> f64 {
     }
 }
 
-fn number(row: &[Cow<'_, str>], column: usize) -> Option<f64> {
-    row.get(column)?
-        .parse()
-        .ok()
-        .filter(|n: &f64| n.is_finite())
+/// `cell.parse::<f64>()`, faster for the short numbers that most cells are.
+pub(super) fn number(cell: &str) -> Option<f64> {
+    /// The powers of ten that are used, all exact.
+    const TENS: [f64; 18] = [
+        1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16,
+        1e17,
+    ];
+    let slow = || cell.parse().ok();
+    if cell.len() > 18 {
+        return slow();
+    }
+    let (mut digits, mut point) = (0_u64, None);
+    for (i, b) in cell.bytes().enumerate() {
+        match b {
+            b'0'..=b'9' => digits = digits * 10 + u64::from(b - b'0'),
+            b'.' if point.is_none() => point = Some(i + 1),
+            _ => return slow(),
+        }
+    }
+    let ten = TENS.get(point.map_or(0, |p| cell.len() - p));
+    match ten {
+        // Two exact doubles: their quotient is the nearest double to the number.
+        #[allow(clippy::cast_precision_loss)]
+        Some(ten) if digits <= 1 << 53 && cell.len() > usize::from(point.is_some()) => {
+            Some(digits as f64 / ten)
+        }
+        _ => slow(),
+    }
+}
+
+fn number_in(row: &[Cow<'_, str>], column: usize) -> Option<f64> {
+    number(row.get(column)?).filter(|n| n.is_finite())
 }
 
 /// The number of characters of a text or of elements of a list; 0 when unset.
@@ -76,8 +103,8 @@ impl Num {
     fn value(&self, row: &[Cow<'_, str>]) -> Option<f64> {
         match self {
             Num::Const(n) => Some(*n),
-            Num::Cell(i) => number(row, *i),
-            Num::CellMicros(i) => number(row, *i).map(micros),
+            Num::Cell(i) => number_in(row, *i),
+            Num::CellMicros(i) => number_in(row, *i).map(micros),
             #[allow(clippy::cast_precision_loss)]
             Num::Len(i, list) => Some(row.get(*i).map_or(0, |c| len(c, *list)) as f64),
             Num::Micros(n) => n.value(row).map(micros),
@@ -254,7 +281,7 @@ impl Calc {
         match &self.left {
             Left::Num(n) => n.value(row).is_some_and(|n| self.op.orders(n, right)),
             Left::Any(i, seconds) => row.get(*i).is_some_and(|cell| {
-                let numbers = cell.split(',').filter_map(|e| e.parse::<f64>().ok());
+                let numbers = cell.split(',').filter_map(number);
                 let mut numbers = numbers.filter(|n| n.is_finite());
                 numbers.any(|n| self.op.orders(if *seconds { micros(n) } else { n }, right))
             }),
@@ -671,6 +698,46 @@ mod tests {
             assert_eq!(e.matches(&row(&ROW)), want, "{src}");
         }
         assert!(held > 2000 && without > 2000, "{held} {without}");
+    }
+
+    /// The same double as the standard library reads.
+    #[test]
+    fn numbers_in_cells() {
+        let mut r = Random(0x6e);
+        let same = |s: &str| {
+            let want = s.parse::<f64>().ok().map(f64::to_bits);
+            assert_eq!(super::number(s).map(f64::to_bits), want, "{s:?}");
+        };
+        for s in [
+            "",
+            ".",
+            "-",
+            "5.",
+            ".5",
+            "0",
+            "00",
+            "1..2",
+            "9007199254740992",
+            "9007199254740993",
+            "900719925474099.3",
+            "999999999999999999",
+            "0.00000000000000001",
+            "1e5",
+            "+1",
+            "-0",
+            "inf",
+            "NaN",
+            "(empty)",
+            "1.7976931348623157e308",
+            "\u{663}",
+        ] {
+            same(s);
+        }
+        for _ in 0..300_000 {
+            let n = r.below(20);
+            let digit = |r: &mut Random| r.pick(&b"00123456789.".map(char::from));
+            same(&(0..n).map(|_| digit(&mut r)).collect::<String>());
+        }
     }
 
     /// `==` on times tells one microsecond from the next.

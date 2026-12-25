@@ -60,13 +60,19 @@ impl Operand {
 
     /// Whether `test` holds for the value, or for one of the values.
     fn holds(self, row: &[Cow<'_, str>], test: impl Fn(&str) -> bool) -> bool {
-        let cell = row.get(self.column()).map_or("-", Cow::as_ref);
         match self {
-            Operand::Cell(_) => test(cell),
-            Operand::Any(_) => is_set(cell) && cell.split(',').any(|e| e != "-" && test(e)),
-            Operand::Len(_, list) => test(&calc::len(cell, list).to_string()),
+            Operand::Cell(i) => test(cell(row, i)),
+            Operand::Any(i) => {
+                let cell = cell(row, i);
+                is_set(cell) && cell.split(',').any(|e| e != "-" && test(e))
+            }
+            Operand::Len(i, list) => test(&calc::len(cell(row, i), list).to_string()),
         }
     }
+}
+
+fn cell<'a>(row: &'a [Cow<'_, str>], column: usize) -> &'a str {
+    row.get(column).map_or("-", Cow::as_ref)
 }
 
 pub(super) fn is_set(cell: &str) -> bool {
@@ -205,10 +211,12 @@ impl Value {
         if let Some((net, len)) = self.net {
             return cell.parse::<IpAddr>().is_ok_and(|a| in_net(a, net, len));
         }
-        if let (Some(n), Ok(c)) = (self.number, cell.parse::<f64>()) {
-            // Both are read from decimal text: `22` equals `22.0`, as written.
-            #[allow(clippy::float_cmp)]
-            return n == c;
+        if let Some(n) = self.number {
+            if let Some(c) = calc::number(cell) {
+                // Both are read from decimal text: `22` equals `22.0`, as written.
+                #[allow(clippy::float_cmp)]
+                return n == c;
+            }
         }
         // Addresses compare by value (`::1` equals `0:0::1`).
         self.text == cell
@@ -277,16 +285,20 @@ impl Expr {
     /// Whether the condition holds for a row (cells in the order of the log's columns).
     pub(crate) fn matches(&self, row: &[Cow<'_, str>]) -> bool {
         match self {
-            Expr::All(e) => e.iter().all(|e| e.matches(row)),
-            Expr::AnyOf(e) => e.iter().any(|e| e.matches(row)),
+            // The last one is the result, which the compiler makes a jump and not a call.
+            Expr::All(e) => match e.split_last() {
+                Some((last, e)) => e.iter().all(|e| e.matches(row)) && last.matches(row),
+                None => true,
+            },
+            Expr::AnyOf(e) => match e.split_last() {
+                Some((last, e)) => e.iter().any(|e| e.matches(row)) || last.matches(row),
+                None => false,
+            },
             Expr::Not(a) => !a.matches(row),
-            Expr::Set(i) => row.get(*i).is_some_and(|c| is_set(c)),
+            Expr::Set(i) => is_set(cell(row, *i)),
             Expr::In(o, values) => o.holds(row, |c| values.iter().any(|v| v.equals(c))),
             Expr::Cmp(o, op, v) => o.holds(row, |c| compare(c, *op, v)),
-            Expr::Columns(o, op, i, same) => row
-                .get(*i)
-                .filter(|b| is_set(b))
-                .is_some_and(|b| o.holds(row, |a| is_set(a) && same.holds(*op, a, b))),
+            Expr::Columns(o, op, i, same) => columns_match(*o, *op, *i, *same, row),
             Expr::Calc(calc) => calc.matches(row),
             Expr::Listed(o, list) => o.holds(row, |c| is_set(c) && list.has(c)),
             Expr::Matches(o, regex) => o.holds(row, |c| is_set(c) && regex.is_match(c.as_bytes())),
@@ -294,8 +306,15 @@ impl Expr {
     }
 }
 
+/// `a op b` for two columns; both have to be set.
+#[inline(never)] // Conditions without it keep their small stack frame.
+fn columns_match(a: Operand, op: Op, b: usize, same: Same, row: &[Cow<'_, str>]) -> bool {
+    let b = cell(row, b);
+    is_set(b) && a.holds(row, |a| is_set(a) && same.holds(op, a, b))
+}
+
 fn compare(cell: &str, op: Op, v: &Value) -> bool {
-    let numbers = || Some((cell.parse::<f64>().ok()?, v.number?));
+    let numbers = || Some((calc::number(cell)?, v.number?));
     match op {
         Op::Eq => v.equals(cell),
         Op::Ne => !v.equals(cell),

@@ -725,7 +725,10 @@ rule Scan::Port_Scan {
   compared as numbers when both sides read as numbers (`id.resp_p < 1024`, `duration >= 0.5`; an
   unset `-` is never a number), as address ranges when the value is a CIDR block
   (`id.orig_h in 10.0.0.0/8`, `id.resp_h == 192.168.0.0/16`), as addresses when both are
-  addresses, and otherwise as text (`conn_state == REJ`, `local_orig == T`).
+  addresses, and otherwise as text (`conn_state == REJ`, `local_orig == T`). `<` and the others need
+  a number on the right; for a duration also `5m` and the like.
+- A condition can also compare two columns and calculate, see
+  [Columns and calculations](#columns-and-calculations).
 - `matches "<pattern>"` in a condition: the cell has a match of the regular expression anywhere in
   it, in the syntax of oxishark's display filters (any case unless the pattern has `(?-i)`; time
   grows linearly with the text for every pattern). Backslashes in the pattern stand as they are.
@@ -751,6 +754,52 @@ rule Scan::Port_Scan {
   row that crossed the threshold (`{{`/`}}` for literal braces). The default `msg` says
   what was counted, the value, the threshold, the group and the window. `sub` is `-` when not
   given.
+
+### Columns and calculations
+
+Both sides of a comparison may be columns, and may calculate with numbers, times and durations:
+
+```
+where certificate.not_valid_after < ts                  # expired when it was seen
+where certificate.not_valid_after < ts + 30d            # expires within 30 days (or has expired)
+where certificate.not_valid_before > ts                 # not valid yet
+where certificate.subject == certificate.issuer         # subject and issuer are the same
+where orig_bytes * 8 / duration > 50000000              # faster than 50 Mbit/s
+where (orig_bytes + resp_bytes) * 8 / duration > 50000000
+where any(san.dns) == certificate.issuer
+```
+
+- **A bare word that is a column of the log is the column; a word in quotes is a text.** This holds on
+  both sides of `==`, `!=`, `<`, `<=`, `>`, `>=`, `contains`, `startswith` and `endswith`. In a set
+  (`in {a, b}`) every word is a text.
+- `+`, `-`, `*`, `/` and parentheses, with `*` and `/` first. `+`, `-` and `/` need **spaces around
+  them**, because a bare word may contain them (`x-y`, `text/html`, `10.0.0.0/8`): `ts+30d` is one
+  word, and an error.
+- Numbers are the `count`, `port` and `double` columns and `len(..)`; times and durations are the
+  `time` and `interval` columns, and durations such as `30d`, `5m` or `200ms`. With a time or a
+  duration, a plain number is seconds (`duration > 0.5`, `ts + 60`).
+- A time minus a time is a duration, a time plus or minus a duration is a time. Durations are added,
+  subtracted, and multiplied and divided by numbers; a duration divided by a duration is a number, and
+  a number divided by a duration is a number per second. Anything else, such as `ts * 2`, is an error.
+- Times are compared to the microsecond, also after adding and subtracting. Other calculations are
+  those of 64-bit floating-point numbers, so `duration / 3 * 3 == duration` may not hold.
+- **No value, no match.** The condition does not hold, whatever the operator, when a column that it
+  compares or calculates with is unset or `(empty)`, or when the result is no finite number (a division
+  by zero). So `a != b` for two columns needs both to be set, and `not a == b` does not. For
+  one column and a value nothing has changed: `duration != 5` holds for an unset cell.
+- Texts and `T`/`F` can only be equal or not (and texts searched). An address equals an address in any
+  spelling, and also a text column that holds one (`host == id.resp_h`: a request to a bare address).
+- A list column stands on the left, as `any(<column>)`.
+- Mistakes stop with file and line: an unknown column, a text or an address in a calculation, a number
+  or time compared with a text (`id.resp_p == ssh`), a time compared with a duration, a division by a
+  zero that is written there.
+- A word that may be meant in the other way is noted on the standard error (in the web page, under the
+  rules), and the rule runs: a column such as `password` compared with a text column (up to
+  0.0.3 the word was the text), a column's name in a set, a word that begins like a column (`id.source`), and an
+  address or `T`/`F` column compared with something it can never equal. Quotes make the first three
+  texts, without a note.
+- Limits: 100 levels of parentheses and `not`, 100 numbers and columns in a calculation. A chain of
+  `and` or `or` may have any length.
 
 ### Lists
 
@@ -889,7 +938,7 @@ oxiwatch -r capture.pcap --rules rules/examples.rules --rules rules/combined.rul
 - Several notices at the same time are written in the order of the rules in the file, those of
   rules over alerts last.
 - The cells of a log are made once for all rules that read it, so rules that do not match cost
-  little: on 80,000 connections, 50 such rules add 40 to 60% to the run (they were 10 times the run,
+  little, and conditions that calculate cost about as much as others: on 80,000 connections, 50 such rules add 40 to 60% to the run (they were 10 times the run,
   #777).
 
 ### notice.log columns
@@ -928,6 +977,12 @@ rule fired, as Zeek does.
 | `HTTP::SQL_Injection_Attacker` | http | requests with SQL behind a quote in a parameter per client, above 50 in 5 min |
 | `SSH::Password_Guessing` | ssh | connections that reached the key exchange and did not log in per client, above 30 in 30 min (broader than Zeek's rule of this name, see the comment in the file) |
 | `DNS::Many_Long_Names` | dns | distinct names of more than 60 characters per client, above 50 in 5 min |
+| `SSL::Certificate_Expired` | x509 | certificates that had expired when they were seen |
+| `SSL::Certificate_Expires_Soon` | x509 | certificates that were valid and expire within 30 days |
+| `SSL::Certificate_Not_Valid_Yet` | x509 | certificates that were seen before they are valid |
+
+x509.log has no addresses, so the three alerts about certificates name the certificate and have no `src`;
+the web page opens the connection that showed it.
 
 `SSH::Many_Connections` counts connections, not failed logins. The login result in `ssh.log` is a guess
 from packet sizes, and in the recordings of OpenSSH 9.6 (`tests/data/zeek_ssh_live.pcap.gz`) a wrong password
