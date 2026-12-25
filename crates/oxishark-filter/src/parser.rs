@@ -215,6 +215,14 @@ struct Parser {
     depth: usize,
     /// Boolean operators built so far; a long chain makes a deep tree for the evaluator.
     ops: usize,
+    /// The `any` / `all` quantifier in front of the field test being parsed.
+    quant: Option<Quant>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Quant {
+    Any,
+    All,
 }
 
 const MAX_DEPTH: usize = 200;
@@ -328,6 +336,12 @@ impl Parser {
                 }
             }
             Some(Tok::Word(w)) => {
+                if (w == "any" || w == "all")
+                    && matches!(self.toks.get(self.i + 1), Some((Tok::Word(f), _))
+                        if lookup_as(f, self.compat, self.capture).is_some())
+                {
+                    return self.quantified(w == "all");
+                }
                 if let Some(def) = lookup_as(&w, self.compat, self.capture) {
                     self.i += 1;
                     return self.field_test(def, pos);
@@ -376,7 +390,78 @@ impl Parser {
         }
     }
 
+    /// `any field <op> value` and `all field <op> value`. `any` is the default meaning of `==`,
+    /// `>` and the like, and makes `!=` mean "some value differs"; `all` makes `==` mean "every
+    /// value is equal" and `!=` "no value is equal".
+    fn quantified(&mut self, all: bool) -> Result<Expr, FilterError> {
+        let pos = self.pos();
+        self.i += 1;
+        let fpos = self.pos();
+        let Some(Tok::Word(name)) = self.peek().cloned() else {
+            return self.unexpected();
+        };
+        let def = lookup_as(&name, self.compat, self.capture).ok_or_else(|| FilterError {
+            kind: ErrorKind::UnknownField,
+            offset: fpos,
+            message: String::new(),
+        })?;
+        self.i += 1;
+        self.quant = Some(if all { Quant::All } else { Quant::Any });
+        let r = self.field_test(def, fpos);
+        self.quant = None;
+        let e = r?;
+        match e {
+            Expr::Test(Test::Cmp(lhs, op, rhs)) if all => match op {
+                CmpOp::AnyEq | CmpOp::AllEq | CmpOp::AllNe | CmpOp::AnyNe => {
+                    Ok(Expr::Test(Test::Cmp(lhs, op, rhs)))
+                }
+                CmpOp::Gt | CmpOp::Ge | CmpOp::Lt | CmpOp::Le => {
+                    if !matches!(rhs, Operand::Const(_)) {
+                        return err(
+                            ErrorKind::Unsupported,
+                            pos,
+                            "`all` with a field on the right side is not supported yet",
+                        );
+                    }
+                    let inverse = match op {
+                        CmpOp::Gt => CmpOp::Le,
+                        CmpOp::Ge => CmpOp::Lt,
+                        CmpOp::Lt => CmpOp::Ge,
+                        _ => CmpOp::Gt,
+                    };
+                    Ok(Expr::And(
+                        Box::new(Expr::Test(Test::Present(def))),
+                        Box::new(Expr::Not(Box::new(Expr::Test(Test::Cmp(
+                            lhs, inverse, rhs,
+                        ))))),
+                    ))
+                }
+            },
+            Expr::Test(Test::Cmp(..)) => Ok(e),
+            Expr::Test(Test::Present(_)) => err(
+                ErrorKind::Syntax,
+                self.end,
+                "Unexpected end of filter expression.",
+            ),
+            _ if all => err(
+                ErrorKind::Unsupported,
+                pos,
+                "`all` is supported only with comparison operators for now",
+            ),
+            _ => Ok(e),
+        }
+    }
+
     fn cmp_op(&self) -> Option<CmpOp> {
+        let op = self.cmp_op_token()?;
+        Some(match (self.quant, op) {
+            (Some(Quant::Any), CmpOp::AllNe) => CmpOp::AnyNe,
+            (Some(Quant::All), CmpOp::AnyEq) => CmpOp::AllEq,
+            _ => op,
+        })
+    }
+
+    fn cmp_op_token(&self) -> Option<CmpOp> {
         Some(match self.peek()? {
             Tok::EqEq => CmpOp::AnyEq,
             Tok::EqEqEq => CmpOp::AllEq,
@@ -471,6 +556,7 @@ impl Parser {
                 self.i += 1;
                 return match ty {
                     FieldType::Uint(_) => Ok(Value::Uint(u64::from(c))),
+                    FieldType::Bool => Ok(Value::Bool(c != 0)),
                     _ => err(
                         ErrorKind::Type,
                         pos,
@@ -582,13 +668,6 @@ impl Parser {
     }
 
     fn set(&mut self, def: &'static FieldDef) -> Result<Expr, FilterError> {
-        if def.ty == FieldType::Bool {
-            return err(
-                ErrorKind::Type,
-                self.pos(),
-                "flags cannot be tested with `in`",
-            );
-        }
         if !matches!(self.peek(), Some(Tok::LBrace)) {
             return self.unexpected();
         }
@@ -686,6 +765,7 @@ pub(crate) fn parse_as(
         end: src.len(),
         depth: 0,
         ops: 0,
+        quant: None,
     };
     let e = p.expr()?;
     if p.i < p.toks.len() {

@@ -1574,6 +1574,18 @@ dissected frame; `-Y` runs an optimized evaluator that must give the same answer
 - **`matches` is case-insensitive** by default (`(?-i)` turns that off); `contains` is case-sensitive. A bare word for a string
   field (`http.request.method == GET`) is accepted. `==` with a literal of another type (`ip.ttl == "64"`, `ip.ttl == 64.0`),
   with a number above the field's maximum (`ip.ttl == 256`) and `contains` on an address are errors (exit code 4).
+- **Literals for a boolean field** (`http.request`, `tcp.flags.syn`; observed on 4.2.2, #857): `true` and `false` in any
+  letter case, or an integer: `0` (also `0x0`, `00`, `0b0`, `+0`) is false, every other value up to 9223372036854775807
+  is true (`== 2`, `== 0x10`, `== 100`); a character constant is its code (`'a'` and `'0'` are true, `'\0'` false);
+  `-1` is "FT_BOOLEAN cannot be negated.", `1.5`, `1e0` and 9223372036854775808 are "is not a valid boolean". In
+  quotes the text is read case-insensitively as a prefix of `True` (including the empty string) or of `False`
+  (`"t"`, `"Tr"`, `""` true; `"f"`, `"fals"` false); `"1"`, `"0"`, `"yes"` and `"trueX"` are `expected "True" or "False", not
+  "x"`. `in {1}`, `in {"True"}` and `in {0..1}` work; `http.request != 2` is false on a request (2 means true).
+- **`any` and `all` in front of a comparison** (#857): `any f == x` is `f == x`, `any f != x` is `f !== x` (some value
+  differs), `all f == x` is `f === x`, `all f != x` is `f != x`; `all f > x` holds if the field is present and every
+  value is greater. A bare `any f` is "Unexpected end of filter expression". `f#1` and `count(f)` stay unsupported.
+- **Extension header protocols** (#797): `ipv6.hopopts`, `ipv6.routing`, `ipv6.fraghdr` and `ipv6.dstopts` are true on a
+  frame with that header (checked on one frame of each kind built with scapy).
 - **Exit code:** an invalid `-Y` filter exits **4**; tshark checks it before opening the file. `-c N` counts frames read, not
   frames that pass (`-c 1 -Y ip` on a file whose first frame is ARP prints nothing).
 - **tshark 4.2.2 crashes:** nested `xor` sometimes kills tshark (SIGSEGV/SIGABRT), so the oracle does not generate it.

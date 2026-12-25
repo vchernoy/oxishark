@@ -232,6 +232,34 @@ fn parse_time(t: &str) -> Option<i128> {
     Some(if negative { -value } else { value })
 }
 
+/// A literal for a flag as tshark 4.2.2 reads it: `true`/`false` in any letter case, or an
+/// integer (zero is false, anything else up to `i64::MAX` is true); in quotes, any
+/// case-insensitive prefix of `True` (including the empty string) or of `False`.
+fn parse_bool_literal(text: &str, quoted: bool) -> Result<bool, LiteralError> {
+    let lower = text.to_ascii_lowercase();
+    if quoted {
+        if "true".starts_with(&lower) {
+            return Ok(true);
+        }
+        if "false".starts_with(&lower) {
+            return Ok(false);
+        }
+        return bad(format!("expected \"True\" or \"False\", not \"{text}\""));
+    }
+    match lower.as_str() {
+        "true" => return Ok(true),
+        "false" => return Ok(false),
+        _ => {}
+    }
+    if text.starts_with('-') {
+        return bad("FT_BOOLEAN cannot be negated.");
+    }
+    match parse_uint_text(text.strip_prefix('+').unwrap_or(text)) {
+        Some(n) if i64::try_from(n).is_ok() => Ok(n != 0),
+        _ => bad(format!("\"{text}\" is not a valid boolean")),
+    }
+}
+
 /// Reads a literal of type `ty` from its text. `quoted` is true for a `"string"` token.
 ///
 /// # Errors
@@ -278,11 +306,7 @@ pub fn parse_literal(ty: FieldType, text: &str, quoted: bool) -> Result<Value, L
             }
             Ok(Value::Uint(v))
         }
-        FieldType::Bool => match text {
-            "1" | "true" | "True" | "TRUE" if !quoted => Ok(Value::Bool(true)),
-            "0" | "false" | "False" | "FALSE" if !quoted => Ok(Value::Bool(false)),
-            _ => bad(format!("\"{text}\" is not a valid boolean")),
-        },
+        FieldType::Bool => parse_bool_literal(text, quoted).map(Value::Bool),
         FieldType::Time => {
             if quoted {
                 return Err(LiteralError::Unsupported(

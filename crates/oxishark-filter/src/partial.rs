@@ -121,6 +121,11 @@ fn collect_needs(e: &Expr, out: &mut Needs) {
                 out.protocols.push("tls");
                 out.flows = true;
             }
+            // An extension header is a protocol of its own (`ipv6.fraghdr`) whose fields are
+            // kept by name of the first part.
+            "ipv6.hopopts" | "ipv6.routing" | "ipv6.fraghdr" | "ipv6.dstopts" => {
+                out.protocols.push("ipv6");
+            }
             other => out.protocols.push(other),
         },
         Expr::Test(t) => {

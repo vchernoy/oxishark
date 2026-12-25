@@ -692,22 +692,26 @@ impl Compiler {
                 self.emit(inner, fold)?;
             }
             Node::Alt(branches) => {
+                // A flag set in one branch stays in effect in the branches after it, and after
+                // the alternation (`(?-i)a|b` is case-sensitive in both branches).
                 let mut jumps = Vec::new();
+                let mut f = fold;
                 for (i, b) in branches.iter().enumerate() {
                     if i + 1 < branches.len() {
                         let split = self.push(Inst::Split(0, 0))?;
-                        self.emit(b, fold)?;
+                        f = self.emit(b, f)?;
                         jumps.push(self.push(Inst::Jmp(0))?);
                         let next = self.here();
                         self.set(split, Inst::Split(split + 1, next));
                     } else {
-                        self.emit(b, fold)?;
+                        f = self.emit(b, f)?;
                     }
                 }
                 let end = self.here();
                 for j in jumps {
                     self.set(j, Inst::Jmp(end));
                 }
+                return Ok(f);
             }
             Node::Seq(items) => {
                 let mut f = fold;
@@ -776,6 +780,19 @@ mod tests {
         assert!(m("^abc$", "ABC"), "case-insensitive by default");
         assert!(!m("(?-i)^abc$", "ABC"));
         assert!(m("(?-i)abc", "abc"));
+        // A flag carries into the branches after it (tshark 4.2.2 answers, #899).
+        assert!(!m("(?-i)zz|get", "GET"));
+        assert!(m("(?-i)zz|GET", "GET"));
+        assert!(!m("^(?-i)zz|get$", "GET"));
+        assert!(!m("(?:(?-i)zz|get)", "GET"));
+        assert!(
+            m("(?:(?-i)zz|G)eT", "GET"),
+            "a group restores the flag after it"
+        );
+        assert!(m("(?-i)zz|(?:(?i)get)|post", "GET"));
+        assert!(!m("(?-i)zz|(?:(?i)get)|post", "POST"));
+        assert!(m("zz|(?-i)get|(?i)post", "POST"));
+        assert!(!m("zz|(?-i)get|(?i)post", "GET"));
         assert!(m("a.c", "abc"));
         assert!(!m("a.c", "ac"));
         assert!(m("a|b", "xb"));
