@@ -240,6 +240,10 @@ pub const PROTOCOLS: &[&str] = &[
     "arp",
     "ip",
     "ipv6",
+    "ipv6.hopopts",
+    "ipv6.routing",
+    "ipv6.fraghdr",
+    "ipv6.dstopts",
     "icmp",
     "icmpv6",
     "tcp",
@@ -4115,6 +4119,321 @@ static FIELDS: &[FieldDef] = &[
         name: "icmpv6.echo.sequence_number",
         ty: FieldType::Uint(16),
         source: Source::Direct("icmpv6.echo.sequence_number"),
+    },
+    FieldDef {
+        name: "icmpv6.mtu",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("icmpv6.mtu"),
+    },
+    FieldDef {
+        name: "icmpv6.pointer",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("icmpv6.pointer"),
+    },
+    FieldDef {
+        name: "icmpv6.nd.ra.cur_hop_limit",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("icmpv6.nd.ra.cur_hop_limit"),
+    },
+    FieldDef {
+        name: "icmpv6.nd.ra.flag",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("icmpv6.nd.ra.flag"),
+    },
+    FieldDef {
+        name: "icmpv6.nd.ra.flag.m",
+        ty: FieldType::Bool,
+        source: Source::Direct("icmpv6.nd.ra.flag.m"),
+    },
+    FieldDef {
+        name: "icmpv6.nd.ra.flag.o",
+        ty: FieldType::Bool,
+        source: Source::Direct("icmpv6.nd.ra.flag.o"),
+    },
+    FieldDef {
+        name: "icmpv6.nd.ra.flag.h",
+        ty: FieldType::Bool,
+        source: Source::Direct("icmpv6.nd.ra.flag.h"),
+    },
+    FieldDef {
+        name: "icmpv6.nd.ra.flag.prf",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("icmpv6.nd.ra.flag.prf"),
+    },
+    FieldDef {
+        name: "icmpv6.nd.ra.flag.p",
+        ty: FieldType::Bool,
+        source: Source::Direct("icmpv6.nd.ra.flag.p"),
+    },
+    FieldDef {
+        name: "icmpv6.nd.ra.flag.rsv",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("icmpv6.nd.ra.flag.rsv"),
+    },
+    FieldDef {
+        name: "icmpv6.nd.ra.router_lifetime",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("icmpv6.nd.ra.router_lifetime"),
+    },
+    FieldDef {
+        name: "icmpv6.nd.ra.reachable_time",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("icmpv6.nd.ra.reachable_time"),
+    },
+    FieldDef {
+        name: "icmpv6.nd.ra.retrans_timer",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("icmpv6.nd.ra.retrans_timer"),
+    },
+    FieldDef {
+        name: "icmpv6.nd.ns.target_address",
+        ty: FieldType::Ipv6,
+        source: Source::Direct("icmpv6.nd.ns.target_address"),
+    },
+    FieldDef {
+        name: "icmpv6.nd.na.flag",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("icmpv6.nd.na.flag"),
+    },
+    FieldDef {
+        name: "icmpv6.nd.na.flag.r",
+        ty: FieldType::Bool,
+        source: Source::Direct("icmpv6.nd.na.flag.r"),
+    },
+    FieldDef {
+        name: "icmpv6.nd.na.flag.s",
+        ty: FieldType::Bool,
+        source: Source::Direct("icmpv6.nd.na.flag.s"),
+    },
+    FieldDef {
+        name: "icmpv6.nd.na.flag.o",
+        ty: FieldType::Bool,
+        source: Source::Direct("icmpv6.nd.na.flag.o"),
+    },
+    FieldDef {
+        name: "icmpv6.nd.na.flag.rsv",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("icmpv6.nd.na.flag.rsv"),
+    },
+    FieldDef {
+        name: "icmpv6.nd.na.target_address",
+        ty: FieldType::Ipv6,
+        source: Source::Direct("icmpv6.nd.na.target_address"),
+    },
+    FieldDef {
+        name: "icmpv6.nd.rd.target_address",
+        ty: FieldType::Ipv6,
+        source: Source::Direct("icmpv6.nd.rd.target_address"),
+    },
+    FieldDef {
+        name: "icmpv6.rd.na.destination_address",
+        ty: FieldType::Ipv6,
+        source: Source::Direct("icmpv6.rd.na.destination_address"),
+    },
+    FieldDef {
+        name: "icmpv6.opt.type",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("icmpv6.opt.type"),
+    },
+    FieldDef {
+        name: "icmpv6.opt.length",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("icmpv6.opt.length"),
+    },
+    FieldDef {
+        name: "icmpv6.opt.prefix.length",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("icmpv6.opt.prefix.length"),
+    },
+    FieldDef {
+        name: "icmpv6.opt.prefix.flag",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("icmpv6.opt.prefix.flag"),
+    },
+    FieldDef {
+        name: "icmpv6.opt.prefix.flag.l",
+        ty: FieldType::Bool,
+        source: Source::Direct("icmpv6.opt.prefix.flag.l"),
+    },
+    FieldDef {
+        name: "icmpv6.opt.prefix.flag.a",
+        ty: FieldType::Bool,
+        source: Source::Direct("icmpv6.opt.prefix.flag.a"),
+    },
+    FieldDef {
+        name: "icmpv6.opt.prefix.flag.r",
+        ty: FieldType::Bool,
+        source: Source::Direct("icmpv6.opt.prefix.flag.r"),
+    },
+    FieldDef {
+        name: "icmpv6.opt.prefix.flag.reserved",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("icmpv6.opt.prefix.flag.reserved"),
+    },
+    FieldDef {
+        name: "icmpv6.opt.prefix.valid_lifetime",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("icmpv6.opt.prefix.valid_lifetime"),
+    },
+    FieldDef {
+        name: "icmpv6.opt.prefix.preferred_lifetime",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("icmpv6.opt.prefix.preferred_lifetime"),
+    },
+    FieldDef {
+        name: "icmpv6.opt.prefix",
+        ty: FieldType::Ipv6,
+        source: Source::Direct("icmpv6.opt.prefix"),
+    },
+    FieldDef {
+        name: "icmpv6.opt.route_info.flag",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("icmpv6.opt.route_info.flag"),
+    },
+    FieldDef {
+        name: "icmpv6.opt.route_info.flag.route_preference",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("icmpv6.opt.route_info.flag.route_preference"),
+    },
+    FieldDef {
+        name: "icmpv6.opt.route_info.flag.reserved",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("icmpv6.opt.route_info.flag.reserved"),
+    },
+    FieldDef {
+        name: "icmpv6.opt.route_lifetime",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("icmpv6.opt.route_lifetime"),
+    },
+    FieldDef {
+        name: "icmpv6.opt.mtu",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("icmpv6.opt.mtu"),
+    },
+    FieldDef {
+        name: "icmpv6.opt.advertisement_interval",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("icmpv6.opt.advertisement_interval"),
+    },
+    FieldDef {
+        name: "icmpv6.opt.home_agent_preference",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("icmpv6.opt.home_agent_preference"),
+    },
+    FieldDef {
+        name: "icmpv6.opt.home_agent_lifetime",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("icmpv6.opt.home_agent_lifetime"),
+    },
+    FieldDef {
+        name: "icmpv6.opt.rdnss.lifetime",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("icmpv6.opt.rdnss.lifetime"),
+    },
+    FieldDef {
+        name: "icmpv6.opt.rdnss",
+        ty: FieldType::Ipv6,
+        source: Source::Direct("icmpv6.opt.rdnss"),
+    },
+    FieldDef {
+        name: "icmpv6.opt.captive_portal",
+        ty: FieldType::Str,
+        source: Source::Direct("icmpv6.opt.captive_portal"),
+    },
+    FieldDef {
+        name: "icmpv6.opt.pref64.scaled_lifetime",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("icmpv6.opt.pref64.scaled_lifetime"),
+    },
+    FieldDef {
+        name: "icmpv6.opt.pref64.plc",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("icmpv6.opt.pref64.plc"),
+    },
+    FieldDef {
+        name: "icmpv6.opt.pref64.prefix",
+        ty: FieldType::Ipv6,
+        source: Source::Direct("icmpv6.opt.pref64.prefix"),
+    },
+    FieldDef {
+        name: "icmpv6.mld.maximum_response_delay",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("icmpv6.mld.maximum_response_delay"),
+    },
+    FieldDef {
+        name: "icmpv6.mld.multicast_address",
+        ty: FieldType::Ipv6,
+        source: Source::Direct("icmpv6.mld.multicast_address"),
+    },
+    FieldDef {
+        name: "icmpv6.mld.maximum_response_code",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("icmpv6.mld.maximum_response_code"),
+    },
+    FieldDef {
+        name: "icmpv6.mld.flag",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("icmpv6.mld.flag"),
+    },
+    FieldDef {
+        name: "icmpv6.mld.flag.s",
+        ty: FieldType::Bool,
+        source: Source::Direct("icmpv6.mld.flag.s"),
+    },
+    FieldDef {
+        name: "icmpv6.mld.flag.qrv",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("icmpv6.mld.flag.qrv"),
+    },
+    FieldDef {
+        name: "icmpv6.mld.flag.reserved",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("icmpv6.mld.flag.reserved"),
+    },
+    FieldDef {
+        name: "icmpv6.mld.qqi",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("icmpv6.mld.qqi"),
+    },
+    FieldDef {
+        name: "icmpv6.mld.nb_sources",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("icmpv6.mld.nb_sources"),
+    },
+    FieldDef {
+        name: "icmpv6.mld.source_address",
+        ty: FieldType::Ipv6,
+        source: Source::Direct("icmpv6.mld.source_address"),
+    },
+    FieldDef {
+        name: "icmpv6.mldr.nb_mcast_records",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("icmpv6.mldr.nb_mcast_records"),
+    },
+    FieldDef {
+        name: "icmpv6.mldr.mar.record_type",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("icmpv6.mldr.mar.record_type"),
+    },
+    FieldDef {
+        name: "icmpv6.mldr.mar.aux_data_len",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("icmpv6.mldr.mar.aux_data_len"),
+    },
+    FieldDef {
+        name: "icmpv6.mldr.mar.nb_sources",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("icmpv6.mldr.mar.nb_sources"),
+    },
+    FieldDef {
+        name: "icmpv6.mldr.mar.multicast_address",
+        ty: FieldType::Ipv6,
+        source: Source::Direct("icmpv6.mldr.mar.multicast_address"),
+    },
+    FieldDef {
+        name: "icmpv6.mldr.mar.source_address",
+        ty: FieldType::Ipv6,
+        source: Source::Direct("icmpv6.mldr.mar.source_address"),
     },
     FieldDef {
         name: "tcp.srcport",

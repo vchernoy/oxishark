@@ -115,6 +115,32 @@ fn integer_comparisons() {
         ("frame.number == 7", true),
         ("frame.number in {1, 7}", true),
         ("eth.type == 0x800", true),
+        ("tcp.flags.syn in {1}", true),
+        ("tcp.flags.syn in {0}", false),
+        ("tcp.flags.ack in {0, 1}", true),
+        ("tcp.flags.syn == 2", true),
+        ("tcp.flags.syn == 100", true),
+        ("tcp.flags.syn == \"True\"", true),
+        ("tcp.flags.syn == \"t\"", true),
+        ("tcp.flags.syn == \"\"", true),
+        ("tcp.flags.syn == \"FALSE\"", false),
+        ("tcp.flags.ack == \"f\"", true),
+        ("tcp.flags.syn == tRuE", true),
+        ("tcp.flags.syn == 0x10", true),
+        ("tcp.flags.syn == 'a'", true),
+        ("tcp.flags.ack == '\\0'", true),
+        ("tcp.flags.syn != 2", false),
+        ("tcp.flags.syn in {\"True\"}", true),
+        ("any tcp.flags.syn == 1", true),
+        ("all tcp.flags.syn == 1", true),
+        ("any ip.addr != 10.1.2.3", true),
+        ("all ip.addr != 10.1.2.3", false),
+        ("all ip.addr == 10.1.2.3", false),
+        ("all ip.addr > 10.0.0.1", true),
+        ("all ip.addr > 11.0.0.1", false),
+        ("any ip.addr > 11.0.0.1", true),
+        ("all tcp.port > 79", true),
+        ("all tcp.port > 80", false),
         ("ip.ttl == 'a'", false),
         ("ip.ttl == '@'", true),
     ] {
@@ -325,6 +351,15 @@ fn unsupported_syntax_is_reported_as_such() {
     }
     assert_eq!(kind("nosuchfield"), ErrorKind::UnknownField);
     assert_eq!(kind("ip.ttl == 256"), ErrorKind::Type);
+    assert_eq!(kind("tcp.flags.syn == -1"), ErrorKind::Type);
+    assert_eq!(kind("tcp.flags.syn == \"yes\""), ErrorKind::Type);
+    assert_eq!(kind("tcp.flags.syn == 1.5"), ErrorKind::Type);
+    assert_eq!(
+        kind("tcp.flags.syn == 9223372036854775808"),
+        ErrorKind::Type
+    );
+    assert_eq!(kind("all tcp.port in {80}"), ErrorKind::Unsupported);
+    assert_eq!(kind("any tcp.port"), ErrorKind::Syntax);
     assert_eq!(kind("ip.ttl =="), ErrorKind::Syntax);
 }
 
@@ -382,4 +417,51 @@ fn ntp_exponents_use_the_selected_release_on_both_sides() -> Result<(), oxishark
     }
     assert!(Filter::parse_as("ntp.ppoll == 255", Compat::V42).is_err());
     Ok(())
+}
+
+#[test]
+fn ipv6_extension_headers_are_protocols() {
+    let frag = fields(&[
+        ("ip.version", "6"),
+        ("ipv6.version", "6"),
+        ("ipv6.fraghdr.nxt", "17"),
+        ("ipv6.fraghdr.more", "0"),
+    ]);
+    for (e, want) in [
+        ("ipv6.fraghdr", true),
+        ("ipv6.hopopts", false),
+        ("ipv6.routing", false),
+        ("ipv6.dstopts", false),
+        ("ipv6 and not ipv6.dstopts", true),
+        ("ipv6.hopopts or ipv6.fraghdr", true),
+    ] {
+        assert_eq!(passes(e, 1, &frag), want, "{e}");
+    }
+}
+
+#[test]
+fn icmpv6_neighbour_discovery_and_mld_fields() {
+    let ra = fields(&[
+        ("icmpv6.type", "134"),
+        ("icmpv6.nd.ra.flag.m", "True"),
+        ("icmpv6.nd.ra.flag.o", "False"),
+        ("icmpv6.nd.ra.router_lifetime", "1800"),
+        ("icmpv6.opt.prefix", "2001:db8:0:1::"),
+        ("icmpv6.opt.type", "1"),
+        ("icmpv6.opt.type", "3"),
+        ("icmpv6.mld.qqi", "125"),
+    ]);
+    for (e, want) in [
+        ("icmpv6.nd.ra.flag.m", true),
+        ("icmpv6.nd.ra.flag.m == 1", true),
+        ("icmpv6.nd.ra.flag.o == 1", false),
+        ("icmpv6.nd.ra.router_lifetime >= 1800", true),
+        ("icmpv6.opt.prefix == 2001:db8:0:1::", true),
+        ("icmpv6.opt.type == 3", true),
+        ("icmpv6.opt.type in {2, 4}", false),
+        ("icmpv6.mld.qqi == 125", true),
+        ("icmpv6.nd.ns.target_address", false),
+    ] {
+        assert_eq!(passes(e, 1, &ra), want, "{e}");
+    }
 }
