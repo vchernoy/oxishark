@@ -5486,6 +5486,21 @@ static FIELDS: &[FieldDef] = &[
         source: Source::Direct("dns.spf.length"),
     },
     FieldDef {
+        name: "dns.a.ch.domain",
+        ty: FieldType::Str,
+        source: Source::Direct("dns.a.ch.domain"),
+    },
+    FieldDef {
+        name: "dns.a.ch.addr",
+        ty: FieldType::Uint(16),
+        source: Source::Direct("dns.a.ch.addr"),
+    },
+    FieldDef {
+        name: "dns.a.class.undecoded",
+        ty: FieldType::Bool,
+        source: Source::Present("dns.a.class.undecoded"),
+    },
+    FieldDef {
         name: "http.request.method",
         ty: FieldType::Str,
         source: Source::Direct("http.request.method"),

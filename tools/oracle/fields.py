@@ -485,6 +485,9 @@ PROTOCOLS = {
         "dns.retransmit_response",
         "dns.spf",
         "dns.spf.length",
+        "dns.a.ch.domain",
+        "dns.a.ch.addr",
+        "dns.a.class.undecoded",
     ],
     "http": [
         "http.request.method",
