@@ -317,6 +317,20 @@ fn red_hat_layout(
     Ok(plain > 0 && layout_faults(r, swap, body, 8, snaplen, eof)? < plain)
 }
 
+/// The error for a block whose trailing length differs from the leading one, and whether it is a
+/// metadata block (exit 3 before the first packet; 2 on 4.2 for a packet or custom block, which are
+/// records, and for any block after the first packet), as observed with tshark 4.2.2.
+fn trailer_mismatch(r: Rd, input: &[u8], btype: u32, blen: usize) -> Option<(String, bool)> {
+    let trailer = r.u32(input, blen - 4).unwrap_or(0) as usize;
+    (trailer != blen).then(|| {
+        let record = matches!(btype, 2 | 3 | 6 | 0x0000_0bad | 0x4000_0bad);
+        (
+            format!("pcapng: total block lengths (first {blen} and second {trailer}) don't match"),
+            !record,
+        )
+    })
+}
+
 /// The format parser, a state machine over a window of bytes: the whole file at once
 /// ([`read_capture`]) or whatever has been buffered so far ([`CaptureReader`]). It never copies
 /// frame bytes and keeps no reference to the input between steps.
@@ -625,6 +639,7 @@ impl Decoder {
         Step::Warn(format!("pcapng {name} at byte {} {reason}", self.offset))
     }
 
+    #[allow(clippy::too_many_lines)]
     fn pcapng_block(&mut self, input: &[u8], eof: bool) -> Step {
         let State::Pcapng {
             r: state_r,
@@ -662,17 +677,10 @@ impl Decoder {
         let Some(body) = input.get(8..blen - 4) else {
             return self.bad_block();
         };
-        let trailer = r.u32(input, blen - 4).unwrap_or(0) as usize;
-        if trailer != blen {
-            // tshark stops at such a block: exit 3 for a metadata block before the first packet,
-            // 2 (4.2) for any block after it and for packets and custom blocks (records).
-            let record = matches!(btype, 2 | 3 | 6 | 0x0000_0bad | 0x4000_0bad);
-            self.state = State::InvalidMetadata {
-                opening: self.count == 0 && !record,
-            };
-            return Step::Warn(format!(
-                "pcapng: total block lengths (first {blen} and second {trailer}) don't match"
-            ));
+        if let Some((message, metadata)) = trailer_mismatch(r, input, btype, blen) {
+            let opening = metadata && self.count == 0;
+            self.state = State::InvalidMetadata { opening };
+            return Step::Warn(message);
         }
         *state_r = r;
         if section {
