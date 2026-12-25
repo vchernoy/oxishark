@@ -25,9 +25,9 @@ pub(crate) struct State {
     /// The last `ServerHello` chose TLS 1.3, or a client sent early data: records of type 23 show
     /// an opaque type.
     v13: bool,
-    /// The client (0) or the server (1) sent a `ChangeCipherSpec`: its handshake records of 16
-    /// bytes and more are encrypted, until its next hello.
-    ccs: [bool; 2],
+    /// The frame in which the client (0) or the server (1) sent a `ChangeCipherSpec`: from the next
+    /// frame on its handshake records of 16 bytes and more are encrypted, until its next hello.
+    ccs: [Option<u32>; 2],
     /// A TLS 1.2 `ServerHello` came and no `ServerHelloDone` yet: a `ChangeCipherSpec` of the
     /// server now means that the session is resumed.
     short: bool,
@@ -428,7 +428,7 @@ fn records(d: &[u8], st: &mut State, from: Origin, out: &mut Sink<'_>) -> Result
                     out.put("tls.resumed", || "1".to_string());
                 }
                 if let Some(c) = st.ccs.get_mut(side).filter(|_| !st.v13) {
-                    *c = true;
+                    c.get_or_insert(from.frame);
                 }
             }
             21 => alert(body, out),
@@ -583,13 +583,14 @@ fn handshake(
             node(out);
             return Ok(());
         }
-        if let Some(ccs) = st.ccs.get_mut(side).filter(|c| **c) {
+        let before = |c: &&mut Option<u32>| c.is_some_and(|frame| frame != from.frame);
+        if let Some(ccs) = st.ccs.get_mut(side).filter(before) {
             if !starts_hello(record) {
                 node(out);
                 return Ok(());
             }
             // A new handshake on the same connection.
-            *ccs = false;
+            *ccs = None;
         }
     }
     while at < end {
@@ -699,6 +700,17 @@ mod tests {
     use super::*;
 
     fn run(d: &[u8], registered: bool, st: &mut State, dir: usize) -> Vec<(&'static str, String)> {
+        run_in(1, d, registered, st, dir)
+    }
+
+    /// The fields of a segment in this frame.
+    fn run_in(
+        frame: u32,
+        d: &[u8],
+        registered: bool,
+        st: &mut State,
+        dir: usize,
+    ) -> Vec<(&'static str, String)> {
         let mut v = Vec::new();
         dissect(
             d,
@@ -706,7 +718,7 @@ mod tests {
             Origin {
                 dir,
                 server: registered.then_some(1),
-                frame: 1,
+                frame,
             },
             &mut Sink::List(&mut v, &FieldPlan::default()),
         );
@@ -806,15 +818,17 @@ mod tests {
     fn handshake_after_change_cipher_spec_is_encrypted() {
         let mut d = vec![20, 3, 3, 0, 1, 1];
         d.extend(record(22, &message(14, &[0; 12])));
-        let v = run(&d, true, &mut State::default(), 0);
-        assert_eq!(get(&v, "tls.handshake.type"), [] as [&str; 0]);
+        // what follows in the same frame is read
         let mut st = State::default();
-        let _ = run(&d[..6], true, &mut st, 0);
+        let v = run_in(1, &d, true, &mut st, 0);
+        assert_eq!(get(&v, "tls.handshake.type"), ["14"]);
+        let v = run_in(2, &d, true, &mut st, 0);
+        assert_eq!(get(&v, "tls.handshake.type"), [] as [&str; 0]);
         // the other direction is not affected
-        let v = run(&d[6..], true, &mut st, 1);
+        let v = run_in(3, &d[6..], true, &mut st, 1);
         assert_eq!(get(&v, "tls.handshake.type"), ["14"]);
         // a record below 16 bytes is too short to be encrypted
-        let v = run(&record(22, &message(14, &[])), true, &mut st, 0);
+        let v = run_in(4, &record(22, &message(14, &[])), true, &mut st, 0);
         assert_eq!(get(&v, "tls.handshake.type"), ["14"]);
     }
 
@@ -1008,16 +1022,23 @@ mod tests {
     #[test]
     fn a_new_hello_after_change_cipher_spec_is_read() {
         let mut st = State::on_port(443, Compat::V42);
-        let _ = run(&hello_with(23, &[]), true, &mut st, 0);
-        let _ = run(&record(20, &[1]), true, &mut st, 0);
+        let _ = run_in(1, &hello_with(23, &[]), true, &mut st, 0);
+        let _ = run_in(2, &record(20, &[1]), true, &mut st, 0);
         let finished = record(22, &message(20, &[5; 12]));
-        let v = run(&finished, true, &mut st, 0);
+        let v = run_in(3, &finished, true, &mut st, 0);
         assert_eq!(get(&v, "tls.handshake"), ["1"]);
         assert_eq!(get(&v, "tls.handshake.type"), [] as [&str; 0]);
-        let v = run(&hello_with(23, &[]), true, &mut st, 0);
+        let v = run_in(4, &hello_with(23, &[]), true, &mut st, 0);
         assert_eq!(get(&v, "tls.handshake.type"), ["1"]);
-        let v = run(&finished, true, &mut st, 0);
+        let v = run_in(5, &finished, true, &mut st, 0);
         assert_eq!(get(&v, "tls.handshake.type"), ["20"]);
+        // Only a hello of less than 1024 bytes, unless it is in the frame of the message.
+        let mut large = vec![20, 3, 3, 0, 1, 1];
+        large.extend(hello_with(21, &[0; 1100]));
+        let v = run_in(6, &large, true, &mut st, 0);
+        assert_eq!(get(&v, "tls.handshake.type"), ["1"]);
+        let v = run_in(7, &large, true, &mut st, 0);
+        assert_eq!(get(&v, "tls.handshake.type"), [] as [&str; 0]);
     }
 
     #[test]
