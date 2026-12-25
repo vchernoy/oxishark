@@ -1316,6 +1316,10 @@ fn ieee8021ad_tag_pairs_use_svid_and_cvid() {
 #[test]
 fn xns_idp_padding_follows_the_idp_length() {
     // Observed with tshark 4.2.2: the IDP length (bytes 2 and 3 of the payload) ends the packet.
+    // Frames (IDP length / frame payload): 1: 30/30, 2: 30/60, 3: 30/80 (padding and trailer
+    // behind a minimal header), 4: 100/100 (no tail), 5: 200/100 (length beyond the frame),
+    // 6: 40/40, 7: 0/20 (length zero, all of it trailer), 8: 30/50 (padding only),
+    // 9: 2/62 (length inside the header, the tail is not zero so it is all trailer).
     let cap = include_bytes!("data/xns_idp_padding.pcap");
     let args = [
         "-r-",
