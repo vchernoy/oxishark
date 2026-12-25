@@ -1268,6 +1268,94 @@ fn udp_decode_as_data_keeps_transport_fields() {
 }
 
 #[test]
+fn dhcp_reserved_flags_print_as_hex() {
+    let cap = include_bytes!("../../../corpus/synthetic/dhcp_lease.pcap");
+    let args = [
+        "-r-",
+        "-Tfields",
+        "-c1",
+        "-edhcp.flags",
+        "-edhcp.flags.reserved",
+    ];
+    let (code, out, err) = run(&args, cap);
+    assert_eq!(code, Some(0), "{err}");
+    assert_eq!(out, "0x8000\t0x0000\n");
+}
+
+#[test]
+fn ieee8021ad_tag_pairs_use_svid_and_cvid() {
+    // Observed with tshark 4.2.2 and 4.6.4: two tags in a row are one layer.
+    let cap = include_bytes!("data/ieee8021ad_pairs.pcap");
+    let args = [
+        "-r-",
+        "-Tfields",
+        "-eframe.number",
+        "-eieee8021ad.id",
+        "-eieee8021ad.svid",
+        "-eieee8021ad.cvid",
+        "-eieee8021ad.priority",
+    ];
+    let (code, out, err) = run(&args, cap);
+    assert_eq!(code, Some(0), "{err}");
+    assert_eq!(
+        out,
+        "1\t10\t\t\t5\n2\t\t10\t2957\t5,1\n3\t3\t1\t2\t0,1,1\n4\t\t1,3\t2,4\t0,0,0,0\n5\t3\t\t\t1\n"
+    );
+    let (_, out, _) = run(
+        &[
+            "-r-",
+            "-Tfields",
+            "-eframe.number",
+            "-Yieee8021ad.cvid==2957",
+        ],
+        cap,
+    );
+    assert_eq!(out, "2\n");
+}
+
+#[test]
+fn xns_idp_padding_follows_the_idp_length() {
+    // Observed with tshark 4.2.2: the IDP length (bytes 2 and 3 of the payload) ends the packet.
+    // Frames (IDP length / frame payload): 1: 30/30, 2: 30/60, 3: 30/80 (padding and trailer
+    // behind a minimal header), 4: 100/100 (no tail), 5: 200/100 (length beyond the frame),
+    // 6: 40/40, 7: 0/20 (length zero, all of it trailer), 8: 30/50 (padding only),
+    // 9: 2/62 (length inside the header, the tail is not zero so it is all trailer).
+    let cap = include_bytes!("data/xns_idp_padding.pcap");
+    let args = [
+        "-r-",
+        "-Tfields",
+        "-eframe.number",
+        "-eeth.padding",
+        "-eeth.trailer",
+        "-eeth.fcs",
+    ];
+    let (code, out, err) = run(&args, cap);
+    assert_eq!(code, Some(0), "{err}");
+    // Per frame: bytes of padding and trailer, and the FCS.
+    let sizes: Vec<String> = out
+        .lines()
+        .map(|line| {
+            let c: Vec<&str> = line.split('\t').collect();
+            format!("{} {} {} {}", c[0], c[1].len() / 2, c[2].len() / 2, c[3])
+        })
+        .collect();
+    assert_eq!(
+        sizes,
+        [
+            "1 0 0 ",
+            "2 16 10 0x00000000",
+            "3 16 30 0x00000000",
+            "4 0 0 ",
+            "5 0 0 ",
+            "6 0 0 ",
+            "7 0 20 ",
+            "8 16 0 0x00000000",
+            "9 0 56 0x00000000"
+        ]
+    );
+}
+
+#[test]
 fn udp_decode_as_priority() {
     let mut capture = include_bytes!("../../../corpus/loopback/dns_loopback.pcap").to_vec();
     capture
