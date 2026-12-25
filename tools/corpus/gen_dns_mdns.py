@@ -54,8 +54,7 @@ def build():
             )
             out.append(datagram(body, port, 40000 if port != 40000 else 5353))
     # The class bit in questions and in records of every section, per port, UDP and TCP.
-    # Class 3 is left out: tshark reads an A record of that class as a CHAOS address (#736).
-    classes = (0x0001, 0x8001, 0x8000, 0x0000, 0xFFFF, 0x00FF, 0x8004, 0x8255, 0x7FFF)
+    classes = (0x0001, 0x0003, 0x8003, 0x8001, 0x8000, 0x0000, 0xFFFF, 0x00FF, 0x8004, 0x8255, 0x7FFF)
     for port in (53, 5353, 5355):
         for qclass in classes:
             for fl in (0x0000, 0x8400):

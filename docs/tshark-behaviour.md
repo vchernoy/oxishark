@@ -4208,6 +4208,13 @@ preferences (reassembly and sequence analysis on).
   when it is printable ASCII.
 - An `SPF` record (99) is read like `TXT`, with `dns.spf.length` and `dns.spf` in place of `dns.txt.length` and `dns.txt`; a string
   that runs past the data is malformed after its length (observed on all five versions).
+- `A` records by class (#736, `corpus/synthetic/dns_aclass.pcap`, `tools/corpus/gen_dns_types.py aclass`; 4.2.6, 4.4.19, 4.6.4 and 4.6.10
+  agree, on port 53 and on mDNS where the cache-flush bit is first taken off the class). Class 1 reads four bytes as `dns.a`. Class 3
+  (CHAOS) reads a domain name (compression allowed) as `dns.a.ch.domain` and then a 16-bit number as `dns.a.ch.addr` (shown in octal in
+  the tree, decimal in `-T fields`); data of four plain bytes such as 1.2.3.4 is no name, so the packet is malformed with
+  neither field, and a name without the two bytes behind it is malformed after the domain. Any other class with data adds
+  `dns.a.class.undecoded` (one) and reads nothing; a record without data adds nothing. 4.0.17 has none of the three fields and
+  shows four bytes as `dns.a` for every class.
 - `dns.rr.udp_payload_size` of an OPT record is the class, decimal, except on UDP port 5353 where it is `0x`-prefixed hex of
   class & 0x7fff. An OPT record has no `dns.resp.class` and `dns.resp.ttl`; the TTL shows as `dns.resp.ext_rcode` (hex, two digits),
   `dns.resp.edns0_version`, `dns.resp.z` (hex, four digits), `dns.resp.z.do` and `dns.resp.z.reserved` (hex, z & 0x7fff).
