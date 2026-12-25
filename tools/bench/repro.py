@@ -31,6 +31,7 @@ No network access except the bigFlows download on demand.
 
 import argparse
 import hashlib
+import json
 import os
 import platform
 import re
@@ -155,6 +156,13 @@ def given(path):
     return f"{output(path, '--version')}, sha256 {sha(path)[:16]}, not built by this script"
 
 
+def evictions(binary, path, env):
+    """How many TCP conversations oxishark forgot at its limits, as `summary` counts them."""
+    command = [binary, "summary", path]
+    r = subprocess.run(command, capture_output=True, text=True, env=env, check=True)
+    return json.loads(r.stdout)["flow_evictions"]
+
+
 def machine(tools, label):
     if sys.platform == "darwin":
         cpu = output("sysctl", "-n", "machdep.cpu.brand_string")
@@ -218,6 +226,7 @@ def main():
         for name in a.captures.split(","):
             path = make_capture(name)
             mb = os.path.getsize(path) / 1e6
+            evicted = evictions(binary, path, env)
             reps = a.repeats if mb <= 200 else min(a.repeats, 3)
             for mode in cc.MODES:
                 res, outs = {}, {}
@@ -254,7 +263,9 @@ def main():
                     f"| {name} | {mode} | {rt:.0f} "
                     + (f"| {res['tshark-trimmed'][3]:.0f} " if trimmed else "| - ")
                     + f"| {ro:.1f} | {rt / ro:.0f}x | {'yes' if eq else 'NO'} "
-                    + ("| - |" if not trimmed else f"| {'yes' if eqt else 'NO'} |")
+                    + ("| - " if not trimmed else f"| {'yes' if eqt else 'NO'} ")
+                    # (without sessions there are no conversations to forget)
+                    + f"| {evicted if mode == 'sessions-on' else '-'} |"
                 )
                 if a.released:
                     w = res["released"]
@@ -288,9 +299,9 @@ def main():
     )
     print(
         "| capture | mode | tshark | tshark trimmed | oxishark | memory ratio "
-        "| sha256 equal (oxishark) | sha256 equal (trimmed) |"
+        "| sha256 equal (oxishark) | sha256 equal (trimmed) | evicted conversations |"
     )
-    print("|---|---|---:|---:|---:|---:|---|---|")
+    print("|---|---|---:|---:|---:|---:|---|---|---:|")
     print("\n".join(mem_rows))
     if released_rows:
         print("\nThe released binary next to this build.\n")

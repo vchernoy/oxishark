@@ -32,13 +32,13 @@ KNOWN = [
         [796, 836],
     ),
     ("`_ws.malformed` and `_ws.short`: which damaged or cut-short packets are marked", [726]),
-    ("HTTP messages with lost, repeated or reordered segments", [87, 720]),
+    ("HTTP messages with lost, repeated or reordered segments", [720]),
     (
         "tshark 4.4 and 4.6 repeat `http.request.uri` on the response. In captures without loss "
         "this is the only reassembly difference",
         [64],
     ),
-    ("tshark 4.6 reads HTTP and DNS in retransmitted segments", [728, 795]),
+    ("tshark 4.6 reads HTTP in some retransmitted segments with damaged TCP headers", [728]),
     (
         "IPv4 fragments: a first fragment quoted in an ICMP error, a ping reply in fragments, TCP "
         "inside fragments. An extra quoted packet also shifts later `tcp.stream` and `udp.stream` "
@@ -273,8 +273,9 @@ def gaps(data):
     out = [
         f"**Fields without an example.** tshark never printed {len(silent)} of the fields, so this "
         f"page says nothing about them: {per_protocol}. [All names](#fields-without-an-example).",
-        f"**Protocols without an example:** {names(quiet)}. `make oracle` compares these "
-        "and the DHCP options on packets built in memory.",
+        "**Protocols without an example** (no frame matches the name as a filter in tshark "
+        f"either): {names(quiet)}. `make oracle` compares most of these and the DHCP options on "
+        "packets built in memory; the certificate protocols have their fields in the table above.",
         f"**Listed, but not accepted as a filter:** {names(refused)} ({issues([797])}).",
         "**Not decoded.** tshark also found these in the same captures, oxishark does not know "
         f"them: {names(others)}.",
