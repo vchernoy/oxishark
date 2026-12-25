@@ -209,7 +209,8 @@ possible. Without either program the message says what to install.
 
 Then up to 1 s passes until the time goes on (see below) and up to 200 ms until the row is in the file,
 together with others. `conn.log` is there from the start, any other log from its first row. `#close` comes at the end. `--json` works as
-for a file. `-l` does the same for `-r`, where the times are those of the packets alone.
+for a file. `-l` does the same for `-r`, where the times are those of the packets alone. When a pipe pauses in the
+middle of a packet (a writer that fills blocks, like `tcpdump` without `-U`), the rows of the last 200 ms wait for the rest of it.
 
 **Order.** Rows are in the order in which they were finished, as in Zeek, not sorted by start time as `-r`
 writes them. Apart from that they are the rows, cell by cell, that `-r` gives for the same packets
@@ -221,6 +222,13 @@ case, whenever it comes, ends then; a timer that would decide by the time of tha
 divided into connections. One cell can differ: `timed_out` in `files.log`, when a transfer
 stalls and only the silence after it tells that it was given up. With `-r` and `-l` a pause in a pipe means nothing. On Windows the time goes on with
 packets only.
+
+**Times that jump.** A clock may be set, or a packet have a wrong time. Silence is counted from the time and the arrival of the latest packet, not from
+the latest time so far, and it stops when the clock of the computer is set back. In the search for quiet connections a time far ahead counts only
+once all packets for 10 s, by their own times, have been that late. So one wrong time neither ends a busy connection nor keeps the rows of
+quiet ones back. Two differences from a file run remain, both for UDP and ICMP when the times go back by more than a minute: a connection that had ended by
+silence, or that ended while the times were ahead for longer than those 10 s, is one row in a file if its packets go on after the step, and two live.
+A connection whose own time is ahead stays open until the others have come to it, or until the end.
 
 **Memory** follows the open connections, as rows are not kept after they were written: 300,000 one-packet connections, 200 a second,
 take 24 MB with `-l`, and three times as many take the same. Two things grow:
@@ -310,6 +318,9 @@ How it works:
   per connection, by transaction id, first in first out, with Zeek's limits of 50 waiting ids and
   50 waiting messages per id; a reply seen first waits for its query; rows still waiting when the
   capture ends are written as they are. Messages to a multicast address are each a row of their own.
+- A row has what was known when the script writes it. The end of a message with another opcode on port 137 (a NetBIOS refresh, say) can complete a
+  query that still waits; its reply then gives a second row, with the answer, as the script writes the record again. Up to
+  0.0.4 both rows had the answer.
 - Which fields a message fills follows that script: `RD`, `TC`, `Z`, `qclass` and `qtype` come from
   the query; `rcode` from the reply; `AA`, `RA`, `rtt` and `query` (when the query was not seen)
   only from an answer record; `rejected` for a reply without any record, or with an error code and

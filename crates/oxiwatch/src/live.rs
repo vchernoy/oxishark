@@ -8,7 +8,7 @@ use std::fs::File;
 use std::io::{self, BufWriter, ErrorKind, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 /// How long a finished row may wait to be written out, together with others.
 const FLUSH: Duration = Duration::from_millis(200);
@@ -156,41 +156,39 @@ impl Logs<'_> {
 
 /// The time of a live capture while nothing arrives.
 struct Clock {
-    /// The time of the latest packet, and when it was read.
-    packet: u64,
-    read: Instant,
+    /// When there was nothing more to read after the latest packet, also by the clock of the system.
+    read: Option<(Instant, SystemTime)>,
     /// When the time was last passed on.
     told: Instant,
 }
 
 impl Clock {
     fn new() -> Self {
-        let now = Instant::now();
         Self {
-            packet: 0,
-            read: now,
-            told: now,
+            read: None,
+            told: Instant::now(),
         }
     }
 
-    /// Passes the time on to `stream` when a tick is over. It is counted from the latest packet, so
-    /// a clock that somebody sets does not matter.
+    /// How long nothing can have come from before, `None` if that is not known: a packet may still be
+    /// on its way, or the clock was set back, and the next packet has an earlier time than expected.
+    fn quiet(&self, now: Instant, system: SystemTime) -> Option<u64> {
+        let (read, read_system) = self.read?;
+        let quiet = system.duration_since(read_system).ok()?;
+        let quiet = quiet.min(now.duration_since(read));
+        u64::try_from(quiet.checked_sub(DELIVERY)?.as_nanos()).ok()
+    }
+
+    /// Passes the time on to `stream` when a tick is over. It is counted from the time and arrival of
+    /// the latest packet, whatever the times before it were: a clock may have been set.
     fn tick(&mut self, stream: &mut Stream) {
         let now = Instant::now();
-        if stream.now() != self.packet {
-            self.packet = stream.now();
-            self.read = now;
-        }
         if now.duration_since(self.told) < TICK {
             return;
         }
         self.told = now;
-        let quiet = now
-            .duration_since(self.read)
-            .checked_sub(DELIVERY)
-            .and_then(|quiet| u64::try_from(quiet.as_nanos()).ok());
-        if let Some(quiet) = quiet.filter(|_| self.packet > 0) {
-            stream.idle(self.packet.saturating_add(quiet));
+        if let Some(quiet) = self.quiet(now, SystemTime::now()) {
+            stream.idle(stream.latest().saturating_add(quiet));
         }
     }
 }
@@ -204,6 +202,9 @@ fn settle(
     logs: &mut Logs<'_>,
 ) -> io::Result<()> {
     while reader.is_drained() {
+        clock
+            .read
+            .get_or_insert_with(|| (Instant::now(), SystemTime::now()));
         let time = logs
             .waiting
             .map_or(TICK, |since| FLUSH.saturating_sub(since.elapsed()));
@@ -242,7 +243,10 @@ fn read(
     loop {
         settle(reader, &mut clock, stream, logs).map_err(Failure::Write)?;
         match reader.next_frame() {
-            Ok(Some(frame)) => stream.frame(&frame),
+            Ok(Some(frame)) => {
+                stream.frame(&frame);
+                clock.read = None;
+            }
             Ok(None) => return Ok(()),
             Err(e) => return Err(Failure::Read(read_error(name, &e))),
         }
@@ -324,7 +328,9 @@ pub(super) fn run(o: &Options, rules: &Rules) -> ExitCode {
         result = logs
             .begin(&log::SPEC)
             .map_err(Failure::Write)
-            .and_then(|_| read(&mut reader, name, &mut stream, &mut logs, &mut frames));
+            // Even if the first packet takes long to come.
+            .and_then(|_| logs.flush().map_err(Failure::Write))
+            .and_then(|()| read(&mut reader, name, &mut stream, &mut logs, &mut frames));
     }
     let end = reader.end_capture();
     if let Some(CaptureEnd {
@@ -361,5 +367,36 @@ pub(super) fn run(o: &Options, rules: &Rules) -> ExitCode {
         Err(Failure::Write(e)) if e.kind() == ErrorKind::BrokenPipe => ExitCode::SUCCESS,
         Err(Failure::Write(e)) => failed(&format!("write error: {e}")),
         Err(Failure::Read(e)) => failed(&e),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn silence_by_both_clocks() {
+        let second = Duration::from_secs(1);
+        let start = Instant::now();
+        let system = SystemTime::UNIX_EPOCH + 1000 * second;
+        let clock = Clock {
+            read: Some((start, system)),
+            told: start,
+        };
+        let quiet = |passed: u32, by_system: u32| {
+            clock.quiet(
+                start + second * passed,
+                system + second * by_system - 100 * second,
+            )
+        };
+        assert_eq!(quiet(9, 109), Some(8_000_000_000));
+        // Set forward: the packets on their way have the earlier times.
+        assert_eq!(quiet(9, 3709), Some(8_000_000_000));
+        // Set back: so have those to come.
+        assert_eq!(quiet(9, 104), Some(3_000_000_000));
+        assert_eq!(quiet(9, 50), None);
+        assert_eq!(quiet(1, 101), Some(0));
+        assert_eq!(quiet(0, 100), None);
+        assert_eq!(Clock::new().quiet(start, system), None);
     }
 }

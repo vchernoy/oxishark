@@ -6,7 +6,7 @@
 use crate::analyzer::Analyzer;
 use crate::rules::micros;
 use crate::writer::{LogSpec, Row, ascii_cell};
-use crate::{Logs, Output, Table, analyzers, log, writer};
+use crate::{Logs, Output, Table, analyzers, log, packet, writer};
 use oxishark_core::Frame;
 
 /// A row that will not change any more.
@@ -40,7 +40,11 @@ impl Finished {
 /// The logs of a capture that is being read, row by row. The rows are those of [`Logs::finish`].
 /// What they are and the order in which they come depend on the packets alone, except after
 /// [`Stream::idle`]. The memory follows the open connections.
-pub struct Stream(Logs);
+pub struct Stream {
+    logs: Logs,
+    /// The time of the latest frame.
+    latest: u64,
+}
 
 impl Stream {
     /// `checksums`: as [`Logs::checking_checksums`].
@@ -52,21 +56,26 @@ impl Stream {
             Table::default()
         };
         table.give_rows_away();
-        Self(Logs {
-            finished: Some(Vec::new()),
-            ..Logs::with(table)
-        })
+        Self {
+            logs: Logs {
+                finished: Some(Vec::new()),
+                ..Logs::with(table)
+            },
+            latest: 0,
+        }
     }
 
     /// Adds one captured frame.
     pub fn frame(&mut self, frame: &Frame<'_>) {
-        self.0.frame(frame);
+        self.latest = packet::time(frame);
+        self.logs.frame(frame);
     }
 
-    /// The latest time of a packet, in nanoseconds since the Unix epoch, 0 before the first one.
+    /// The time of the latest frame, in nanoseconds since the Unix epoch, 0 before the first one. A
+    /// clock that was set back makes it earlier than that of the frames before.
     #[must_use]
-    pub fn now(&self) -> u64 {
-        self.0.now
+    pub fn latest(&self) -> u64 {
+        self.latest
     }
 
     /// Nothing has arrived for a while, and packets from before `now` will not come any more:
@@ -74,16 +83,17 @@ impl Stream {
     /// says nothing about the times in a file. `timed_out` in `files.log` may differ from the same
     /// packets read from a file, as those do not tell how long it was quiet after the last one.
     pub fn idle(&mut self, now: u64) {
-        if now > self.0.now {
-            self.0.before = self.0.now;
-            self.0.conn.idle(now);
-            self.0.ended(now);
+        if now > self.latest {
+            let logs = &mut self.logs;
+            logs.before = logs.now;
+            logs.conn.idle(now);
+            logs.ended(logs.now.max(now));
         }
     }
 
     /// The capture is over: finishes all other rows.
     pub fn end(&mut self) {
-        let logs = &mut self.0;
+        let logs = &mut self.logs;
         logs.before = logs.now;
         logs.conn.end_all(logs.now);
         logs.ended(logs.now);
@@ -92,13 +102,13 @@ impl Stream {
 
     /// Takes the rows finished since the last call, in the order in which they were finished.
     pub fn finished(&mut self) -> std::vec::Drain<'_, Finished> {
-        self.0.finished.get_or_insert_default().drain(..)
+        self.logs.finished.get_or_insert_default().drain(..)
     }
 
     /// Whether [`Stream::finished`] has rows.
     #[must_use]
     pub fn has_finished(&self) -> bool {
-        self.0.finished.as_ref().is_some_and(|f| !f.is_empty())
+        self.logs.finished.as_ref().is_some_and(|f| !f.is_empty())
     }
 }
 
@@ -160,11 +170,16 @@ pub fn in_file_order(rows: &mut [Finished]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::conn::Sweep;
 
     const SECOND: u64 = 1_000_000_000;
 
     /// A UDP packet from 10.0.0.1:`sport` to 10.0.0.2:`dport`.
     fn udp(stream: &mut Stream, at: u64, sport: u16, dport: u16, payload: &[u8]) {
+        udp_to(|f| stream.frame(f), at, sport, dport, payload);
+    }
+
+    fn udp_to(mut to: impl FnMut(&Frame<'_>), at: u64, sport: u16, dport: u16, payload: &[u8]) {
         let mut data = vec![2, 0, 0, 0, 0, 2, 2, 0, 0, 0, 0, 1, 8, 0, 0x45, 0];
         let len = u16::try_from(payload.len()).unwrap();
         data.extend((28 + len).to_be_bytes());
@@ -173,7 +188,7 @@ mod tests {
             data.extend(field.to_be_bytes());
         }
         data.extend(payload);
-        stream.frame(&Frame {
+        to(&Frame {
             number: 1,
             ts_sec: at / SECOND,
             ts_nsec: u32::try_from(at % SECOND).unwrap(),
@@ -196,11 +211,11 @@ mod tests {
             rows += names(&mut stream).len();
         }
         // Those of the last two minutes, and what the sweep of every 10 s leaves.
-        assert!(stream.0.conn.places_used() <= 131, "{rows}");
+        assert!(stream.logs.conn.places_used() <= 131, "{rows}");
         assert!(rows >= 5000 - 131);
         stream.end();
         assert_eq!(rows + names(&mut stream).len(), 5000);
-        assert_eq!(stream.0.len(), 5000);
+        assert_eq!(stream.logs.len(), 5000);
     }
 
     #[test]
@@ -213,9 +228,88 @@ mod tests {
         stream.idle(1130 * SECOND);
         assert_eq!(names(&mut stream), ["conn"]);
         // The clock of the logs is still that of the packets.
-        assert_eq!(stream.now(), 1000 * SECOND);
+        assert_eq!(stream.logs.now, 1000 * SECOND);
         stream.end();
         assert!(!stream.has_finished());
+    }
+
+    /// On port 137 the end of any message completes the row, and the reply writes it once more: the
+    /// first of the two does not have the answer, in a file neither.
+    #[test]
+    fn a_dns_row_written_twice() {
+        let query = b"\0\x01\x01\0\0\x01\0\0\0\0\0\0\x01a\0\0\x01\0\x01";
+        let status = b"\0\x01\x90\0\0\0\0\0\0\0\0\0";
+        let mut reply = query.to_vec();
+        reply[2] = 0x81;
+        reply[7] = 1;
+        reply.extend(b"\xc0\x0c\0\x01\0\x01\0\0\0\x05\0\x04\x01\x02\x03\x04");
+        let mut logs = Logs::default();
+        for (at, message) in [&query[..], status, &reply].into_iter().enumerate() {
+            udp_to(|f| logs.frame(f), at as u64, 1000, 137, message);
+        }
+        let logs = logs.finish();
+        let dns = logs.iter().find(|l| l.spec.path == "dns").unwrap();
+        let column = dns.spec.fields.iter().position(|(n, _)| *n == "answers");
+        let answers = dns.rows.iter().map(|r| r.get(column.unwrap()).unwrap());
+        assert_eq!(answers.collect::<Vec<_>>(), ["-", "1.2.3.4"]);
+    }
+
+    /// Packets with a wrong time, one at a time or for some seconds: quiet connections still end in
+    /// time, and busy ones stay whole, as in a file.
+    #[test]
+    fn wrong_times_change_nothing() {
+        const START: u64 = 1_700_000_000 * SECOND;
+        const FAR: u64 = 300_000_000 * SECOND;
+        // At the very start, one at a time, again and again, nine seconds long.
+        for wrong in [0..1, 5..6, 500..501, 400..409] {
+            for (back, every) in [(false, 1000), (false, 20), (true, 1000), (true, 20)] {
+                let mut stream = Stream::new(false);
+                let mut logs = Logs::default();
+                let mut rows = Vec::new();
+                let (mut most, mut ahead) = (0, 0);
+                for i in 0..2000_u64 {
+                    let right = START + i * SECOND;
+                    let single = i % every == 7 && every < 1000;
+                    let at = match wrong.contains(&i) || single {
+                        true if back => right - FAR,
+                        true => right + FAR,
+                        false => right,
+                    };
+                    // Its connection is as quiet as the others only when its time has come.
+                    ahead += usize::from(at > right);
+                    // One that stays, and one that is new; a wrong time only on the latter.
+                    let busy = (at == right).then_some(1);
+                    for port in busy.into_iter().chain([1000 + u16::try_from(i).unwrap()]) {
+                        udp(&mut stream, at, port, 9999, b"data");
+                        udp_to(|f| logs.frame(f), at, port, 9999, b"data");
+                    }
+                    rows.extend(stream.finished());
+                    most = most.max(stream.logs.conn.open() - ahead);
+                }
+                let case = format!("{wrong:?} {back} {every}");
+                assert!(most <= 150, "{case}: {most} open");
+                stream.end();
+                rows.extend(stream.finished());
+                in_file_order(&mut rows);
+                let whole = logs.finish();
+                let want: Vec<_> = whole[0].rows.iter().collect();
+                let got: Vec<_> = rows.iter().map(|r| &r.row).collect();
+                assert_eq!(got.len(), want.len(), "{case}");
+                assert!(got == want, "{case}");
+            }
+        }
+    }
+
+    /// Times that jump back and forth do not cost a look at every connection for each packet.
+    #[test]
+    fn jumping_times_are_cheap() {
+        let mut sweep = Sweep::default();
+        let mut looks = 0;
+        for i in 0..100_000_u64 {
+            let hour = 3600 * SECOND * (1 + i / 2 % 2);
+            looks += u32::from(sweep.at(hour + i * 11 * SECOND, 16_000).is_some());
+        }
+        assert!((100..1000).contains(&looks), "{looks}");
     }
 
     /// The row of a DNS query does not wait for the end of the connection.

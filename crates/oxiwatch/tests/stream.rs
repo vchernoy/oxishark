@@ -53,9 +53,11 @@ fn streamed(path: &str, checksums: bool, idle: bool) -> (Texts, usize) {
         stream.frame(f);
         n += 1;
         if let Some(next) = times.get(n) {
-            let now = stream.now();
+            let now = stream.latest();
             for part in 1..4 {
-                stream.idle(now + next.saturating_sub(now) / 4 * part);
+                if *next > now {
+                    stream.idle(now + (next - now) / 4 * part);
+                }
             }
         }
         for row in stream.finished() {

@@ -251,6 +251,32 @@ fn silence_ends_a_connection_too() {
     assert_eq!(fake.run(&["-r", "in.pcap", "--json", "--stdout"]).1, log);
 }
 
+/// The clock is set back by an hour while a connection is busy: its silence counts from its own
+/// packets, not from the latest time so far.
+#[test]
+fn a_clock_that_was_set_back() {
+    let mut packets = vec![(3600, udp(1002))];
+    packets.extend(tcp(0, 1001).into_iter().take(3));
+    let start = pcap(&packets);
+    let body = "/bin/cat \"$D/in.pcap\"\nfor i in 1 2 3 4 5 6 7 8 9 10 11 12; do\n\
+                /bin/sleep 0.3; /bin/cat \"$D/$i\"; done";
+    let fake = Fake::new("dumpcap", body, &start);
+    let mut saved = start;
+    for i in 1..=12_u8 {
+        let (at, data) = tcp(u32::from(i), 1001).swap_remove(2);
+        let record = pcap(&[(at, data)]).split_off(24);
+        std::fs::write(fake.dir.join(i.to_string()), &record).unwrap();
+        saved.extend(record);
+    }
+    let (code, _, err) = fake.run(&["-i", "lo", "-d", "live"]);
+    assert_eq!(code, Some(0), "{err}");
+    std::fs::write(fake.dir.join("saved"), saved).unwrap();
+    assert_eq!(fake.run(&["-r", "saved"]).0, Some(0));
+    let log = fake.read("live/conn.log");
+    assert_eq!(rows(&log), rows(&fake.read("conn.log")));
+    assert_eq!(rows(&log).len(), 2, "{log}");
+}
+
 #[test]
 fn arguments_reach_the_program() {
     let args = ["-i", "-x", "-f", "-z sh", "-s", "96", "-p"];

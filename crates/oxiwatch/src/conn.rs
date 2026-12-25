@@ -72,6 +72,7 @@ impl Queue {
     }
 
     /// Takes the first timer if it is due by `now`.
+    #[inline] // Called for every packet, and nearly always there is none.
     fn pop(&mut self, now: u64) -> Option<Due> {
         let mut first = self.rest.peek().map(|r| (r.0, None));
         for (i, line) in self.lines.iter().enumerate() {
@@ -452,8 +453,60 @@ struct Places {
     /// The places by connection number.
     of: ByConn<usize>,
     free: Vec<usize>,
-    /// When to look for quiet connections next.
-    sweep: u64,
+    sweep: Sweep,
+}
+
+/// When a table that gives its rows away looks for [`quiet`] connections. Times may be wrong or go
+/// back, and a connection that ended too early would be two rows where a file run has one. So a time
+/// counts only once those before it are near, or all packets of [`SWEEP_TIME`] have had it.
+#[derive(Debug, Default)]
+pub(crate) struct Sweep {
+    /// When to think of it again.
+    next: u64,
+    /// The earliest time since `next` was set.
+    low: u64,
+    /// `low` when the connections were looked through last.
+    seen: u64,
+    /// The packets to wait for: times that jump back and forth must not cost a look each.
+    wait: usize,
+}
+
+impl Sweep {
+    /// The time by which to find the quiet connections of `open` ones, if now is the moment for it.
+    pub(crate) fn at(&mut self, now: u64, open: usize) -> Option<u64> {
+        self.low = self.low.min(now);
+        self.wait = self.wait.saturating_sub(1);
+        // `next` may be far ahead, set by a wrong time.
+        if now < self.next && self.next - now <= SWEEP_TIME {
+            return None;
+        }
+        self.next = now.saturating_add(SWEEP_TIME);
+        let low = std::mem::replace(&mut self.low, now);
+        if low < self.seen {
+            self.seen = low;
+            self.wait = open / 16;
+        }
+        if self.wait > 0 || low - self.seen < SWEEP_TIME / 2 {
+            return None;
+        }
+        self.seen = low;
+        // Half of the minute that `quiet` has to spare.
+        Some(now.min(low.saturating_add(OTHER_TIMEOUT / 2)))
+    }
+
+    /// As [`Sweep::at`] for a time that is known to have come.
+    fn at_once(&mut self, now: u64) -> Option<u64> {
+        if now < self.next && self.next - now <= SWEEP_TIME {
+            return None;
+        }
+        *self = Self {
+            next: now.saturating_add(SWEEP_TIME),
+            low: now,
+            seen: now,
+            wait: 0,
+        };
+        Some(now)
+    }
 }
 
 impl Default for Table {
@@ -538,6 +591,12 @@ impl Table {
         self.conns.len()
     }
 
+    /// The open connections.
+    #[cfg(test)]
+    pub(crate) fn open(&self) -> usize {
+        self.open.len()
+    }
+
     /// Reassembles IP fragments: returns the packet unchanged when it is not a fragment, the
     /// whole datagram when this fragment completes one, and `None` otherwise.
     pub(crate) fn defrag(&mut self, p: Packet) -> Option<Packet> {
@@ -564,8 +623,10 @@ impl Table {
             Transport::Other => (Proto::Unknown, (p.src, 0), (p.dst, 0), false),
         };
         self.ended.clear();
-        self.advance(p.ts, true);
-        self.sweep(p.ts);
+        self.advance::<true>(p.ts);
+        if let Some(now) = self.sweep_time(p.ts) {
+            self.sweep(now);
+        }
         let key = Key::new(proto, p.ip_proto, sender, receiver);
         let mut found = self.open.get(&key).copied();
         if let Some(index) = found {
@@ -672,16 +733,17 @@ impl Table {
         self.ended.push((index, when));
     }
 
+    /// The time for [`Table::sweep`] if it is due with a packet of the time `now`.
+    fn sweep_time(&mut self, now: u64) -> Option<u64> {
+        let open = self.open.len();
+        match &mut self.places {
+            Some(places) => places.sweep.at(now, open),
+            None => (open >= self.sweep_open).then_some(now),
+        }
+    }
+
     /// Ends the [`quiet`] connections, so that the memory follows the open connections.
     fn sweep(&mut self, now: u64) {
-        if let Some(places) = &mut self.places {
-            if now < places.sweep {
-                return;
-            }
-            places.sweep = now.saturating_add(SWEEP_TIME);
-        } else if self.open.len() < self.sweep_open {
-            return;
-        }
         let mut quiet: Vec<u64> = self
             .open
             .values()
@@ -703,8 +765,11 @@ impl Table {
     /// time waits for it, so silence never changes a row.
     pub(crate) fn idle(&mut self, now: u64) {
         self.ended.clear();
-        self.advance(now, false);
-        self.sweep(now);
+        self.advance::<false>(now);
+        let places = self.places.as_mut();
+        if let Some(now) = places.and_then(|places| places.sweep.at_once(now)) {
+            self.sweep(now);
+        }
     }
 
     /// The connections that ended with the latest packet (their rows are final), and when.
@@ -900,10 +965,10 @@ fn fire(conn: &Conn, live: &Live, timer: Timer, now: u64) -> Result<Option<u64>,
 }
 
 impl Table {
-    /// Runs every timer due by `now`, which is the time of a `packet`. Without one, the timers that
+    /// Runs every timer due by `now`, which is the time of a `PACKET`. Without one, the timers that
     /// end nothing yet go on waiting for it: they start again from its time, and all that ends a
     /// connection now still would then, as it has only been quiet for longer.
-    fn advance(&mut self, now: u64, packet: bool) {
+    fn advance<const PACKET: bool>(&mut self, now: u64) {
         let mut waiting = Vec::new();
         while let Some(due) = self.queue.pop(now) {
             let Some((conn, live)) = self.at(due.index) else {
@@ -923,7 +988,7 @@ impl Table {
                     };
                     self.end(due.index, at);
                 }
-                Ok(Some(_)) if !packet => waiting.push(due),
+                Ok(Some(_)) if !PACKET => waiting.push(due),
                 // At the end of the time range the timer cannot move on: it is dropped.
                 Ok(Some(at)) if at > now => {
                     self.order += 1;
