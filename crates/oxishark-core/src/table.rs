@@ -609,6 +609,7 @@ pub const COLUMNS: &[&str] = &[
     "dhcp.option.private_proxy_autodiscovery",
     "dhcp.secs",
     "dhcp.flags",
+    "dhcp.flags.reserved",
     "dhcp.server",
     "dhcp.file",
     "dhcp.cookie",
@@ -1172,7 +1173,13 @@ pub const EXTRA: &[&str] = &[
 
 /// Values the dissector records only for filter fields derived from them (`vlan.id` reads
 /// `vlan.tci`). Not fields of tshark, so `-e` does not accept them.
-pub const HIDDEN: &[&str] = &["vlan.tci", "ieee8021ad.tci"];
+pub const HIDDEN: &[&str] = &[
+    "vlan.tci",
+    "ieee8021ad.tci",
+    "ieee8021ad.itci",
+    "ieee8021ad.stci",
+    "ieee8021ad.ctci",
+];
 
 /// Endpoint selectors available to -e in addition to the fixed TSV schema.
 pub const ENDPOINTS: &[(&str, &str, &str)] = &[

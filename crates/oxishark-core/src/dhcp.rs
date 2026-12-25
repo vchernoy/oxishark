@@ -123,6 +123,9 @@ pub(crate) fn header(data: &[u8], f: &mut Fields) {
     }
     if let Some(flags) = be16(data, 10) {
         f.set_text("dhcp.flags", || format!("0x{flags:04x}"));
+        f.set_text("dhcp.flags.reserved", || {
+            format!("0x{:04x}", flags & 0x7fff)
+        });
     }
     if data.len() >= 236 {
         // Names and boot files may hold text, which shows up to the first NUL.

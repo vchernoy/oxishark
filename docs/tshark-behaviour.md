@@ -4629,3 +4629,12 @@ BS and FF are written as `\b` and `\f` by every release. BEL (7) is written as t
 and as `\v` by the others. Bytes 1 to 6 and 14 to 31 are written raw by all of them. The oracle
 normalisation of these controls in `tools/oracle/tshark_table.py` still hides the difference.
 The escaping was observed on `dns.txt` only and is assumed to apply to every string field.
+
+## Ethernet padding after an XNS IDP packet (#794)
+
+Observation (tshark 4.2.2 only; 4.6.4 shows the same on the corpus frame): for EtherType 0x0600 the length at
+bytes 2 and 3 of the payload counts the whole IDP datagram, header included, and ends the packet. The bytes
+after it are split as for IPv4: zero padding up to the 60 byte minimum (`eth.padding`), then `eth.trailer`, and the
+last four bytes of a frame of 64 bytes or more are `eth.fcs`. A length of 0 or one that exceeds the frame leaves
+no padding, trailer or FCS. The 4.2.2 rule that a non-zero byte inside the padding window turns the whole tail
+into a trailer applies as well.

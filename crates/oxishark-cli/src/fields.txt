@@ -569,6 +569,8 @@
 *|F|Priority|ieee8021ad.priority|FT_UINT16|ieee8021ad|BASE_DEC|0xe000|
 *|F|DEI|ieee8021ad.dei|FT_UINT16|ieee8021ad|BASE_DEC|0x1000|Drop Eligibility
 *|F|ID|ieee8021ad.id|FT_UINT16|ieee8021ad|BASE_DEC|0xfff|Vlan ID
+*|F|ID|ieee8021ad.svid|FT_UINT16|ieee8021ad|BASE_DEC|0xfff|S-Vlan ID
+*|F|ID|ieee8021ad.cvid|FT_UINT16|ieee8021ad|BASE_DEC|0xfff|C-Vlan ID
 *|P|Internet Group Management Protocol|igmp
 *|F|Type|igmp.type|FT_UINT8|igmp|BASE_HEX|0x0|IGMP Packet Type
 *|F|IGMP Version|igmp.version|FT_UINT8|igmp|BASE_DEC|0x0|
