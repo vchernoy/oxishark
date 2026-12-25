@@ -36,13 +36,15 @@ impl Output {
         out.flush()
     }
 
-    /// Writes the log to `<name>.log` in `dir`, over a file that is there.
+    /// Writes the log to `<name>.log` in `dir`, over a file that is there. Creates `dir` when it
+    /// is missing.
     ///
     /// # Errors
     /// When the file cannot be created or written; the message has its path.
     pub fn save(&self, dir: &Path, opened: &str, json: bool) -> io::Result<()> {
         let path = dir.join(format!("{}.log", self.spec.path));
-        std::fs::File::create(&path)
+        std::fs::create_dir_all(dir)
+            .and_then(|()| std::fs::File::create(&path))
             .and_then(|f| self.write(&mut BufWriter::new(f), opened, json))
             .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", path.display())))
     }

@@ -26,7 +26,7 @@ and writes Zeek-style logs in Zeek's tab-separated format: conn.log, and each pr
 (dns.log, http.log, ...) that has rows.
 
   -r <capture|->     the capture to read
-  -d <directory>     where to write the logs (default: the current directory)
+  -d <directory>     where to write the logs, created if missing (default: the current directory)
   --stdout           write one log to the standard output instead of files
   --log <name>       the log --stdout writes (default: conn)
   --json             write each log as JSON lines, one object per row, like Zeek with

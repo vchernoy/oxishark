@@ -157,6 +157,33 @@ fn oxiwatch(args: &[&str]) -> (Option<i32>, String, String) {
 }
 
 /// `--logs`: the rules on logs in files, written by oxiwatch and by Zeek.
+/// `-d` creates a directory that is missing, parents included, but only when there is a log to write.
+#[test]
+fn a_missing_output_directory_is_created() {
+    let top = std::env::temp_dir().join(format!("oxiwatch-new-{}", std::process::id()));
+    let dir = top.join("a").join("b");
+    let capture = common::root().join(CAPTURE);
+    let run = |capture: &str| oxiwatch(&["-r", capture, "-d", dir.to_str().unwrap()]);
+    assert_eq!(run("no-such.pcap").0, Some(2));
+    assert!(!top.exists());
+    for _ in 0..2 {
+        let (code, _, stderr) = run(capture.to_str().unwrap());
+        assert_eq!(code, Some(0), "{stderr}");
+        assert!(dir.join("conn.log").is_file());
+    }
+    // A file in the way is an error that names the log.
+    let file = dir.join("conn.log");
+    let (code, _, stderr) = oxiwatch(&[
+        "-r",
+        capture.to_str().unwrap(),
+        "-d",
+        file.to_str().unwrap(),
+    ]);
+    assert_eq!(code, Some(2));
+    assert!(stderr.contains("conn.log: "), "{stderr}");
+    std::fs::remove_dir_all(top).unwrap();
+}
+
 #[test]
 fn rules_on_a_directory_of_logs() {
     let dir = std::env::temp_dir().join(format!("oxiwatch-logs-{}", std::process::id()));
