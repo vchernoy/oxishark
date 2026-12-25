@@ -465,3 +465,35 @@ fn icmpv6_neighbour_discovery_and_mld_fields() {
         assert_eq!(passes(e, 1, &ra), want, "{e}");
     }
 }
+
+#[test]
+fn certificate_protocol_names_match_nothing() {
+    // tshark accepts these names and selects no frame, even with `x509ce.*` fields present.
+    let f = fields(&[
+        ("x509ce.dNSName", "example.com"),
+        ("tls.record.version", "0x0303"),
+    ]);
+    for name in [
+        "x509af",
+        "x509ce",
+        "x509if",
+        "x509sat",
+        "pkix1explicit",
+        "pkix1implicit",
+    ] {
+        assert!(!passes(name, 1, &f), "{name}");
+        assert!(passes(&format!("not {name}"), 1, &f), "not {name}");
+        assert!(passes(&format!("{name} || tls"), 1, &f), "{name} || tls");
+    }
+}
+
+#[test]
+fn pkcs_1_is_a_protocol_before_4_6_4() {
+    use oxishark_core::Compat;
+    for compat in [Compat::V40, Compat::V42, Compat::V44] {
+        assert!(Filter::parse_as("pkcs-1", compat).is_ok(), "{compat:?}");
+    }
+    for compat in [Compat::V46Early, Compat::V46] {
+        assert!(Filter::parse_as("pkcs-1", compat).is_err(), "{compat:?}");
+    }
+}
