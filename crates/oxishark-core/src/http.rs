@@ -496,6 +496,42 @@ fn blank_line(d: &[u8], mut pos: usize) -> Option<(usize, Awaited, bool)> {
     }
 }
 
+/// The last line of headers whose blank line is still to come.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct OpenLine {
+    /// Where it starts.
+    start: usize,
+    /// How many bytes were there; it does not end in them (the last one may be a CR).
+    seen: usize,
+}
+
+impl OpenLine {
+    /// The headers of the message at the start of `d`, which [`extent`] found cut short
+    /// ([`Need::OneMore`]). As long as no blank line comes, `extent` says so again when more bytes
+    /// follow: only the first line and the blank one decide it (see [`awaited`]).
+    pub(crate) fn of_headers(d: &[u8]) -> Option<Self> {
+        let start = skip_blank(d, 0);
+        Self { start, seen: start }.still_open(d)
+    }
+
+    /// The same after more bytes came: `None` when one of the lines behind it is blank.
+    pub(crate) fn still_open(self, d: &[u8]) -> Option<Self> {
+        let mut start = self.start;
+        // (a long line that comes in many pieces is not searched from its start again)
+        let new = d.get(self.seen.saturating_sub(1).max(start)..)?;
+        if memchr::memchr2(b'\r', b'\n', new).is_some() {
+            while let Some((t, n)) = line(d, start).filter(|(t, n)| terminated(d, start, t, *n)) {
+                if t.is_empty() {
+                    return None;
+                }
+                start = n;
+            }
+        }
+        let seen = d.len();
+        Some(Self { start, seen })
+    }
+}
+
 /// What the reassembly waits for in the message whose first line is at `start`, and where its
 /// body starts. Observed on 4.2.2 (#853, #88): only the first line says what kind of message it
 /// is; every line up to the blank one is a header line, so a line with no colon or a second start
@@ -1497,5 +1533,58 @@ mod payload_port_tests {
         assert_eq!(tcp_owner(199, 8080, delete, Compat::V46), Owner::Other);
         assert!(by_heuristic(199, 40001));
         assert!(!by_heuristic(199, 8080));
+    }
+}
+
+#[cfg(test)]
+mod open_line_tests {
+    use super::*;
+
+    /// The headers so far, split anywhere, are complete for [`OpenLine`] exactly when they are for
+    /// [`extent`], which reads all of them again (#893).
+    #[test]
+    fn an_open_line_waits_as_long_as_the_whole_message_does() {
+        let heads: &[&[u8]] = &[
+            b"GET / HTTP/1.1",
+            b"HTTP/1.1 200 OK",
+            b"\r\nPOST /a",
+            b"ICY 200",
+        ];
+        let ends: &[&[u8]] = &[b"\r\n", b"\n", b"\r", b"\r\r\n", b"\n\r"];
+        let lines: &[&[u8]] = &[
+            b"X: y",
+            b"no colon",
+            b"GET / HTTP/1.1",
+            b"Content-Length: 3",
+            b" ",
+        ];
+        let wait = |d: &[u8]| {
+            let mut f = Fields::scratch(Compat::V46);
+            extent(d, Reply::Plain, &mut f).0 == Extent::More(Need::OneMore)
+        };
+        let mut waits = 0;
+        for (n, head) in heads.iter().enumerate() {
+            for pick in 0..ends.len() * lines.len() * ends.len() {
+                let (one, two) = (pick % ends.len(), pick / ends.len() / lines.len());
+                let mut d = head.to_vec();
+                d.extend_from_slice(ends[one]);
+                d.extend_from_slice(lines[pick / ends.len() % lines.len()]);
+                d.extend_from_slice(ends[two]);
+                d.extend_from_slice(b"A: b\r\n\r\n");
+                for step in 1..5 {
+                    let mut at = head.len() - 1 - n % 2;
+                    let mut open = OpenLine::of_headers(&d[..at]);
+                    assert!(open.is_some() && wait(&d[..at]));
+                    while open.is_some() {
+                        at += step;
+                        let part = &d[..at.min(d.len())];
+                        open = open.and_then(|line| line.still_open(part));
+                        assert_eq!(open.is_some(), wait(part), "{}", part.escape_ascii());
+                        waits += 1;
+                    }
+                }
+            }
+        }
+        assert!(waits > 5000);
     }
 }

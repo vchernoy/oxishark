@@ -76,8 +76,8 @@ fn run_as(
             let data = segment(c, 1000 + seq, flags, payload);
             let fr = Frame {
                 number: i as u64 + 1,
-                ts_sec: 1000,
-                ts_nsec: u32::try_from(i).unwrap() * 1_000_000,
+                ts_sec: 1000 + i as u64 / 1000,
+                ts_nsec: u32::try_from(i % 1000).unwrap() * 1_000_000,
                 orig_len: u32::try_from(data.len()).unwrap(),
                 linktype: 1,
                 data: &data,
@@ -272,6 +272,26 @@ fn held_bytes_are_bounded() {
 
 /// The bytes after the end of a HART-IP message that start no other one are HTTP's, as a segment of
 /// their own (#209); the segment that ends the message shows the message's reassembly.
+/// Each line used to have all lines before it read again (#893): this took minutes.
+#[test]
+fn headers_sent_one_line_per_segment_take_linear_time() {
+    let begun = std::time::Instant::now();
+    for first in [
+        b"GET /a HTTP/1.1\r\n".as_slice(),
+        b"HTTP/1.1 200 OK\r\nodd\r\n",
+    ] {
+        let mut parts = vec![first];
+        parts.extend(std::iter::repeat_n(b"X: y\r\n".as_slice(), 40_000));
+        parts.push(b"Content-Length: 0\r\n\r\n");
+        let rows = run(Prefs::default(), &stream(true, &parts), NAMES);
+        let length = first.len() + 40_000 * 6 + 21;
+        let last = rows.last().unwrap();
+        assert_eq!(last[2..4], [length.to_string(), "40002".to_string()]);
+        assert!(rows[..40_001].iter().all(|r| row(r) == ",,,,,"));
+    }
+    assert!(begun.elapsed().as_secs() < 40, "{:?}", begun.elapsed());
+}
+
 #[test]
 fn what_follows_a_hart_ip_message_goes_to_http() {
     let mut msg = vec![0, 1, 0, 0, 0, 0, 0, 20];

@@ -93,6 +93,9 @@ pub(crate) struct Pending {
     /// the headers begins the message anew).
     reply: Reply,
     line: usize,
+    /// The headers are not complete: the lines of `held` read so far have no blank one among them
+    /// (see [`Pending::still_open`]). `None`: not known.
+    open_line: Option<http::OpenLine>,
     /// All its bytes, for the HTTP object export ([`Input::keep`]).
     body: Option<Box<Body>>,
 }
@@ -204,6 +207,7 @@ impl Pending {
             ctype: 0,
             reply: Reply::Plain,
             line: 0,
+            open_line: None,
             body: None,
         }
     }
@@ -416,6 +420,14 @@ impl Pending {
         true
     }
 
+    /// Whether the headers held, which were not complete when they were read last, still are not:
+    /// only the lines that came since are looked at. Reading all of them with every segment took
+    /// quadratic time when each line has a segment of its own (#893).
+    fn still_open(&mut self) -> bool {
+        self.open_line = self.open_line.and_then(|line| line.still_open(&self.held));
+        self.open_line.is_some()
+    }
+
     /// Reads the bytes held as the last ones of the message.
     fn read_as_is(&mut self, mode: Mode<'_>, heads: &mut Heads) -> Step {
         let mut tmp = scratch(mode);
@@ -429,6 +441,15 @@ impl Pending {
         }
         self.ctype = 0;
         Step::Ends(self.contig)
+    }
+
+    /// The bytes held do not end the headers.
+    fn wait_for_line(&self) -> Step {
+        if self.held.len() > MAX_HELD {
+            Step::GiveUp
+        } else {
+            Step::Wait
+        }
     }
 
     /// Reads the bytes held, after new ones came in order.
@@ -472,6 +493,9 @@ impl Pending {
                 }
             };
         }
+        if self.still_open() {
+            return self.wait_for_line();
+        }
         let mut tmp = scratch(mode);
         // Whether it is a response (and so what the last request was) shows only once enough of the
         // first line is here.
@@ -503,12 +527,11 @@ impl Pending {
                     Step::GiveUp
                 }
             }
-            Extent::More(Need::OneMore | Need::Chunks) => {
-                if self.held.len() > MAX_HELD {
-                    Step::GiveUp
-                } else {
-                    Step::Wait
+            Extent::More(need @ (Need::OneMore | Need::Chunks)) => {
+                if need == Need::OneMore {
+                    self.open_line = http::OpenLine::of_headers(&self.held);
                 }
+                self.wait_for_line()
             }
             Extent::More(Need::Nothing) => Step::GiveUp,
             Extent::More(need) => {
