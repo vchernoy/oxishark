@@ -103,7 +103,8 @@ fn collect_needs(e: &Expr, out: &mut Needs) {
             collect_needs(b, out);
         }
         Expr::Proto(p) => match *p {
-            "frame" => {}
+            // The certificate names match no frame, so nothing has to be dissected for them.
+            "frame" | "x509af" | "x509ce" | "x509sat" => {}
             // Counts `ip.version` against `ipv6.version`.
             "ip" => out.fields.extend(["ip.version", "ipv6.version"]),
             // The port tells which of the three protocols the `dns.*` fields are.
@@ -126,8 +127,6 @@ fn collect_needs(e: &Expr, out: &mut Needs) {
             "ipv6.hopopts" | "ipv6.routing" | "ipv6.fraghdr" | "ipv6.dstopts" => {
                 out.protocols.push("ipv6");
             }
-            // Matches no frame, so no protocol has to be dissected for it.
-            "x509af" | "x509ce" | "x509sat" => {}
             other => out.protocols.push(other),
         },
         Expr::Test(t) => {
