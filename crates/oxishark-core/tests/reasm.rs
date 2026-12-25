@@ -272,6 +272,15 @@ fn held_bytes_are_bounded() {
 
 /// The bytes after the end of a HART-IP message that start no other one are HTTP's, as a segment of
 /// their own (#209); the segment that ends the message shows the message's reassembly.
+/// Data that starts no message is known to be none when its first line ends, not later (#893).
+#[test]
+fn text_with_no_start_line_is_waited_for_until_its_line_ends() {
+    let parts: &[&[u8]] = &[b"some te", b"xt, and", b" more\r\nand", b" then"];
+    let r = run(Prefs::default(), &stream(true, parts), NAMES);
+    let rows: Vec<_> = r.iter().map(|v| row(v)).collect();
+    assert_eq!(rows, [",,,,,", ",,,,,", ",,24,3,1|2|3,1", ",,,,,"]);
+}
+
 /// Each line used to have all lines before it read again (#893): this took minutes.
 #[test]
 fn headers_sent_one_line_per_segment_take_linear_time() {

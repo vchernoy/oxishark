@@ -624,13 +624,17 @@ pub(crate) struct OpenLine {
 
 impl OpenLine {
     /// The headers of the message at the start of `d`, which [`extent`] found cut short
-    /// ([`Need::OneMore`]). As long as no blank line comes, `extent` says so again when more bytes
-    /// follow: only the first line and the blank one decide it (see [`awaited`]).
+    /// ([`Need::OneMore`]). As long as the first line is not finished, or it is and no blank line
+    /// comes, `extent` says so again when more bytes follow (see [`awaited`]).
     pub(crate) fn of_headers(d: &[u8]) -> Option<Self> {
-        Self::from(d, skip_blank(d, 0), 0)
+        let first = skip_blank(d, 0);
+        let (text, next) = line(d, first)?;
+        let finished = terminated(d, first, text, next);
+        Self::from(d, if finished { next } else { first }, 0)
     }
 
-    /// The same after more bytes came: `None` when one of the lines behind it is blank.
+    /// The same after more bytes came: `None` when one of the lines behind it is blank, or when it
+    /// was the first line and is finished.
     pub(crate) fn still_open(self, d: &[u8]) -> Option<Self> {
         Self::from(d, self.start as usize, self.seen.get() as usize)
     }
@@ -640,7 +644,8 @@ impl OpenLine {
         let new = d.get(seen.saturating_sub(1).max(start)..)?;
         if memchr::memchr2(b'\r', b'\n', new).is_some() {
             while let Some((t, n)) = line(d, start).filter(|(t, n)| terminated(d, start, t, *n)) {
-                if t.is_empty() {
+                // (the first line starts at 0 or behind a CRLF, and has three bytes or more)
+                if t.is_empty() || start <= 2 {
                     return None;
                 }
                 start = n;
@@ -1704,11 +1709,12 @@ mod payload_port_tests {
 mod open_line_tests {
     use super::*;
 
-    /// The headers so far, split anywhere, are complete for [`OpenLine`] exactly when they are for
-    /// [`extent`], which reads all of them again (#893).
+    /// The headers so far, split anywhere, wait for [`OpenLine`] only when they do for [`extent`],
+    /// which reads all of them again (#893).
     #[test]
     fn an_open_line_waits_as_long_as_the_whole_message_does() {
         let heads: &[&[u8]] = &[
+            b"no message",
             b"GET / HTTP/1.1",
             b"HTTP/1.1 200 OK",
             b"\r\nPOST /a",
@@ -1736,15 +1742,19 @@ mod open_line_tests {
                 d.extend_from_slice(ends[two]);
                 d.extend_from_slice(b"A: b\r\n\r\n");
                 for step in 1..5 {
-                    let mut at = head.len() - 1 - n % 2;
-                    let mut open = OpenLine::of_headers(&d[..at]);
-                    assert!(open.is_some() && wait(&d[..at]));
-                    while open.is_some() {
-                        at += step;
-                        let part = &d[..at.min(d.len())];
+                    let mut open: Option<OpenLine> = None;
+                    for at in (n % 3 + 1..=d.len()).step_by(step) {
+                        let part = &d[..at];
                         open = open.and_then(|line| line.still_open(part));
+                        let known = open.is_some();
+                        assert!(!known || wait(part), "{}", part.escape_ascii());
+                        // Otherwise all of it is read again, as the reassembly does.
+                        open = open.or_else(|| {
+                            let more = wait(part);
+                            more.then(|| OpenLine::of_headers(part)).flatten()
+                        });
                         assert_eq!(open.is_some(), wait(part), "{}", part.escape_ascii());
-                        waits += 1;
+                        waits += u32::from(known);
                     }
                 }
             }
