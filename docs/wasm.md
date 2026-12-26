@@ -288,7 +288,17 @@ the page applies to every tab, like `-z conv,tcp,<filter>`. The counting is the 
 as a coloured label (its meaning on hover) and the history letters as small chips (upper case: originator, lower
 case: responder). A click on a row sets a display filter for that connection's packets; **Download conn.log**
 saves the same text as `oxiwatch -r <capture> --stdout` (only the `#open`/`#close` times differ). The display filter
-of the page restricts the frames counted, like the other tabs. The Wasm spec is `conn,<unix seconds>`, with `,fingerprints` after it for the columns of `oxiwatch --fingerprints` (the box above `ssl.log` and `ssh.log`, or a rule that names one); the seconds
+of the page restricts the frames counted, like the other tabs.
+
+**Frames used (scope).** The Connections and Alerts tabs have a *Frames used* choice and a line that states the scope:
+*Whole input* counts every frame of the input, as `oxiwatch -r` and `oxishark --ox-log` do (the display filter then only
+chooses the packets a click shows); *Frames matching the filter* counts only the frames that pass the display filter, so
+a filter can remove the evidence of an alert (`dns.flags.response == 0` leaves no NXDOMAIN reply, so `nxdomain.pcap` has
+one `DNS::NXDOMAIN_Storm` on the whole input and none on its requests). Connections default to matching frames, Alerts to
+the whole input; each tab keeps its choice. Downloads are made from the scope on screen: the whole-input text is what
+`oxiwatch` writes for the capture, the matching-frames text is what it writes for `oxishark -r <capture> -Y <filter> -w
+<new file>` (the page marks that on the button's tooltip). The scope applies to a pass over the input the page read, so it
+follows the same read limits as the other tabs. The Wasm spec is `conn,<unix seconds>`, with `,fingerprints` after it for the columns of `oxiwatch --fingerprints` (the box above `ssl.log` and `ssh.log`, or a rule that names one); the seconds
 are the page's clock for the `#open`/`#close` lines.
 
 The **Log** picker of the tab shows the other logs of the same pass: `dns.log`, `http.log`, `ssl.log`, `x509.log`, `files.log`, `ftp.log`,

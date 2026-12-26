@@ -10,7 +10,7 @@
 // Needs `playwright` with the browser, target/release/oxishark and target/release/oxiwatch.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -122,6 +122,75 @@ async function checkClick(page, file, note, expected) {
   console.log(`[${browserName}] ${note} click: frames ${expected.join(", ")}`);
   await page.fill("#filter", "");
   await page.press("#filter", "Escape");
+}
+
+/**
+ * The scope of the connection pass (#964): the Alerts tab works on the whole input, as `oxiwatch -r` does,
+ * unless "Frames matching the filter" is chosen. nxdomain.pcap has one DNS::NXDOMAIN_Storm; the requests
+ * alone (`dns.flags.response == 0`) hold no NXDOMAIN answer, so a recomputation over them has none.
+ */
+async function checkScope(page, file) {
+  const requests = "dns.flags.response == 0";
+  const settled = (key) => page.waitForFunction((k) => document.getElementById("stats").getAttribute("aria-busy") !== "true"
+    && document.getElementById("stats-body").dataset.key === k && document.getElementById("alert-rules"), key, { timeout: 60000 });
+  const scope = () => page.textContent("#stats-scope");
+  const names = async () => (await rowsOf(page)).map(([n]) => n);
+  await open(page, file);
+  await alerts(page);
+  assert.equal(await page.inputValue("#stats-scope-choice"), "whole", "alerts start on the whole input");
+  assert.match(await scope(), /^Scope: whole input$/);
+  assert.deepEqual(await names(), ["DNS::NXDOMAIN_Storm"], "the full log has one storm");
+  // A filter does not change the whole-input pass (no new count), and the scope line says so.
+  await page.fill("#filter", requests);
+  await page.press("#filter", "Escape");
+  await page.waitForTimeout(600);
+  assert.equal(await page.getAttribute("#stats", "aria-busy"), "false");
+  assert.equal(await page.getAttribute("#stats-body", "data-key"), "conn|", "the whole-input pass is kept");
+  assert.match(await scope(), /^Scope: whole input \(the display filter "dns\.flags\.response == 0" only chooses/);
+  assert.deepEqual(await names(), ["DNS::NXDOMAIN_Storm"]);
+  // Matching frames: the replies are gone, so is the storm; the download is the (empty) oxiwatch result.
+  await redrawn(page, () => page.selectOption("#stats-scope-choice", "matching"));
+  await settled(`conn|${requests}`);
+  assert.match(await scope(), /^Scope: frames matching "dns\.flags\.response == 0"$/);
+  assert.deepEqual(await names(), [], "no storm among the requests");
+  const only = join(root, "target/alerts-requests.pcap");
+  rmSync(only, { force: true });
+  execFileSync(oxishark, ["-r", file, "-Y", requests, "-w", only]);
+  assert.deepEqual(body(notices(only)), [], "oxiwatch finds none in the requests either");
+  assert.ok(await page.isDisabled("#notice-download"), "nothing to download for the requests");
+  // Changing the filter recounts; a filter that keeps the replies finds the storm again, as oxiwatch does on those frames.
+  await page.fill("#filter", "dns");
+  await page.press("#filter", "Escape");
+  await redrawn(page, async () => {});
+  await settled("conn|dns");
+  assert.deepEqual(await names(), ["DNS::NXDOMAIN_Storm"]);
+  assert.deepEqual(body(await downloaded(page)), body(notices(file)), "matching scope with every frame equals oxiwatch");
+  // Clearing the filter gives the whole input back, with the choice kept.
+  await page.fill("#filter", "");
+  await page.press("#filter", "Escape");
+  await settled("conn|");
+  assert.match(await scope(), /^Scope: whole input \(no display filter\)$/);
+  assert.deepEqual(await names(), ["DNS::NXDOMAIN_Storm"]);
+  // Tabs keep their own choice: Connections filters its table by default.
+  await page.fill("#filter", requests);
+  await page.press("#filter", "Escape");
+  await page.click("#tab-connections");
+  await page.waitForFunction((k) => document.getElementById("stats-body").dataset.key === k, `conn|${requests}`, { timeout: 30000 });
+  assert.equal(await page.inputValue("#stats-scope-choice"), "matching", "the table follows the display filter");
+  assert.match(await scope(), /^Scope: frames matching "dns\.flags\.response == 0"$/);
+  await page.click("#tab-alerts");
+  await settled(`conn|${requests}`);
+  assert.equal(await page.inputValue("#stats-scope-choice"), "matching", "the choice of the Alerts tab is kept");
+  // A new capture: the scope is stated again and the alerts equal oxiwatch for it.
+  await page.fill("#filter", "");
+  await page.press("#filter", "Escape");
+  await open(page, join(root, "web/examples/portscan.pcap"));
+  await alerts(page);
+  assert.deepEqual(await names(), body(notices(join(root, "web/examples/portscan.pcap"))).filter((l) => !l.startsWith("#")).map((l) => l.split("\t")[10]));
+  assert.match(await scope(), /^Scope: /);
+  await page.selectOption("#stats-scope-choice", "whole");
+  await settled("conn|");
+  console.log(`[${browserName}] scope: whole input keeps the storm under a request filter, matching frames drop it (as oxiwatch on the requests)`);
 }
 
 async function checkSwitches(page, file) {
@@ -350,6 +419,7 @@ try {
   const repeatedFile = join(root, "target/alerts-repeated.pcap");
   writeFileSync(repeatedFile, repeated.file);
   await checkClick(page, repeatedFile, repeated.alert, repeated.expected);
+  await checkScope(page, join(root, "web/examples/nxdomain.pcap"));
   await checkSwitches(page, join(root, "web/examples/portscan.pcap"));
   await checkLibrary(page, join(root, "web/examples/portscan.pcap"));
   await checkCombined(page, join(root, "web/examples/portscan.pcap"));
