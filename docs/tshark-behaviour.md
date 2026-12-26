@@ -440,10 +440,18 @@ repeats, tiny segments) agrees on 100% of the cells on 4.2.2, 4.4.7 and 4.6.4; `
 **What is produced.** The frame that completes a message carries the message's fields (`http.*`) and
 `tcp.reassembled.length` (the bytes of the message), `tcp.segment.count`, `tcp.segment` (the frame numbers, one value
 each) and `tcp.segments` (present). The earlier frames of the message carry no `http.*` field at all.
-`tcp.reassembled_in` (shown on the earlier frames, naming the completing one) is **not** produced: it needs a second
-pass, and oxishark, like `tshark` without `-2`, dissects each frame once as it arrives (the browser build computes
-each frame once too, so there is nothing to patch afterwards). A message in one segment is not reassembly: no
-`tcp.reassembled.*`.
+`tcp.reassembled_in` (shown on the earlier frames, naming the completing one) comes only with `-2`: tshark without it
+shows nothing, and so does oxishark. With `-2` and no `-R` (#89), the first pass runs the conversation table over every
+frame and remembers, for each segment listed in `tcp.segment` of the frame that ends a message, that frame (a `u32` pair,
+at most 4,000,000, shared with `ip.reassembled_in`; beyond that the run stops with the "exceeds memory budget" error). The
+second pass adds the field to the earlier segments, where `-Y` sees it too. With `-R` oxishark refuses the field (tshark
+numbers the frames differently there). Observed with tshark 4.0.17, 4.2.2, 4.2.6, 4.4.19, 4.6.4 and 4.6.10 on the corpus and
+on generated TLS conversations (`tools/oracle/tcp_reassembled_in.py`): the same rows on every capture in order and on all but
+about 1 frame in 3,000 of damaged ones. What differs: tshark names the last segment of a message that the capture ends before
+it is whole (`tcp_back_fast.pcap`, a TLS record header cut in two segments at the end), a frame that belongs to two messages
+shows both frames in tshark (`120,119`) and one here, and the messages with lost, late or repeated segments differ as
+`tcp.segment` does. On 4.0.17 tshark shows no segments for some damaged TLS messages that the other releases do. A message in
+one segment is not reassembly: no field.
 
 **When the HTTP dissector asks for more.** The rules below were found by comparing; they are tshark's behaviour as
 observed, not necessarily its intent.
@@ -656,7 +664,7 @@ the offsets and the list of frame numbers (at most 65,536 listed, the count keep
 conversations are limited by `Limits::max_reasm_bytes` (64 MiB, `OXISHARK_MAX_REASM_BYTES`, 0 = no bound): past it the
 conversations seen longest ago are dropped. Numbers in `docs/benchmarks.md`.
 
-**Known differences**: `tcp.reassembled_in` (#89); the rules for lost, late and repeated segments were not checked on 4.6.10, which is
+**Known differences**: `tcp.reassembled_in` with `-R` and for the cases listed above (#89); the rules for lost, late and repeated segments were not checked on 4.6.10, which is
 taken to be like 4.6.4; `Transfer-Encoding: gzip, chunked` together with a `Content-Length` that ends inside a chunk (tshark: malformed,
 no `tcp.reassembled.*`). 
 A second chunked message that starts in the segment that ends a chunked one, when that one had taken more than one segment and at least

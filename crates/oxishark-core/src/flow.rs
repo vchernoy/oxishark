@@ -747,6 +747,9 @@ struct ReasmNote {
     /// The note was made for `pairs` alone: the frame took no part in a reassembly, and the
     /// protocols and fields of the plain dissection stay.
     only_pairs: bool,
+    /// `tcp.reassembled_in`: the frame that ends the message of this segment (0: none), from the
+    /// first pass of `-2`.
+    ends_in: u32,
 }
 
 /// A segment whose layers above TCP depend on earlier ones, although it is in no message that the
@@ -847,6 +850,9 @@ impl Annotation {
         }
         if self.analyze && self.show_analysis && self.ta.exists {
             self.analysis_fields(&mut out);
+        }
+        if let Some(r) = self.reasm.as_deref().filter(|r| r.ends_in != 0) {
+            out.push(("tcp.reassembled_in", r.ends_in.text()));
         }
         if let Some(r) = reasm {
             out.extend(r.tcp.iter().cloned());
@@ -1042,7 +1048,7 @@ pub fn depends_on_flows(name: &str) -> bool {
             | "udp.time_relative"
             | "udp.time_delta"
     ) || name.starts_with("tcp.analysis.")
-        || name.starts_with("tcp.reassembled.")
+        || name.starts_with("tcp.reassembled")
         || name.starts_with("tcp.segment")
         || name.starts_with("http.")
         || name.starts_with("dns.")
@@ -1371,6 +1377,19 @@ impl Flows {
             .filter(|_| seg.app && seg.cut && !seg.in_error)
             .and_then(|end| fr.data.get(seg.payload_at..end));
         let mut ann = self.process(fr.number, fr.ts_sec, fr.ts_nsec, seg, (payload, whole));
+        // The message of an earlier segment ends in a later frame (second pass, #89).
+        let ends = u32::try_from(fr.number)
+            .ok()
+            .and_then(|n| self.reassembled_in.get(&n).copied());
+        if let Some(ends) = ends {
+            let note = ann.reasm.get_or_insert_with(|| {
+                Box::new(ReasmNote {
+                    only_pairs: true,
+                    ..ReasmNote::default()
+                })
+            });
+            note.ends_in = ends;
+        }
         // The messages the frame shows: the ones of the reassembly when it replaced the plain
         // dissection, none when the segment shows no DNS.
         let txs = match ann.reasm.as_deref() {
@@ -1983,6 +2002,7 @@ impl Conv {
                         tunnel: false,
                         chain: o.chain,
                         only_pairs: false,
+                        ends_in: 0,
                     }));
                 }
             }

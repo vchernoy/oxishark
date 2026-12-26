@@ -888,6 +888,7 @@
 *|F|TCP Segment|tcp.segment|FT_FRAMENUM|tcp||0x0|
 4.0,4.2|F|Reassembled TCP Segments|tcp.segments|FT_NONE|tcp||0x0|TCP Segments
 4.4,4.6|F|Reassembled TCP Segments|tcp.segments|FT_NONE|tcp||0x0|
+*|F|Reassembled PDU in frame|tcp.reassembled_in|FT_FRAMENUM|tcp||0x0|The PDU that doesn't end in this segment is reassembled in this frame
 *|F|Reassembled TCP length|tcp.reassembled.length|FT_UINT32|tcp|BASE_DEC|0x0|The total length of the reassembled payload
 *|F|MSS Value|tcp.options.mss_val|FT_UINT16|tcp|BASE_DEC|0x0|
 *|F|Shift count|tcp.options.wscale.shift|FT_UINT8|tcp|BASE_DEC|0x0|Logarithmically encoded power of 2 scale factor

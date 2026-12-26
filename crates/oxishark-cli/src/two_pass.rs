@@ -21,6 +21,22 @@ fn remember(
     true
 }
 
+/// Remembers the completing frame `done` of every frame of `earlier`; the exit code of the error
+/// when the table is full.
+fn remember_all(
+    table: &mut std::collections::HashMap<u32, u32>,
+    earlier: impl Iterator<Item = u32>,
+    done: u32,
+) -> Result<(), ExitCode> {
+    for frame in earlier {
+        if !remember(table, (frame, done), MAX_REASSEMBLED) {
+            eprintln!("oxishark: two-pass selection exceeds memory budget");
+            return Err(ExitCode::from(2));
+        }
+    }
+    Ok(())
+}
+
 /// The verdicts of the first pass.
 #[derive(Default)]
 pub(super) struct Selection {
@@ -87,21 +103,24 @@ impl Selection {
 }
 
 fn validate(o: &Options, read: Option<&Filter>, display: Option<&Filter>) -> Result<(), ExitCode> {
+    // The conversation table may run in the second pass for `tcp.reassembled_in`, when no read
+    // filter makes the numbers differ from a single pass (#89).
+    let tracked = read.is_none() && o.wants_tcp_reassembled_in();
     if !matches!(o.format.as_deref(), Some("fields" | "json" | "ek"))
         || o.destination.is_some()
         || o.hex.is_some()
         || o.capture_dns
         || o.capture_names
         || o.udp_ports.is_some()
-        || crate::needs_flows(o)
+        || (crate::needs_flows(o) && (!tracked || !o.stats.is_empty()))
         || o.fields
             .iter()
             .filter_map(|f| crate::args::field_spec(f, crate::compat()))
             .any(|s| {
                 matches!(s.name, "frame" | "ssdp" | "tcp" | "http")
-                    || oxishark_core::depends_on_flows(s.name)
+                    || (oxishark_core::depends_on_flows(s.name) && !tracked)
             })
-        || read.into_iter().chain(display).any(|f| f.needs().flows)
+        || (!tracked && read.into_iter().chain(display).any(|f| f.needs().flows))
     {
         eprintln!(
             "oxishark: -2 currently requires selected fields in fields, json or ek without flow tracking"
@@ -146,7 +165,8 @@ pub(super) fn scan(
         read.as_ref().is_some_and(crate::time_fields::needed),
     );
     // Without a read filter the numbers of this pass are those of the second.
-    let wants_in = read.is_none() && o.wants_reassembled_in();
+    let wants_in = read.is_none() && (o.wants_reassembled_in() || o.wants_tcp_reassembled_in());
+    let wants_tcp = read.is_none() && o.wants_tcp_reassembled_in();
     let mut reassembled = std::collections::HashMap::new();
     let mut enough = false;
     while !enough {
@@ -158,22 +178,30 @@ pub(super) fn scan(
         fr.number = keep.kept + 1;
         if read.is_some() || wants_in {
             plan.extract_record(&fr, crate::compat(), &mut fields, false, None, Some(&info));
-            if let Some(note) = flows.defrag(&fr, &fields) {
+            let noted = if wants_tcp {
+                flows.annotate(&fr, &fields)
+            } else {
+                flows.defrag(&fr, &fields)
+            };
+            if let Some(note) = noted {
                 fragment = !note.is_quote_cut();
                 let done = u32::try_from(fr.number).unwrap_or(u32::MAX);
                 if wants_in {
-                    for frame in note
+                    let earlier = note
                         .completed_fragments()
                         .into_iter()
-                        .filter(|n| *n != done)
-                    {
-                        if !remember(&mut reassembled, (frame, done), MAX_REASSEMBLED) {
-                            eprintln!("oxishark: two-pass selection exceeds memory budget");
-                            return Err(ExitCode::from(2));
-                        }
-                    }
+                        .filter(|n| *n != done);
+                    remember_all(&mut reassembled, earlier, done)?;
                 }
                 note.apply(&mut fields);
+                if wants_tcp {
+                    // The frame that ends a message lists the segments it was put together from.
+                    let listed = fields
+                        .get_all("tcp.segment")
+                        .filter_map(|n| n.parse().ok())
+                        .filter(|n| *n != done);
+                    remember_all(&mut reassembled, listed, done)?;
+                }
             }
             info.add_fields(&mut fields);
             info.add_packet_fields(&mut fields);

@@ -2023,6 +2023,13 @@ impl Options {
             || self.display_filter.as_deref().is_some_and(named)
     }
 
+    /// The run shows or filters on the frame that ends the message of an earlier TCP segment.
+    pub(crate) fn wants_tcp_reassembled_in(&self) -> bool {
+        let named = |text: &str| text.contains("tcp.reassembled_in");
+        self.fields.iter().any(|name| named(name))
+            || self.display_filter.as_deref().is_some_and(named)
+    }
+
     pub(crate) fn udp_fragments(&self) -> bool {
         use oxishark_core::stats::Proto;
         if self.defrag.v4 == Some(false)
