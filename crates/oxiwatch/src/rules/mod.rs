@@ -13,6 +13,7 @@
 //! [`Rules::notices`] works on whole logs. [`Live`] does the same on rows that come one by one.
 mod alerts;
 mod calc;
+mod condition;
 mod expr;
 mod kept;
 mod list;
@@ -31,6 +32,7 @@ use std::fmt;
 use std::path::PathBuf;
 use std::rc::Rc;
 
+pub use condition::Condition;
 pub use live::Live;
 pub use load::load;
 pub use parse::RuleError;

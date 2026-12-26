@@ -4,7 +4,7 @@
 //! - In a git checkout of this repository: `HEAD`, with `-modified` when the sources differ from it.
 //! - Anywhere else (a source archive, no git installed): `unknown commit`.
 //!
-//! `crates/oxishark-cli/build.rs` and `crates/oxiwatch/build.rs` are the same file (each published
+//! The `build.rs` of `oxishark-cli`, `oxiwatch` and `oxishark-mcp` are the same file (each published
 //! crate needs its own copy); a test in `crates/oxishark-cli/tests/version.rs` keeps them equal.
 
 use std::path::Path;

@@ -6,8 +6,8 @@
 
 Without options every `bash` block of the guide runs as it stands in a directory that holds the
 captures of web/examples; a `text` block after it is its expected output. Then the command of each
-question must print the recorded answer, and so must its reference command, which uses tshark (left
-out when tshark is not installed). Needs bash and jq.
+question must print the recorded answer, and so must the same question to the server oxishark-mcp
+and the reference command, which uses tshark (left out when it is not installed). Needs bash and jq.
 """
 
 import argparse
@@ -76,7 +76,7 @@ def check_questions(parent):
     referenced = 0
     for question in QUESTIONS:
         cwd = fresh(parent, question["id"])
-        commands = [question["command"]]
+        commands = [question["command"], question["server"]]
         if tshark and "reference" in question:
             commands.append(question["reference"])
             referenced += 1
@@ -86,7 +86,9 @@ def check_questions(parent):
                 raise SystemExit(
                     f"{question['id']}: {command}\n{got}\nexpected: {question['answer']}"
                 )
-    print(f"questions: {len(QUESTIONS)} answers, {referenced} of them also from tshark")
+    print(
+        f"questions: {len(QUESTIONS)} answers, all from oxishark-mcp too, {referenced} from tshark"
+    )
 
 
 def normal(answer):
@@ -117,7 +119,7 @@ def main():
     elif args.grade:
         grade(args.grade)
     else:
-        for program in ("oxishark", "oxiwatch"):
+        for program in ("oxishark", "oxiwatch", "oxishark-mcp"):
             if not (BIN / program).is_file():
                 raise SystemExit(f"{BIN / program} not found: cargo build --release")
         with tempfile.TemporaryDirectory() as parent:
