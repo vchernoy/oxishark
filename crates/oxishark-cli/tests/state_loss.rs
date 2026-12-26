@@ -148,3 +148,43 @@ fn the_summary_counts_each_kind() {
     assert!(summary(&dns, "1").contains(r#""pending_dns":82"#));
     assert!(summary(&dns, "0").contains(r#""pending_dns":0"#));
 }
+
+#[test]
+fn a_closed_pipe_keeps_its_status_in_strict_mode() {
+    // Enough rows that the reader of the pipe is gone before the output ends.
+    let sample = std::fs::read(SAMPLE).unwrap();
+    let mut big = sample[..24].to_vec();
+    for _ in 0..20_000 {
+        big.extend_from_slice(&sample[24..]);
+    }
+    let status = |extra: &[&str]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_oxishark"));
+        command
+            .env("OXISHARK_MAX_FLOWS", "1")
+            .args(extra)
+            .args([
+                "-r",
+                "-",
+                "-T",
+                "fields",
+                "-e",
+                "frame.number",
+                "-e",
+                "tcp.stream",
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        let mut child = command.spawn().unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        let data = big.clone();
+        let writer = std::thread::spawn(move || stdin.write_all(&data));
+        // The reader goes away without reading.
+        drop(child.stdout.take());
+        let code = child.wait().unwrap().code();
+        let _ = writer.join();
+        code
+    };
+    assert_eq!(status(&[]), status(&["--ox-strict"]));
+    assert_ne!(status(&["--ox-strict"]), Some(20));
+}

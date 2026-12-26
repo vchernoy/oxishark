@@ -821,14 +821,20 @@ const STATE_LOST_EXIT: u8 = 20;
 /// Says on the standard error what the run could not keep (once, after the output), and turns an
 /// otherwise successful exit into [`STATE_LOST_EXIT`] with `--ox-strict`. A failure of the run
 /// (read, write, truncated capture) keeps its own status.
-fn state_report(o: &Options, lost: &oxishark_core::LostState, code: ExitCode) -> ExitCode {
+/// A reader that closed the pipe early is no failure of the run (the status stays as it is without
+/// the option), so it is not turned into 20 either.
+fn state_report(
+    o: &Options,
+    (lost, closed): (&oxishark_core::LostState, bool),
+    code: ExitCode,
+) -> ExitCode {
     if lost.is_empty() {
         return code;
     }
     if !o.silent {
         eprintln!("{}", state_message(lost));
     }
-    if o.strict_state && code == ExitCode::SUCCESS {
+    if o.strict_state && !closed && code == ExitCode::SUCCESS {
         return ExitCode::from(STATE_LOST_EXIT);
     }
     code
@@ -839,35 +845,66 @@ fn state_report(o: &Options, lost: &oxishark_core::LostState, code: ExitCode) ->
 fn state_message(lost: &oxishark_core::LostState) -> String {
     let mut parts = Vec::new();
     let mut fields = Vec::new();
-    let mut add = |n: u64, what: &str, affects: &'static str| {
-        if n != 0 {
-            parts.push(format!("{n} {what}"));
-            fields.push(affects);
-        }
-    };
+    let mut advice = Vec::new();
+    let mut add =
+        |n: u64, (one, many): (&str, &str), affects: &'static str, raise: &'static str| {
+            if n != 0 {
+                parts.push(format!("{n} {}", if n == 1 { one } else { many }));
+                fields.push(affects);
+                if !advice.contains(&raise) {
+                    advice.push(raise);
+                }
+            }
+        };
     add(
         lost.tcp_conversations,
-        "TCP conversations",
+        ("TCP conversation", "TCP conversations"),
         "tcp.stream, tcp.seq, tcp.analysis.*, tcp.reassembled.* and the HTTP, DNS and TLS fields read from reassembled TCP data",
+        "OXISHARK_MAX_FLOWS, OXISHARK_MAX_SEGMENTS or OXISHARK_MAX_REASM_BYTES",
     );
     add(
         lost.pending_pings,
-        "pings waiting for a reply",
+        ("ping waiting for a reply", "pings waiting for a reply"),
         "icmp.resp_to and icmp.resptime",
+        "OXISHARK_MAX_FLOWS",
     );
     add(
         lost.pending_dns,
-        "DNS queries waiting for an answer",
+        (
+            "DNS query waiting for an answer",
+            "DNS queries waiting for an answer",
+        ),
         "dns.response_to and dns.time",
+        "OXISHARK_MAX_FLOWS",
     );
-    add(lost.udp_conversations, "UDP conversations", "udp.stream");
+    add(
+        lost.udp_conversations,
+        ("UDP conversation", "UDP conversations"),
+        "udp.stream",
+        "",
+    );
     add(
         lost.ip_datagrams,
-        "unfinished IP datagrams",
+        ("unfinished IP datagram", "unfinished IP datagrams"),
         "ip.reassembled_in and the reassembled data",
+        "",
     );
+    let configurable: Vec<_> = advice.iter().filter(|a| !a.is_empty()).copied().collect();
+    let how = if configurable.is_empty() {
+        "These limits are fixed and cannot be raised".to_owned()
+    } else {
+        let fixed = if advice.contains(&"") {
+            "; the UDP and IP fragment limits are fixed"
+        } else {
+            ""
+        };
+        format!(
+            "Raise {} (0 removes a limit) and run again{fixed}",
+            configurable.join(" or ")
+        )
+    };
     format!(
-        "oxishark: warning: to stay within its memory limits oxishark forgot {}; the output is complete for what each packet shows by itself, but these fields can be incomplete or different from a run with enough room: {}. Raise OXISHARK_MAX_FLOWS, OXISHARK_MAX_SEGMENTS or OXISHARK_MAX_REASM_BYTES (0 removes a limit) and run again; --ox-strict makes this exit with status {STATE_LOST_EXIT}.",
+        "oxishark: warning: to stay within its memory limits oxishark forgot {}; the output is complete for what each packet shows by itself, but these fields can be incomplete or different from a run with enough room: {}. {how}; --ox-strict makes this exit with status {STATE_LOST_EXIT}.",
         parts.join(", "),
         fields.join("; ")
     )
@@ -884,6 +921,7 @@ fn stream(
     logs: Option<ox_log::Run<'_>>,
 ) -> ExitCode {
     let mut lost = oxishark_core::LostState::default();
+    let mut closed = false;
     let code = stream_run(
         (o, path),
         reader,
@@ -891,9 +929,9 @@ fn stream(
         clock,
         selection,
         logs,
-        &mut lost,
+        (&mut lost, &mut closed),
     );
-    state_report(o, &lost, code)
+    state_report(o, (&lost, closed), code)
 }
 
 #[allow(clippy::too_many_lines)]
@@ -904,7 +942,7 @@ fn stream_run(
     mut clock: hex::Clock,
     selection: Option<&two_pass::Selection>,
     mut logs: Option<ox_log::Run<'_>>,
-    lost: &mut oxishark_core::LostState,
+    (lost, closed): (&mut oxishark_core::LostState, &mut bool),
 ) -> ExitCode {
     let stats = match start_stats(o, &mut reader) {
         Ok(stats) => stats,
@@ -1275,6 +1313,7 @@ fn stream_run(
         Sink::Failed(code) => return code,
         // The logs are complete all the same.
         Sink::Closed => {
+            *closed = true;
             let code = capture_status(compat, reader.report());
             return match logs.map_or(Ok(()), ox_log::Run::finish) {
                 Ok(()) => failure.unwrap_or(code),
@@ -1450,5 +1489,48 @@ fn main() -> ExitCode {
             }
             ExitCode::from(e.code)
         }
+    }
+}
+
+#[cfg(test)]
+mod state_message_tests {
+    use super::state_message;
+    use oxishark_core::LostState;
+
+    #[test]
+    fn counts_agree_in_number_and_advice_follows_the_kind() {
+        let one = LostState {
+            tcp_conversations: 1,
+            ..LostState::default()
+        };
+        let text = state_message(&one);
+        assert!(text.contains("forgot 1 TCP conversation;"), "{text}");
+        assert!(text.contains("Raise OXISHARK_MAX_FLOWS"), "{text}");
+        let fixed = LostState {
+            udp_conversations: 2,
+            ip_datagrams: 1,
+            ..LostState::default()
+        };
+        let text = state_message(&fixed);
+        assert!(
+            text.contains("2 UDP conversations, 1 unfinished IP datagram"),
+            "{text}"
+        );
+        assert!(text.contains("limits are fixed"), "{text}");
+        assert!(!text.contains("OXISHARK_MAX"), "{text}");
+        let both = LostState {
+            pending_pings: 1,
+            udp_conversations: 1,
+            ..LostState::default()
+        };
+        let text = state_message(&both);
+        assert!(
+            text.contains("Raise OXISHARK_MAX_FLOWS (0 removes"),
+            "{text}"
+        );
+        assert!(
+            text.contains("UDP and IP fragment limits are fixed"),
+            "{text}"
+        );
     }
 }

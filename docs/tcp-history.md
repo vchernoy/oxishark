@@ -31,7 +31,11 @@ echo $?    # 20; with OXISHARK_MAX_FLOWS=2 or 0: 0 and no message
 Without the option the exit status is the one it always was. Real failures keep their own status
 and win: a read error or a capture cut short (2, or 14 when imitating tshark 4.6), a write error, a
 bad option. In those cases the message is still printed when something was forgotten before the
-failure, and the failure status is returned, never 20. The same works for a capture read from a
+failure, and the failure status is returned, never 20. A reader that closes the pipe early (`| head`)
+is not a failure of the run: the status stays what it is without the option (0), also never 20. A run
+that stops with one of its own fatal errors before the end of the capture (too many address
+mappings, an unsupported text summary) may omit the message. `-2` (two passes) refuses the fields
+that need conversation tracking, so it cannot lose history; there is nothing to report for it. The same works for a capture read from a
 pipe (`-r -`), where a second run is not possible. To see the counts without the rows, ask
 `oxishark summary` with the same limits:
 
