@@ -244,7 +244,7 @@ fn listed(name: &[u8]) -> bool {
 }
 
 /// Whether tshark takes the packet for malformed when it dissects this body, so that nothing behind
-/// the message is read (observed on 4.2.2, 4.4.7 and 4.6.4, #719): XML of one byte, a PNG with a
+/// the message is read (observed on 4.2.2, 4.4.7 and 4.6.4, #719; the GIF on 4.4.19): XML of one byte, a PNG with a
 /// chunk that is not all there or too short for its type, and a GIF cut inside a block.
 fn body_throws(media: Media, body: &[u8]) -> bool {
     match media {
@@ -263,7 +263,7 @@ fn is_picture(d: &[u8]) -> bool {
 
 /// A GIF (the signature `GIF87a` or `GIF89a`, 20 bytes or more) that ends inside a block: the
 /// screen descriptor and its palette, an extension or an image with its palette, or the sub-blocks
-/// of either. Observed on 4.2.2, 4.4.7 and 4.6.4 by cutting valid files at every length: only a cut
+/// of either. Observed on 4.2.2, 4.4.19 and 4.6.4 by cutting valid files at every length: only a cut
 /// at the start of a block (or the whole file) is read. A byte that starts no block is skipped, the
 /// trailer ends the file, and what is behind it is not looked at.
 fn gif_throws(d: &[u8]) -> bool {
@@ -1429,8 +1429,9 @@ fn look_into(
             let size = line(part, 0);
             let first = size.and_then(|(_, at)| part.get(at));
             let one = size.is_some_and(|(text, _)| size_line(text).size == Some(1));
-            let picture =
-                size.is_some_and(|(_, at)| is_picture(part.get(at..).unwrap_or_default()));
+            // (the first byte only: the first chunk may be shorter than the signature, and
+            // `body_throws` looks at the whole data)
+            let picture = first == PNG.first() || first == Some(&b'G');
             // (nothing gets the body when the walk over the chunks failed)
             let preface = if f.7.broken || first.is_some_and(|b| Some(b) != H2_MAGIC.first()) {
                 Preface::No
@@ -2045,7 +2046,7 @@ mod tests {
             ]
         );
         // A byte that starts no block is skipped, and nothing behind the trailer is read.
-        assert!(!gif_throws(&[&gif[..33], b"\x99\x01", &gif[..0]].concat()));
+        assert!(!gif_throws(&[&gif[..33], b"\x99\x01"].concat()));
         assert!(!gif_throws(&[&gif[..], b"JUNKJUNK"].concat()));
         // Not the signature of a GIF.
         gif[3] = b'9';

@@ -930,6 +930,17 @@ BODY_CASES = [
     _sent(_with_body(GIFS[0][:27] + b"\x99\x01\x02\x03" + GIFS[0][27:31]), ASK),
     _sent(_with_body(GIFS[0] + b"JUNKJUNK"), ASK),
     _sent(_with_body(GIFS[0][:30])[:30], _with_body(GIFS[0][:30])[30:], ASK),
+    # A chunked body whose first chunk is shorter than the signature.
+    *(
+        _sent(
+            LINE_A.replace(b"GET", b"PUT") + CHUNKED + END
+            + b"%x\r\n" % n + body[:n] + b"\r\n%x\r\n" % (len(body) - n) + body[n:]
+            + b"\r\n0\r\n\r\n" + LINE_A + END,
+            ASK,
+        )
+        for body in (PICTURE[:34], GIFS[0][:30])
+        for n in (1, 2, 3, 5, 7, 8, 9)
+    ),
     _sent(LINE_A.replace(b"GET", b"PUT") + CHUNKED + END + b"%x\r\n" % 30 + GIFS[0][:30]
           + b"\r\n0\r\n\r\n" + LINE_A + END, ASK),
     *(_sent(_with_body(PICTURE[:n]), ASK) for n in (8, 19, 20, 32, 33, 34, 48, 49, 60, 61)),
