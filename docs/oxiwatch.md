@@ -1246,7 +1246,12 @@ pass (so the page's display filter applies), with the same code (`Rules::notices
 - "Download notice.log": the same text as `oxiwatch --rules` with the same rules (only the
   `#open`/`#close` times differ). `tools/wasm/alerts.mjs` checks this in Chromium and WebKit on
   `portscan.pcap`, `nxdomain.pcap`, `varied.pcap`, `small.pcap` and `tests/data/rules_events.pcap`,
-  with a rule turned off and with rules of the user's.
+  with a rule turned off and with rules of the user's. A click on an alert is checked against
+  frame numbers known from how the capture is made (not from the selector): the NXDOMAIN alert of
+  `nxdomain.pcap` shows frames 3, 4, 7, 8, 15 and 16, the scan alerts of `portscan.pcap` the six
+  failed connections that raised them, and a generated capture with one four-tuple refused seven
+  times only the six refused connections that raised the alert, not the UDP datagram of the same
+  ports.
 
 ### Why a small language of its own
 

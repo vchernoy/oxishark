@@ -14,6 +14,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { repeatedEndpoint } from "./alert-fixtures.mjs";
 import { serve } from "./serve.mjs";
 
 const root = resolve(fileURLToPath(import.meta.url), "../../..");
@@ -84,17 +85,41 @@ async function checkFile(page, file) {
   console.log(`[${browserName}] ${name}: ${rows.length} alerts (${rows.map(([n]) => n).join(", ")}), download equals oxiwatch`);
 }
 
-async function checkClick(page, file) {
+/** The frame numbers on screen in the packet list, top to bottom (the first column is "No."). */
+async function shownFrames(page, count) {
+  await page.waitForFunction((n) => Number(document.getElementById("range").textContent.split(" of ")[1]) === n
+    && document.querySelectorAll("#rows .r").length === n
+    && [...document.querySelectorAll("#rows .r")].every((r) => r.firstChild.textContent !== ""), count, { timeout: 30000 });
+  assert.equal(await page.$eval("#headrow .h", (h) => h.textContent.trim().split(/\s/)[0]), "No.", "the first column is the frame number");
+  const rows = await page.$$eval("#rows .r", (rs) => rs.map((r) => [Number(r.dataset.row), Number(r.firstChild.textContent)]));
+  return rows.sort((x, y) => x[0] - y[0]).map(([, n]) => n);
+}
+
+/**
+ * A click on the alert `note` must show exactly the frames `expected` (numbers known from how the
+ * capture is made, in capture order), in the page and in `oxishark -Y <the filter the row gave>`.
+ * Going to the Alerts tab and back must keep that selection.
+ */
+async function checkClick(page, file, note, expected) {
   await open(page, file);
   await alerts(page);
-  const [[note, filter]] = await rowsOf(page);
-  await page.click("#stats-table tbody tr");
+  const rows = await rowsOf(page);
+  const at = rows.findIndex(([n]) => n === note);
+  assert.ok(at >= 0, `${note}: the alert is in the table (${rows.map(([n]) => n).join(", ")})`);
+  const filter = rows[at][1];
+  await page.click(`#stats-table tbody tr:nth-child(${at + 1})`);
   await page.waitForFunction(() => !document.getElementById("grid").hidden, null, { timeout: 5000 });
   assert.equal(await page.inputValue("#filter"), filter);
-  const want = execFileSync(oxishark, ["-r", file, "-T", "fields", "-e", "frame.number", "-Y", filter], { encoding: "utf8" }).split("\n").filter(Boolean).length;
-  assert.ok(want > 0, "the alert's filter selects packets");
-  await page.waitForFunction((w) => Number(document.getElementById("range").textContent.split(" of ")[1]) === w, want, { timeout: 30000 });
-  console.log(`[${browserName}] ${note} click: ${want} packets`);
+  const cli = execFileSync(oxishark, ["-r", file, "-T", "fields", "-e", "frame.number", "-Y", filter], { encoding: "utf8" })
+    .split("\n").filter(Boolean).map(Number);
+  assert.deepEqual(cli, expected, `${note}: oxishark -Y ${filter} selects other frames than the capture holds for this alert`);
+  assert.deepEqual(await shownFrames(page, expected.length), expected, `${note}: the page shows other frames`);
+  // Back to the alerts and to the packets again: same filter, same frames.
+  await page.click("#tab-alerts");
+  await page.click("#tab-packets");
+  assert.equal(await page.inputValue("#filter"), filter, `${note}: the filter survives a visit to the Alerts tab`);
+  assert.deepEqual(await shownFrames(page, expected.length), expected, `${note}: the frames survive a visit to the Alerts tab`);
+  console.log(`[${browserName}] ${note} click: frames ${expected.join(", ")}`);
   await page.fill("#filter", "");
   await page.press("#filter", "Escape");
 }
@@ -309,8 +334,22 @@ try {
   page.on("pageerror", (e) => fail("page error", String(e)));
   await page.goto(base);
   for (const f of files) await checkFile(page, f);
-  await checkClick(page, join(root, "web/examples/portscan.pcap"));
-  await checkClick(page, join(root, "web/examples/nxdomain.pcap"));
+  // Expected frames by construction (tools/corpus/gen_examples.py), not from the page's selector.
+  // nxdomain.pcap: query i is frame 2i+1 and its reply 2i+2; the replies 4, 8 and 16 are NXDOMAIN.
+  await checkClick(page, join(root, "web/examples/nxdomain.pcap"), "DNS::NXDOMAIN_Storm", [3, 4, 7, 8, 15, 16]);
+  // portscan.pcap: the scanner's connections fail in this order: ports 21, 23, 25 and 110 (refused,
+  // two frames each), 139 (unanswered, SYN and its repeat) and 445. The alerts fire at the sixth
+  // distinct failure, so they show those six connections (frames 1-2, 6-9, 13-16 and 20-21); the
+  // open ports (frames 3-5, 10-12 and 17-19) are no failures, and ports 3306 and 8080 (frames 22-25)
+  // fail after the alert was raised.
+  const scanned = [1, 2, 6, 7, 8, 9, 13, 14, 15, 16, 20, 21];
+  await checkClick(page, join(root, "web/examples/portscan.pcap"), "Scan::Port_Scan", scanned);
+  await checkClick(page, join(root, "web/examples/portscan.pcap"), "Conn::Repeated_Failures", scanned);
+  // The same four-tuple refused seven times, with a UDP datagram of the same ports in between.
+  const repeated = repeatedEndpoint();
+  const repeatedFile = join(root, "target/alerts-repeated.pcap");
+  writeFileSync(repeatedFile, repeated.file);
+  await checkClick(page, repeatedFile, repeated.alert, repeated.expected);
   await checkSwitches(page, join(root, "web/examples/portscan.pcap"));
   await checkLibrary(page, join(root, "web/examples/portscan.pcap"));
   await checkCombined(page, join(root, "web/examples/portscan.pcap"));
