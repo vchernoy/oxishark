@@ -30,7 +30,7 @@ struct Shared {
 
 static SHARED: Mutex<Option<Shared>> = Mutex::new(None);
 
-/// From [`Keys::new`] on, Ctrl+C no longer ends this process, until [`Keys::release`].
+/// From [`Keys::new`] on, Ctrl+C no longer ends this process, until [`Keys::release`] or the drop.
 pub(super) struct Keys {
     pressed: Arc<AtomicBool>,
     registration: SigId,
@@ -43,7 +43,8 @@ impl Keys {
         let shared = if let Some(shared) = &mut *shared {
             shared
         } else {
-            let released = Arc::default();
+            // Until a capture has begun.
+            let released = Arc::new(AtomicBool::new(true));
             // It stays registered: without an action Ctrl+C would be ignored from then on.
             signal_hook::flag::register_conditional_shutdown(
                 SIGINT,
@@ -81,7 +82,9 @@ impl Keys {
 }
 
 impl Drop for Keys {
+    /// Also for a capture that could not be started, which nobody watches.
     fn drop(&mut self) {
+        self.release();
         signal_hook::low_level::unregister(self.registration);
     }
 }
@@ -107,7 +110,10 @@ mod tests {
         // Would end the tests if it were released.
         signal_hook::low_level::raise(SIGINT).unwrap();
         assert!(second.take() && !second.take());
-        second.release();
+        // Neither does the end of an older one, but that of the last one does without `release`.
+        drop(first);
+        assert!(!released());
+        drop(second);
         assert!(released());
     }
 }
