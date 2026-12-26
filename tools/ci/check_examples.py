@@ -60,6 +60,7 @@ def sources():
     html = read("web/index.html")
     app = read("web/app.js")
     wasm = read("docs/wasm.md")
+    readme = read("README.md")
     build = read("tools/wasm/build.sh")
     browser = read("tools/wasm/browser.mjs")
     gen = read("tools/corpus/gen_examples.py")
@@ -92,12 +93,12 @@ def sources():
             )
         ),
     }
-    return out, html, wasm
+    return out, html, wasm, readme
 
 
 def main():
     want = inventory()
-    got, html, wasm = sources()
+    got, html, wasm, readme = sources()
     problems = []
     for where, names in got.items():
         if names != want:
@@ -115,6 +116,11 @@ def main():
         ):
             if m.group(1).lower() not in (word, str(len(want))):
                 problems.append(f"docs/wasm.md says {m.group(1)!r} where the count is {len(want)}")
+    for m in re.finditer(r"(\w+) examples for the buttons on the page", readme):
+        if m.group(1).lower() not in (word, str(len(want))):
+            problems.append(
+                f"README.md says {m.group(1)!r} examples where the count is {len(want)}"
+            )
     for m in re.finditer(r"clicks all (\w+) example buttons", wasm):
         if m.group(1) not in (word, str(len(want))):
             problems.append(f"docs/wasm.md says 'all {m.group(1)} example buttons'")
