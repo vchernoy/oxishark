@@ -252,6 +252,22 @@ impl Group {
     }
 }
 
+impl Group {
+    /// About how many bytes it takes.
+    fn cost(&self, key: &str) -> usize {
+        let value = |v: &str| series::cost(Some(v)) / 2;
+        let total = |t: &Total| {
+            let values = t.values.iter().flat_map(|v| v.iter());
+            size_of::<Total>() + values.map(|v| value(v)).sum::<usize>()
+        };
+        let rows = match &self.rows {
+            Rows::Sliding(series) => series.cost(),
+            Rows::Totals(totals) => totals.iter().map(total).sum(),
+        };
+        GROUP + key.len() + rows + self.raised.cost()
+    }
+}
+
 /// What is known when a row comes, besides the rows before it.
 #[derive(Clone, Copy)]
 pub(super) struct Run {
@@ -352,7 +368,8 @@ impl Counts {
     /// Drops the rows up to `rows` and the alerts up to `alerts`.
     fn forget(&mut self, rule: &Rule, rows: i64, alerts: i64) {
         let window = rule.window.as_ref().map_or(i64::MAX, |w| w.micros);
-        self.groups.retain(|_, group| {
+        let mut cost = 0;
+        self.groups.retain(|key, group| {
             group.raised.forget(alerts);
             let empty = match &mut group.rows {
                 Rows::Sliding(series) => {
@@ -364,30 +381,18 @@ impl Counts {
                     totals.is_empty()
                 }
             };
-            !(empty && group.raised.0.is_empty())
+            let keep = !(empty && group.raised.0.is_empty());
+            if keep {
+                cost += group.cost(key);
+            }
+            keep
         });
         shrink(&mut self.groups);
-        self.cost = self.count();
+        self.cost = cost;
     }
 
     fn count(&self) -> usize {
-        let value = |v: &str| series::cost(Some(v)) / 2;
-        let total = |t: &Total| {
-            let values = t.values.iter().flat_map(|v| v.iter());
-            size_of::<Total>() + values.map(|v| value(v)).sum::<usize>()
-        };
-        let group = |(key, group): (usize, &Group)| {
-            let rows = match &group.rows {
-                Rows::Sliding(series) => series.cost(),
-                Rows::Totals(totals) => totals.iter().map(total).sum(),
-            };
-            GROUP + key + rows + group.raised.cost()
-        };
-        self.groups
-            .iter()
-            .map(|(k, g)| (k.len(), g))
-            .map(group)
-            .sum()
+        self.groups.iter().map(|(key, group)| group.cost(key)).sum()
     }
 
     fn times(&self, take: &mut impl FnMut(i64)) {

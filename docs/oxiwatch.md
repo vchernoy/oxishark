@@ -1070,7 +1070,7 @@ are given in the order of `ts` (rules over alerts can tell in which order the al
 **Memory.** Of a row that matches, a rule keeps its time and what it counts (for a sequence, the cells that its
 texts name), until no row that is at most 10 minutes late can need it: for the window (or `within`) and 10 minutes, an alert for `suppress`
 and 10 minutes. Rows in a quiet time that cannot count later are not kept at all. A rule without a window keeps one number for
-each group, or the distinct values, as long as the capture goes on: give it a window. 2 million connections, 110 a second for 5 hours, take 100 MB with
+each group, or the distinct values, as long as the capture goes on: give it a window. 2 million connections, 110 a second for 5 hours, take 105 MB with
 `examples.rules` and `combined.rules`, the same after an hour as at the end, and 6 MB without rules.
 
 A rule keeps at most about **64 MiB**. When it needs more, as under a flood from millions of forged addresses, the older half is

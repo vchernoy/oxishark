@@ -229,7 +229,7 @@ impl<'r> Live<'r> {
         };
         let now = i64::try_from(now / 1000).unwrap_or(i64::MAX);
         for (state, looked) in self.states.iter_mut().zip(&mut self.looked) {
-            let pause = state.span().saturating_add(LATE) / 8;
+            let pause = state.span().saturating_add(LATE) / 4;
             if state.cost() > 0 && now.abs_diff(*looked) >= pause.unsigned_abs() {
                 *looked = now;
                 state.forget_before(now.saturating_sub(LATE));
