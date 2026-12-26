@@ -25,11 +25,13 @@ fn version_names_the_commit() {
 }
 
 #[test]
-fn both_build_scripts_are_the_same() {
+fn the_build_scripts_are_the_same() {
     let read = |path| std::fs::read_to_string(path).ok();
     // Absent when the crate is tested outside the workspace.
-    if let Some(other) = read("../oxiwatch/build.rs") {
-        assert_eq!(read("build.rs"), Some(other));
+    for path in ["../oxiwatch/build.rs", "../oxishark-mcp/build.rs"] {
+        if let Some(other) = read(path) {
+            assert_eq!(read("build.rs"), Some(other), "{path}");
+        }
     }
 }
 

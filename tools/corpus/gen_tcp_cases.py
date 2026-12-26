@@ -455,15 +455,27 @@ HOST, OK, END = b"Host: h\r\n", b"HTTP/1.1 200 OK\r\n", b"\r\n"
 NO_BODY = b"Content-Length: 0\r\n\r\n"
 
 # Where `http.request` and `http.response` appear (#757): one kind per message, after its headers.
-# Not here, because oxishark reads the message differently with reassembly on (all http.* fields,
-# not only the kind): a status line behind a request line, and the reverse.
+# A status line behind a request line, and the reverse (#855), with the names of their objects in
+# `gen_http_objects.py`.
 KIND_CASES = [
     _sent(LINE_A + HOST + END, (OK + NO_BODY,)),
     _sent(LINE_A + END + LINE_B + END, (OK + NO_BODY + OK + NO_BODY,)),
     _sent(LINE_A + HOST + LINE_B + END),  # one message with two request lines
     _sent(HOST + LINE_A + END),
     _sent(HOST + END),
+    _sent(LINE_A + OK + END),
+    _sent(OK + LINE_A + END),
+    _sent(LINE_A + OK + NO_BODY),
+    _sent(LINE_A + OK + b"Content-Length: 3\r\n" + END + b"abc", LINE_A + END),
+    _sent(
+        LINE_A + OK + b"Transfer-Encoding: chunked\r\n" + END + b"3\r\nabc\r\n0\r\n\r\n",
+        LINE_A + END,
+    ),
+    _sent(LINE_A + b"Content-Length: 3\r\n" + OK + END + b"abc", LINE_A + END),
+    _sent(OK + LINE_A + b"Content-Length: 3\r\n" + END + b"abc", LINE_A + END),
     _sent(LINE_A + b"NOTIFY /n HTTP/1.1\r\n" + END),
+    _sent(b"NOTIFY /n HTTP/1.1\r\n" + OK + END),
+    _sent(OK + b"NOTIFY /n HTTP/1.1\r\n" + END),
     _sent(b"NOTIFY /n HTTP/1.1\r\n" + LINE_A + END),
     _sent(b"SUBSCRIBE /n HTTP/1.1\r\n" + END),
     _sent(b"UNSUBSCRIBE /n HTTP/1.1\r\n" + END),

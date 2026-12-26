@@ -1105,6 +1105,23 @@ about 6 s after it, so a port scan is reported about 6 s after the connection th
 loopback interface with `dumpcap`: 6.4 s from the start of a scan of 8 ports with `builtin.rules`); a DNS answer has it at
 once; a UDP connection that nobody closes after 2 to 3 minutes.
 
+**Checked with known attacks.** `python3 tools/replay/check.py` (part of `make oracle`) plays 14 seconds of attacks and normal traffic into the
+program through a pipe that stays open, and reads the alerts from its standard output. Twelve alerts have to come, each with the right number and time,
+and none for traffic that stays exactly at the threshold of a rule. By the clock of the rig, from the packet that completes the attack to its alert:
+
+| | `-l -r -` (pipe) | `-i` (live) |
+|---|---:|---:|
+| names that do not exist, long names (`dns.log`, at once) | under 0.01 s | 0.2 s |
+| scans, floods, SSH sessions, 404 answers (the connection's row comes 5 s after it) | 5.0 s | 5.2 s |
+| the last connection before silence (the time goes on once a second, one second behind) | after the next packet | 6 to 7.2 s |
+
+The alerts are the same, cell by cell, without pauses, five times faster and with a pause of 5 s in the middle, and
+in 5 hours of traffic (1.3 million packets) none of 3600 is missing. The rig fails when an alert comes more than 3 s later than its row can. `tools/replay/play.py` plays any pcap file the same way:
+
+```
+python3 tools/replay/play.py capture.pcap | oxiwatch -l -r - --rules my.rules --stdout --log notice
+```
+
 **Late rows.** Rows do not come in the order of `ts`: that of a connection has the time of its start and comes after
 its end. So a new row is put at its time, and every window that holds it is looked at again, also those that end
 later. For a sequence, `first` and `then` may come in any order; only their `ts` count. The quiet time (`suppress`) holds on both

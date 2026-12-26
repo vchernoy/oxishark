@@ -260,6 +260,8 @@ pub(crate) struct Note {
     pub(crate) udp: Option<crate::udpconv::Header>,
     /// A whole first fragment quoted in an ICMP error: its upper layers (recorded in the fields) go.
     quoted: bool,
+    /// Two passes: the frame that completes the datagram of this fragment (0 when unknown).
+    reassembled_in: u32,
 }
 
 impl Note {
@@ -290,6 +292,19 @@ impl Note {
         self.done
     }
 
+    pub(crate) fn set_reassembled_in(&mut self, frame: u32) {
+        self.reassembled_in = frame;
+    }
+
+    /// The frames of the fragments of the datagram this note completes (the last one included).
+    pub(crate) fn pieces(&self) -> Vec<u32> {
+        self.ip
+            .iter()
+            .filter(|(name, _)| name.ends_with(".fragment") || name.ends_with(".fragment.error"))
+            .filter_map(|(_, frame)| frame.parse().ok())
+            .collect()
+    }
+
     /// Replaces what the dissector made of the fragment: no upper layer unless the datagram is
     /// complete here.
     pub(crate) fn apply(&self, f: &mut Fields) {
@@ -310,6 +325,14 @@ impl Note {
         f.clear_upper_layers();
         if !self.done {
             f.unclaimed(self.data.0, self.data.1);
+            if self.reassembled_in != 0 {
+                let name = if self.v6 {
+                    "ipv6.reassembled.in"
+                } else {
+                    "ip.reassembled_in"
+                };
+                f.set(name, self.reassembled_in);
+            }
             return;
         }
         for (name, value) in self.ip.iter().chain(&self.upper) {

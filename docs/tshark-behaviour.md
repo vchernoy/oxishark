@@ -814,6 +814,11 @@ reassembly, `reasm::feed`). Also observed (4.2.2, 4.4.7 and 4.6.4, #87):
 - a `Transfer-Encoding` that names a compression (`gzip`, `x-gzip`, `deflate`, `compress`, `x-compress` at the start of a list item, lower
   case, with no `identity` in front of it) makes the message no file, whatever its body holds;
 - a `NOTIFY`, `SUBSCRIBE` or `UNSUBSCRIBE` behind another request in the same frame takes its place: the reply to the first is named after it;
+- several start lines in one header section (#855; 4.2.2, 4.4.7 and 4.6.4, reassembly on and off): the headers and the body belong to the last
+  one, but the lines in front of it take their turn in the request matching in the frame, one after the other, as messages with no body.
+  `GET /a`, then `HTTP/1.1 200 OK` with a body, names the file `a`; `GET /a`, `GET /b`, `200 OK`: `b`; `GET /a`, `200 OK`, `304 Not Modified`: no
+  request is left for the last reply (`object<frame>`); `GET /a`, `100 Continue`, `200 OK`: `a`; a `NOTIFY /n` in front of the status line
+  names the file `n`; the reverse order, `200 OK` then `GET /x` with the body, names it `x` (`start_lines` in `gen_http_objects.py`, scenario `sl-reverse`);
 - header lines with no start line are no file, nor is a last line of them that is cut short, nor a single byte that starts no message;
 - a segment cut short by the capture is read by itself; it gives a file when the headers in it are whole and it does not end inside a
   chunk; on 4.2 a chunked message in it is none.
@@ -970,7 +975,7 @@ fragmentation compared field by field through `-T fields`). With the default pre
   one included. The frame that completes the datagram carries `ip.fragments`, one `ip.fragment` per fragment
   (frame numbers, ordered by fragment offset, equal offsets in arrival order), `ip.fragment.count`,
   `ip.reassembled.length`, `ip.reassembled.data` and the fields of the protocols above IP, dissected from the
-  reassembled bytes. Earlier frames do not show `ip.reassembled_in` without `-2` (not implemented yet).
+  reassembled bytes. Earlier frames show `ip.reassembled_in` (`ipv6.reassembled.in`: the frame that completes the datagram) only with `-2`, from the first pass (#690); oxishark does this without `-R` (with a read filter the numbers differ and it shows nothing), and only when `-e` or `-Y` names the field: `-T json` or `-T ek` without `-e` would list it in tshark and does not here. The first pass remembers at most 4,000,000 fragments (beyond that the run stops with the "exceeds memory budget" error); stopping early with `-c` or `-a filesize` is untested. A duplicate, overlapping or out-of-order fragment gets the field like any other (checked on 4.2.2 with the random captures of `ip_defrag.py`).
 - Datagrams are told apart by source, destination and `ip.id` XOR `ip.proto` XOR the number of the outermost 802.1Q tag (0 without one, #887; observed on 4.2.2, 4.4.7 and 4.6.4): two datagrams whose three values mix to one number share fragments (the pieces that disagree show up as `ip.fragment.error`), and the same `ip.id` in two VLANs are two datagrams. IPv6 fragments are joined across VLANs and use the identification alone. After a datagram completes, the
   next fragment with the same four values starts a new one (a duplicate of a completed fragment never completes).
 - The first fragment seen with `MF` clear (the tail) fixes the length. A later tail that ends elsewhere is flagged

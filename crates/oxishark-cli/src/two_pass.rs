@@ -4,6 +4,23 @@ use crate::{Reader, args::Options, filter};
 use oxishark_filter::Filter;
 use std::{fs::File, io::Seek, process::ExitCode};
 
+/// The most fragments whose completing frame the first pass remembers (about 100 MB).
+const MAX_REASSEMBLED: usize = 4_000_000;
+
+/// Remembers that the datagram of fragment `frame` is completed by frame `done`; false when the
+/// table is full or cannot grow.
+fn remember(
+    table: &mut std::collections::HashMap<u32, u32>,
+    (frame, done): (u32, u32),
+    most: usize,
+) -> bool {
+    if table.len() >= most || table.try_reserve(1).is_err() {
+        return false;
+    }
+    table.insert(frame, done);
+    true
+}
+
 /// The verdicts of the first pass.
 #[derive(Default)]
 pub(super) struct Selection {
@@ -11,6 +28,8 @@ pub(super) struct Selection {
     records: Vec<[u64; 2]>,
     /// How many are kept.
     pub(super) kept: u64,
+    /// The frame that completes the datagram of each earlier fragment (`ip.reassembled_in`).
+    pub(super) reassembled: std::sync::Arc<std::collections::HashMap<u32, u32>>,
 }
 
 /// What the first pass found out about a record.
@@ -120,12 +139,15 @@ pub(super) fn scan(
     let mut fields = oxishark_core::Fields::default();
     let plan = oxishark_core::dissect::FieldPlan::default();
     // The read filter sees reassembled IP datagrams, like the display filter of a single pass.
-    let mut flows = crate::new_flows(o, oxishark_core::Limits::default());
+    let mut flows = crate::new_flows(o, crate::limits());
     let mut times = crate::time_fields::Times::selected(
         &[],
         crate::compat(),
         read.as_ref().is_some_and(crate::time_fields::needed),
     );
+    // Without a read filter the numbers of this pass are those of the second.
+    let wants_in = read.is_none() && o.wants_reassembled_in();
+    let mut reassembled = std::collections::HashMap::new();
     let mut enough = false;
     while !enough {
         let Some((mut fr, info)) = reader.next_record().map_err(failure)? else {
@@ -134,10 +156,23 @@ pub(super) fn scan(
         let physical = fr.number;
         let mut fragment = false;
         fr.number = keep.kept + 1;
-        if read.is_some() {
+        if read.is_some() || wants_in {
             plan.extract_record(&fr, crate::compat(), &mut fields, false, None, Some(&info));
             if let Some(note) = flows.defrag(&fr, &fields) {
                 fragment = !note.is_quote_cut();
+                let done = u32::try_from(fr.number).unwrap_or(u32::MAX);
+                if wants_in {
+                    for frame in note
+                        .completed_fragments()
+                        .into_iter()
+                        .filter(|n| *n != done)
+                    {
+                        if !remember(&mut reassembled, (frame, done), MAX_REASSEMBLED) {
+                            eprintln!("oxishark: two-pass selection exceeds memory budget");
+                            return Err(ExitCode::from(2));
+                        }
+                    }
+                }
                 note.apply(&mut fields);
             }
             info.add_fields(&mut fields);
@@ -171,10 +206,23 @@ pub(super) fn scan(
             && o.stop_offset
                 .is_some_and(|stop| at.is_some_and(|at| at >= stop));
     }
+    keep.reassembled = std::sync::Arc::new(reassembled);
     for record in flows.datagrams_shown_later() {
         keep.set(record, Verdict::PassedOn);
     }
     drop(reader);
     file.rewind().map_err(failure)?;
     Ok((open(file)?, keep))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_table_of_completing_frames_is_bounded() {
+        let mut table = std::collections::HashMap::new();
+        assert!(super::remember(&mut table, (1, 3), 2));
+        assert!(super::remember(&mut table, (2, 3), 2));
+        assert!(!super::remember(&mut table, (4, 6), 2));
+        assert_eq!(table.len(), 2);
+    }
 }

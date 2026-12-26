@@ -2008,6 +2008,14 @@ fn header_filter(expr: &str) -> Option<bool> {
 }
 
 impl Options {
+    /// The run shows or filters on the frame that completes the datagram of a fragment, which only
+    /// a first pass can know.
+    pub(crate) fn wants_reassembled_in(&self) -> bool {
+        let named = |text: &str| text.contains("reassembled_in") || text.contains("reassembled.in");
+        self.fields.iter().any(|name| named(name))
+            || self.display_filter.as_deref().is_some_and(named)
+    }
+
     pub(crate) fn udp_fragments(&self) -> bool {
         use oxishark_core::stats::Proto;
         if self.defrag.v4 == Some(false)

@@ -611,6 +611,7 @@
 *|F|Fragment count|ip.fragment.count|FT_UINT32|ip|BASE_DEC|0x0|
 *|F|IPv4 Fragment|ip.fragment|FT_FRAMENUM|ip||0x0|
 *|F|IPv4 Fragments|ip.fragments|FT_BYTES|ip||0x0|
+*|F|Reassembled IPv4 in frame|ip.reassembled_in|FT_FRAMENUM|ip||0x0|This IPv4 packet is reassembled in this frame
 *|F|Reassembled IPv4 length|ip.reassembled.length|FT_UINT32|ip|BASE_DEC|0x0|The total length of the reassembled payload
 *|F|Reassembled IPv4 data|ip.reassembled.data|FT_BYTES|ip||0x0|The reassembled payload
 *|P|Authentication Header|ah
@@ -651,6 +652,7 @@
 *|F|Defragmentation error|ipv6.fragment.error|FT_FRAMENUM|ipv6||0x0|Defragmentation error due to illegal fragments
 *|F|Fragment count|ipv6.fragment.count|FT_UINT32|ipv6|BASE_DEC|0x0|
 *|F|IPv6 Fragments|ipv6.fragments|FT_NONE|ipv6||0x0|
+*|F|Reassembled IPv6 in frame|ipv6.reassembled.in|FT_FRAMENUM|ipv6||0x0|This IPv6 packet is reassembled in this frame
 *|F|Reassembled IPv6 length|ipv6.reassembled.length|FT_UINT32|ipv6|BASE_DEC|0x0|The total length of the reassembled payload
 *|F|Reassembled IPv6 data|ipv6.reassembled.data|FT_BYTES|ipv6||0x0|The reassembled payload
 *|P|IPv6 Hop-by-Hop Option|ipv6.hopopts
