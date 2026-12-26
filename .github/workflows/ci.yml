@@ -124,6 +124,22 @@ jobs:
       - run: cargo test --locked -p oxishark -p oxiwatch --test live
         if: needs.changes.outputs.rust == 'true'
 
+  live-windows:
+    # A live capture has a code path of its own on Windows: no poll and no signals (#1005).
+    name: Ctrl+C in a live capture on Windows
+    runs-on: windows-2022
+    needs: changes
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        if: needs.changes.outputs.rust == 'true'
+      - uses: Swatinem/rust-cache@v2
+        if: needs.changes.outputs.rust == 'true'
+      - run: cargo build --locked -p oxishark -p oxiwatch
+        if: needs.changes.outputs.rust == 'true'
+      - run: python tools/windows/ctrl_c.py
+        if: needs.changes.outputs.rust == 'true'
+
   deny:
     name: cargo-deny
     runs-on: ubuntu-latest
