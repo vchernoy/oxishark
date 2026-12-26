@@ -1,0 +1,30 @@
+[package]
+name = "oxishark-mcp"
+description = "Read-only MCP server for packet captures: connections, protocol logs, packets and fields for AI agents, on the oxishark core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+readme = "../../docs/mcp.md"
+keywords = ["pcap", "network", "mcp", "security"]
+categories = ["command-line-utilities", "network-programming"]
+
+[[bin]]
+name = "oxishark-mcp"
+path = "src/main.rs"
+
+[dependencies]
+oxishark-core = { workspace = true, features = ["compression"] }
+oxishark-filter.workspace = true
+oxishark-input.workspace = true
+oxiwatch.workspace = true
+# The only program of the workspace that reads JSON.
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+
+[dev-dependencies]
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+
+[lints]
+workspace = true
