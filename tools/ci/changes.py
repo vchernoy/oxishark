@@ -54,6 +54,8 @@ RULES = [
     (r"tools/(agents|corpus)/.*\.(py|json)", {"python", "oracle"}),
     # Used by other workflows or by hand.
     (r"tools/(analytics|bench|names|release|zeek)/.*\.(py|json)", {"python"}),
+    # Known traffic played into oxiwatch (#875); `make oracle` runs it.
+    (r"tools/replay/.*\.py", {"python", "oracle"}),
 ]
 
 PAGE = "web/index.html"
