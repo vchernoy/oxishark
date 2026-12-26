@@ -52,9 +52,28 @@ DATE_PREFIX = "Measured on "
 PREVIOUS_PREFIX = "Previous measurement: "
 
 
-def protocols():
+def protocols(version=None):
+    """(filter name, short name) of each protocol, once, for the measured tshark version.
+
+    A name in protocols.tsv may carry a `4.2,4.4|` prefix: the tshark series that has the row
+    (the same protocol is spelled differently in some series). Rows of other series are skipped,
+    and a protocol that is still listed twice is counted once.
+    """
     rows = (ROOT / "crates/oxishark-cli/src/protocols.tsv").read_text().splitlines()
-    return [(r.split("\t")[2], r.split("\t")[1]) for r in rows if r.strip()]
+    series = ".".join(version.split(".")[:2]) if version else None
+    seen, out = set(), []
+    for r in rows:
+        if not r.strip():
+            continue
+        cols = r.split("\t")
+        head, _, _ = cols[0].partition("|")
+        if "|" in cols[0] and series and series not in head.split(","):
+            continue
+        if cols[2] in seen:
+            continue
+        seen.add(cols[2])
+        out.append((cols[2], cols[1]))
+    return out
 
 
 def registry(tshark):
@@ -235,7 +254,7 @@ def main():
     reg_count = collections.Counter(reg.values())
     rows, absent = [], []
     totals = collections.Counter()
-    for proto, name in protocols():
+    for proto, name in protocols(version):
         mine = [n for n in names if reg[n] == proto]
         filled = [n for n in seen if reg[n] == proto]
         r = {
@@ -263,7 +282,9 @@ def main():
     if old_body[: len(body)] == body and len(old_body) == len(body) + 1:
         print(f"{out}: numbers unchanged")
         return
-    stamp = f"{DATE_PREFIX}{datetime.date.today().isoformat()} at commit `{commit}`."
+    # The commit is the checkout the generator ran in (the base of a pull request, not the
+    # commit that carries the regenerated page).
+    stamp = f"{DATE_PREFIX}{datetime.date.today().isoformat()} at checkout `{commit}`."
     tail = ["", stamp]
     if stamps:
         # Keep the previous measurement identifiable (date and revision) next to the new one.

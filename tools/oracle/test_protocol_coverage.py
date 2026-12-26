@@ -1,6 +1,6 @@
 import unittest
 
-from protocol_coverage import agreement, pct, render
+from protocol_coverage import agreement, pct, protocols, render
 
 
 class Agreement(unittest.TestCase):
@@ -27,6 +27,16 @@ class Agreement(unittest.TestCase):
         self.assertEqual(pct(1999, 2000), ">99.9%")
         self.assertEqual(pct(2, 2), "100.0%")
         self.assertEqual(pct(0, 0), "–")
+
+
+class Protocols(unittest.TestCase):
+    def test_each_protocol_once_per_version(self):
+        for version in ("4.0.17", "4.2.2", "4.4.19", "4.6.10"):
+            filters = [f for f, _ in protocols(version)]
+            self.assertEqual(len(filters), len(set(filters)), version)
+
+    def test_pkix1implicit_is_one_row(self):
+        self.assertEqual([f for f, _ in protocols("4.2.2")].count("pkix1implicit"), 1)
 
 
 class Render(unittest.TestCase):

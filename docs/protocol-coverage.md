@@ -51,8 +51,6 @@ Measured with TShark (Wireshark) 4.2.2 (Git v4.2.2 packaged as 4.2.2-1.1build3);
 | PKCS-1 (`pkcs-1`) | 36 | 22 | 61.1% | 22 | 22 | 100.0% | 0 | 518/518 (100%, 0 differ) |
 | PKIX1EXPLICIT (`pkix1explicit`) | 45 | 5 | 11.1% | 6 | 5 | 83.3% | 0 | 16/16 (100%, 0 differ) |
 | PKIX1IMPLICIT (`pkix1implicit`) | 15 | 14 | 93.3% | 14 | 14 | 100.0% | 0 | 52/52 (100%, 0 differ) |
-| PKIX1IMPLICIT (`pkix1implicit`) | 15 | 14 | 93.3% | 14 | 14 | 100.0% | 0 | 52/52 (100%, 0 differ) |
-| PKIXALGS (`pkixalgs`) | 0 | 0 | – | 0 | 0 | – | 0 | 0/0 (no sample) |
 | PKIXQUALIFIED (`pkixqualified`) | 21 | 2 | 9.5% | 2 | 2 | 100.0% | 0 | 4/4 (100%, 0 differ) |
 | PPP (`ppp`) | 16 | 3 | 18.8% | 3 | 3 | 100.0% | 0 | 48/48 (100%, 0 differ) |
 | SCTP (`sctp`) | 163 | 4 | 2.5% | 0 | 0 | – | 4 | 0/0 (no sample) |
@@ -68,7 +66,7 @@ Measured with TShark (Wireshark) 4.2.2 (Git v4.2.2 packaged as 4.2.2-1.1build3);
 | X509CE (`x509ce`) | 203 | 81 | 39.9% | 77 | 77 | 100.0% | 4 | 512/512 (100%, 0 differ) |
 | X509IF (`x509if`) | 123 | 5 | 4.1% | 5 | 5 | 100.0% | 0 | 1006/1006 (100%, 0 differ) |
 | X509SAT (`x509sat`) | 157 | 15 | 9.6% | 15 | 15 | 100.0% | 0 | 534/534 (100%, 0 differ) |
-| **Total** | 9669 | 1204 | 12.5% | 1302 | 993 | 76.3% | 221 | 1760566/1760566 (100%, 0 differ) |
+| **Total** | 9654 | 1190 | 12.3% | 1288 | 979 | 76.0% | 221 | 1760514/1760514 (100%, 0 differ) |
 
 Protocols with no field seen above do not occur in the tracked captures. Their fields are checked on generated captures by the per-protocol scripts in `make oracle` instead.
 Protocols with zero tshark fields reuse another protocol's fields (mDNS and LLMNR use `dns.*`, SSDP uses `http.*`).
@@ -76,5 +74,5 @@ Results on captures from outside the repository are in [blind checks](blind-chec
 Not in the tracked captures: AH, DCCP, DHCPv6, ESP, IGMP, LLDP, MPLS, OSPF, SCTP, VRRP.
 Emitted by oxishark but not registered in tshark 4.2.2 (left out of the counts): `dns.opt.agent_domain`, `dns.opt.zoneversion.labelcount`, `dns.opt.zoneversion.soa`, `dns.opt.zoneversion.type`, `dns.opt.zoneversion.version`, `dns.svcb.svcparam.echconfig`, `icmpv6.nd.ra.flag.s`, `icmpv6.opt.prefix.flag.p`, `pkix1explicit.oid`, `pkixalgs.ECParameters`, `pkixalgs.HashAlgorithm_element`, `pkixalgs.Prime_p`, `pkixalgs.RSASSA_PSS_params_element`, `pkixalgs.a`, `pkixalgs.b`, `pkixalgs.base`, `pkixalgs.cofactor`, `pkixalgs.curve_element`, `pkixalgs.fieldID_element`, `pkixalgs.fieldType`, `pkixalgs.hashAlgorithm_element`, `pkixalgs.maskGenAlgorithm_element`, `pkixalgs.modulus`, `pkixalgs.namedCurve`, `pkixalgs.order`, `pkixalgs.publicExponent`, `pkixalgs.saltLength`, `pkixalgs.seed`, `pkixalgs.specifiedCurve_element`, `pkixalgs.trailerField`, `pkixalgs.version`, `tcp.analysis.ambiguous_ack`, `tcp.analysis.partial_ack`, `tls.handshake.extension`, `tls.handshake.extensions.psk.binder`, `tls.handshake.extensions.psk.binder.binder`, `tls.handshake.extensions.psk.binder.binder_length`, `tls.handshake.extensions_ech_outer_extensions`, `tls.handshake.extensions_ech_outer_extensions_length`, `tls.handshake.legacy_version`, `tls.handshake.trusted_ca.key`, `tls.handshake.trusted_ca.key_dname`, `tls.handshake.trusted_ca.key_dname_len`, `tls.handshake.trusted_ca.key_hash`, `tls.handshake.trusted_ca.key_type`, `tls.handshake.trusted_ca.keys`, `tls.handshake.trusted_ca.keys_length`, `tls.stream`, `x509af.subjectPublicKey.dsa`, `x509af.subjectPublicKey.rsa`, `x509ce.IPAddress.ipv4_mask`, `x509ce.IPAddress.ipv6_mask`, `x509ce.IPAddress.unknown`.
 
-Measured on 2026-12-26 at commit `78fa33d`.
+Measured on 2026-12-26 at checkout `f66e141`.
 Previous measurement: 2026-12-24 at commit `de9bb0c6`.
