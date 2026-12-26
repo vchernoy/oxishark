@@ -76,8 +76,8 @@ fn run_as(
             let data = segment(c, 1000 + seq, flags, payload);
             let fr = Frame {
                 number: i as u64 + 1,
-                ts_sec: 1000,
-                ts_nsec: u32::try_from(i).unwrap() * 1_000_000,
+                ts_sec: 1000 + i as u64 / 1000,
+                ts_nsec: u32::try_from(i % 1000).unwrap() * 1_000_000,
                 orig_len: u32::try_from(data.len()).unwrap(),
                 linktype: 1,
                 data: &data,
@@ -268,6 +268,35 @@ fn held_bytes_are_bounded() {
         "{} bytes held",
         flows.reasm_bytes()
     );
+}
+
+/// Data that starts no message is known to be none when its first line ends, not later (#893).
+#[test]
+fn text_with_no_start_line_is_waited_for_until_its_line_ends() {
+    let parts: &[&[u8]] = &[b"some te", b"xt, and", b" more\r\nand", b" then"];
+    let r = run(Prefs::default(), &stream(true, parts), NAMES);
+    let rows: Vec<_> = r.iter().map(|v| row(v)).collect();
+    assert_eq!(rows, [",,,,,", ",,,,,", ",,24,3,1|2|3,1", ",,,,,"]);
+}
+
+/// Each line used to have all lines before it read again (#893): this took minutes.
+#[test]
+fn headers_sent_one_line_per_segment_take_linear_time() {
+    let begun = std::time::Instant::now();
+    for first in [
+        b"GET /a HTTP/1.1\r\n".as_slice(),
+        b"HTTP/1.1 200 OK\r\nodd\r\n",
+    ] {
+        let mut parts = vec![first];
+        parts.extend(std::iter::repeat_n(b"X: y\r\n".as_slice(), 40_000));
+        parts.push(b"Content-Length: 0\r\n\r\n");
+        let rows = run(Prefs::default(), &stream(true, &parts), NAMES);
+        let length = first.len() + 40_000 * 6 + 21;
+        let last = rows.last().unwrap();
+        assert_eq!(last[2..4], [length.to_string(), "40002".to_string()]);
+        assert!(rows[..40_001].iter().all(|r| row(r) == ",,,,,"));
+    }
+    assert!(begun.elapsed().as_secs() < 40, "{:?}", begun.elapsed());
 }
 
 /// The bytes after the end of a HART-IP message that start no other one are HTTP's, as a segment of
@@ -591,6 +620,13 @@ fn lengths_that_are_no_plain_number() {
     ];
     let r = run(Prefs::default(), &stream(true, parts), NAMES);
     assert_eq!([row(&r[0]), row(&r[1])], [",,,,,", "GET,,,,,"]);
+    // Just above -2^31 it never ends if the bytes behind the headers make up for it (#870).
+    let never = b"POST / HTTP/1.1\r\nContent-Length: 3\r\nContent-Length: -2147483646\r\n\r\nab";
+    let odd = b"POST / HTTP/1.1\r\nContent-Length: 3\r\nContent-Length: -2147483645\r\n\r\nab";
+    for (head, next) in [(never, ",,,,,"), (odd, "GET,,,,,")] {
+        let r = run(Prefs::default(), &stream(true, &[head, parts[1]]), NAMES);
+        assert_eq!([row(&r[0]), row(&r[1])], [",,,,,", next]);
+    }
 }
 
 #[test]
@@ -1012,6 +1048,91 @@ fn the_long_body_of_an_rpc_channel_is_not_waited_for() {
         for compat in RELEASES {
             let r = run_as(compat, Prefs::default(), &segs, &["http.request.method"]);
             assert_eq!(r[0][0], want, "{method} {length} {compat:?}");
+        }
+    }
+}
+
+/// Data behind a TCP header that is cut or wrong was not read, so the same data sent again is new
+/// and 4.6 reads it (#728).
+#[test]
+fn data_behind_a_broken_header_was_not_read() {
+    let get = b"GET /a HTTP/1.1\r\n\r\n";
+    // (length of the header, bytes captured of the 59, whether its data counts as read)
+    for (header, kept, read) in [(28u8, 46, false), (12, 59, false), (28, 59, true)] {
+        for compat in [Compat::V42, Compat::V46] {
+            let mut flows = Flows::new(Prefs::default(), Limits::default());
+            let mut broken = segment(true, 1000, ACK | PSH, get);
+            broken[14 + 20 + 12] = (header / 4) << 4;
+            broken.truncate(14 + kept);
+            let good = segment(true, 1000, ACK | PSH, get);
+            let mut method = String::new();
+            for (n, data) in (1..).zip([&broken, &good]) {
+                let fr = Frame {
+                    number: n,
+                    ts_sec: 1000 + n,
+                    ts_nsec: 0,
+                    orig_len: u32::try_from(good.len()).unwrap(),
+                    linktype: 1,
+                    data,
+                };
+                let f = flows.dissect(&fr, compat);
+                method = f.get_all("http.request.method").collect();
+            }
+            let shown = compat == Compat::V46 && !read;
+            let want = if shown { "GET" } else { "" };
+            assert_eq!(method, want, "{compat:?}, {header} bytes, {kept} captured");
+        }
+    }
+}
+
+/// A body whose dissector takes the packet for malformed ends the reading of the segment (#719).
+#[test]
+fn nothing_is_read_behind_a_broken_png() {
+    let mut png =
+        b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\0\x01\0\0\0\x01\x08\x02\0\0\0\0\0\0\0".to_vec();
+    png.extend(b"\0\0\0\x04IDATdata\0\0\0\0\0\0\0\0IEND\0\0\0\0");
+    let gamma = [&png[..33], b"\0\0\0\x03gAMAabc\0\0\0\0"].concat();
+    let cases: [(&[u8], &str, bool); 11] = [
+        (&png, "", true),
+        (&png[..40], "", false),
+        (&png[..40], "Content-Type: image/jpeg; a=b\r\n", false),
+        (&png[..40], "Content-Type: text/plain\r\n", true),
+        (&png[..40], "Content-Encoding: gzip\r\n", true),
+        (&png[..33], "", true),
+        (&png[..19], "", true),
+        (&gamma, "", false),
+        (b"x", "Content-Type: text/xml\r\n", false),
+        (b"xy", "Content-Type: text/xml\r\n", true),
+        (b"x", "Content-Type: text/html\r\n", true),
+    ];
+    for (body, head, goes_on) in cases {
+        for chunked in [false, true] {
+            let mut d = format!("POST /a HTTP/1.1\r\n{head}").into_bytes();
+            if chunked {
+                let size = format!("Transfer-Encoding: chunked\r\n\r\n{:x}\r\n", body.len());
+                d.extend(size.as_bytes());
+                d.extend(body);
+                d.extend(b"\r\n0\r\n\r\n");
+            } else {
+                d.extend(format!("Content-Length: {}\r\n\r\n", body.len()).as_bytes());
+                d.extend(body);
+            }
+            d.extend(b"GET /b HTTP/1.1\r\n\r\n");
+            let want = if goes_on { "POST|GET" } else { "POST" };
+            let next = u32::try_from(d.len()).unwrap();
+            for desegment in [false, true] {
+                let prefs = Prefs {
+                    desegment,
+                    ..Prefs::default()
+                };
+                let segments: [(bool, u32, u8, &[u8]); 2] = [
+                    (true, 0, ACK | PSH, &d),
+                    (true, next, ACK | PSH, b"GET /c HTTP/1.1\r\n\r\n"),
+                ];
+                let r = run(prefs, &segments, &["http.request.method"]);
+                let what = format!("{head:?} {} bytes, {chunked} {desegment}", body.len());
+                assert_eq!([&r[0][0], &r[1][0]], [want, "GET"], "{what}");
+            }
         }
     }
 }

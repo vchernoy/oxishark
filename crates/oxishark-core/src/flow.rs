@@ -1450,8 +1450,9 @@ impl Flows {
             );
             conv.open_tunnel(seg.compat, 0);
         }
-        // (observed: what the capture cut short does not count as read)
-        let left_out = seg.cut && prefs.desegment;
+        // (observed: what the capture cut short does not count as read, nor does what is behind a
+        // header that is cut or wrong, #728)
+        let left_out = (seg.cut || !seg.app) && prefs.desegment;
         if let Some(len) = seg.seglen.filter(|&n| n > 0 && !left_out) {
             if ann.role == Role::Plain || ann.joined || ann.loose == Loose::Probe {
                 conv.pair(dir).0.sent(seg.seq.wrapping_add(len));
@@ -1514,7 +1515,7 @@ impl Conv {
         seg: &TcpSeg,
         dir: usize,
         (frame, payload, whole): (u32, Option<&[u8]>, Option<&[u8]>),
-        (prefs, tap): (Prefs, Option<&mut Option<HttpInput>>),
+        (prefs, mut tap): (Prefs, Option<&mut Option<HttpInput>>),
         (plan, streams): (&FieldPlan, &mut u32),
         ann: &mut Annotation,
     ) {
@@ -1537,6 +1538,7 @@ impl Conv {
         let pending = prefs.desegment && self.pair(dir).0.reasm.is_some();
         // The middle of a TLS record is not looked at by HTTP, whatever its bytes spell.
         if !(prefs.desegment && self.tls_waits(seg, dir, payload)) {
+            let tap = tap.as_deref_mut();
             self.http(seg, dir, (frame, payload, whole), (prefs, tap), plan, ann);
         }
         self.dns(seg, dir, (frame, payload, whole), prefs, plan, ann);
@@ -1551,7 +1553,7 @@ impl Conv {
             seg,
             dir,
             (frame, payload),
-            prefs.desegment,
+            (prefs, tap),
             (plan, streams),
             ann,
         );
@@ -1865,7 +1867,10 @@ impl Conv {
         if upgraded {
             ann.strip_http = true;
         }
-        self.http_upgraded |= seg.http_switch && !dropped;
+        // With reassembly the messages say so, not the segment: its bytes may be the middle of a body
+        // or of the headers (#890).
+        let by_message = desegment && payload.is_some() && (candidate || self.http_bound);
+        self.http_upgraded |= seg.http_switch && !dropped && !by_message;
         if let Some(payload) = payload.filter(|_| desegment && !upgraded) {
             let input = crate::reasm::Input {
                 frame,
@@ -1892,25 +1897,13 @@ impl Conv {
                 });
             }
             let o = if input.candidate || self.web.is_some() {
-                let mut web = self.web.take().unwrap_or_default();
-                let Web { heads, stash, .. } = &mut *web;
-                let [a, b] = stash;
-                let (fwd, _) = self.pair(dir);
-                let o = crate::reasm::feed(
-                    &mut fwd.reasm,
-                    if dir == 0 { a } else { b },
-                    &mut fwd.reasm_done,
-                    &input,
-                    (seg.compat, plan),
-                    heads,
-                );
-                self.web = Some(web);
-                o
+                self.reassemble(dir, &input, (seg.compat, plan))
             } else {
                 // No message was ever begun: the segment belongs to none.
                 crate::reasm::Outcome::default()
             };
             ann.joined |= o.joined;
+            self.http_upgraded |= o.switched;
             if ann.drop_chain && !o.touched {
                 ann.strip_http = true;
             }
@@ -2010,6 +2003,64 @@ impl Conv {
         }
     }
 
+    /// Text that TLS waited with, as long as it had less than a record header (1 to 4 bytes): if it
+    /// is HTTP it is read as such from its first byte on (#870). Returns whether it is.
+    fn text(
+        &mut self,
+        seg: &TcpSeg,
+        dir: usize,
+        (from, frame, segments): (&HttpInput, u32, crate::reasm::Segments),
+        plan: &FieldPlan,
+        note: &mut ReasmNote,
+    ) -> bool {
+        let owner = crate::http::tcp_owner(seg.sport, seg.dport, &from.payload, seg.compat);
+        if owner != crate::http::Owner::Http || self.http_upgraded {
+            return false;
+        }
+        let input = crate::reasm::Input {
+            frame,
+            seq: from.seq,
+            fin: from.fin,
+            payload: &from.payload,
+            candidate: true,
+            role: Role::Plain,
+            keep: 0,
+        };
+        let o = self.reassemble(dir, &input, (seg.compat, plan));
+        self.http_upgraded |= o.switched;
+        self.http_bound |= crate::http::by_heuristic(seg.sport, seg.dport);
+        note.chain = o.chain;
+        note.http = o.http;
+        // A message that goes on takes the segments over.
+        let slot = self.pair(dir).0.reasm.as_deref_mut();
+        if slot.is_some_and(|p| p.came_in(input.seq, segments)) {
+            note.tcp = Vec::new();
+        } else {
+            note.chain.push("tcp.segments");
+        }
+        true
+    }
+
+    /// Feeds a segment to the HTTP reassembly.
+    #[inline(always)]
+    #[allow(clippy::inline_always)] // called per segment; it hands over a big result
+    fn reassemble(
+        &mut self,
+        dir: usize,
+        input: &crate::reasm::Input<'_>,
+        mode: (Compat, &FieldPlan),
+    ) -> crate::reasm::Outcome {
+        let mut web = self.web.take().unwrap_or_default();
+        let Web { heads, stash, .. } = &mut *web;
+        let [a, b] = stash;
+        let (fwd, _) = self.pair(dir);
+        let stash = if dir == 0 { a } else { b };
+        let (slot, done) = (&mut fwd.reasm, &mut fwd.reasm_done);
+        let o = crate::reasm::feed(slot, stash, done, input, mode, heads);
+        self.web = Some(web);
+        o
+    }
+
     /// Whether TLS has the conversation (see `State::bound`).
     fn tls_bound(&self) -> bool {
         self.tls.as_deref().is_some_and(|t| t.bound)
@@ -2040,11 +2091,12 @@ impl Conv {
         seg: &TcpSeg,
         dir: usize,
         (frame, payload): (u32, Option<&[u8]>),
-        desegment: bool,
+        (prefs, tap): (Prefs, Option<&mut Option<HttpInput>>),
         (plan, streams): (&FieldPlan, &mut u32),
         ann: &mut Annotation,
     ) {
         use crate::tls_reasm::{Mark, Step};
+        let desegment = prefs.desegment;
         let flagged = ann.drop_payload;
         let Some(payload) = payload.filter(|p| !p.is_empty()) else {
             return;
@@ -2141,10 +2193,28 @@ impl Conv {
                 start,
                 length,
                 tcp,
+                segments,
             } => {
                 joined = data;
                 note.tcp = tcp;
                 if mark == (Mark::Flagged { read: false }) || crate::tls::is_text(&joined) {
+                    if mark != (Mark::Flagged { read: false }) {
+                        let input = HttpInput {
+                            seq: self.pair(dir).0.relative(start, prefs),
+                            fin: seg.flags & FIN != 0,
+                            payload: joined,
+                            candidate: true,
+                            ..HttpInput::default()
+                        };
+                        let held = (&input, frame, segments);
+                        ann.strip_http |= self.text(seg, dir, held, plan, &mut note);
+                        if note.chain.is_empty() && !note.tcp.is_empty() {
+                            note.chain.extend(["data", "tcp.segments"]);
+                        }
+                        if let Some(tap) = tap.filter(|_| ann.strip_http) {
+                            *tap = Some(input);
+                        }
+                    }
                     ann.tls = Some(Box::default());
                     ann.reasm = Some(Box::new(note));
                     return;

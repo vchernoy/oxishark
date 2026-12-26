@@ -720,6 +720,210 @@ LATE_CASES = [
 ]
 
 
+def _on(port, *parts):
+    """`_sent` with another port of the server."""
+    sent = _sent(*parts)
+
+    def case(c):
+        c.sp = port
+        sent(c)
+
+    return case
+
+
+PREFACE = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
+UPGRADE = b"HTTP/1.1 101 S\r\nUpgrade: websocket\r\n\r\n"
+ASK, ASKED = b"POST /b HTTP/1.1\r\nHost: h\r\n" + NO_BODY, (OK + NO_BODY,)
+AFTER = (ASK, ASKED)
+
+
+def _body(ahead, inside, behind=b""):
+    """The body of a request has `inside` at the start of a segment."""
+    head = b"POST /c HTTP/1.1\r\nContent-Length: %d\r\n\r\n"
+    return [head % len(ahead + inside + behind) + ahead, inside + behind, *AFTER]
+
+
+JSON, FOO = b"Content-Type: application/json\r\n", b"Content-Type: Foo/Bar; a=b\r\n"
+IMAGE, HTML = b"Content-Type: image/png\r\n", b"content-type:Text/HTML;charset=x\r\n"
+L24, LAST = b"Content-Length: 24\r\n\r\n", b"0\r\n\r\n"
+
+
+# Where HTTP ends (#890): at the HTTP/2 preface and behind a 101 with `Upgrade`, wherever the
+# segments are cut, but not at the same bytes inside a body, nor at the start of one that a
+# dissector takes by its type.
+SWITCH_CASES = [
+    _on(port, *parts)
+    for port in (80, 5001)
+    for parts in (
+        [ASK, ASKED, PREFACE, *AFTER],
+        [ASK, ASKED, (PREFACE,), *AFTER],
+        [ASK, ASKED, END + PREFACE, *AFTER],
+        [ASK + PREFACE, *AFTER],
+        [ASK[:20], ASK[20:] + PREFACE, *AFTER],
+        [ASK, (UPGRADE,), *AFTER],
+        [ASK, (UPGRADE[:20],), (UPGRADE[20:],), *AFTER],
+        [ASK, (UPGRADE[:30],), (UPGRADE[30:],), *AFTER],
+        [ASK, (UPGRADE + ASKED[0],), *AFTER],
+        [ASK, (ASKED[0] + UPGRADE,), *AFTER],
+        _body(b"abcde", PREFACE),
+        _body(b"abcde", PREFACE, b"x"),
+        _body(b"ab", b"cd" + PREFACE),
+        _body(b"abcde", UPGRADE, b"x"),
+        [ASK, HOST + END + PREFACE, *AFTER],  # a body with no length
+        [ASK, HOST + END + b"z" + PREFACE, *AFTER],
+        [b"NOTIFY /n HTTP/1.1\r\n\r\n" + PREFACE, *AFTER],
+        [ASK, b"no header\r\n\r\n" + PREFACE, *AFTER],
+        # Nothing was read before it.
+        [PREFACE, *AFTER],
+        [b"NOTIFY /n HTTP/1.1\r\n" + NO_BODY, PREFACE, *AFTER],
+        [HOST + END, PREFACE, *AFTER],
+        # A body of its own segment, in one segment with its headers, and cut in two.
+        *(
+            [ASK, ASKED, *cut, *AFTER]
+            for kind in (b"", IMAGE, FOO, JSON, HTML)
+            for head in (b"POST /c HTTP/1.1\r\n" + kind + L24,)
+            for cut in ([head, PREFACE], [head + PREFACE], [head + PREFACE[:7], PREFACE[7:]])
+        ),
+        *([ASK, (OK + kind + L24,), (PREFACE,), *AFTER] for kind in (b"", IMAGE, JSON)),
+        # A body with no length, by its type and coding.
+        *(
+            [ASK, ASKED, b"NOTIFY /n HTTP/1.1\r\n" + kind + END + PREFACE, *AFTER]
+            for kind in (IMAGE, FOO, JSON, HTML, b"Content-Encoding: gzip\r\n",
+                         b"Content-Encoding: identity\r\n", b"Transfer-Encoding: gzip\r\n")
+        ),
+        *([ASK, (OK + kind + END + PREFACE,), *AFTER] for kind in (b"", IMAGE, JSON)),
+        # In chunks.
+        *(
+            [ASK, ASKED, *(b"PUT /c HTTP/1.1\r\n" + kind + CHUNKED + END + c for c in cut[:1]),
+             *cut[1:], *AFTER]
+            for kind in (b"", JSON)
+            for cut in ([b"18\r\n" + PREFACE + END + LAST],
+                        [b"8\r\n" + PREFACE[:8] + END + b"10\r\n" + PREFACE[8:] + END + LAST],
+                        [b"", b"18\r\n" + PREFACE + END + LAST],
+                        [b"18\r\n", PREFACE + END + LAST],
+                        [b"18\r\n", PREFACE, END + LAST])
+        ),
+        # Replies that have no body take the bytes that are there.
+        [b"HEAD /h HTTP/1.1\r\n\r\n", (OK + END + PREFACE,), *AFTER],
+        [ASK, (b"HTTP/1.1 304 N\r\n" + L24 + PREFACE,), *AFTER],
+        # Behind such a body the segment is read on, behind a 101 it is not; a 101 behind a chunked
+        # message in the same data changes nothing when segments are put together.
+        [ASK, ASKED, b"POST /c HTTP/1.1\r\n" + L24 + PREFACE + ASK, *AFTER],
+        [ASK, (OK + CHUNKED + END + LAST + UPGRADE,), *AFTER],
+        [ASK, (OK + CHUNKED + END,), (LAST + UPGRADE + ASKED[0],), *AFTER],
+        [ASK, (OK + CHUNKED + END,), (LAST + ASKED[0] + UPGRADE,), *AFTER],
+        [ASK, (OK + L4 + END,), (b"abcd" + UPGRADE + ASKED[0],), *AFTER],
+    )
+]  # fmt: skip
+
+# Text whose first segment is shorter than a TLS record header, on a port of TLS's (#870).
+TEXT_CASES = [
+    _on(443, *parts)
+    for parts in (
+        *([ASK[:n], ASK[n:], ASKED] for n in range(1, 7)),
+        [ASK[:1], ASK[1:2], ASK[2:], ASKED],
+        [ASK[:2], ASK[2:19], ASK[19:], ASKED],  # the message goes on
+        [b"GE", b"T /a HTT", b"P/1.1\r\n\r\n", ASKED, ASK],  # no line yet: no HTTP
+        [ASK[:2], ASK[2:] + ASK[:20], ASK[20:], ASKED],
+        [b"PO", b"ST /b HTTP/1.1\r\n" + L4 + END + b"bo", b"dy", ASKED],
+        [ASK[:2], ASK[2:], (ASKED[0][:3],), (ASKED[0][3:],), ASK],
+        [(ASKED[0][:3],), (ASKED[0][3:],), ASK],
+        [b"HE", b"AD / HTTP/1.1\r\n\r\n", (OK + L4 + END,), (NEXT,)],
+        [b"ab", b"cdefgh\r\n\r\n", ASK, ASKED],
+    )
+]
+
+# A second length just above -2^31 never ends when the bytes behind the headers reach it (#870).
+HUGE_CASES = [
+    _sent(POST + b"Content-Length: %d" % (above - 2**31) + END + END + b"abcde"[:here], NEXT, NEXT)
+    for here in (0, 1, 5)
+    for above in (0, 1, 2, 5, 6)
+]
+
+
+def _late(port, sizes, ahead=b""):
+    """Data that starts behind a hole, then the bytes in front of it, then more (#720). `ahead` is
+    what the segment behind the hole holds."""
+
+    def case(c):
+        c.sp = port
+        c.handshake()
+        for client, (first, second) in enumerate(sizes):
+            start = c.sseq if client == 0 else c.cseq
+            peer = c.cseq if client == 0 else c.sseq
+            data = ahead or b"x" * second
+            c.send(client == 1, start + first, peer, "PA", data)
+            c.send(client == 1, start, peer, "PA", b"y" * first)
+            if client:
+                c.cseq = start + first + len(data)
+            else:
+                c.sseq = start + first + len(data)
+        c.request(b"zzzz")
+        c.response(ASKED[0])
+        c.request(ASK)
+
+    return case
+
+
+GAP_CASES = [
+    _late(port, *case)
+    for port in (80, 8000, 5001)
+    for case in (
+        ([(12, 11), (91, 39)],),
+        ([(12, 11), (91, 0)], ASK),
+        ([(12, 11), (91, 0)], b"Host: h\r\n\r\nab"),
+        ([(12, 0), (91, 0)], ASKED[0]),
+    )
+]
+
+
+def _png(*chunks):
+    data = b"\x89PNG\r\n\x1a\n"
+    for kind, body in chunks:
+        data += struct.pack(">I", len(body)) + kind + body + b"\0\0\0\0"
+    return data
+
+
+def _with_body(body, head=b"", more=LINE_A + END):
+    length = b"Content-Length: %d\r\n\r\n" % len(body)
+    return b"POST /p HTTP/1.1\r\n" + head + length + body + more
+
+
+# A body whose dissector takes the packet for malformed: nothing behind it is read (#719).
+HEAD_CHUNK = (b"IHDR", b"\0\0\0\1\0\0\0\1\x08\2\0\0\0")
+PICTURE = _png(HEAD_CHUNK, (b"IDAT", b"data"), (b"IEND", b""))
+KINDS = ((b"IHDR", 13), (b"tIME", 7), (b"pHYs", 9), (b"sRGB", 1), (b"gAMA", 4), (b"cHRM", 32))
+TYPES = [b"", b"image/png", b"Image/JPEG; q=1", b"image/svg+xml", b"video/mp4", b"text/plain",
+         b"application/json"]  # fmt: skip
+BODY_CASES = [
+    *(_sent(_with_body(PICTURE[:n]), ASK) for n in (8, 19, 20, 32, 33, 34, 48, 49, 60, 61)),
+    _sent(_with_body(PICTURE + b"x"), ASK),
+    *(
+        _sent(_with_body(_png(HEAD_CHUNK, (kind, b"a" * n))), ASK)
+        for kind, least in KINDS
+        for n in (least - 1, least)
+    ),
+    *(_sent(_with_body(PICTURE[:40], b"Content-Type: " + t + END), ASK) for t in TYPES),
+    *(
+        _sent(_with_body(PICTURE[:40], b"Content-Encoding: " + coding + END), ASK)
+        for coding in (b"gzip", b"identity")
+    ),
+    *(
+        _sent(_with_body(body, b"Content-Type: " + t + END), ASK)
+        for t in (b"text/xml", b"application/xml", b"image/svg+xml", b"text/html")
+        for body in (b"x", b"xy")
+    ),
+    _sent(_with_body(PICTURE[:40])[:30], _with_body(PICTURE[:40])[30:], ASK),
+    _sent(ASK, (OK + b"Content-Length: 40\r\n\r\n" + PICTURE[:40] + ASKED[0],), ASK, ASKED),
+    *(
+        _sent(LINE_A.replace(b"GET", b"PUT") + CHUNKED + END + body + LINE_A + END, ASK)
+        for body in (b"28\r\n" + PICTURE[:40] + b"\r\n0\r\n\r\n",
+                     b"9\r\n" + PICTURE[:9] + b"\r\n1f\r\n" + PICTURE[9:40] + b"\r\n0\r\n\r\n",
+                     b"%x\r\n" % len(PICTURE) + PICTURE + b"\r\n0\r\n\r\n")
+    ),
+]  # fmt: skip
+
+
 def _again(n, to, *more):
     """A tunnel to h<n>:31000, and one to `to` inside it.
 
@@ -1009,6 +1213,11 @@ CASES = [
     *AGAIN_CASES,
     *LOSS_CASES,
     *CODING_CASES,
+    *SWITCH_CASES,
+    *TEXT_CASES,
+    *HUGE_CASES,
+    *GAP_CASES,
+    *BODY_CASES,
 ]
 
 

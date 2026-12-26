@@ -10,6 +10,7 @@
 
 use crate::dissect::Compat;
 use crate::flow::flag;
+use crate::reasm::Segments;
 use std::collections::BTreeMap;
 
 /// Records of one direction that wait at the same time; the oldest one goes first.
@@ -36,7 +37,7 @@ pub(crate) struct Record {
     frames: Vec<(usize, u32)>,
     /// The segments that took part. One whose bytes differ from the held ones is counted and not
     /// listed.
-    count: usize,
+    count: u32,
     /// A segment already held came again while the header was not known: the next one is taken
     /// twice.
     twice: bool,
@@ -121,15 +122,18 @@ impl Record {
     }
 
     /// The `tcp.reassembled.length` and `tcp.segment*` fields of the frame that ends the record.
-    fn fields(&self, length: usize) -> Vec<(&'static str, String)> {
+    fn fields(&mut self, length: usize) -> Vec<(&'static str, String)> {
+        // (in the order of their data; a repeated segment after the first one)
+        self.frames.sort_by_key(|(off, _)| *off);
         let mut out = vec![
             ("tcp.reassembled.length", length.to_string()),
             ("tcp.segment.count", self.count.to_string()),
         ];
-        // (in the order of their data; a repeated segment after the first one)
-        let mut frames = self.frames.clone();
-        frames.sort_by_key(|(off, _)| *off);
-        out.extend(frames.iter().map(|(_, n)| ("tcp.segment", n.to_string())));
+        out.extend(
+            self.frames
+                .iter()
+                .map(|(_, n)| ("tcp.segment", n.to_string())),
+        );
         out.push(("tcp.segments", "1".to_string()));
         out
     }
@@ -166,6 +170,7 @@ pub(crate) enum Step {
         /// How much of `data` is the reassembled part.
         length: usize,
         tcp: Vec<(&'static str, String)>,
+        segments: Segments,
     },
 }
 
@@ -334,7 +339,7 @@ impl Held {
     }
 
     fn ends(&mut self, k: usize, length: usize) -> Step {
-        let r = self.waiting.remove(k);
+        let mut r = self.waiting.remove(k);
         #[allow(clippy::cast_possible_truncation)]
         {
             self.done = Some((r.start, r.start.wrapping_add(length as u32)));
@@ -344,6 +349,7 @@ impl Held {
             start: r.start,
             length,
             data: r.data,
+            segments: (r.frames, r.count),
         }
     }
 }

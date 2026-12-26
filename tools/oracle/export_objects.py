@@ -55,12 +55,7 @@ CAPTURES = [
 
 # Captures that differ on some tshark versions, with the issue that tracks it: version prefix ->
 # capture -> issue.
-KNOWN = {
-    "4.6.": {
-        # A flagged segment of six bytes behind a hole.
-        "corpus/synthetic/edge_seed100.pcap": "#728",
-    },
-}
+KNOWN: dict[str, dict[str, str]] = {}
 
 
 def known(version: str, capture: str) -> str | None:
