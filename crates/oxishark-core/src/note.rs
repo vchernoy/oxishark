@@ -129,6 +129,13 @@ impl Note {
         matches!(self, Self::Fragment(_))
     }
 
+    /// The note only hides the upper layers of a whole first fragment quoted in an ICMP error; the
+    /// frame itself is no fragment.
+    #[must_use]
+    pub fn is_quote_cut(&self) -> bool {
+        matches!(self, Self::Fragment(note) if note.defrag.is_quoted_only())
+    }
+
     /// Adds the fields to a frame's list, each group where its protocol's fields end.
     pub fn apply(&self, f: &mut Fields) {
         match self {

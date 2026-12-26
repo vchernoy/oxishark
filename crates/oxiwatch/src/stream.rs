@@ -65,6 +65,13 @@ impl Stream {
         }
     }
 
+    /// As [`Logs::with_fingerprints`].
+    #[must_use]
+    pub fn with_fingerprints(mut self) -> Self {
+        self.logs = self.logs.with_fingerprints();
+        self
+    }
+
     /// Adds one captured frame.
     pub fn frame(&mut self, frame: &Frame<'_>) {
         self.latest = packet::time(frame);

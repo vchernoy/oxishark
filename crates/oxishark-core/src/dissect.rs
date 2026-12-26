@@ -735,6 +735,9 @@ pub(crate) struct TapUdp {
     pub(crate) error: bool,
 }
 
+/// A stretch of a dissection: the lengths of its fields, chain and labels where it begins or ends.
+pub(crate) type Span = ((usize, usize, usize), (usize, usize, usize));
+
 /// The packets the statistics taps of tshark (`-z conv,*`, `-z endpoints,*`) receive from one frame.
 /// A dissector queues its packet only once it got past the header checks that can throw.
 #[derive(Debug, Default, Clone)]
@@ -746,6 +749,12 @@ pub(crate) struct Taps {
     /// Source, destination, ports of every UDP header that reached its tap.
     pub(crate) udp: Vec<TapUdp>,
     pub(crate) echo: Option<crate::stats::icmp::Echo>,
+    /// The lengths of the fields, the chain and the labels where the upper layers of a quoted whole
+    /// first fragment begin and end.
+    pub(crate) quoted_fragment: Option<Span>,
+    /// Where the upper layers of the outermost quoted whole first fragment of this dissection began
+    /// (see `ip_layers`, which ends the span once the layers of a tunnel are dissected too).
+    quoted_start: Option<(usize, usize, usize)>,
     /// The DNS messages of the frame, for the pairing of requests and responses.
     pub(crate) dns: Vec<crate::dns_match::Tx>,
     pub(crate) fragment: Option<crate::stats::fragments::Fragment>,
@@ -1034,6 +1043,20 @@ impl Fields {
         self.8.wants(name)
     }
 
+    /// Removes the fields, the chain entries and the labels of one stretch of the dissection.
+    pub(crate) fn cut_span(&mut self, start: (usize, usize, usize), end: (usize, usize, usize)) {
+        // A span comes from a dissection that may have kept more than this one: clamp it.
+        let range = |at: usize, to: usize, len: usize| {
+            let at = at.min(len);
+            at..to.min(len).max(at)
+        };
+        self.0.drain(range(start.0, end.0, self.0.len()));
+        self.11.drain(range(start.1, end.1, self.11.len()));
+        if let Some(labels) = &mut self.13 {
+            labels.0.drain(range(start.2, end.2, labels.0.len()));
+        }
+        self.clear_upper_layers();
+    }
     pub(crate) fn truncate_chain(&mut self, len: usize) {
         self.11.truncate(len);
     }
@@ -1281,6 +1304,8 @@ fn prepare(fields: &mut Fields, compat: Compat, collect_stats: bool) {
     next.5.ip.clear();
     next.5.udp.clear();
     next.5.echo = None;
+    next.5.quoted_fragment = None;
+    next.5.quoted_start = None;
     next.5.dns.clear();
     next.5.fragment = None;
     next.5.defrag = [None, None];
@@ -2394,6 +2419,9 @@ fn ipv6(d: &[u8], rem: usize, quoted: bool, f: &mut Fields) {
 // Protocols 4 and 41 can alternate. Each tunnel consumes at least 20
 // bytes of the bounded outer payload without growing the call stack.
 fn ip_layers(mut d: &[u8], mut rem: usize, mut v6: bool, quoted: bool, f: &mut Fields) {
+    // Only the call that saw the start of a quoted fragment ends its span: a quote nested in it
+    // (an ICMP error inside the quote) is inside the span anyway.
+    let outer = f.5.quoted_start.is_none();
     loop {
         // IPv4 needs its first byte to enter. IPv6 can have an empty layer.
         if let Some(labels) = &mut f.13 {
@@ -2411,6 +2439,11 @@ fn ip_layers(mut d: &[u8], mut rem: usize, mut v6: bool, quoted: bool, f: &mut F
             break;
         };
         (d, rem, v6) = (inner, remaining, inner_v6);
+    }
+    if outer {
+        if let Some(start) = f.5.quoted_start.take() {
+            f.5.quoted_fragment = Some((start, (f.0.len(), f.11.len(), f.labels_len())));
+        }
     }
 }
 
@@ -2803,6 +2836,12 @@ fn ipv4_layer<'a>(
     };
     let payload = d.get(hl..end).unwrap_or(&[]);
     let reported = total.checked_sub(hl);
+    // A quoted copy of a complete first fragment is not dissected above IP when IPv4 defragmentation
+    // is on (the default): tshark shows plain data, which the protocol hierarchy does not count
+    // (#888, #693). The dissection is complete here; `Flows::defrag` cuts it back, or not.
+    if quoted && whole_fragment && f.5.quoted_start.is_none() {
+        f.5.quoted_start = Some((f.0.len(), f.11.len(), f.labels_len()));
+    }
     if !quoted && reported == Some(0) && matches!(proto, 1 | 6 | 17) {
         return None;
     }
@@ -2868,6 +2907,12 @@ pub(crate) fn dissect_reassembled(
     };
     if let Some((d, rem, v6)) = next {
         ip_layers(d, rem, v6, false, &mut f);
+    }
+    // A whole first fragment quoted in an ICMP error of the datagram shows as data.
+    if on[0] {
+        if let Some((start, end)) = f.5.quoted_fragment.take() {
+            f.cut_span(start, end);
+        }
     }
     // A fragment inside: its own datagram is not reassembled, so nothing above it is known.
     if let Some(note) = crate::ipdefrag::Note::inner(&f, on) {
@@ -4890,5 +4935,52 @@ mod mpls_tests {
         mpls(&data, &mut fields);
         assert_eq!(fields.get_all("mpls.label").count(), 64);
         assert_eq!(fields.get_all("mpls.ttl").count(), 64);
+    }
+}
+
+#[cfg(test)]
+mod quoted_fragment_tests {
+    use super::Fields;
+
+    fn fields() -> Fields {
+        let mut f = Fields::default();
+        for name in ["a", "b", "c", "d"] {
+            f.set(name, 1);
+        }
+        f.11.extend(["eth", "ip", "icmp", "ip", "udp"]);
+        f
+    }
+
+    #[test]
+    fn cut_span_removes_the_stretch_only() {
+        let mut f = fields();
+        f.cut_span((1, 3, 0), (3, 5, 0));
+        let names: Vec<_> = f.0.iter().map(|(n, _)| *n).collect();
+        assert_eq!(names, ["a", "d"]);
+        assert_eq!(f.11, ["eth", "ip", "icmp"]);
+    }
+
+    #[test]
+    fn cut_span_beyond_the_lists_is_clamped() {
+        // A plan that keeps fewer fields than the dissection that made the span.
+        let mut f = fields();
+        f.cut_span((2, 4, 9), (40, 50, 90));
+        assert_eq!(f.0.len(), 2);
+        assert_eq!(f.11.len(), 4);
+    }
+
+    #[test]
+    fn cut_span_starting_after_the_end_does_nothing() {
+        let mut f = fields();
+        f.cut_span((10, 10, 10), (20, 20, 20));
+        assert_eq!(f.0.len(), 4);
+        assert_eq!(f.11.len(), 5);
+    }
+
+    #[test]
+    fn a_span_that_ends_before_it_starts_does_nothing() {
+        let mut f = fields();
+        f.cut_span((3, 4, 0), (1, 2, 0));
+        assert_eq!(f.0.len(), 4);
     }
 }

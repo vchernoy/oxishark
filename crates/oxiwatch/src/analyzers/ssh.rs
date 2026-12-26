@@ -18,31 +18,42 @@ use crate::conn::{Proto, Uid};
 use crate::log::{is_local, seconds};
 use crate::packet::{TCP_ACK, TCP_SYN, Transport};
 use crate::writer::{LogSpec, Row, UNSET};
+use oxishark_core::fingerprint::md5_hex;
 use std::net::IpAddr;
 
-/// Zeek 9's default `ssh.log` columns.
+/// Zeek 9's default `ssh.log` columns, then the fingerprints.
+static COLUMNS: [(&str, &str); 20] = [
+    ("ts", "time"),
+    ("uid", "string"),
+    ("id.orig_h", "addr"),
+    ("id.orig_p", "port"),
+    ("id.resp_h", "addr"),
+    ("id.resp_p", "port"),
+    ("version", "count"),
+    ("auth_success", "bool"),
+    ("auth_attempts", "count"),
+    ("direction", "enum"),
+    ("client", "string"),
+    ("server", "string"),
+    ("cipher_alg", "string"),
+    ("mac_alg", "string"),
+    ("compression_alg", "string"),
+    ("kex_alg", "string"),
+    ("host_key_alg", "string"),
+    ("host_key_fingerprint", "string"),
+    ("hassh", "string"),
+    ("hasshServer", "string"),
+];
+
 static SPEC: LogSpec = LogSpec {
     path: "ssh",
-    fields: &[
-        ("ts", "time"),
-        ("uid", "string"),
-        ("id.orig_h", "addr"),
-        ("id.orig_p", "port"),
-        ("id.resp_h", "addr"),
-        ("id.resp_p", "port"),
-        ("version", "count"),
-        ("auth_success", "bool"),
-        ("auth_attempts", "count"),
-        ("direction", "enum"),
-        ("client", "string"),
-        ("server", "string"),
-        ("cipher_alg", "string"),
-        ("mac_alg", "string"),
-        ("compression_alg", "string"),
-        ("kex_alg", "string"),
-        ("host_key_alg", "string"),
-        ("host_key_fingerprint", "string"),
-    ],
+    fields: COLUMNS.split_at(18).0,
+};
+
+/// `ssh.log` with its fingerprints.
+static FULL_SPEC: LogSpec = LogSpec {
+    path: "ssh",
+    fields: &COLUMNS,
 };
 
 /// Zeek's `SSH::ports`.
@@ -66,6 +77,7 @@ const MSG_NEWKEYS: u8 = 21;
 /// `ssh.log`.
 #[derive(Debug, Default)]
 pub(super) struct Ssh {
+    fingerprints: bool,
     /// The open TCP connections that carry SSH or still may.
     conns: ByConn<Box<Conn>>,
     rows: Vec<(u64, Row)>,
@@ -85,6 +97,7 @@ struct Conn {
     info: Option<Box<Info>>,
     /// `ssh` is in the connection's `service`.
     confirmed: bool,
+    fingerprints: bool,
 }
 
 /// Dynamic protocol detection for one connection: Zeek's `dpd_ssh_server` and `dpd_ssh_client`
@@ -119,6 +132,8 @@ struct Info {
     kex_alg: Option<Vec<u8>>,
     host_key_alg: Option<Vec<u8>>,
     host_key_fingerprint: Option<String>,
+    /// HASSH of the client and of the server, when they are asked for.
+    hassh: Option<Box<[Option<String>; 2]>>,
     logged: bool,
     /// The first side's KEXINIT lists, until the other side's arrives.
     capabilities: Option<Capabilities>,
@@ -173,6 +188,7 @@ struct Parser {
     auth_decided: bool,
     skipped_banner: bool,
     saw_client_encrypted: bool,
+    fingerprints: bool,
     service_accept: i64,
     failure: i64,
 }
@@ -192,15 +208,29 @@ enum Event {
     ClientVersion(Vec<u8>),
     ServerVersion(Vec<u8>),
     Capabilities(Capabilities),
+    /// HASSH of the client or of the server.
+    Hassh {
+        is_server: bool,
+        hash: String,
+    },
     Fingerprint(String),
     AuthAttempted(bool),
     Confirmation,
     Violation,
 }
 
+impl Ssh {
+    pub(super) fn new(fingerprints: bool) -> Self {
+        Self {
+            fingerprints,
+            ..Self::default()
+        }
+    }
+}
+
 impl Analyzer for Ssh {
     fn spec(&self) -> &'static LogSpec {
-        &SPEC
+        if self.fingerprints { &FULL_SPEC } else { &SPEC }
     }
 
     fn packet(&mut self, ctx: &Ctx<'_>) {
@@ -220,7 +250,8 @@ impl Analyzer for Ssh {
         if seen.new && flags & TCP_SYN != 0 && is_orig == (flags & TCP_ACK == 0) {
             let conn = Conn {
                 streams: [Stream::holding(MAX_HELD), Stream::holding(MAX_HELD)],
-                analyzer: (seen.resp.1 == PORT).then(Box::default),
+                analyzer: (seen.resp.1 == PORT).then(|| Box::new(Parser::new(self.fingerprints))),
+                fingerprints: self.fingerprints,
                 ..Conn::default()
             };
             self.conns.insert(seen.index, Box::new(conn));
@@ -279,7 +310,8 @@ impl Analyzer for Ssh {
         // Zeek's `finalize_ssh`: a row not written at a successful login is written when the
         // connection is removed.
         if let Some(info) = c.info.as_ref().filter(|i| !i.logged) {
-            self.rows.push((info.ts, cells(info).into()));
+            self.rows
+                .push((info.ts, cells(info, self.fingerprints).into()));
         }
         c.confirmed.then_some("ssh")
     }
@@ -331,7 +363,7 @@ impl Conn {
             if !pia.fired && pia.matched == [Some(true), Some(true)] {
                 pia.fired = true;
                 if self.analyzer.is_none() {
-                    let mut p = Box::<Parser>::default();
+                    let mut p = Box::new(Parser::new(self.fingerprints));
                     for (o, d) in &pia.buffer {
                         p.deliver(*o, d, &mut events);
                     }
@@ -376,6 +408,12 @@ impl Conn {
                 };
                 capabilities(info, caps);
             }
+            Event::Hassh { is_server, hash } => {
+                let hashes = self.info.as_mut().map(|i| i.hassh.get_or_insert_default());
+                if let Some(slot) = hashes.and_then(|h| h.get_mut(usize::from(is_server))) {
+                    *slot = Some(hash);
+                }
+            }
             Event::Fingerprint(f) => {
                 if let Some(info) = self.info.as_mut() {
                     info.host_key_fingerprint = Some(f);
@@ -395,7 +433,7 @@ impl Conn {
                 }
                 if authenticated && !info.logged {
                     info.logged = true;
-                    rows.push((info.ts, cells(info).into()));
+                    rows.push((info.ts, cells(info, self.fingerprints).into()));
                     // `SSH::disable_analyzer_after_detection`.
                     self.analyzer = None;
                 }
@@ -424,6 +462,7 @@ impl Conn {
                 kex_alg: None,
                 host_key_alg: None,
                 host_key_fingerprint: None,
+                hassh: None,
                 logged: false,
                 capabilities: None,
             })
@@ -505,6 +544,19 @@ fn capabilities(info: &mut Info, caps: Capabilities) {
     info.host_key_alg = Some(find_alg(&client.host_key, &server.host_key));
 }
 
+/// HASSH: the MD5 of the lists of key exchange, encryption, authentication and compression
+/// algorithms as they are in the KEXINIT, with `;` between them. Those of a server are the ones for
+/// the direction to the client.
+fn hassh(lists: &[Vec<u8>], is_server: bool) -> String {
+    let to_client = usize::from(is_server);
+    let used = [0, 2 + to_client, 4 + to_client, 6 + to_client];
+    let lists: Vec<&[u8]> = used
+        .iter()
+        .filter_map(|i| lists.get(*i).map(Vec::as_slice))
+        .collect();
+    md5_hex(&lists.join(&b';'))
+}
+
 /// The first of the client's algorithms that the server also offers.
 fn find_alg(client: &[Vec<u8>], server: &[Vec<u8>]) -> Vec<u8> {
     client
@@ -514,9 +566,9 @@ fn find_alg(client: &[Vec<u8>], server: &[Vec<u8>]) -> Vec<u8> {
         .unwrap_or_else(|| b"Algorithm negotiation failed".to_vec())
 }
 
-fn cells(i: &Info) -> Vec<String> {
+fn cells(i: &Info, fingerprints: bool) -> Vec<String> {
     let opt = |v: &Option<Vec<u8>>| opt_string(v.as_deref());
-    vec![
+    let mut row = vec![
         seconds(i.ts),
         i.uid.to_string(),
         i.orig.0.to_string(),
@@ -536,10 +588,22 @@ fn cells(i: &Info) -> Vec<String> {
         opt(&i.kex_alg),
         opt(&i.host_key_alg),
         opt_string(i.host_key_fingerprint.as_deref().map(str::as_bytes)),
-    ]
+    ];
+    if fingerprints {
+        let [client, server] = i.hassh.as_deref().cloned().unwrap_or_default();
+        row.extend([client, server].map(|h| h.unwrap_or_else(|| UNSET.to_string())));
+    }
+    row
 }
 
 impl Parser {
+    fn new(fingerprints: bool) -> Self {
+        Self {
+            fingerprints,
+            ..Self::default()
+        }
+    }
+
     /// One delivery of a direction (`SSH_Analyzer::DeliverStream`).
     fn deliver(&mut self, is_orig: bool, data: &[u8], events: &mut Vec<Event>) {
         let side = usize::from(!is_orig);
@@ -797,6 +861,12 @@ impl Parser {
             mac: [list(4), list(5)],
             compression: [list(6), list(7)],
         }));
+        if self.fingerprints {
+            events.push(Event::Hassh {
+                is_server: !is_orig,
+                hash: hassh(&lists, !is_orig),
+            });
+        }
         Some(())
     }
 
@@ -1180,5 +1250,49 @@ mod tests {
         assert_eq!(s.segment(0, 104, b"ef"), NONE);
         assert_eq!(s.segment(0, 102, b"cd"), [b"cd".to_vec(), b"ef".to_vec()]);
         assert_eq!(s.segment(0, 105, b"fgh"), [b"gh"]);
+    }
+
+    /// The examples of the HASSH description (github.com/salesforce/hassh, README): the client
+    /// Cyberduck 6.7.1, whose hash it gives, and an OpenSSH 5.3 server, hashed with `md5sum`.
+    #[test]
+    fn published_hassh() {
+        let lists = |own: [&str; 4], is_server: bool| {
+            let mut lists = vec![b"other".to_vec(); 10];
+            let to_client = usize::from(is_server);
+            let places = [0, 2 + to_client, 4 + to_client, 6 + to_client];
+            for (i, list) in places.into_iter().zip(own) {
+                lists[i] = list.into();
+            }
+            super::hassh(&lists, is_server)
+        };
+        let cyberduck = [
+            "curve25519-sha256@libssh.org,diffie-hellman-group-exchange-sha256,ecdh-sha2-nistp521,\
+             ecdh-sha2-nistp384,ecdh-sha2-nistp256,diffie-hellman-group-exchange-sha1,\
+             diffie-hellman-group1-sha1,diffie-hellman-group14-sha1,diffie-hellman-group14-sha256,\
+             diffie-hellman-group15-sha512,diffie-hellman-group16-sha512,\
+             diffie-hellman-group17-sha512,diffie-hellman-group18-sha512,\
+             diffie-hellman-group14-sha256@ssh.com,diffie-hellman-group15-sha256,\
+             diffie-hellman-group15-sha256@ssh.com,diffie-hellman-group15-sha384@ssh.com,\
+             diffie-hellman-group16-sha256,diffie-hellman-group16-sha384@ssh.com,\
+             diffie-hellman-group16-sha512@ssh.com,diffie-hellman-group18-sha512@ssh.com",
+            "aes128-cbc,aes128-ctr,aes192-cbc,aes192-ctr,aes256-cbc,aes256-ctr,blowfish-cbc,\
+             blowfish-ctr,cast128-cbc,cast128-ctr,idea-cbc,idea-ctr,serpent128-cbc,serpent128-ctr,\
+             serpent192-cbc,serpent192-ctr,serpent256-cbc,serpent256-ctr,3des-cbc,3des-ctr,\
+             twofish128-cbc,twofish128-ctr,twofish192-cbc,twofish192-ctr,twofish256-cbc,\
+             twofish256-ctr,twofish-cbc,arcfour,arcfour128,arcfour256",
+            "hmac-sha1,hmac-sha1-96,hmac-md5,hmac-md5-96,hmac-sha2-256,hmac-sha2-512",
+            "zlib@openssh.com,zlib,none",
+        ];
+        assert_eq!(lists(cyberduck, false), "8a8ae540028bf433cd68356c1b9e8d5b");
+        let openssh = [
+            "diffie-hellman-group-exchange-sha256,diffie-hellman-group-exchange-sha1,\
+             diffie-hellman-group14-sha1,diffie-hellman-group1-sha1",
+            "aes128-ctr,aes192-ctr,aes256-ctr,arcfour256,arcfour128,aes128-cbc,3des-cbc,\
+             blowfish-cbc,cast128-cbc,aes192-cbc,aes256-cbc,arcfour,rijndael-cbc@lysator.liu.se",
+            "hmac-md5,hmac-sha1,umac-64@openssh.com,hmac-ripemd160,hmac-ripemd160@openssh.com,\
+             hmac-sha1-96,hmac-md5-96",
+            "none,zlib@openssh.com",
+        ];
+        assert_eq!(lists(openssh, true), "b1c6c0d56317555b85c7005a3de29325");
     }
 }

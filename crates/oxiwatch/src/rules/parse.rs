@@ -28,7 +28,7 @@ impl std::error::Error for RuleError {}
 fn log_spec(name: &str) -> Option<&'static LogSpec> {
     [&crate::log::SPEC, &super::SPEC]
         .into_iter()
-        .chain(crate::analyzers::specs())
+        .chain(crate::analyzers::specs_with_fingerprints())
         .find(|s| s.path == name)
 }
 

@@ -132,7 +132,12 @@ impl Logs<'_> {
         }
         let mut rows = std::mem::take(&mut self.kept);
         let mut read: Vec<Output> = Vec::new();
-        for spec in std::iter::once(&log::SPEC).chain(analyzers::specs()) {
+        let specs = if self.options.fingerprints {
+            analyzers::specs_with_fingerprints()
+        } else {
+            analyzers::specs()
+        };
+        for spec in std::iter::once(&log::SPEC).chain(specs) {
             let (mut its, others): (Vec<_>, Vec<_>) =
                 rows.into_iter().partition(|r| r.spec.path == spec.path);
             rows = others;
@@ -312,6 +317,9 @@ pub(super) fn run(o: &Options, rules: &Rules) -> ExitCode {
         Err(e) => return failed(&e),
     };
     let mut stream = Stream::new(o.checksums);
+    if o.fingerprints {
+        stream = stream.with_fingerprints();
+    }
     let mut logs = Logs {
         options: o,
         open: Vec::new(),

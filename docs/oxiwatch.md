@@ -31,7 +31,8 @@ to what the table needs (`src/packet.rs`) and Zeek's log format (`src/log.rs`).
 
 For one run that gives both, `oxishark --ox-log <names|all>` writes these logs next to its packet
 output (`crates/oxishark-cli/src/ox_log.rs`, #612; the options are in the README). A log added here
-appears there by itself. `--rules` is called `--ox-rules` there;
+appears there by itself. `--rules` is called `--ox-rules` there and `--fingerprints`
+`--ox-fingerprints`;
 `--checksums` exists only in `oxiwatch`.
 
 ## Adding a log
@@ -424,6 +425,62 @@ documentation is silent: how events fill `resumed`, `ssl_history`, `established`
 `cert_chain_fps` and `sni_matches_cert`, and the detection signatures. Zeek's C++/binpac TLS parser
 was not read; record and message formats come from the RFCs (5246, 8446, 6066, 7301, 5280).
 
+### Fingerprints (`--fingerprints`)
+
+Lists of known malware name a TLS or SSH client by a hash of what its first message offers.
+`oxiwatch --fingerprints` adds these columns after Zeek's own:
+
+| Log | Column | Value |
+|---|---|---|
+| `ssl.log` | `ja3` | [JA3](https://github.com/salesforce/ja3) of the `ClientHello`: the MD5 of its version, cipher suites, extensions, groups and point formats |
+| `ssl.log` | `ja3s` | JA3S of the `ServerHello`: the MD5 of its version, cipher suite and extensions |
+| `ssl.log` | `ja4` | [JA4](https://github.com/FoxIO-LLC/ja4/blob/main/technical_details/JA4.md) of the `ClientHello` |
+| `ssh.log` | `hassh` | [HASSH](https://github.com/salesforce/hassh) of the client: the MD5 of the key exchange, encryption, MAC and compression algorithms (client to server) of its KEXINIT, with `;` between the four lists |
+| `ssh.log` | `hasshServer` | the same of the server, with its lists for the direction to the client |
+
+Without the option the logs are byte for byte the ones described above, as Zeek writes them without
+its packages. The option also has other names: `oxishark --ox-fingerprints` with `--ox-log` or `--ox-rules`,
+and the box above `ssl.log` and `ssh.log` in the page's Connections tab.
+
+**A rule that names one of the columns switches them on**, in `oxiwatch`, in `oxishark --ox-rules` and
+in the page (which reads the capture again), so the logs that are written have the cells that
+the rule saw. With `--logs` a rule reads the columns that are there; when a log does not have one,
+a note says so, as the rule cannot fire then.
+
+```
+# Known clients of malware, one MD5 per line.
+set bad_ja3 text from "ja3.txt"
+
+rule TLS::Known_Bad_Client {
+    log    ssl
+    where  ja3 in $bad_ja3
+    group  id.orig_h, ja3
+    above  0
+}
+```
+
+- The TLS values are computed by the code of the packet fields `tls.handshake.ja3`, `.ja3s` and `.ja4`
+  (`oxishark_core::fingerprint`) on the message that the analyzer has put together, so a hello that
+  was split, reordered or repeated gives the same value as the field. Where a part of the hello is
+  missing from the capture there is no value, as there is no field.
+- With several hellos (a `HelloRetryRequest`) the client's are those of its first `ClientHello`, which
+  does not depend on the server, and `ja3s` is that of the `ServerHello` that follows the retry.
+  A server whose SYN-ACK is missing has no `ja3s`, as it has no other column, and neither has one whose
+  client's hello has a segment missing from the capture.
+- An unset column is `-`. A side that sent no KEXINIT, or one that the parser did not reach (see
+  [ssh.log](#sshlog)), has no HASSH.
+- The names are those of the Zeek packages, by their documentation (`zkg install ja3`, `foxio/ja4` and
+  `hassh`). The HASSH package also writes `hasshVersion`, `hasshAlgorithms`, `hasshServerAlgorithms`,
+  `cshka` and `sshka`; these are not here. Neither are the other methods of the JA4+ family
+  (JA4S, JA4H, JA4X, ...): they have a licence of their own, while JA4 for TLS clients is BSD like JA3.
+- Checked on 2026-12-25: `ssl.log` against the packet fields for 708 connections in the captures of the
+  repository (equal, but for `ja3s` of 8 servers without a SYN-ACK), and `ssh.log` against tshark
+  4.2.2's `ssh.kex.hassh` and `ssh.kex.hasshserver` for the 50 recorded sessions of
+  `zeek_ssh_live.pcap.gz` on port 22 (equal), and the client that the HASSH description gives with its
+  hash. The output of the Zeek packages themselves was not compared.
+  `tools/corpus/gen_fingerprints.py` writes `tests/data/fingerprints.pcap`, whose values it computes
+  on its own.
+
 ### Agreement
 
 On 2026-12-22: `web/examples/varied.pcap` and 11 captures of real handshakes recorded on loopback
@@ -781,7 +838,8 @@ oxiwatch --logs /opt/zeek/logs/current --rules my.rules --stdout
 - It reads the `<name>.log` files that the rules need, in Zeek's tab-separated format with its default
   separators and times (no JSON, no compressed files). For a day that ZeekControl has put away in
   parts, join them first: `zcat 2026-12-23/conn.*.log.gz > day/conn.log`. Columns are found by their names; others are left out, and
-  a column that the file does not have is unset.
+  a column that the file does not have is unset (with a note when it is a
+  [fingerprint](#fingerprints---fingerprints)).
 - Alerts in a `notice.log` there count for [rules over alerts](#rules-over-alerts), each at its own
   `ts` only: the file does not show what was suppressed. Alerts of the rules that run now are left
   out, as they are raised again.
@@ -1293,7 +1351,7 @@ Reading the table:
 `src/analyzers/ssh.rs` writes Zeek 9's `ssh.log`: one row per SSH connection, with its 18 default
 columns (`ts`, `uid`, `id.*`, `version`, `auth_success`, `auth_attempts`, `direction`, `client`,
 `server`, `cipher_alg`, `mac_alg`, `compression_alg`, `kex_alg`, `host_key_alg`,
-`host_key_fingerprint`). Nothing is decrypted: everything comes from what SSH sends in clear (the
+`host_key_fingerprint`), and on request [HASSH](#fingerprints---fingerprints). Nothing is decrypted: everything comes from what SSH sends in clear (the
 version lines and the key exchange, RFC 4253, 4419, 5656), and the login result is guessed from the
 sizes of the server's encrypted segments, as Zeek does. A connection whose key exchange finished
 (both `NEWKEYS`, or the SSH 1 session key) gets `service` `ssh` in `conn.log`.

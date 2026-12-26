@@ -65,8 +65,16 @@ impl Logs {
         Logs::with(Table::checking_checksums())
     }
 
+    /// Adds the columns of [`analyzers::FINGERPRINTS`] to `ssl.log` and `ssh.log`. To be called before
+    /// the first frame.
+    #[must_use]
+    pub fn with_fingerprints(mut self) -> Self {
+        self.analyzers = analyzers::all(true);
+        self
+    }
+
     fn with(conn: Table) -> Self {
-        let analyzers = analyzers::all();
+        let analyzers = analyzers::all(false);
         Logs {
             conn,
             decided: analyzers
