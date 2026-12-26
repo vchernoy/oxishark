@@ -17,7 +17,7 @@ pub struct Finished {
     /// Its cells.
     pub row: Row,
     /// The order among rows of one log and time in a file ([`in_file_order`]): the number of the
-    /// connection that ended with it, or the place of the analyzer for `files.log`.
+    /// connection it belongs to, or the place of the analyzer for `files.log`.
     order: u64,
 }
 
@@ -104,7 +104,7 @@ impl Stream {
         logs.before = logs.now;
         logs.conn.end_all(logs.now);
         logs.ended(logs.now);
-        logs.collect_with(0, |a| a.finish());
+        logs.collect_with(0, false, |a| a.finish());
     }
 
     /// Takes the rows finished since the last call, in the order in which they were finished.
@@ -120,12 +120,18 @@ impl Stream {
 }
 
 impl Logs {
-    /// Collects the rows that are finished, after a packet (`ended` is 0) or the end of a connection.
-    pub(crate) fn collect(&mut self, ended: u64) {
-        self.collect_with(ended, |a| a.finished());
+    /// A packet can finish an HTTP row before its connection ends. Keep the connection
+    /// number for ties in file order, but only take the connection itself at the end.
+    pub(crate) fn collect(&mut self, index: u64, ended: bool) {
+        self.collect_with(index, ended, |a| a.finished());
     }
 
-    fn collect_with(&mut self, ended: u64, take: impl Fn(&mut dyn Analyzer) -> Vec<Row>) {
+    fn collect_with(
+        &mut self,
+        index: u64,
+        ended: bool,
+        take: impl Fn(&mut dyn Analyzer) -> Vec<Row>,
+    ) {
         let Some(out) = &mut self.finished else {
             return;
         };
@@ -135,16 +141,16 @@ impl Logs {
                 out.extend(rows.into_iter().map(|row| Finished { spec, row, order }));
             }
         };
-        if ended != 0 {
-            if let Some(conn) = self.conn.take(ended) {
+        if ended {
+            if let Some(conn) = self.conn.take(index) {
                 let row = log::row_in(&mut writer::Builder::default(), &conn);
-                add(&log::SPEC, ended, vec![row]);
+                add(&log::SPEC, index, vec![row]);
             }
         }
         for (place, a) in (0..).zip(&mut self.analyzers) {
             let rows = take(a.as_mut());
             if !rows.is_empty() {
-                add(a.spec(), ended, rows);
+                add(a.spec(), index, rows);
             }
             for Output { spec, rows } in a.finish_others() {
                 add(spec, 0, rows);

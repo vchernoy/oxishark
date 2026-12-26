@@ -203,7 +203,8 @@ possible. Without either program the message says what to install.
 
 | rows | written |
 |---|---|
-| `conn.log`, `ssl.log`, `http.log`, `files.log`, `ssh.log` without a successful login | when the connection is removed: 5 s after its close, 5 s after a SYN without an answer, about 10 to 20 s after the last packet on a UDP DNS port, otherwise once it has been quiet for the inactivity timeout and a minute more (UDP and ICMP 2 min, TCP 6 min, SSH and FTP an hour) |
+| `conn.log`, `ssl.log`, `files.log`, `ssh.log` without a successful login | when the connection is removed: 5 s after its close, 5 s after a SYN without an answer, about 10 to 20 s after the last packet on a UDP DNS port, otherwise once it has been quiet for the inactivity timeout and a minute more (UDP and ICMP 2 min, TCP 6 min, SSH and FTP an hour) |
+| `http.log` | on an intact HTTP/1.x keep-alive connection, when the final reply including its body and trailers is complete and the request is finished. Pipelined rows keep request order. Pending transactions and responses delimited by connection close wait for connection removal. |
 | `dns.log` | with the reply; a query without one when its connection is removed |
 | `x509.log`, `ftp.log`, the NTP logs, `ssh.log` with a successful login | with the packet that completes the row |
 | `dhcp.log` | with the first packet after the transaction has expired |

@@ -92,7 +92,7 @@ pub(super) struct Http {
     conns: ByConn<Slot>,
     /// The rows of `files.log`.
     files: Vec<(u64, Row)>,
-    /// The rows of the connections that have ended: time, connection number, `trans_depth`.
+    /// Finished rows in file order by time, connection number and `trans_depth`.
     rows: Vec<((u64, u64, u32), Row)>,
 }
 
@@ -299,6 +299,8 @@ struct Conn {
     half: bool,
     sides: [Side; 2],
     txs: Vec<Tx>,
+    /// Length of the prefix already sent to the live log. Indices in `waiting` stay valid.
+    emitted: usize,
     /// The requests (in `txs`) still without a final reply, oldest first.
     waiting: VecDeque<usize>,
     /// The row of a 1xx reply that no request was waiting for.
@@ -404,6 +406,12 @@ impl Analyzer for Http {
             self.conns.remove(&index);
         } else if conn.tunnel {
             conn.streams = [Stream::default(), Stream::default()];
+        } else if ctx.streaming && conn.verdict == Verdict::Yes {
+            // Only now has end_message filled in the body lengths and file columns.
+            while let Some(tx) = conn.ready() {
+                self.rows.push(((tx.ts, index, tx.depth), conn.row(tx)));
+                conn.emitted += 1;
+            }
         }
     }
 
@@ -420,6 +428,7 @@ impl Analyzer for Http {
         self.rows.extend(
             c.txs
                 .iter()
+                .skip(c.emitted)
                 .map(|tx| ((tx.ts, c.index, tx.depth), c.row(tx))),
         );
         c.service()
@@ -466,6 +475,7 @@ impl Conn {
             half: false,
             sides: [Side::default(), Side::default()],
             txs: Vec::new(),
+            emitted: 0,
             waiting: VecDeque::new(),
             interim: None,
             requested: false,
@@ -479,6 +489,21 @@ impl Conn {
             failed: false,
             close: false,
         }
+    }
+
+    /// Keep transaction order even when several requests share a timestamp. A reply can
+    /// finish while the request headers or body are still being read. Wait for both sides.
+    /// Leave interrupted messages and HTTP/0.9 to the existing connection-end path.
+    fn ready(&self) -> Option<&Tx> {
+        let i = self.emitted;
+        let tx = self.txs.get(i)?;
+        if !tx.done || self.sides[0].tx == Some(i) || self.interim == Some(i) {
+            return None;
+        }
+        if self.holes || self.reset || self.v09 || self.sides[1].ended {
+            return None;
+        }
+        (self.sides[1].state != State::Stop).then_some(tx)
     }
 
     fn service(&self) -> Option<&'static str> {
