@@ -101,15 +101,19 @@ impl Logs {
 
     /// Adds one frame that the caller has already dissected, in full.
     pub fn frame_fields(&mut self, frame: &Frame<'_>, fields: &Fields) {
-        let Some(p) = packet::extract(frame, fields).and_then(|p| self.conn.defrag(p)) else {
-            return;
-        };
+        let _ = self.frame_fields_seen(frame, fields);
+    }
+
+    /// Like [`Logs::frame_fields`], returning the connection the packet was counted under.
+    /// A frame without a usable IP packet (or an incomplete fragment) returns no connection.
+    pub fn frame_fields_seen(&mut self, frame: &Frame<'_>, fields: &Fields) -> Option<Seen> {
+        let p = packet::extract(frame, fields).and_then(|p| self.conn.defrag(p))?;
         let seen = self.conn.add(&p);
         self.before = self.now;
         self.now = self.now.max(p.ts);
         self.ended(self.now);
         if seen.ignored {
-            return;
+            return Some(seen);
         }
         let ctx = analyzer::Ctx {
             frame,
@@ -132,6 +136,7 @@ impl Logs {
         if self.finished.is_some() {
             self.collect(0);
         }
+        Some(seen)
     }
 
     /// The connections so far, as `conn.log` would list them now (the browser's Connections tab).

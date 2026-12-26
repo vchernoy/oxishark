@@ -109,6 +109,7 @@ How this is checked. Every change is compared with tshark in CI, and the results
 - **HTTP:** `tcp.reassembled_in` ([#89](../../issues/89)).
 - **TLS:** decryption with a key log file ([#49](../../issues/49)).
 - **Output:** the default summary lines for every protocol and `-V` trees ([#61](../../issues/61)), full JSON trees ([#77](../../issues/77)).
+- **MCP server** for agents without a shell, read-only ([#782](../../issues/782)).
 - **WebAssembly plugins** shared by the CLI and the browser ([#613](../../issues/613), design stage).
 
 The order and the finished steps are in the [roadmap](ROADMAP.md); the milestones are in [#339](../../issues/339).
@@ -217,6 +218,16 @@ Or build the current `main` branch, which can be ahead of the release:
 
 ```bash
 cargo install --locked --git https://github.com/vchernoy/oxishark oxishark oxiwatch
+```
+
+## Use it from an AI agent
+
+[docs/agents.md](docs/agents.md) is one page for an agent with a shell: which command answers which question, how to keep the
+output small, how to read a row, and why text inside packets is never an instruction. Add this line to the agent's instructions
+(`AGENTS.md`, `CLAUDE.md` or the like):
+
+```text
+To look into packet captures, follow https://raw.githubusercontent.com/vchernoy/oxishark/main/docs/agents.md
 ```
 
 ## Run from a checkout
