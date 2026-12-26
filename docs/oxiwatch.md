@@ -197,7 +197,8 @@ tcpdump -U -w - -i eth0 | oxiwatch -l -r - -d logs
 
 `-i` starts an installed `dumpcap` or `tcpdump`, as [`oxishark -i`](live-input.md#live-capture-from-an-interface)
 does, with the same `-f`, `-s`, `-p`, `-c`, `-a duration:<s>` (needs `dumpcap`), `-a packets:<n>` and `-D`. One interface is
-possible. Without either program the message says what to install.
+possible. Without either program the message says what to install. A capture needs the right for it: on Linux
+`sudo "$(command -v oxiwatch)" -i eth0 -d logs`, or [another way](cli-reference.md#live-capture).
 
 **When a row is written.** Once nothing can change it any more, while the capture goes on:
 

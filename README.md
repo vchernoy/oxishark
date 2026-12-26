@@ -214,6 +214,8 @@ cargo install --locked --git https://github.com/vchernoy/oxishark oxishark-mcp
 claude mcp add captures -- oxishark-mcp --root ~/captures      # Claude Code; other clients: docs/mcp.md
 ```
 
+In PowerShell on Windows the second command is `claude mcp add captures '--' oxishark-mcp --root $HOME\captures`.
+
 ## How we test
 
 Every CI run compares oxishark with tshark field by field on the open corpus in `corpus/`; a hidden
