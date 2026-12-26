@@ -2035,6 +2035,8 @@ impl Conv {
     }
 
     /// Feeds a segment to the HTTP reassembly.
+    #[inline(always)]
+    #[allow(clippy::inline_always)] // called per segment; it hands over a big result
     fn reassemble(
         &mut self,
         dir: usize,

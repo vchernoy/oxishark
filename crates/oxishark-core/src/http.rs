@@ -13,18 +13,77 @@ const H2_LINE: &[u8] = b"PRI * HTTP/2.0\r\n";
 /// conversation on: all 24 bytes of the preface in 4.2, only its first line (`PRI * HTTP/2.0`
 /// and a CRLF) from 4.4 on.
 fn h2_start(d: &[u8], compat: Compat) -> bool {
+    d.starts_with(h2_magic(compat))
+}
+
+fn h2_magic(compat: Compat) -> &'static [u8] {
     if compat.is_40_or_42() {
-        d.starts_with(H2_MAGIC)
+        H2_MAGIC
     } else {
-        d.starts_with(H2_LINE)
+        H2_LINE
     }
 }
 
-/// Whether a body that takes the rest of the data is the start of an HTTP/2 connection, which ends
-/// HTTP like one behind a message (observed for `NOTIFY` and header lines with no start line, #890;
-/// not in a body whose length is known).
-fn body_is_h2(d: &[u8], body: usize, compat: Compat) -> bool {
-    d.get(body..).is_some_and(|b| h2_start(b, compat))
+/// Whether a body is the start of an HTTP/2 connection. Such a body ends HTTP, like the preface
+/// behind a message, when no dissector takes it by its `Content-Type` (observed on 4.2.2, 4.4.7 and
+/// 4.6.4, #890).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Preface {
+    /// It is not, or a dissector takes it.
+    #[default]
+    No,
+    /// The bytes that are there may start one, but there are not enough of them.
+    Maybe,
+    Yes,
+}
+
+impl Preface {
+    fn of(d: &[u8], compat: Compat) -> Self {
+        let magic = h2_magic(compat);
+        if d.starts_with(magic) {
+            Self::Yes
+        } else if magic.starts_with(d) {
+            Self::Maybe
+        } else {
+            Self::No
+        }
+    }
+
+    /// The same for the data of the chunks in `d`, which starts at a size line.
+    pub(crate) fn of_chunks(d: &[u8], compat: Compat) -> Self {
+        let mut magic = h2_magic(compat);
+        let mut pos = 0;
+        while let Some((text, next)) = line(d, pos).filter(|(t, n)| terminated(d, pos, t, *n)) {
+            let Some(size) = size_line(text).size.filter(|&n| n > 0) else {
+                return Self::No;
+            };
+            let end = next.saturating_add(size);
+            let data = d.get(next..end.min(d.len())).unwrap_or_default();
+            if data.starts_with(magic) {
+                return Self::Yes;
+            }
+            let Some(rest) = magic.strip_prefix(data) else {
+                return Self::No;
+            };
+            if end > d.len() {
+                break;
+            }
+            magic = rest;
+            pos = end + 2;
+        }
+        Self::Maybe
+    }
+
+    /// Whether a body that has `d` at offset `at` may still be one; the bytes in front of it may.
+    pub(crate) fn goes_on(d: &[u8], at: usize, compat: Compat) -> bool {
+        let rest = h2_magic(compat).get(at..).unwrap_or_default();
+        rest.iter().zip(d).all(|(a, b)| a == b)
+    }
+
+    /// How long a body has to be.
+    pub(crate) fn len(compat: Compat) -> usize {
+        h2_magic(compat).len()
+    }
 }
 
 /// What the messages of one payload say about the conversation: tshark's HTTP dissector hands a
@@ -40,10 +99,14 @@ pub(crate) struct Switch {
     pub(crate) switched: bool,
     /// The `Content-Type` of the message read last: 0 none, 1 `text/...`, 2 anything else.
     pub(crate) ctype: u8,
-    /// Which dissector gets the body of the message being read, and whether a `Content-Encoding`
-    /// keeps it from seeing the bytes as they are.
-    media: Media,
+    /// Where the value of the last `Content-Type` of the message being read is, and whether a
+    /// `Content-Encoding` keeps the dissector of the body from seeing the bytes as they are.
+    media: (u32, u32),
     coded: bool,
+    /// The conversation goes to the protocol of a `101`: what is behind it in the data is not read.
+    pub(crate) left: bool,
+    /// Whether the body of the message read last, at this offset, starts an HTTP/2 connection.
+    pub(crate) preface: (Preface, u32),
     /// Offset of the body of the last chunked message whose headers were read.
     pub(crate) body: usize,
     /// A UDP datagram was handed to HTTP (SSDP), for the HTTP object export.
@@ -66,41 +129,81 @@ pub(crate) struct Switch {
     pub(crate) last: bool,
 }
 
-/// What a `Content-Type` says of the dissectors that may take the packet for malformed (see
-/// [`body_throws`]).
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+/// Which dissector gets a body, by its `Content-Type`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Media {
-    /// No type, or one of a picture, a film or a sound: a body that starts like a PNG is one.
-    #[default]
-    Picture,
+    /// None, or one that leaves it when it is no picture of its kind: the first bytes decide
+    /// (HTTP/2, PNG).
+    Open,
     Xml,
-    /// Another dissector may take the body, or it is not known whether one does.
-    Other,
+    /// One that takes any body.
+    Taken,
 }
 
+/// The types whose dissector takes any body, in order, one per line: found by sending the HTTP/2
+/// preface as a body of each type tshark lists (`-G decodes`), on 4.2.2, 4.4.7 and 4.6.4.
+const TAKEN: &[u8] = include_bytes!("media_types.txt");
+
 impl Media {
-    fn of(value: &[u8]) -> Self {
-        let end = memchr::memchr(b';', value).unwrap_or(value.len());
-        let name = value.get(..end).unwrap_or(value).trim_ascii();
+    /// (observed: the type ends at a semicolon or a space, not at a comma)
+    fn of(value: &[u8], compat: Compat) -> Self {
+        let value = value.trim_ascii();
+        let end = value.iter().position(|b| matches!(b, b';' | b' ' | b'\t'));
+        let name = value.get(..end.unwrap_or(value.len())).unwrap_or(value);
         let is = |names: &[&str]| {
             names
                 .iter()
                 .any(|n| name.eq_ignore_ascii_case(n.as_bytes()))
         };
-        let family = name.get(..6);
         if is(&["text/xml", "application/xml", "image/svg+xml"]) {
-            Self::Xml
-        } else if name.is_empty()
-            || family.is_some_and(|f| {
-                let picture = [b"image/", b"video/", b"audio/"];
-                picture.iter().any(|p| f.eq_ignore_ascii_case(*p))
-            }) && !is(&["audio/mp3", "audio/mpeg", "video/mp2t"])
-        {
-            Self::Picture
+            return Self::Xml;
+        }
+        let all_of_them = name
+            .get(..10)
+            .is_some_and(|f| f.eq_ignore_ascii_case(b"multipart/"));
+        let by_release = if is(&["application/senml+cbor", "application/sensml+cbor"]) {
+            !compat.is_46()
+        } else if is(&["application/x-protobuf"]) {
+            !compat.is_40_or_42()
         } else {
-            Self::Other
+            compat.is_46()
+                && is(&[
+                    "application/cid-edhoc+cbor-seq",
+                    "application/cwt",
+                    "application/edhoc+cbor-seq",
+                    "application/pem-certificate-chain",
+                    "application/pkcs8",
+                    "application/vnd.3gpp.lpp",
+                    "message/bhttp",
+                ])
+        };
+        if all_of_them || by_release || listed(name) {
+            Self::Taken
+        } else {
+            Self::Open
         }
     }
+}
+
+/// Whether `name`, in any case, is a line of [`TAKEN`].
+fn listed(name: &[u8]) -> bool {
+    let (mut from, mut to) = (0, TAKEN.len());
+    while let Some(part) = TAKEN.get(from..to).filter(|p| !p.is_empty()) {
+        let (ahead, behind) = part.split_at(part.len() / 2);
+        let start = from + memchr::memrchr(b'\n', ahead).map_or(0, |n| n + 1);
+        let end = from + ahead.len() + memchr::memchr(b'\n', behind).unwrap_or(behind.len());
+        let line = TAKEN.get(start..end).unwrap_or_default();
+        match name
+            .iter()
+            .map(u8::to_ascii_lowercase)
+            .cmp(line.iter().copied())
+        {
+            std::cmp::Ordering::Less => to = start,
+            std::cmp::Ordering::Equal => return true,
+            std::cmp::Ordering::Greater => from = end + 1,
+        }
+    }
+    false
 }
 
 /// Whether tshark takes the packet for malformed when it dissects this body, so that nothing behind
@@ -109,8 +212,8 @@ impl Media {
 fn body_throws(media: Media, body: &[u8]) -> bool {
     match media {
         Media::Xml => body.len() == 1,
-        Media::Picture => png_throws(body),
-        Media::Other => false,
+        Media::Open => png_throws(body),
+        Media::Taken => false,
     }
 }
 
@@ -162,8 +265,9 @@ impl Switch {
     fn no_headers_yet(&mut self) {
         self.upgrade = false;
         self.ctype = 0;
-        self.media = Media::default();
+        self.media = (0, 0);
         self.coded = false;
+        self.preface = (Preface::No, 0);
     }
 }
 
@@ -766,7 +870,8 @@ fn headers(
         } else if name.eq_ignore_ascii_case(b"content-encoding") {
             f.7.coded = !value.trim_ascii().eq_ignore_ascii_case(b"identity");
         } else if name.eq_ignore_ascii_case(b"content-type") {
-            f.7.media = Media::of(value);
+            let at = (value.as_ptr() as usize).wrapping_sub(d.as_ptr() as usize);
+            f.7.media = (at as u32, value.len() as u32);
             f.7.ctype = if value
                 .get(..5)
                 .is_some_and(|v| v.eq_ignore_ascii_case(b"text/"))
@@ -1119,7 +1224,8 @@ fn message(
     if matches!(end, End::Odd) {
         return Step::Odd;
     }
-    f.7.switched |= switching && f.7.upgrade;
+    f.7.left |= switching && f.7.upgrade;
+    f.7.switched |= f.7.left;
     // Observed (#757): tshark names the kind of a message after its headers, once per header
     // section: a start line among the headers changes the kind (`End::Next`, the flag comes with
     // that line), and `NOTIFY` and its like are neither. A message whose data ends in the method
@@ -1168,35 +1274,68 @@ fn message(
         }
     };
     let step = body_step(d, body, (cut, desegment), (kind, length, coding), f);
-    look_into(d, body, coding, &step, f);
+    look_into(d, body, (coding, desegment), &step, f);
     step
 }
 
-/// Notes when the dissector of the body between `body` and the end of the message throws.
-fn look_into(d: &[u8], body: usize, coding: Coding, step: &Step, f: &mut Fields) {
-    if let Step::Done(end) = *step {
-        f.7.broken |= !f.7.coded && breaks(f.7.media, coding, d.get(body..end));
-    }
-}
-
-/// [`body_throws`] for the bytes of a body as they are in the message, if they are all there.
-fn breaks(media: Media, coding: Coding, body: Option<&[u8]>) -> bool {
-    body.is_some_and(|body| match coding {
-        Coding::Unsaid => body_throws(media, body),
-        Coding::Chunked => chunks_throw(media, body),
-        Coding::Other => false,
-    })
-}
-
-/// [`body_throws`] for a chunked body. The chunks are put together only when what is in front
-/// of them says that it is worth it.
-fn chunks_throw(media: Media, data: &[u8]) -> bool {
-    let maybe = match media {
-        Media::Picture => line(data, 0).is_some_and(|(_, at)| data.get(at) == PNG.first()),
-        Media::Xml => data.len() < 64,
-        Media::Other => false,
+/// Looks at the body between `body` and the end of the message as the dissector that gets it does:
+/// whether it hands the conversation to HTTP/2, or takes the packet for malformed.
+fn look_into(
+    d: &[u8],
+    body: usize,
+    (coding, desegment): (Coding, bool),
+    step: &Step,
+    f: &mut Fields,
+) {
+    // Where it ends, and whether tshark reads it now or when the rest has come.
+    let (end, now) = match *step {
+        Step::Done(end) => (end, !desegment || end <= d.len()),
+        Step::Rest { response, .. } => (d.len(), !(desegment && response)),
+        Step::Incomplete(Need::Chunks) => (d.len(), false),
+        _ => return,
     };
-    maybe && body_throws(media, &dechunk(data))
+    let compat = f.compat();
+    let part = d.get(body..end.min(d.len())).unwrap_or_default();
+    if f.7.coded || end <= body && now {
+        return;
+    }
+    let (preface, throws) = match coding {
+        Coding::Unsaid => {
+            let throws = part.len() == 1 || part.first() == PNG.first();
+            (Preface::of(part, compat), throws)
+        }
+        Coding::Chunked => {
+            // (what the first byte of the data, if it is here, says)
+            let first = line(part, 0).and_then(|(_, at)| part.get(at));
+            let picture = first == PNG.first();
+            // (nothing gets the body when the walk over the chunks failed)
+            let preface = if f.7.broken || first.is_some_and(|b| Some(b) != H2_MAGIC.first()) {
+                Preface::No
+            } else {
+                Preface::of_chunks(part, compat)
+            };
+            (preface, picture || part.len() < 64)
+        }
+        Coding::Other => return,
+    };
+    // (rarely, and with the PNG or the XML all there)
+    let throws = throws && matches!(*step, Step::Done(end) if end <= d.len());
+    if preface == Preface::No && !throws {
+        return;
+    }
+    let (at, len) = f.7.media;
+    let value = d.get(at as usize..).and_then(|v| v.get(..len as usize));
+    let media = Media::of(value.unwrap_or_default(), compat);
+    if throws {
+        f.7.broken |= match coding {
+            Coding::Chunked => body_throws(media, &dechunk(part)),
+            _ => body_throws(media, part),
+        };
+    }
+    if media == Media::Open {
+        f.7.preface = (preface, u32::try_from(body).unwrap_or(0));
+        f.7.switched |= now && preface == Preface::Yes;
+    }
 }
 
 /// Whether the method is one of the event notifications, whose requests no response takes.
@@ -1312,6 +1451,7 @@ pub(crate) fn dissect(d: &[u8], single: bool, cut: bool, f: &mut Fields) {
         pos = skip_blank(d, pos);
         if d.get(pos..).is_some_and(|r| h2_start(r, f.compat())) {
             f.7.switched = true;
+            f.7.read.rest |= pos <= 2; // (as behind a blank line)
             return;
         }
         match message(d, pos, (cut, false, Reply::Plain), f) {
@@ -1320,11 +1460,7 @@ pub(crate) fn dissect(d: &[u8], single: bool, cut: bool, f: &mut Fields) {
                 f.7.read.rest = !cut || d.len() > 1;
                 return;
             }
-            Step::Rest { body, .. } => {
-                f.7.switched |= body_is_h2(d, body, f.compat());
-                return;
-            }
-            Step::Incomplete(_) | Step::Odd => return,
+            Step::Rest { .. } | Step::Incomplete(_) | Step::Odd => return,
             Step::Next(at) => pos = at,
             Step::Done(end) => {
                 if single {
@@ -1333,8 +1469,8 @@ pub(crate) fn dissect(d: &[u8], single: bool, cut: bool, f: &mut Fields) {
                 if f.7.broken {
                     return f.exception(cut);
                 }
-                if f.7.switched {
-                    return; // what is behind a 101 is the other protocol's
+                if f.7.left {
+                    return;
                 }
                 pos = end;
             }
@@ -1379,10 +1515,9 @@ pub(crate) fn extent(d: &[u8], reply: Reply, f: &mut Fields) -> (Extent, usize, 
             response: true,
             body,
         } => Extent::More(Need::Fin(body.saturating_sub(start))),
-        Step::Rest { body, .. } => {
-            f.7.switched |= body_is_h2(d, body, f.compat());
-            Extent::Complete(d.len())
-        }
+        Step::Rest {
+            response: false, ..
+        } => Extent::Complete(d.len()),
         Step::Odd => {
             // Rare: what is waited for and what is shown differ. Read the lines again, for each.
             f.0.truncate(fields);
@@ -1400,10 +1535,6 @@ pub(crate) fn extent(d: &[u8], reply: Reply, f: &mut Fields) -> (Extent, usize, 
                 match message(d, pos, (false, false, reply), f) {
                     Step::Next(at) => pos = at,
                     Step::Done(end) => break end.min(d.len()),
-                    Step::Rest { body, .. } => {
-                        f.7.switched |= need.is_none() && body_is_h2(d, body, f.compat());
-                        break d.len();
-                    }
                     _ => break d.len(),
                 }
             };
@@ -1559,6 +1690,7 @@ pub(crate) fn owns(port: u16) -> bool {
 /// Whether the HTTP that [`tcp_owner`] found was found by the heuristic (neither port is HTTP's):
 /// only then does tshark bind the conversation to HTTP. A segment of a conversation that went to
 /// HTTP by its port is looked up by port again, so another dissector's port can still take it.
+#[inline]
 pub(crate) fn by_heuristic(src: u16, dst: u16) -> bool {
     !HTTP_TCP_PORTS.contains(&src) && !HTTP_TCP_PORTS.contains(&dst)
 }

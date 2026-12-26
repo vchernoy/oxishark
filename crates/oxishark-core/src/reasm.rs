@@ -16,7 +16,7 @@
 //! chunks are being read, and then at most [`MAX_HELD`] of them.
 
 use crate::dissect::{Compat, Fields};
-use crate::http::{self, Asked, Authority, Chunks, Extent, Need, Reply, WalkFrom};
+use crate::http::{self, Asked, Authority, Chunks, Extent, Need, Preface, Reply, WalkFrom};
 use std::collections::BTreeMap;
 
 /// Field name and value pairs, as in [`Fields`].
@@ -31,6 +31,9 @@ const MAX_HELD: usize = 256 * 1024;
 /// The most bytes read, and shown, anew with every segment (see `Pending::goes_on`): many small
 /// messages in them would cost much time per segment.
 const MAX_AGAIN: usize = 16 * 1024;
+/// The most bytes of a chunked body kept because they may start an HTTP/2 connection (which takes 24,
+/// in chunks of any size).
+const MAX_UNKNOWN: usize = 1024;
 /// The most segments listed for one message (`tcp.segment`); the count keeps going.
 const MAX_FRAMES: usize = 1 << 16;
 /// The most messages left waiting per direction behind the one in the making.
@@ -99,6 +102,10 @@ pub(crate) struct Pending {
     /// The headers are not complete: the lines of `held` read so far have no blank one among them
     /// (see [`Pending::still_open`]). `None`: not known.
     open_line: Option<http::OpenLine>,
+    /// Whether its body starts an HTTP/2 connection, as far as it has come, and where the body
+    /// starts. (The bytes of a body are not kept, so each segment is looked at as it comes.)
+    preface: Preface,
+    body_at: u32,
     /// All its bytes, for the HTTP object export ([`Input::keep`]).
     body: Option<Box<Body>>,
 }
@@ -155,8 +162,6 @@ pub(crate) struct Taken {
     pub message: bool,
     /// Its chunks run past the end of the data.
     pub lost: bool,
-    /// The conversation is another protocol's from here on.
-    pub switched: bool,
 }
 
 impl Pending {
@@ -211,7 +216,37 @@ impl Pending {
             reply: Reply::Plain,
             line: 0,
             open_line: None,
+            preface: Preface::No,
+            body_at: 0,
             body: None,
+        }
+    }
+
+    /// Notes what the headers and the bytes behind them say of an HTTP/2 connection in the body,
+    /// which starts at `base` in the data that was read.
+    fn note_preface(&mut self, (preface, at): (Preface, u32), base: usize) {
+        self.preface = preface;
+        self.body_at = at.saturating_sub(u32::try_from(base).unwrap_or(0));
+    }
+
+    /// Looks at a segment of a message whose length is known for the start of the body.
+    fn check_preface(&mut self, off: usize, data: &[u8], compat: Compat) {
+        let at = self.body_at as usize;
+        let part = data.get(at.saturating_sub(off)..).unwrap_or_default();
+        if !Preface::goes_on(part, off.saturating_sub(at), compat) {
+            self.preface = Preface::No;
+        }
+    }
+
+    /// Whether the message, `length` bytes long and all there, hands the conversation to HTTP/2.
+    fn hands_over(&self, length: usize, compat: Compat) -> bool {
+        match self.preface {
+            Preface::No => false,
+            Preface::Yes => true,
+            // (each byte was looked at)
+            Preface::Maybe => {
+                !self.chunked && length >= self.body_at as usize + Preface::len(compat)
+            }
         }
     }
 
@@ -233,7 +268,6 @@ impl Pending {
             reply: self.reply,
             message: true,
             lost,
-            switched: false,
         })
     }
 
@@ -260,7 +294,17 @@ impl Pending {
 
     /// Lets go of the bytes `chunked_end` need not see again. Returns whether what is left is not
     /// too much: of a big chunk only the length of its rest is kept (#810).
-    fn shrink(&mut self) -> bool {
+    fn shrink(&mut self, compat: Compat) -> bool {
+        if self.preface == Preface::Maybe {
+            // The first bytes of the body are kept until it is known what they are.
+            self.preface = Preface::of_chunks(&self.held, compat);
+            if self.preface == Preface::Maybe && self.held.len() <= MAX_UNKNOWN {
+                return true;
+            }
+            if self.preface == Preface::Maybe {
+                self.preface = Preface::No;
+            }
+        }
         let line_end = match (self.from, self.held.len()) {
             (WalkFrom::DataEnd, 0 | 1) => return true,
             (WalkFrom::DataEnd, _) => 2,
@@ -496,9 +540,12 @@ impl Pending {
                 Chunks::End(walk) => {
                     out.broken = walk.is_malformed(mode.0);
                     out.lost = walk.lost;
+                    if self.preface == Preface::Maybe {
+                        self.preface = Preface::of_chunks(&self.held, mode.0);
+                    }
                     Step::Whole(walk.end)
                 }
-                Chunks::More if self.shrink() => Step::Wait,
+                Chunks::More if self.shrink(mode.0) => Step::Wait,
                 Chunks::More => Step::GiveUp,
                 Chunks::Broken => {
                     out.malformed();
@@ -534,7 +581,8 @@ impl Pending {
                 let body = tmp.7.body.min(self.held.len());
                 self.held.drain(..body);
                 self.base = body;
-                if self.shrink() {
+                self.preface = tmp.7.preface.0;
+                if self.shrink(mode.0) {
                     Step::Wait
                 } else {
                     Step::GiveUp
@@ -556,8 +604,13 @@ impl Pending {
                 self.ctype = tmp.7.ctype;
                 self.chain = tmp.11;
                 self.fields = tmp.0;
+                self.note_preface(tmp.7.preface, 0);
+                for (off, data) in std::mem::take(&mut self.early) {
+                    if self.preface != Preface::No {
+                        self.check_preface(off, &data, mode.0);
+                    }
+                }
                 self.held = Vec::new();
-                self.early = Vec::new();
                 // (with the FIN in the segment that completes the headers the message ends there)
                 self.ends(fin)
             }
@@ -751,6 +804,9 @@ pub(crate) struct Outcome {
     pub show_flagged: bool,
     /// The conversation is no longer HTTP from the next segment on (`Switch::switched`).
     pub switched: bool,
+    /// A chunked message was read from this data: a `101` behind it changes nothing (observed on
+    /// 4.2.2, 4.4.7 and 4.6.4, with reassembly on only).
+    chunked: bool,
     /// The packet is malformed (`Switch::broken`).
     broken: bool,
     /// The chunks of the message that ends run past the end of the data (`Walk::lost`).
@@ -832,21 +888,22 @@ fn scan(
                     reply,
                     message: !matches!(ext, Extent::NotMessage),
                     lost: tmp.7.lost,
-                    switched: tmp.7.switched,
                 });
             }
         }
-        // (a start line among the headers may show an upgrade that is not over yet)
-        out.switched |= tmp.7.switched && !matches!(ext, Extent::More(_));
+        let left = tmp.7.left && !out.chunked;
+        out.touched |= tmp.7.left && !left; // (what is behind it is read)
+        out.chunked |= tmp.7.body > 0;
         match ext {
             Extent::NotMessage => {
-                if tmp.7.switched {
-                    out.touched = true;
-                    out.chain.extend(["http", "http2"]);
-                } else if heads.seen {
+                if heads.seen {
                     out.touched = true;
                     out.chain.push("http");
+                    if tmp.7.switched {
+                        out.chain.push("http2");
+                    }
                 }
+                out.switched |= tmp.7.switched;
                 break;
             }
             Extent::Complete(e) => {
@@ -859,7 +916,8 @@ fn scan(
                     out.malformed();
                     break;
                 }
-                if tmp.7.switched {
+                out.switched |= left || tmp.7.preface.0 == Preface::Yes;
+                if left {
                     break;
                 }
                 off += e.max(1);
@@ -879,6 +937,7 @@ fn scan(
                 out.chain.extend(tmp.11.iter().copied());
                 out.found |= tmp.7.found;
                 out.http.extend(tmp.0);
+                out.switched |= tmp.7.preface.0 == Preface::Yes;
                 break;
             }
             Extent::More(need) => {
@@ -910,6 +969,7 @@ fn scan(
                 if !matches!(need, Need::OneMore | Need::Chunks) {
                     p.chain = tmp.11;
                     p.fields = tmp.0;
+                    p.note_preface(tmp.7.preface, start_in_rest);
                 }
                 *slot = Some(Box::new(p));
                 out.touched = true;
@@ -1100,6 +1160,9 @@ pub(crate) fn feed(
             }
             Need::Bytes(_) | Need::Fin(_) => {
                 p.add(off, i.payload, i.frame);
+                if p.preface != Preface::No {
+                    p.check_preface(off, i.payload, mode.0);
+                }
                 p.later_data |= p.top > top;
                 if i.fin && p.late && !p.later_data && matches!(p.need, Need::Fin(_)) {
                     // The headers were completed by a later segment and no new data came after it:
@@ -1156,6 +1219,7 @@ pub(crate) fn feed(
             p.start.wrapping_add(u32::try_from(length).unwrap_or(0)),
         ));
         out.tcp = p.tcp_fields(length);
+        out.switched |= !muted && !out.broken && p.hands_over(length, mode.0);
         // A FIN shows the reassembly in front of the message it ends, on 4.6 only one with no data
         // (observed on 4.2.2, 4.4.7 and 4.6.4).
         let first = i.payload.is_empty() || matches!(p.need, Need::Fin(_)) && !mode.0.is_46();
@@ -1187,6 +1251,7 @@ pub(crate) fn feed(
             // The whole segment joined the message: what follows the first message in it is read
             // from the bytes held.
             if p.chunked {
+                out.chunked = true;
                 // The message was read before: its fields, then what follows it.
                 if !p.shown {
                     if p.response {

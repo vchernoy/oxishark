@@ -869,11 +869,26 @@ with it on the two seeds `make oracle` uses) and with probe captures that vary o
   The segment that carries the preface or the `101` itself keeps its own fields.
   With reassembly the messages decide, not the segments (4.2.2, 4.4.7 and 4.6.4, ports 80 and 5001, `SWITCH_CASES` in `gen_tcp_cases.py`, #890):
   - a `101` cut in two ends HTTP when its second half comes, `POST /b` behind it shows nothing;
-  - the preface or a `101` inside a body of known length changes nothing, also at the start of a segment (`Content-Length: 30`, 5 bytes, then the
-    preface and one byte: the next `POST` is shown), but at the start of a body with no length (`NOTIFY /n HTTP/1.1` or `Host: h`, blank line, the
-    preface; with reassembly off also behind a `200` with no length) it ends HTTP;
+  - the preface or a `101` further inside a body changes nothing, also at the start of a segment (`Content-Length: 30`, 5 bytes, then the
+    preface and one byte: the next `POST` is shown);
   - a second response behind the `101` in its segment is not read (with reassembly on and off);
-  - not followed: from 4.4 on the rest of a preface cut behind its first line shows `tcp.reassembled.length` 24, which is HTTP/2's doing.
+  - with reassembly on a `101` behind a chunked message in the same data (one segment, or put together from several) changes nothing: `200` chunked,
+    `101`, `200` in one segment show all three codes, and the next `GET` is shown. With it off the `101` ends HTTP and the second `200` is not read.
+    A message with a `Content-Length` in front does not have this effect;
+  - the preface shows `http` only when a message was read before it: as the first data on port 80, or behind only a `NOTIFY` or header lines, it shows none.
+- **A body that starts with the HTTP/2 preface** ends HTTP too (from 4.4 on the first line of the preface is enough here as well), however the body ends: a
+  `Content-Length` (`POST`, `Content-Length: 24`, the preface in a segment of its own or cut anywhere: the next `GET` shows nothing), chunks of any size,
+  the end of the data (`NOTIFY`, header lines with no start line, with reassembly off also a `200` with no length), the FIN, a reply to `HEAD`, a `304`. What is behind
+  the body in the same segment is still read, but not when several segments were put together for a body with a `Content-Length`. Not when
+  - a dissector takes the body by its `Content-Type`: `application/json`, `text/plain`, `application/octet-stream`, `multipart/...` and 300 more leave HTTP as it is.
+    Found by sending the preface as the body of a `NOTIFY` and of a `POST` with each of 422 types (those that `tshark -G decodes` lists and some 60 others); both
+    bodies always agree. The types are in `crates/oxishark-core/src/media_types.txt`, the ten that differ between releases in `Media::of`. Among those that do not take it are
+    `image/*`, `video/*` but `video/mp2t`, and every type that is not in the list (`foo/bar`, `application/pdf`, `application/problem+foo`). The type ends at a semicolon
+    or a space, in any case; `application/json, text/foo` is a type of its own; the last of several headers counts;
+  - there is a `Content-Encoding` other than `identity`, or a `Transfer-Encoding` that does not start with `chunked`;
+  - the walk over the chunks fails (the last one is cut).
+  - not followed: from 4.4 on the rest of a preface cut behind its first line shows `tcp.reassembled.length` 24, which is HTTP/2's doing, and bytes behind the preface
+    in the body that are no whole HTTP/2 frame hide `tcp.reassembled.*` on the frame that ends the message.
 - **TCP ports 500 and 199 take a segment by its payload** (issue #210; identical on 4.2.2, 4.4.19 and 4.6.10 in every probe; 4.6.4 could not be
   fetched, the PPA keeps only the newest build). These ports are not in the table of owned ports: a segment they do not take goes on to the
   other port and to the HTTP heuristic, as on a free port. Probes: one request per stream, client port 40001, `-T fields -e http.request.method`.

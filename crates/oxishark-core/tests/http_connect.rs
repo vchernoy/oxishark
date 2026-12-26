@@ -4,7 +4,7 @@
 
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
-use oxishark_core::{Compat, Flows, Frame, Limits, Prefs};
+use oxishark_core::{Compat, Fields, Flows, Frame, Limits, Prefs};
 
 const CLIENT: bool = true;
 const SERVER: bool = false;
@@ -22,8 +22,13 @@ fn run(port: u16, desegment: bool, segments: &[(bool, &[u8])]) -> Vec<String> {
 }
 
 fn run_as(compat: Compat, port: u16, desegment: bool, segments: &[(bool, &[u8])]) -> Vec<String> {
+    run_at(compat, port, desegment, &placed(segments))
+}
+
+/// The segments with their sequence numbers.
+fn placed<'a>(segments: &[(bool, &'a [u8])]) -> Vec<(bool, u32, &'a [u8])> {
     let mut seq = [1u32, 1];
-    let placed: Vec<_> = segments
+    segments
         .iter()
         .map(|&(from_client, payload)| {
             let d = usize::from(!from_client);
@@ -31,8 +36,7 @@ fn run_as(compat: Compat, port: u16, desegment: bool, segments: &[(bool, &[u8])]
             seq[d] += u32::try_from(payload.len()).unwrap();
             (from_client, at, payload)
         })
-        .collect();
-    run_at(compat, port, desegment, &placed)
+        .collect()
 }
 
 /// The same with the sequence number of each segment.
@@ -42,13 +46,36 @@ fn run_at(
     desegment: bool,
     segments: &[(bool, u32, &[u8])],
 ) -> Vec<String> {
+    let mut out = Vec::new();
+    observe(compat, port, desegment, segments, &mut |f| {
+        out.push(
+            [
+                "http.request.method",
+                "http.response.code",
+                "tls.record.content_type",
+                "tcp.segment.count",
+            ]
+            .map(|n| f.get_all(n).collect::<Vec<_>>().join("|"))
+            .join(","),
+        );
+    });
+    out
+}
+
+/// Hands the fields of each segment to `see`.
+fn observe(
+    compat: Compat,
+    port: u16,
+    desegment: bool,
+    segments: &[(bool, u32, &[u8])],
+    see: &mut dyn FnMut(&Fields),
+) {
     let prefs = Prefs {
         desegment,
         ..Prefs::default()
     };
     let mut flows = Flows::new(prefs, Limits::default());
     let mut seq = [1u32, 1];
-    let mut out = Vec::new();
     for (i, &(from_client, at, payload)) in segments.iter().enumerate() {
         let d = usize::from(!from_client);
         let (src, dst) = if from_client {
@@ -78,19 +105,8 @@ fn run_at(
             linktype: 1,
             data: &packet,
         };
-        let f = flows.dissect(&fr, compat);
-        out.push(
-            [
-                "http.request.method",
-                "http.response.code",
-                "tls.record.content_type",
-                "tcp.segment.count",
-            ]
-            .map(|n| f.get_all(n).collect::<Vec<_>>().join("|"))
-            .join(","),
-        );
+        see(&flows.dissect(&fr, compat));
     }
-    out
 }
 
 /// The same after `CONNECT h:<to>` and its 200, whose rows are checked and left out.
@@ -494,7 +510,6 @@ fn from_4_6_on_http_takes_the_tunnel_from_tls() {
 /// middle of a body (#890).
 #[test]
 fn http_ends_by_the_messages_not_by_the_segments() {
-    const PREFACE: &[u8] = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
     const UPGRADE: &[u8] = b"HTTP/1.1 101 S\r\nUpgrade: websocket\r\n\r\n";
     let get = (CLIENT, GET);
     let reply = (SERVER, REPLY);
@@ -525,6 +540,167 @@ fn http_ends_by_the_messages_not_by_the_segments() {
         }
         let r = rows(&[(CLIENT, first), (CLIENT, second)]);
         assert_eq!(r, [",,,", "POST,,,2", "GET,,,", ",200,,"]);
+    }
+}
+
+/// Which of the segments behind a `GET` and its 200 show `http`, on all releases: `.` for none.
+/// (The first two are checked and left out.)
+fn shown(port: u16, desegment: bool, ahead: bool, segments: &[(bool, &[u8])]) -> String {
+    let mut all = Vec::new();
+    if ahead {
+        all.extend([(CLIENT, GET), (SERVER, REPLY)]);
+    }
+    all.extend(segments);
+    all.extend([(CLIENT, GET), (SERVER, REPLY)]);
+    let rows = [Compat::V42, Compat::V44, Compat::V46].map(|compat| {
+        let mut row = String::new();
+        observe(compat, port, desegment, &placed(&all), &mut |f| {
+            row.push(if f.chain().contains(&"http") {
+                'h'
+            } else {
+                '.'
+            });
+        });
+        row
+    });
+    assert!(rows.iter().all(|r| *r == rows[0]), "{rows:?}");
+    let skip = if ahead { 2 } else { 0 };
+    assert!(rows[0][..skip].bytes().all(|b| b == b'h'));
+    rows[0][skip..].to_string()
+}
+
+const PREFACE: &[u8] = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
+
+/// The HTTP/2 preface is no HTTP when no message was read before it (#890).
+#[test]
+fn a_preface_in_front_of_all_messages_is_not_http() {
+    let notify = b"NOTIFY /n HTTP/1.1\r\nContent-Length: 0\r\n\r\n";
+    for desegment in [false, true] {
+        let shown = |ahead, s: &[(bool, &[u8])]| shown(80, desegment, ahead, s);
+        assert_eq!(shown(false, &[(CLIENT, PREFACE)]), "...");
+        let r = shown(false, &[(CLIENT, notify), (CLIENT, PREFACE)]);
+        assert_eq!(r, "h...");
+        let r = shown(false, &[(CLIENT, b"Host: h\r\n\r\n"), (CLIENT, PREFACE)]);
+        assert_eq!(r, "h...");
+        assert_eq!(shown(true, &[(CLIENT, PREFACE)]), "h..");
+    }
+}
+
+/// A body that is the HTTP/2 preface ends HTTP unless a dissector takes it by its type (#890).
+#[test]
+fn a_body_that_is_the_preface_ends_http_by_its_type() {
+    let message = |first: &str, head: &str, body: &[u8]| {
+        [format!("{first}\r\n{head}\r\n").as_bytes(), body].concat()
+    };
+    let ends = [
+        "",
+        "Content-Type: image/png\r\n",
+        "Content-Type: foo/bar\r\n",
+        "Content-Type: application/json, foo/bar\r\n",
+        "Content-Type: application/json\r\nContent-Type: application/pdf\r\n",
+        "Content-Encoding: identity\r\n",
+    ];
+    let goes_on = [
+        "Content-Type: application/json\r\n",
+        "Content-Type: text/plain\r\n",
+        "Content-Type:Application/Octet-Stream; a=b\r\n",
+        "Content-Type: application/3gpp-ims+xml\r\n",
+        "Content-Type: x-obex/rui\r\n",
+        "Content-Type: text/xml\r\n",
+        "Content-Type: multipart/any x\r\n",
+        "Content-Encoding: gzip\r\n",
+    ];
+    let chunks = [b"8\r\n", &PREFACE[..8], b"\r\n10\r\n", &PREFACE[8..]].concat();
+    let last = b"\r\n0\r\n\r\n";
+    let heads = ends.iter().map(|h| (h, ".."));
+    for (head, then) in heads.chain(goes_on.iter().map(|h| (h, "hh"))) {
+        for port in [80, 5001] {
+            let known = format!("{head}Content-Length: 24\r\n");
+            let chunked = format!("{head}Transfer-Encoding: chunked\r\n");
+            let post = message("POST /p HTTP/1.1", &known, PREFACE);
+            let reply = message("HTTP/1.1 200 OK", &known, PREFACE);
+            let notify = message("NOTIFY /n HTTP/1.1", head, PREFACE);
+            let put = message("PUT /p HTTP/1.1", &chunked, &chunks);
+            let whole = [&put[..], last].concat();
+            // The first segment of a message put together from several shows nothing.
+            let cut = |d: &[u8], at: usize, from: bool| {
+                let (a, b) = d.split_at(at);
+                shown(port, true, true, &[(from, a), (from, b)])
+            };
+            let what = format!("{head:?} {port}");
+            for desegment in [false, true] {
+                for d in [&post, &notify, &whole] {
+                    let r = shown(port, desegment, true, &[(CLIENT, d)]);
+                    assert_eq!(r, format!("h{then}"), "{what} {desegment}");
+                }
+            }
+            for at in [24, 17, 8, 1] {
+                let r = cut(&post, post.len() - at, CLIENT);
+                assert_eq!(r, format!(".h{then}"), "{what} {at}");
+                let r = cut(&reply, reply.len() - at, SERVER);
+                assert_eq!(r, format!(".h{then}"), "{what} {at}");
+                let r = cut(&whole, whole.len() - last.len() - at, CLIENT);
+                assert_eq!(r, format!(".h{then}"), "{what} {at}");
+            }
+            // The headers in two pieces, and a body whose chunks come one by one.
+            assert_eq!(cut(&post, 20, CLIENT), format!(".h{then}"), "{what}");
+            let at = put.len() - chunks.len();
+            let four = [&put[..at], &put[at..at + 13], &put[at + 13..], last];
+            let r = shown(port, true, true, &four.map(|d| (CLIENT, d)));
+            assert_eq!(r, format!("...h{then}"), "{what}");
+        }
+    }
+}
+
+/// The segments of a body whose length is known come in any order (up to 4.4 a late one is not read,
+/// so the conversation stays HTTP).
+#[test]
+fn a_preface_in_segments_out_of_order_ends_http() {
+    let head = b"POST /p HTTP/1.1\r\nContent-Length: 24\r\n\r\n";
+    let at = 1 + u32::try_from(head.len()).unwrap();
+    let other = b"PRI * HTTP/2.0xx\r\nSM\r\n\r\n";
+    for (compat, body, last, next) in [
+        (Compat::V46, PREFACE, "POST,,,3", ",,,"),
+        (Compat::V46, other, "POST,,,3", "GET,,,"),
+        (Compat::V44, PREFACE, ",,,3", "GET,,,"),
+        (Compat::V42, PREFACE, ",,,3", "GET,,,"),
+    ] {
+        for cut in [8, 14] {
+            let behind = at + u32::try_from(cut).unwrap();
+            let segments = [
+                (CLIENT, 1, &head[..]),
+                (CLIENT, behind, &body[cut..]),
+                (CLIENT, at, &body[..cut]),
+                (CLIENT, at + 24, GET),
+            ];
+            let rows = run_at(compat, 80, true, &segments);
+            assert_eq!(rows[2..], [last, next], "{compat:?} {cut}");
+        }
+    }
+}
+
+/// With reassembly a 101 behind a chunked message in the same data changes nothing (#890).
+#[test]
+fn a_101_behind_a_chunked_message_changes_nothing() {
+    const UPGRADE: &[u8] = b"HTTP/1.1 101 S\r\nUpgrade: websocket\r\n\r\n";
+    let chunked = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n";
+    let known = b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n";
+    for port in [80, 5001] {
+        let end = [b"0\r\n\r\n", UPGRADE, REPLY].concat();
+        let one = [&chunked[..], &end].concat();
+        let rows = |desegment, s: &[(bool, &[u8])]| {
+            let mut all = vec![(CLIENT, GET)];
+            all.extend(s);
+            all.push((CLIENT, GET));
+            run(port, desegment, &all)[1..].to_vec()
+        };
+        let r = rows(true, &[(SERVER, &one)]);
+        assert_eq!(r, [",200|101|200,,", "GET,,,"]);
+        assert_eq!(rows(false, &[(SERVER, &one)]), [",200|101,,", ",,,"]);
+        let r = rows(true, &[(SERVER, chunked), (SERVER, &end)]);
+        assert_eq!(r, [",,,", ",200|101|200,,2", "GET,,,"]);
+        let r = rows(true, &[(SERVER, known), (SERVER, &end)]);
+        assert_eq!(r, [",,,", ",200|101,,2", ",,,"]);
     }
 }
 

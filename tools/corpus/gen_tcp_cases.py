@@ -743,8 +743,14 @@ def _body(ahead, inside, behind=b""):
     return [head % len(ahead + inside + behind) + ahead, inside + behind, *AFTER]
 
 
+JSON, FOO = b"Content-Type: application/json\r\n", b"Content-Type: Foo/Bar; a=b\r\n"
+IMAGE, HTML = b"Content-Type: image/png\r\n", b"content-type:Text/HTML;charset=x\r\n"
+L24, LAST = b"Content-Length: 24\r\n\r\n", b"0\r\n\r\n"
+
+
 # Where HTTP ends (#890): at the HTTP/2 preface and behind a 101 with `Upgrade`, wherever the
-# segments are cut, but not at the same bytes inside a body whose length is known.
+# segments are cut, but not at the same bytes inside a body, nor at the start of one that a
+# dissector takes by its type.
 SWITCH_CASES = [
     _on(port, *parts)
     for port in (80, 5001)
@@ -767,8 +773,48 @@ SWITCH_CASES = [
         [ASK, HOST + END + b"z" + PREFACE, *AFTER],
         [b"NOTIFY /n HTTP/1.1\r\n\r\n" + PREFACE, *AFTER],
         [ASK, b"no header\r\n\r\n" + PREFACE, *AFTER],
+        # Nothing was read before it.
+        [PREFACE, *AFTER],
+        [b"NOTIFY /n HTTP/1.1\r\n" + NO_BODY, PREFACE, *AFTER],
+        [HOST + END, PREFACE, *AFTER],
+        # A body of its own segment, in one segment with its headers, and cut in two.
+        *(
+            [ASK, ASKED, *cut, *AFTER]
+            for kind in (b"", IMAGE, FOO, JSON, HTML)
+            for head in (b"POST /c HTTP/1.1\r\n" + kind + L24,)
+            for cut in ([head, PREFACE], [head + PREFACE], [head + PREFACE[:7], PREFACE[7:]])
+        ),
+        *([ASK, (OK + kind + L24,), (PREFACE,), *AFTER] for kind in (b"", IMAGE, JSON)),
+        # A body with no length, by its type and coding.
+        *(
+            [ASK, ASKED, b"NOTIFY /n HTTP/1.1\r\n" + kind + END + PREFACE, *AFTER]
+            for kind in (IMAGE, FOO, JSON, HTML, b"Content-Encoding: gzip\r\n",
+                         b"Content-Encoding: identity\r\n", b"Transfer-Encoding: gzip\r\n")
+        ),
+        *([ASK, (OK + kind + END + PREFACE,), *AFTER] for kind in (b"", IMAGE, JSON)),
+        # In chunks.
+        *(
+            [ASK, ASKED, *(b"PUT /c HTTP/1.1\r\n" + kind + CHUNKED + END + c for c in cut[:1]),
+             *cut[1:], *AFTER]
+            for kind in (b"", JSON)
+            for cut in ([b"18\r\n" + PREFACE + END + LAST],
+                        [b"8\r\n" + PREFACE[:8] + END + b"10\r\n" + PREFACE[8:] + END + LAST],
+                        [b"", b"18\r\n" + PREFACE + END + LAST],
+                        [b"18\r\n", PREFACE + END + LAST],
+                        [b"18\r\n", PREFACE, END + LAST])
+        ),
+        # Replies that have no body take the bytes that are there.
+        [b"HEAD /h HTTP/1.1\r\n\r\n", (OK + END + PREFACE,), *AFTER],
+        [ASK, (b"HTTP/1.1 304 N\r\n" + L24 + PREFACE,), *AFTER],
+        # Behind such a body the segment is read on, behind a 101 it is not; a 101 behind a chunked
+        # message in the same data changes nothing when segments are put together.
+        [ASK, ASKED, b"POST /c HTTP/1.1\r\n" + L24 + PREFACE + ASK, *AFTER],
+        [ASK, (OK + CHUNKED + END + LAST + UPGRADE,), *AFTER],
+        [ASK, (OK + CHUNKED + END,), (LAST + UPGRADE + ASKED[0],), *AFTER],
+        [ASK, (OK + CHUNKED + END,), (LAST + ASKED[0] + UPGRADE,), *AFTER],
+        [ASK, (OK + L4 + END,), (b"abcd" + UPGRADE + ASKED[0],), *AFTER],
     )
-]
+]  # fmt: skip
 
 # Text whose first segment is shorter than a TLS record header, on a port of TLS's (#870).
 TEXT_CASES = [

@@ -235,9 +235,6 @@ impl HttpObjects {
             let o = reasm::feed(slot, stash, done, &input, mode, heads);
             self.dropped += o.too_big;
             for t in o.taken {
-                if shared.switched {
-                    break;
-                }
                 if t.message {
                     out.message(shared, &t.data, fr.number, (t.reply, t.lost));
                 } else {
@@ -245,8 +242,8 @@ impl HttpObjects {
                     // conversation is HTTP/2's.
                     out.continuation(shared, &t.data, fr.number);
                 }
-                shared.switched |= t.switched;
             }
+            shared.switched |= o.switched;
         }
     }
 }

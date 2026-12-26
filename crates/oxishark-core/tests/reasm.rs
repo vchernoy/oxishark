@@ -270,8 +270,6 @@ fn held_bytes_are_bounded() {
     );
 }
 
-/// The bytes after the end of a HART-IP message that start no other one are HTTP's, as a segment of
-/// their own (#209); the segment that ends the message shows the message's reassembly.
 /// Data that starts no message is known to be none when its first line ends, not later (#893).
 #[test]
 fn text_with_no_start_line_is_waited_for_until_its_line_ends() {
@@ -301,6 +299,8 @@ fn headers_sent_one_line_per_segment_take_linear_time() {
     assert!(begun.elapsed().as_secs() < 40, "{:?}", begun.elapsed());
 }
 
+/// The bytes after the end of a HART-IP message that start no other one are HTTP's, as a segment of
+/// their own (#209); the segment that ends the message shows the message's reassembly.
 #[test]
 fn what_follows_a_hart_ip_message_goes_to_http() {
     let mut msg = vec![0, 1, 0, 0, 0, 0, 0, 20];
