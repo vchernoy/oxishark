@@ -1197,6 +1197,17 @@ mod tests {
         assert_eq!(frames(&mut s, filter), [21, 22, 23, 24, 25, 26]);
     }
 
+    fn many_selector(s: &Session) -> String {
+        let rule = "rule My::Many { where id.resp_p >= 20000; group id.orig_h; above 1299 }";
+        let off = "Conn::Repeated_Failures\nScan::Port_Scan\nDNS::NXDOMAIN_Storm";
+        let got = s.stats_notices(off, "", rule, vec![], vec![]);
+        got.split("\"selectors\":[\"")
+            .nth(1)
+            .and_then(|s| s.split('"').next())
+            .unwrap()
+            .to_owned()
+    }
+
     #[test]
     fn large_alert_selects_just_its_connections() {
         // The second packet of capture() is Ethernet/IPv4/UDP to port 9.
@@ -1224,19 +1235,40 @@ mod tests {
         while s.stats_progress()[2] == 0.0 {
             assert!(s.stats_step(128) > 0);
         }
-        let rule = "rule My::Many { where id.resp_p >= 20000; group id.orig_h; above 1299 }";
-        let off = "Conn::Repeated_Failures\nScan::Port_Scan\nDNS::NXDOMAIN_Storm";
-        let got = s.stats_notices(off, "", rule, vec![], vec![]);
-        let filter = got
-            .split("\"selectors\":[\"")
-            .nth(1)
-            .and_then(|s| s.split('"').next())
-            .unwrap();
+        let selector = many_selector(&s);
+        let filter = selector.as_str();
         assert_eq!(
             frames(&mut s, filter),
             (1..=1300).chain([1302, 1304]).collect::<Vec<_>>()
         );
         assert_eq!(filter, "frame.number in {1..1300, 1302, 1304}");
+    }
+
+    #[test]
+    fn sparse_alert_selects_points_and_ranges_in_both_scans() {
+        let sample = super::super::tests::capture();
+        let mut bytes = sample[..24].to_vec();
+        let mut packet = sample[24 + 16 + 42..].to_vec();
+        let dst = 16 + 14 + 20 + 2;
+        // Each selected connection contributes one isolated frame and a pair.
+        for port in 20_000u16..21_300 {
+            for p in [port, 9, port, port, 9] {
+                packet[dst..dst + 2].copy_from_slice(&p.to_be_bytes());
+                bytes.extend(&packet);
+            }
+        }
+        let mut s = Session::from_bytes(&bytes).unwrap();
+        assert!(s.stats_begin("conn,0", "").starts_with("{\"ok\":true"));
+        while s.stats_progress()[2] == 0.0 {
+            assert!(s.stats_step(128) > 0);
+        }
+        let selector = many_selector(&s);
+        let filter = selector.as_str();
+        assert!(filter.starts_with("frame.number in {1, 3..4, 6, 8..9, "));
+        let want: Vec<_> = (1..=6500).filter(|n| matches!(n % 5, 1 | 3 | 4)).collect();
+        assert_eq!(frames(&mut s, filter), want);
+        s.set_summary(false);
+        assert_eq!(frames(&mut s, filter), want);
     }
 
     #[test]
