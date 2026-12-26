@@ -59,8 +59,8 @@ remove it, about 6 s after it was closed, or once it has been quiet for long (UD
                      host often carry checksums the network card fills in later)
   --rules <file>     evaluate the threshold rules in <file> on the logs and write the
                      notices to notice.log (format: docs/oxiwatch.md; may be repeated).
-                     Also with -i and -l only at the end: until then all rows of the logs that the
-                     rules read stay in memory, which grows as long as the capture goes on
+                     With -i and -l each notice is written as soon as the finished rows make it
+                     true; a rule keeps the rows of its window for that, 64 MiB at the most
   --logs <directory> evaluate the rules on logs that Zeek or oxiwatch wrote there before
                      (conn.log, dns.log, ..., notice.log, tab-separated) instead of a capture,
                      and write only notice.log

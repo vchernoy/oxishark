@@ -647,8 +647,8 @@ impl State<'_> {
         }
     }
 
-    /// Drops the older half until there is less than `limit` by a quarter. `false` when there was
-    /// not so much.
+    /// Drops the older half until there is less than `limit` by a quarter. `false` when counting shows
+    /// clearly less than that: a little less would have to be counted again soon.
     pub(super) fn shrink(&mut self, limit: usize) -> bool {
         let cost = match self {
             State::Count(_, s) => {
@@ -660,7 +660,7 @@ impl State<'_> {
                 s.cost
             }
         };
-        if cost <= limit {
+        if cost <= limit / 8 * 7 {
             return false;
         }
         while self.cost() > limit / 4 * 3 {

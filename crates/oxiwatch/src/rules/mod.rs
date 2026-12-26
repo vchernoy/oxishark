@@ -9,6 +9,8 @@
 //! Rules read the finished rows of a log ([`crate::Output`]), so every log oxiwatch writes can be
 //! used, by its column names, and `conn.log` itself is not changed. A rule may also read the alerts
 //! of the others (`alerts`), or look for a row of one log after a row of another (`sequence`).
+//!
+//! [`Rules::notices`] works on whole logs. [`Live`] does the same on rows that come one by one.
 mod alerts;
 mod calc;
 mod expr;

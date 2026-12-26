@@ -453,8 +453,7 @@ fn late_by_minutes() {
     assert_eq!(cell(&SPEC, first, "sub"), "last target 10.0.0.9:5");
 }
 
-/// Rules with thresholds that are never reached, under a flood: the limit holds, it is said, and what
-/// is new is still found.
+/// Rules with thresholds that are never reached, under a flood: the limit holds, and it is said.
 #[test]
 fn a_limit_for_each_rule() {
     for (rule, warned) in [
@@ -509,6 +508,26 @@ fn check_limit(rules: &Rules, name: &str, warned: bool) {
         warnings.iter().all(|w| w.starts_with("rule T::A: ")),
         "{warnings:?}"
     );
+}
+
+/// A fast scan is found in a flood from forged addresses that takes all the room.
+#[test]
+fn a_scan_in_a_flood() {
+    let rules = Rules::parse(BUILTIN).unwrap();
+    let mut live = Live::new(&rules).with_limit(1 << 20);
+    let mut raised = Vec::new();
+    for i in 0..100_000_u64 {
+        let ts = START + i * 200;
+        let from = format!("10.{}.{}.{}", 1 + (i >> 16), i >> 8 & 255, i & 255);
+        raised.extend(live.row(&log::SPEC, &rejected(ts, &from, 80), ts * 1000));
+        // Seven ports, 40 ms from each other.
+        if i % 200 == 0 && (90_000..91_300).contains(&i) {
+            raised.extend(live.row(&log::SPEC, &rejected(ts, "10.0.0.1", i), ts * 1000));
+        }
+    }
+    assert!(live.warnings().count() > 0);
+    assert_eq!(raised.len(), 2);
+    assert!(raised.iter().all(|r| cell(&SPEC, r, "src") == "10.0.0.1"));
 }
 
 /// One host with a hundred thousand rows in a window, half of which come late: each costs little.
