@@ -3105,7 +3105,8 @@ interface and two enhanced packets (any block type gives the same message):
 ### pcapng: options that do not fit, and cuts before the first packet (#858, #919)
 
 Observed on 4.2.2 and 4.6.10 (4.6.10 exits with 14 where 4.2.2 exits with
-2); `tools/oracle/reader_faults.py` compares them.
+2); `tools/oracle/reader_faults.py` compares them. The exit codes for 4.4
+(assumed like 4.2) and 4.0 (assumed 2 for opening errors) are not observed.
 
 - An option whose length, padded to 4 bytes, does not fit in the rest of
   its block ends the read with "pcapng: Not enough data to handle option of

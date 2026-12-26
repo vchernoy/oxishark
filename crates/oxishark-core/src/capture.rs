@@ -359,7 +359,9 @@ fn option_error(r: Rd, btype: u32, body: &[u8]) -> Option<(String, bool)> {
         1 => 8,
         5 => 12,
         4 => name_records_end(r, body)?,
-        2 | 6 => 20 + (r.u32(body, 12)? as usize).next_multiple_of(4),
+        2 | 6 => (r.u32(body, 12)? as usize)
+            .checked_next_multiple_of(4)?
+            .checked_add(20)?,
         _ => return None,
     };
     let len = option_overflow(r, body.get(start..)?)?;
