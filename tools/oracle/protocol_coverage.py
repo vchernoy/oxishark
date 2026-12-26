@@ -49,6 +49,7 @@ FLOWS = [
     "tcp.relative_sequence_numbers:TRUE",
 ]
 DATE_PREFIX = "Measured on "
+PREVIOUS_PREFIX = "Previous measurement: "
 
 
 def protocols():
@@ -123,10 +124,32 @@ def compare(tshark, version, files, names, opts):
 
 
 def pct(a, b):
-    return f"{100 * a / b:.1f}%" if b else "–"
+    """Share of fields, one decimal. Never prints 100.0% unless a == b."""
+    if not b:
+        return "–"
+    text = f"{100 * a / b:.1f}%"
+    return ">99.9%" if a < b and text == "100.0%" else text
 
 
-def render(version, files, rows, totals, unregistered, absent):
+def agreement(equal, cells):
+    """Cell agreement text: an unqualified 100% only for an exact match.
+
+    Always carries the explicit count of differing cells. Near-perfect results are shown as a
+    bound (`>99.99%`) instead of a rounded 100%, and an empty sample is `no sample`, which is
+    not the same as perfect agreement.
+    """
+    if not cells:
+        return "0/0 (no sample)"
+    differ = cells - equal
+    if not differ:
+        return f"{equal}/{cells} (100%, 0 differ)"
+    text = f"{100 * equal / cells:.2f}%"
+    if text == "100.00%":
+        text = ">99.99%"
+    return f"{equal}/{cells} ({text}, {differ} differ)"
+
+
+def render(version, files, rows, totals, unregistered, absent, banner=""):
     lines = [
         "# Protocol coverage against tshark",
         "",
@@ -134,28 +157,42 @@ def render(version, files, rows, totals, unregistered, absent):
         f"{version} with `tools/oracle/protocol_coverage.py`. The weekly *Protocol coverage* "
         "workflow reruns it, so the history of this file shows the trend.",
         "",
-        "- **tshark fields**: fields tshark registers for the protocol (`tshark -G fields`).",
-        "- **seen**: fields tshark fills on the tracked captures "
-        f"({len(files)} files: `corpus/`, `docs/samples/`, `web/examples/`).",
-        "- **cells**: populated cells (either side) that are byte-identical, `-n -T fields` with "
-        "the same selection on both sides, stage-0 and flows modes added together.",
+        "Terms (each column counts something different, so the percentages are not "
+        "interchangeable):",
         "",
-        "| Protocol | tshark fields | oxishark | % of tshark "
-        "| seen | oxishark of seen | % of seen | cells |",
-        "|---|---:|---:|---:|---:|---:|---:|---:|",
+        "- **registered**: fields tshark registers for the protocol (`tshark -G fields`).",
+        "- **supported**: registered fields oxishark can emit.",
+        "- **observed**: registered fields tshark fills on the tracked captures "
+        f"({len(files)} files: `corpus/`, `docs/samples/`, `web/examples/`).",
+        "- **supported of observed**: observed fields that oxishark also emits.",
+        "- **untested**: supported fields with no populated cell on the tracked captures, so "
+        "their agreement is not measured here.",
+        "- **cells**: populated cells (either side) that are byte-identical, `-n -T fields` with "
+        "the same selection on both sides, stage-0 and flows modes added together. Written "
+        "`matched/compared (agreement, differing cells)`. An unqualified `100%` means exactly "
+        "zero differing cells; a near-perfect result is shown as a bound (`>99.99%`) with the "
+        "count of differing cells, and `no sample` means nothing was compared.",
+        "",
+        f"Measured with {(banner or 'tshark ' + version).rstrip('.')}; modes `stage-0` "
+        "(no reassembly, no sequence analysis) and `flows` (sequence analysis on), "
+        "`-n -T fields`. The revision and date are on the last line.",
+        "",
+        "| Protocol | registered | supported | % supported "
+        "| observed | supported of observed | % of observed | untested | cells |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---|",
     ]
     for r in rows:
         lines.append(
             f"| {r['name']} (`{r['proto']}`) | {r['reg']} | {r['impl']} |"
             f" {pct(r['impl'], r['reg'])} |"
             f" {r['seen']} | {r['seen_impl']} | {pct(r['seen_impl'], r['seen'])} |"
-            f" {r['eq']}/{r['cells']} ({pct(r['eq'], r['cells'])}) |"
+            f" {r['untested']} | {agreement(r['eq'], r['cells'])} |"
         )
     t = totals
     lines.append(
         f"| **Total** | {t['reg']} | {t['impl']} | {pct(t['impl'], t['reg'])} | {t['seen']} |"
         f" {t['seen_impl']} | {pct(t['seen_impl'], t['seen'])} |"
-        f" {t['eq']}/{t['cells']} ({pct(t['eq'], t['cells'])}) |"
+        f" {t['untested']} | {agreement(t['eq'], t['cells'])} |"
     )
     lines += [
         "",
@@ -210,22 +247,28 @@ def main():
             "seen_impl": len([n for n in filled if n in impl]),
             "eq": sum(stage0[n][0] + flows[n][0] for n in mine),
             "cells": sum(stage0[n][1] + flows[n][1] for n in mine),
+            "untested": sum(1 for n in mine if stage0[n][1] + flows[n][1] == 0),
         }
         rows.append(r)
         if r["reg"] and not r["seen"]:
             absent.append(name)
         totals.update({k: v for k, v in r.items() if isinstance(v, int)})
-    body = render(version, files, rows, totals, unregistered, absent)
+    body = render(version, files, rows, totals, unregistered, absent, first)
     head = subprocess.check_output(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT)
     commit = head.decode().strip()
     out = Path(args.out)
     old = out.read_text().splitlines() if out.exists() else []
-    old_body = [line for line in old if not line.startswith(DATE_PREFIX)]
+    stamps = [line for line in old if line.startswith(DATE_PREFIX)]
+    old_body = [line for line in old if not line.startswith((DATE_PREFIX, PREVIOUS_PREFIX))]
     if old_body[: len(body)] == body and len(old_body) == len(body) + 1:
         print(f"{out}: numbers unchanged")
         return
     stamp = f"{DATE_PREFIX}{datetime.date.today().isoformat()} at commit `{commit}`."
-    out.write_text("\n".join([*body, "", stamp]) + "\n")
+    tail = ["", stamp]
+    if stamps:
+        # Keep the previous measurement identifiable (date and revision) next to the new one.
+        tail.append(f"{PREVIOUS_PREFIX}{stamps[0].removeprefix(DATE_PREFIX)}")
+    out.write_text("\n".join([*body, *tail]) + "\n")
     fields = f"{totals['impl']}/{totals['reg']} fields"
     print(f"{out}: updated ({fields}, {totals['eq']}/{totals['cells']} cells)")
 

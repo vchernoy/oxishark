@@ -144,5 +144,14 @@ class Captures(unittest.TestCase):
             self.assertEqual(names, ["a_b_y.pcapng", "a_b_z.pcap.gz", "a_x.pcap"])
 
 
+class Markdown(unittest.TestCase):
+    def test_near_perfect_is_not_rounded_to_100(self):
+        stats = collections.Counter({"matched rows": 99999, "equal": 99999, "cells": 100000})
+        text = compare.markdown({"conn": stats}, [])
+        self.assertIn("99999/99999 (100.00%)", text)
+        self.assertIn("99999/100000 (>99.99%)", text)
+        self.assertNotIn("99999/100000 (100.00%)", text)
+
+
 if __name__ == "__main__":
     unittest.main()
