@@ -22,6 +22,8 @@ pub(crate) struct Spec {
     json: Option<bool>,
     /// `--ox-fingerprints`.
     fingerprints: bool,
+    /// `--ox-log-strict`: a requested log without rows, whose file is there from an earlier run, fails the run.
+    strict: bool,
 }
 
 impl Spec {
@@ -55,6 +57,11 @@ impl Spec {
     /// `--ox-fingerprints`: the columns that `oxiwatch --fingerprints` adds.
     pub(crate) fn add_fingerprints(&mut self) {
         self.fingerprints = true;
+    }
+
+    /// `--ox-log-strict`.
+    pub(crate) fn add_strict(&mut self) {
+        self.strict = true;
     }
 
     fn add(&mut self, value: &str) -> Result<(), String> {
@@ -113,7 +120,9 @@ impl Spec {
             } else if self.fingerprints {
                 Err("--ox-fingerprints requires --ox-log or --ox-rules")
             } else {
-                Err("--ox-log-dir and --ox-log-format require --ox-log or --ox-rules")
+                Err(
+                    "--ox-log-dir, --ox-log-format and --ox-log-strict require --ox-log or --ox-rules",
+                )
             };
         }
         if o.follow.is_some() {
@@ -253,7 +262,9 @@ impl<'a> Run<'a> {
             };
         }
         let mut result = Ok(());
+        let mut empty: Vec<&str> = names.clone();
         for log in chosen {
+            empty.retain(|n| *n != log.spec.path);
             if let Err(e) = log.save(self.spec.dir(), &self.opened, json) {
                 let kind = if self.alone { "" } else { "warning: " };
                 eprintln!("oxishark: {kind}cannot write a log: {e}");
@@ -262,7 +273,30 @@ impl<'a> Run<'a> {
                 }
             }
         }
+        if self.stale(&empty) {
+            result = Err(ExitCode::from(2));
+        }
         result
+    }
+
+    /// Says which requested logs have no rows in this run although their file is in the directory, an
+    /// older one that is left as it is. `true` when `--ox-log-strict` makes that a failure.
+    fn stale(&self, empty: &[&str]) -> bool {
+        let dir = self.spec.dir();
+        let mut found = false;
+        for name in empty {
+            let path = dir.join(format!("{name}.log"));
+            if path.symlink_metadata().is_err() {
+                continue;
+            }
+            found = true;
+            let kind = if self.spec.strict { "error" } else { "warning" };
+            eprintln!(
+                "oxishark: {kind}: {name}.log has no rows in this run and was not written; {} is from an earlier run and is left as it is",
+                path.display()
+            );
+        }
+        found && self.spec.strict
     }
 }
 

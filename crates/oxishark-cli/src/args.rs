@@ -1071,6 +1071,10 @@ fn ox_log<'a>(
         opts.ox_log.add_fingerprints();
         return Ok(());
     }
+    if name == "ox-log-strict" && inline.is_none() {
+        opts.ox_log.add_strict();
+        return Ok(());
+    }
     let value = inline
         .or_else(|| it.next().map(String::as_str))
         .ok_or_else(|| bad(format!("option requires an argument: {name}")))?;

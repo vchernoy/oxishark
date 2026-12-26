@@ -57,6 +57,7 @@ complete -c oxishark -l ox-rules -r -F
 complete -c oxishark -l ox-fingerprints
 complete -c oxishark -l ox-log-dir -x -a '(__fish_complete_directories)'
 complete -c oxishark -l ox-log-format -x -a 'tsv json'
+complete -c oxishark -l ox-log-strict
 complete -c oxishark -s d -x -a '(oxishark --complete-decode-as (commandline -ct))'
 function __oxishark_glossary
     set -l text (commandline -ct)
