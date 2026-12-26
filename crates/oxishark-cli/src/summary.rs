@@ -139,15 +139,21 @@ impl Summary {
         }
     }
 
-    fn render(&self, evicted: u64) -> Vec<u8> {
+    fn render(&self, lost: &oxishark_core::LostState) -> Vec<u8> {
+        let evicted = lost.tcp_conversations;
         let mut out = Vec::new();
         let truncated = self.omitted_udp != 0
             || self.omitted_frames != 0
             || self.event_count > self.events.len() as u64;
         let _ = write!(
             out,
-            r#"{{"schema_version":"1","truncated":{truncated},"flow_evictions":{evicted},"capture":{{"frames":{},"wire_bytes":{},"captured_bytes":{},"#,
-            self.frames, self.wire, self.captured
+            r#"{{"schema_version":"1","truncated":{truncated},"flow_evictions":{evicted},"lost_state":{{"tcp_conversations":{evicted},"pending_pings":{},"pending_dns":{},"udp_conversations":{}}},"capture":{{"frames":{},"wire_bytes":{},"captured_bytes":{},"#,
+            lost.pending_pings,
+            lost.pending_dns,
+            lost.udp_conversations,
+            self.frames,
+            self.wire,
+            self.captured
         );
         if let Some((lo, hi)) = self.range {
             let _ = write!(
@@ -218,7 +224,7 @@ pub(crate) fn run(path: &str) -> ExitCode {
     match super::sink(
         std::io::stdout()
             .lock()
-            .write_all(&summary.render(flows.evicted())),
+            .write_all(&summary.render(&flows.lost())),
     ) {
         super::Sink::Failed(code) => code,
         // The same message and status as `-T fields` for a capture that stops early (#798, #915).
@@ -252,7 +258,10 @@ fn independent_limits_preserve_totals_and_existing_streams() {
     assert_eq!(summary.streams.get(&0).map(|c| c.last), Some(102));
     assert_eq!(summary.range, Some((0, 101_000_000_000)));
     assert_eq!((summary.wire, summary.captured), (10200, 1020));
-    assert!(String::from_utf8_lossy(&summary.render(0)).contains("\"truncated\":true"));
+    assert!(
+        String::from_utf8_lossy(&summary.render(&oxishark_core::LostState::default()))
+            .contains("\"truncated\":true")
+    );
 }
 
 #[test]
@@ -282,5 +291,8 @@ fn udp_limit_preserves_reverse_direction() {
             .map(|c| (c.last, c.frames, c.wire)),
         Some((102, 2, 120))
     );
-    assert!(String::from_utf8_lossy(&summary.render(0)).contains("\"truncated\":true"));
+    assert!(
+        String::from_utf8_lossy(&summary.render(&oxishark_core::LostState::default()))
+            .contains("\"truncated\":true")
+    );
 }

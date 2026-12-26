@@ -6,14 +6,40 @@ capture. oxishark keeps a limited amount, so a huge capture does not use up the 
 limit is reached, the conversations seen longest ago are forgotten (evicted). A later packet of a
 forgotten conversation starts a new one.
 
-An export does not say that this happened: its rows and exit status look normal. Ask with
-`oxishark summary` and the same limits:
+The rows of an export look normal, so oxishark says it on the standard error, once, after the
+output: how many conversations (and other items, see the end of this page) it forgot and which
+fields can be incomplete. The standard output and the exit status are the same as without the
+message. `-Q` silences the message.
 
-```sh
-oxishark summary big.pcap | jq .flow_evictions
+```text
+oxishark: warning: to stay within its memory limits oxishark forgot 2 TCP conversations; ...
 ```
 
-- `0`: no TCP conversation was forgotten.
+The count is of forgotten items, not of changed rows; a run that reads only fields of the packet
+itself (`frame.*`, addresses, ports, flags) forgets nothing and prints nothing. A run with nothing
+forgotten is quiet and does not read the capture a second time: the check is five counters read at
+the end (1,000,000 packets of the example below: 0.9 s and 13 MiB with and without the option).
+
+For automation, `--ox-strict` makes a run that forgot something exit with status **20** after it
+wrote all its output (rows already streamed to a pipe stay written):
+
+```sh
+OXISHARK_MAX_FLOWS=1 oxishark --ox-strict -r tcp_eviction.pcap -T fields -e tcp.stream -e http.host
+echo $?    # 20; with OXISHARK_MAX_FLOWS=2 or 0: 0 and no message
+```
+
+Without the option the exit status is the one it always was. Real failures keep their own status
+and win: a read error or a capture cut short (2, or 14 when imitating tshark 4.6), a write error, a
+bad option. In those cases the message is still printed when something was forgotten before the
+failure, and the failure status is returned, never 20. The same works for a capture read from a
+pipe (`-r -`), where a second run is not possible. To see the counts without the rows, ask
+`oxishark summary` with the same limits:
+
+```sh
+oxishark summary big.pcap | jq .lost_state
+```
+
+- `flow_evictions` and `lost_state.tcp_conversations` are `0`: no TCP conversation was forgotten.
 - Anything else: the export can differ from tshark's in the fields listed below. Run both commands
   again with more room.
 
@@ -79,20 +105,28 @@ Everything read from the packet alone stays the same: `frame.*`, addresses, port
 - **Packets are missing from the capture.** `tcp.analysis.lost_segment` marks the gap; `summary`
   lists it under `events` and `flow_evictions` stays 0.
 
-## Limits of the counter
+## Other forgotten state
 
-`flow_evictions` covers TCP conversations. Other memories have limits too, and nothing counts them yet
-([#799](https://github.com/vchernoy/oxishark/issues/799)):
+`flow_evictions` covers TCP conversations. The same message and `oxishark summary` (`lost_state`)
+also count what the other bounded memories dropped
+([#799](https://github.com/vchernoy/oxishark/issues/799)); each number counts dropped items, not
+changed rows:
 
-- **Pairs of packets:** pings and DNS queries that wait for an answer (`icmp.resp_to`,
-  `dns.response_to`). `OXISHARK_MAX_FLOWS` limits each of the two.
-- **UDP conversations** (`udp.stream`): about a million, fixed.
-- **Unfinished IP fragments** (IPv4 and IPv6): 4,096 datagrams, 32 MiB or 524,288 fragments, fixed. The datagrams
-  started first are dropped; one that alone holds over 1 MiB or 65,536 fragments goes before them.
+- **`pending_pings`**: echo requests waiting for a reply, dropped at `OXISHARK_MAX_FLOWS`. The reply
+  then has no `icmp.resp_to` and `icmp.resptime`.
+- **`pending_dns`**: DNS queries without an answer when the table of transactions
+  (`OXISHARK_MAX_FLOWS`) is emptied. The answer then has no `dns.response_to` and `dns.time`.
+- **`udp_conversations`**: UDP conversations forgotten when the table of about a million is
+  emptied; `udp.stream` starts new numbers. The limit is fixed.
+- **`ip_datagrams`** (the export message only, not `summary`, which does not reassemble IP
+  fragments): unfinished IPv4 and IPv6 datagrams dropped at 4,096 datagrams, 32 MiB or 524,288
+  fragments, fixed. The datagrams started first are dropped; one that alone holds over 1 MiB or 65,536
+  fragments goes before them.
 - **One HTTP message:** it is given up when its headers are longer than 256 KiB, and `tcp.segment`
-  lists at most 65,536 segments. Both are fixed. A body or a chunk may have any length.
+  lists at most 65,536 segments. Both are fixed and not counted. A body or a chunk may have any length.
 
-The web page uses the default limits and does not show the counter.
+The web page uses the default limits. Its `Session.lost_state()` returns the same five counts as
+JSON; the page does not show them yet.
 
 `python3 tools/oracle/eviction.py` checks this page's example, including the comparison with tshark;
 CI runs it on every change.

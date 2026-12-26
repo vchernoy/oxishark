@@ -1203,6 +1203,22 @@ impl Session {
         js_num(self.store.summary_bytes() as u64)
     }
 
+    /// What the bounded memories of the analysis dropped so far, as JSON (#799): the counts of
+    /// `tcp_conversations`, `pending_pings`, `pending_dns`, `udp_conversations` and `ip_datagrams`.
+    /// All zero means the analysis fields are as complete as tshark's.
+    #[must_use]
+    pub fn lost_state(&self) -> String {
+        let l = self.flows.lost();
+        format!(
+            r#"{{"tcp_conversations":{},"pending_pings":{},"pending_dns":{},"udp_conversations":{},"ip_datagrams":{}}}"#,
+            l.tcp_conversations,
+            l.pending_pings,
+            l.pending_dns,
+            l.udp_conversations,
+            l.ip_datagrams
+        )
+    }
+
     /// Turns the use of the summaries on (the default) or off: off, every scan dissects every
     /// frame, as before the summaries existed. The results are the same.
     pub fn set_summary(&mut self, on: bool) {

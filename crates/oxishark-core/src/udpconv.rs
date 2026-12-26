@@ -37,6 +37,8 @@ type Endpoint = (Addr, u16);
 pub(crate) struct UdpConvs {
     map: HashMap<(Endpoint, Endpoint), Conv>,
     next: u32,
+    /// Conversations forgotten because the table was full.
+    dropped: u64,
 }
 
 /// The fields a UDP header gets from its conversation.
@@ -51,6 +53,11 @@ pub(crate) struct Note {
 }
 
 impl UdpConvs {
+    /// Conversations forgotten so far because the table was full.
+    pub(crate) fn dropped(&self) -> u64 {
+        self.dropped
+    }
+
     /// Takes the UDP header of the frame at `ts` (nanoseconds).
     pub(crate) fn observe(&mut self, h: &Header, ts: i64) -> Note {
         let key = if h.src <= h.dst {
@@ -59,6 +66,7 @@ impl UdpConvs {
             (h.dst, h.src)
         };
         if self.map.len() >= MAX_CONVERSATIONS && !self.map.contains_key(&key) {
+            self.dropped += self.map.len() as u64;
             self.map.clear();
         }
         let next = &mut self.next;
@@ -115,5 +123,35 @@ impl Note {
             .filter(|(name, _)| f.wants_field(name))
             .collect();
         f.0.splice(at..at, kept);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_full_table_that_is_cleared_counts_the_conversations_it_forgot() {
+        let mut table = UdpConvs::default();
+        let a = Addr::new(&[10, 0, 0, 1]).unwrap_or_default();
+        let b = Addr::new(&[10, 0, 0, 2]).unwrap_or_default();
+        let header = |port: u16| Header {
+            src: (a, port),
+            dst: (b, 53),
+            quoted: false,
+            timed: true,
+        };
+        let total = u32::try_from(MAX_CONVERSATIONS).unwrap_or(u32::MAX);
+        for n in 0..total {
+            let (hi, lo) = (n >> 16, n & 0xffff);
+            let mut h = header(u16::try_from(lo).unwrap_or(0));
+            h.dst.1 = u16::try_from(hi).unwrap_or(0);
+            table.observe(&h, 1);
+        }
+        assert_eq!(table.dropped(), 0);
+        let mut h = header(1);
+        h.dst.1 = 0xffff;
+        table.observe(&h, 2);
+        assert_eq!(table.dropped(), u64::from(total));
     }
 }

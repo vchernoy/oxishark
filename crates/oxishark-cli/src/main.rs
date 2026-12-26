@@ -56,6 +56,7 @@ const USAGE: &str = "usage: oxishark -i <interface> [-f <capture filter>] [-s <l
        oxishark -G dissector-tables|dissectors|decodes|heuristic-decodes|values\n\
        oxishark -r <file|-> --export-objects http,<dir> [-q]   (HTTP bodies to files, named as tshark names them)\n\
        oxishark -r <file|-> [--ox-log all|<log>,...] [--ox-rules <file>]... [--ox-fingerprints] [--ox-log-dir <dir>|-] [--ox-log-format tsv|json] [-q | -T ...]   (Zeek-style logs: conn.log, dns.log, ...; notice.log from alert rules)\n\
+       oxishark -r <file|-> --ox-strict [-T ...]   (exit status 20 when analysis state was dropped to stay within memory limits, see docs/tcp-history.md)\n\
        oxishark --completions bash|zsh|fish\n\
        oxishark -nr <capture> -T psml [-Y <filter>]   (ARP, echo packets, UDP data and simple DNS queries)\n\
        oxishark summary <file|->   (JSON capture overview)\n\
@@ -814,15 +815,96 @@ fn preamble(out: &mut impl Write, row: &mut Vec<u8>, o: &Options) -> Sink {
     sink(out.write_all(row))
 }
 
-#[allow(clippy::too_many_lines)]
+/// The exit status of `--ox-strict` when nothing else failed and analysis state was dropped.
+const STATE_LOST_EXIT: u8 = 20;
+
+/// Says on the standard error what the run could not keep (once, after the output), and turns an
+/// otherwise successful exit into [`STATE_LOST_EXIT`] with `--ox-strict`. A failure of the run
+/// (read, write, truncated capture) keeps its own status.
+fn state_report(o: &Options, lost: &oxishark_core::LostState, code: ExitCode) -> ExitCode {
+    if lost.is_empty() {
+        return code;
+    }
+    if !o.silent {
+        eprintln!("{}", state_message(lost));
+    }
+    if o.strict_state && code == ExitCode::SUCCESS {
+        return ExitCode::from(STATE_LOST_EXIT);
+    }
+    code
+}
+
+/// The diagnostic line: what was dropped and which results can be incomplete. The counts are of
+/// dropped items; the number of changed rows is not known.
+fn state_message(lost: &oxishark_core::LostState) -> String {
+    let mut parts = Vec::new();
+    let mut fields = Vec::new();
+    let mut add = |n: u64, what: &str, affects: &'static str| {
+        if n != 0 {
+            parts.push(format!("{n} {what}"));
+            fields.push(affects);
+        }
+    };
+    add(
+        lost.tcp_conversations,
+        "TCP conversations",
+        "tcp.stream, tcp.seq, tcp.analysis.*, tcp.reassembled.* and the HTTP, DNS and TLS fields read from reassembled TCP data",
+    );
+    add(
+        lost.pending_pings,
+        "pings waiting for a reply",
+        "icmp.resp_to and icmp.resptime",
+    );
+    add(
+        lost.pending_dns,
+        "DNS queries waiting for an answer",
+        "dns.response_to and dns.time",
+    );
+    add(lost.udp_conversations, "UDP conversations", "udp.stream");
+    add(
+        lost.ip_datagrams,
+        "unfinished IP datagrams",
+        "ip.reassembled_in and the reassembled data",
+    );
+    format!(
+        "oxishark: warning: to stay within its memory limits oxishark forgot {}; the output is complete for what each packet shows by itself, but these fields can be incomplete or different from a run with enough room: {}. Raise OXISHARK_MAX_FLOWS, OXISHARK_MAX_SEGMENTS or OXISHARK_MAX_REASM_BYTES (0 removes a limit) and run again; --ox-strict makes this exit with status {STATE_LOST_EXIT}.",
+        parts.join(", "),
+        fields.join("; ")
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
 fn stream(
     o: &Options,
     path: &str,
+    reader: Reader,
+    display_filter: Option<&oxishark_filter::Filter>,
+    clock: hex::Clock,
+    selection: Option<&two_pass::Selection>,
+    logs: Option<ox_log::Run<'_>>,
+) -> ExitCode {
+    let mut lost = oxishark_core::LostState::default();
+    let code = stream_run(
+        (o, path),
+        reader,
+        display_filter,
+        clock,
+        selection,
+        logs,
+        &mut lost,
+    );
+    state_report(o, &lost, code)
+}
+
+#[allow(clippy::too_many_lines)]
+fn stream_run(
+    (o, path): (&Options, &str),
     mut reader: Reader,
     display_filter: Option<&oxishark_filter::Filter>,
     mut clock: hex::Clock,
     selection: Option<&two_pass::Selection>,
     mut logs: Option<ox_log::Run<'_>>,
+    lost: &mut oxishark_core::LostState,
 ) -> ExitCode {
     let stats = match start_stats(o, &mut reader) {
         Ok(stats) => stats,
@@ -946,6 +1028,7 @@ fn stream(
                     fr.number = seen % u64::from(interval) + 1;
                     if seen != 0 && fr.number == 1 {
                         eprintln!("resetting session.");
+                        lost.add(&flows.lost());
                         flows = new_flows(o, limits);
                         flows.set_plan(dissection.flow_plan.clone());
                         if let Some(ssdp) = &mut dissection.ssdp {
@@ -1153,6 +1236,7 @@ fn stream(
             Err(e) => {
                 let _ = out.flush();
                 eprintln!("oxishark: {}", read_error(path, &e));
+                lost.add(&flows.lost());
                 // As tshark does, keep what was read so far as a complete file.
                 if let Some(mut writer) = capture {
                     writer.end_early(&reader);
@@ -1164,6 +1248,7 @@ fn stream(
             }
         }
     }
+    lost.add(&flows.lost());
     stats.finish();
     if let Some(export) = &mut export {
         export.finish();

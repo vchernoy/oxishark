@@ -86,6 +86,8 @@ impl Match {
 pub(crate) struct Pairs {
     map: HashMap<(Ends, bool, u16), Entry>,
     max: usize,
+    /// Queries still waiting for an answer that were dropped because of the limit.
+    dropped: u64,
 }
 
 /// A flag the way `-T fields` prints it: 4.0 writes 1.
@@ -98,7 +100,13 @@ impl Pairs {
         Self {
             map: HashMap::new(),
             max: max.max(1),
+            dropped: 0,
         }
+    }
+
+    /// Queries without an answer that were dropped so far to stay within the limit.
+    pub(crate) fn dropped(&self) -> u64 {
+        self.dropped
     }
 
     /// What the messages of a frame get from the ones before it, in message order.
@@ -117,6 +125,7 @@ impl Pairs {
         let llmnr = f.compat().is_46() && f.chain().contains(&"llmnr");
         for tx in txs {
             if self.map.len() >= self.max {
+                self.dropped += self.map.values().filter(|e| e.response.is_none()).count() as u64;
                 self.map.clear();
             }
             // Both directions share a conversation. In LLMNR (4.6) the conversation is the asker's
