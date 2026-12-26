@@ -399,33 +399,106 @@ fn rows_of_a_pipe() {
     assert_eq!(run.finish().0, Some(0));
 }
 
-/// Rules are evaluated at the end, on the rows in the order of a file.
+const MANY: &str = "rule Test::Many {\n log conn\n where proto == tcp\n group id.orig_h\n above 10\n \
+                    msg \"{id.orig_p} is one of {n}\"\n}\n";
+
+/// An alert is written with the row that makes it true, while the capture goes on, and never again.
 #[test]
-fn rules_at_the_end() {
+fn alerts_while_the_capture_runs() {
     let mut packets = Vec::new();
     for port in 0..12 {
-        packets.extend(tcp(0, 2000 - port));
+        packets.extend(tcp(0, 2000 + port));
     }
     packets.push((20, udp(1002)));
     let fake = Fake::new("dumpcap", STAY, &pcap(&packets));
-    std::fs::write(
-        fake.dir.join("a.rules"),
-        "rule Test::Many {\n log conn\n where proto == tcp\n group id.orig_h\n above 10\n \
-         msg \"{id.orig_p} is one of {n}\"\n}\n",
-    )
-    .unwrap();
-    let run = fake.spawn(&["-i", "lo", "--rules", "a.rules", "-d", "live"]);
-    fake.wait_for_rows("live/conn.log", 12);
-    assert_eq!(fake.read("live/notice.log"), "");
+    std::fs::write(fake.dir.join("a.rules"), MANY).unwrap();
+    let mut run = fake.spawn(&["-i", "lo", "--rules", "a.rules", "-d", "live"]);
+    fake.wait_for_rows("live/notice.log", 1);
+    assert!(run.is_running());
+    let before = fake.read("live/notice.log");
+    assert!(before.starts_with("#separator") && !before.contains("#close"));
     run.signal("-INT");
     let (code, err) = run.finish();
     assert_eq!(code, Some(0), "{err}");
-    assert!(err.contains("kept in memory (conn)"), "{err}");
+    assert_eq!(err, "Capturing on 'lo'\n73 packets captured\n");
+    let after = fake.read("live/notice.log");
+    let end = after.strip_prefix(&before).unwrap();
+    assert!(end.starts_with("#close\t") && end.lines().count() == 1);
     let (code, _, err) = fake.run(&["-r", "in.pcap", "--rules", "a.rules"]);
     assert_eq!((code, err.as_str()), (Some(0), ""));
-    let notices = fake.read("live/notice.log");
-    assert_eq!(rows(&notices).len(), 1, "{notices}");
-    assert_eq!(rows(&notices), rows(&fake.read("notice.log")));
+    assert_eq!(rows(&after), rows(&fake.read("notice.log")));
+    // The alerts alone, on the standard output and from a file.
+    for json in [&[][..], &["--json"]] {
+        let args = [
+            "-r", "in.pcap", "--rules", "a.rules", "--stdout", "--log", "notice",
+        ];
+        let file = fake.run(&[&args[..], json].concat());
+        let live = fake.run(&[&args[..], json, &["-l"]].concat());
+        assert_eq!(rows(&live.1), rows(&file.1));
+        assert_eq!((live.0, live.2.as_str()), (Some(0), ""));
+        assert_eq!(rows(&live.1).len(), 1);
+    }
+}
+
+/// A port scan on the loopback interface, captured with `dumpcap` if that is possible (as in
+/// [`loopback_with_the_installed_programs`]): the alert comes while the capture is open.
+#[test]
+fn a_port_scan_on_the_loopback_interface() {
+    let required = std::env::var("OXISHARK_REQUIRE_CAPTURE").unwrap_or_default();
+    let mut path = std::env::split_paths(&std::env::var_os("PATH").unwrap()).collect::<Vec<_>>();
+    path.extend(["/usr/sbin", "/usr/local/sbin", "/sbin"].map(PathBuf::from));
+    let Some(program) = path.iter().map(|d| d.join("dumpcap")).find(|p| p.is_file()) else {
+        assert!(!required.contains("dumpcap"), "not installed");
+        eprintln!("skipped: dumpcap is not installed");
+        return;
+    };
+    // Ports that nobody listens on: they were free a moment ago.
+    let free = || std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let ports: Vec<u16> = [(); 8]
+        .map(|()| free())
+        .iter()
+        .map(|l| l.local_addr().unwrap().port())
+        .collect();
+    let filter: Vec<_> = ports.iter().map(|p| format!("tcp port {p}")).collect();
+    let body = format!("exec '{}' \"$@\"", program.display());
+    let fake = Fake::new("dumpcap", &body, &[]);
+    let rules = concat!(env!("CARGO_MANIFEST_DIR"), "/rules/builtin.rules");
+    let interface = if cfg!(target_os = "linux") {
+        "lo"
+    } else {
+        "lo0"
+    };
+    let filter = filter.join(" or ");
+    let mut run = fake.spawn(&[
+        "-i", interface, "-f", &filter, "--rules", rules, "-d", "live",
+    ]);
+    let deadline = Instant::now() + PATIENCE;
+    while !fake.dir.join("live/conn.log").exists() {
+        if !run.is_running() {
+            let (_, err) = run.finish();
+            assert!(!required.contains("dumpcap"), "{err}");
+            eprintln!("skipped: no capture on {interface}:\n{err}");
+            return;
+        }
+        assert!(Instant::now() < deadline, "the capture does not begin");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let start = Instant::now();
+    for port in &ports {
+        assert!(std::net::TcpStream::connect(("127.0.0.1", *port)).is_err());
+    }
+    fake.wait_for_rows("live/notice.log", 2);
+    eprintln!("the alerts came {:?} after the scan began", start.elapsed());
+    assert!(run.is_running());
+    let log = fake.read("live/notice.log");
+    assert!(
+        log.contains("\tScan::Port_Scan\t127.0.0.1 scanned at least 6 ports in 60s\t"),
+        "{log}"
+    );
+    run.signal("-INT");
+    let (code, err) = run.finish();
+    assert_eq!(code, Some(0), "{err}");
+    assert_eq!(rows(&fake.read("live/notice.log")), rows(&log));
 }
 
 /// The installed programs on the loopback interface, with a request of this test only. A program that

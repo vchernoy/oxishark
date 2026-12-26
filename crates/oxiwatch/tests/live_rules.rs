@@ -365,7 +365,8 @@ fn random_logs() {
                 .collect();
             times.sort_by(f64::total_cmp);
             let quiet: f64 = own
-                .last()
+                .into_iter()
+                .next_back()
                 .map(|r| cell(&SPEC, r, "suppress_for").parse().unwrap())
                 .unwrap();
             assert!(
@@ -377,4 +378,154 @@ fn random_logs() {
         same += usize::from(texts(&raised) == texts(&file));
     }
     assert!(alerts > 5000 && same > 80, "{alerts} {same}");
+}
+
+/// A row of a rejected connection at `ts`, in microseconds.
+fn rejected(ts: u64, from: &str, port: u64) -> Row {
+    let cells = [
+        ("ts", format!("{}.{:06}", ts / 1_000_000, ts % 1_000_000)),
+        ("uid", format!("C{ts}")),
+        ("id.orig_h", from.to_owned()),
+        ("id.orig_p", "1000".into()),
+        ("id.resp_h", "10.0.0.9".into()),
+        ("id.resp_p", port.to_string()),
+        ("proto", "tcp".into()),
+        ("conn_state", "REJ".into()),
+        ("orig_bytes", "10".into()),
+    ];
+    row(&log::SPEC, &cells)
+}
+
+/// The rows of an endless capture are forgotten once no later row can need them, and found while one
+/// can.
+#[test]
+fn what_is_kept_does_not_grow() {
+    let text = format!(
+        "{BUILTIN}
+         rule T::Pair {{ first conn where id.resp_p == 1; then conn where id.resp_p == 2
+                        by id.orig_h; within 1m }}
+         rule T::Fixed {{ group id.orig_h; count distinct id.resp_p; above 1000; window 1m fixed }}
+         rule T::Seen {{ group id.orig_h; above 0; window 1m; suppress 10m }}
+         rule T::Two {{ log notice; group src; count distinct note; above 5; window 10m }}"
+    );
+    let rules = Rules::parse(&text).unwrap();
+    let mut live = Live::new(&rules);
+    let mut kept = Vec::new();
+    // Two rows a second for a day, each from another host than the last thousands.
+    for i in 0..180_000_u64 {
+        let ts = START + i * 500_000;
+        let from = format!("10.{}.{}.{}", i >> 16 & 255, i >> 8 & 255, i & 255);
+        live.row(&log::SPEC, &rejected(ts, &from, 1 + i % 3), ts * 1000);
+        if i % 1000 == 0 {
+            kept.push(live.kept());
+        }
+    }
+    assert_eq!(live.warnings().count(), 0);
+    let (early, late) = kept.split_at(kept.len() / 10);
+    let (early, late) = (early.iter().max().unwrap(), late.iter().max().unwrap());
+    assert!(10 * late <= 11 * early, "{late} {early}");
+    assert!(*late < 20_000_000, "{late}");
+}
+
+/// Rows that come up to ten minutes late are still put together, with those of a scan long over.
+#[test]
+fn late_by_minutes() {
+    let rules = Rules::parse(BUILTIN).unwrap();
+    let mut live = Live::new(&rules);
+    let mut raised = Vec::new();
+    for k in 0..6 {
+        // The scan is in the first second; each row comes 100 s after the one before.
+        let ts = START + (5 - k) * 100_000;
+        let now = START + k * 100_000_000;
+        assert!(raised.is_empty());
+        raised.extend(live.row(&log::SPEC, &rejected(ts, "10.0.0.1", k), now * 1000));
+        for i in 0..100 {
+            let ts = now + i * 1_000_000;
+            let other = rejected(ts, &format!("10.1.0.{i}"), 80);
+            assert!(live.row(&log::SPEC, &other, ts * 1000).is_empty());
+        }
+    }
+    let names: Vec<_> = raised.iter().map(|r| cell(&SPEC, r, "note")).collect();
+    assert_eq!(names, ["Scan::Port_Scan", "Conn::Repeated_Failures"]);
+    // At the time at which the scan went over the threshold, with the text of the row that came last.
+    let first = &raised[0];
+    assert_eq!(cell(&SPEC, first, "ts"), "1700000000.500000");
+    assert_eq!(cell(&SPEC, first, "sub"), "last target 10.0.0.9:5");
+}
+
+/// Rules with thresholds that are never reached, under a flood: the limit holds, it is said, and what
+/// is new is still found.
+#[test]
+fn a_limit_for_each_rule() {
+    for (rule, warned) in [
+        (
+            "group id.orig_h; count distinct id.resp_p; above 1000000; window 1d",
+            true,
+        ),
+        ("group id.orig_h, id.orig_p; above 9; window 1d", true),
+        (
+            "group id.resp_h; sum orig_bytes; above 1e12; window 1d",
+            true,
+        ),
+        ("group id.orig_h; above 9; window 1ms fixed", true),
+        ("count distinct id.resp_p; above 1e9", true),
+        ("above 1e9", false),
+        ("group id.orig_h; above 9", true),
+        ("group id.orig_h; above 0; suppress 30d", true),
+        ("above 0; suppress 0", false),
+        ("above 1; window 1us; suppress 1us", false),
+    ] {
+        let rules = Rules::parse(&format!("rule T::A {{ {rule} }}")).unwrap();
+        check_limit(&rules, rule, warned);
+    }
+    for (by, warned) in [("id.orig_h", true), ("uid", true)] {
+        let text = format!(
+            "rule T::A {{ first conn where id.resp_p == 1; then conn where id.resp_p != 1
+                          by {by}; within 1d }}"
+        );
+        check_limit(&Rules::parse(&text).unwrap(), &text, warned);
+    }
+}
+
+fn check_limit(rules: &Rules, name: &str, warned: bool) {
+    const LIMIT: usize = 1 << 20;
+    let mut live = Live::new(rules).with_limit(LIMIT);
+    let start = std::time::Instant::now();
+    for i in 0..60_000_u64 {
+        // Many at one time, and some much later or earlier than others.
+        let ts = START + i / 100 * 1000 + i % 7 / 6 * 5_000_000;
+        let from = format!("10.1.{}.{}", i >> 8 & 255, i & 255);
+        live.row(&log::SPEC, &rejected(ts, &from, i % 50_000), ts * 1000);
+        assert!(live.kept() <= LIMIT, "{name}");
+    }
+    assert!(
+        start.elapsed().as_secs() < 60,
+        "{name}: {:?}",
+        start.elapsed()
+    );
+    let warnings: Vec<_> = live.warnings().collect();
+    assert_eq!(warnings.len(), usize::from(warned), "{name}: {warnings:?}");
+    assert!(
+        warnings.iter().all(|w| w.starts_with("rule T::A: ")),
+        "{warnings:?}"
+    );
+}
+
+/// One host with a hundred thousand rows in a window, half of which come late: each costs little.
+#[test]
+fn large_groups_are_cheap() {
+    let rules = Rules::parse(
+        "rule T::Sum { sum orig_bytes; above 1e12; window 1h }
+         rule T::Ports { count distinct uid; above 1e9; window 1h }",
+    )
+    .unwrap();
+    let mut live = Live::new(&rules);
+    let start = std::time::Instant::now();
+    for i in 0..100_000_u64 {
+        let late = if i % 2 == 0 { 0 } else { i % 101 * 5_000_000 };
+        let ts = START + 600_000_000 + i * 10_000 - late;
+        let now = START + 600_000_000 + i * 10_000;
+        live.row(&log::SPEC, &rejected(ts, "10.0.0.1", 1), now * 1000);
+    }
+    assert!(start.elapsed().as_secs() < 60, "{:?}", start.elapsed());
 }
