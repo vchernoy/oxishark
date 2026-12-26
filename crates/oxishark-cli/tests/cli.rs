@@ -2158,7 +2158,7 @@ fn copying_a_file_with_w_keeps_every_packet() {
         )
         .1
     };
-    for input in [sample_pcap(), commented_pcapng()] {
+    for (input, numbers) in [(sample_pcap(), "1\n2\n"), (commented_pcapng(), "1\n")] {
         for path in [&fast, &slow] {
             let _ = std::fs::remove_file(path);
         }
@@ -2172,7 +2172,7 @@ fn copying_a_file_with_w_keeps_every_packet() {
         let (copy, full) = (std::fs::read(&fast).unwrap(), std::fs::read(&slow).unwrap());
         assert_eq!(copy, full);
         assert_eq!(rows(&fast), rows(&slow));
-        assert!(!rows(&fast).is_empty());
+        assert_eq!(rows(&fast), numbers);
         // The packets stay what they were: a copy of the copy is the same again.
         let again = dir.join("again");
         let _ = std::fs::remove_file(&again);
