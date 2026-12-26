@@ -307,6 +307,40 @@ mod tests {
         }
     }
 
+    /// Repeated records without a timestamp must not stall the streaming sweep.
+    #[test]
+    fn zero_times_do_not_hold_back_quiet_connections() {
+        const START: u64 = 1_700_000_000 * SECOND;
+        for every in [1, 5, 10] {
+            let mut stream = Stream::new(false);
+            let mut logs = Logs::default();
+            let mut rows = Vec::new();
+            for i in 0..2000_u16 {
+                let at = START + u64::from(i) * SECOND;
+                // One busy connection, one new timed connection, and (regularly) one
+                // distinct connection whose record has no capture timestamp.
+                for (ts, port) in [(at, 1), (at, 1000 + i)]
+                    .into_iter()
+                    .chain((i % every == 0).then_some((0, 5000 + i)))
+                {
+                    udp(&mut stream, ts, port, 9999, b"data");
+                    udp_to(|f| logs.frame(f), ts, port, 9999, b"data");
+                    rows.extend(stream.finished());
+                }
+            }
+            assert!(stream.logs.conn.places_used() <= 150, "every {every}");
+            assert!(rows.len() >= 1850, "every {every}");
+            stream.end();
+            rows.extend(stream.finished());
+            in_file_order(&mut rows);
+            let whole = logs.finish();
+            let want: Vec<_> = whole[0].rows.iter().collect();
+            let got: Vec<_> = rows.iter().map(|r| &r.row).collect();
+            assert_eq!(got.len(), want.len(), "every {every}");
+            assert!(got == want, "every {every}");
+        }
+    }
+
     /// Times that jump back and forth do not cost a look at every connection for each packet.
     #[test]
     fn jumping_times_are_cheap() {
