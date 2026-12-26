@@ -827,7 +827,27 @@ function gotScan(m) {
 
 let opening = false;
 
-function workspace(active) {
+// These are discarded analysis records, not counts of lost packets or incorrect rows.
+function lostStateMessage(lost) {
+  const items = [];
+  const add = (n, singular, plural = singular + "s") => {
+    if (n > 0) items.push(`${n.toLocaleString()} ${n === 1 ? singular : plural}`);
+  };
+  add(lost.tcp_conversations, "TCP conversation");
+  add(lost.pending_pings, "pending ping");
+  add(lost.pending_dns, "pending DNS query", "pending DNS queries");
+  add(lost.udp_conversations, "UDP conversation");
+  add(lost.ip_datagrams, "unfinished IP datagram");
+  return items.length
+    ? `Analysis may be incomplete. To stay within memory limits, OxiShark discarded state for ${items.join(", ")}.`
+    : "";
+}
+
+function workspace(active, lostState) {
+  // Keep this visible across filters, tab changes and transient status messages.
+  const warning = $("lost-state");
+  warning.textContent = active ? lostStateMessage(lostState) : "";
+  warning.hidden = !warning.textContent;
   document.body.classList.toggle("viewer", active);
   document.body.classList.remove("choosing");
   $("open-more").setAttribute("aria-expanded", "false");
@@ -860,7 +880,7 @@ function onMessage({ data }) {
   } else if (data.type === "opened") {
     opening = false;
     namesUi.opened(true);
-    workspace(true);
+    workspace(true, data.lostState);
     showStorage(data.storage);
     refreshStored();
     total = data.total;
