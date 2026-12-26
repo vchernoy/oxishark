@@ -1109,13 +1109,13 @@ sides of an alert, as the alert of an earlier time may be raised later. Rules ov
 
 **Against a file run** (`-r` without `-l`). If the rows come in the order of `ts`, the alerts are the same, cell by cell. Otherwise a
 threshold that is reached by the rows known so far is reached with all of them too, as counts and sums only grow. So the
-same rules fire for the same groups, with these differences:
+same rules over ordinary logs fire for the same groups. These are the differences:
 
 | difference | why |
 |---|---|
 | `{n}`, `n` and the row that the text names | the alert has the number at that moment, and the cells of the row that completed it; `ts` is the end of the window that went over the threshold |
 | `ts` of an alert, and the number of alerts of one group | with rows still to come, the threshold may be reached at a later `ts`, and what was counted for an alert does not count for another one |
-| alerts of rules over alerts that calculate with `n`, or need a certain order of an alert and another row | they see the values and times above |
+| rules over alerts (`log notice`): they may fire for a group for which the file run does not, or stay silent where it fires | they count the alerts above as they were raised, with their numbers, their `ts` and how many there are |
 | missed: rows of one window (or sequence) of which one comes more than **10 minutes** after its `ts` and the others need it | rows are kept for the window and 10 minutes more: a TCP connection that nobody closes has its row after 6 to 7 minutes, but one that lasts an hour has it an hour after its `ts`. A single row is never too late: `where duration > 1h` with `above 0` works |
 | twice: a row that comes more than 10 minutes after the quiet time of an alert | the alert is forgotten by then |
 | `window .. fixed` | the epochs start with the first packet of the capture, not with the first row of the log, which is not known yet |
@@ -1131,7 +1131,7 @@ and 10 minutes. Rows in a quiet time that cannot count later are not kept at all
 each group, or the distinct values, as long as the capture goes on: give it a window. 2 million connections, 110 a second for 5 hours, take 105 MB with
 `examples.rules` and `combined.rules`, the same after an hour as at the end, and 6 MB without rules.
 
-A rule keeps at most about **64 MiB**. When it needs more, as under a flood from millions of forged addresses, the older half is
+A rule keeps at most about **64 MiB**. When it needs more, as with long windows on a busy network or under a flood from millions of forged addresses, the older half is
 forgotten, and a message on the standard error says so, once for each rule: alerts may then be missed or come twice. Fast scans are still
 found, as what is forgotten first are the 10 minutes for late rows.
 

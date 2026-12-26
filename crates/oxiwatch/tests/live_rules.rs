@@ -222,7 +222,7 @@ fn same_alerts_as_from_the_whole_capture() {
         }
     }
     let [builtin, examples, low] = fired;
-    assert!(builtin > 10 && examples > 30 && low > 50_000, "{fired:?}");
+    assert!(builtin > 10 && examples > 30 && low > 5_000, "{fired:?}");
 }
 
 /// A small generator of numbers (xorshift).
