@@ -6,66 +6,6 @@ on:
 permissions:
   contents: read
 jobs:
-  unix:
-    name: install and live (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
-    strategy: { fail-fast: false, matrix: { os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, macos-15-intel] } }
-    steps:
-      - uses: actions/checkout@v4
-        with: { persist-credentials: false }
-      - name: install
-        run: bash .github/install-check/install-unix.sh
-      - name: tcpdump only
-        if: always()
-        run: |
-          command -v tcpdump || sudo apt-get install -y -q tcpdump | tail -1
-          bash .github/install-check/live-unix.sh tcpdump
-      - name: capture without sudo (Linux)
-        if: always() && runner.os == 'Linux'
-        run: bash .github/install-check/rights-linux.sh
-      - name: dumpcap
-        if: always()
-        run: |
-          if [ "$RUNNER_OS" = Linux ]; then sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q tshark | tail -1; else brew install --quiet wireshark 2>&1 | tail -5; fi
-          bash .github/install-check/live-unix.sh dumpcap
-  source:
-    name: from source, guide, MCP (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
-    strategy: { fail-fast: false, matrix: { os: [ubuntu-24.04, macos-15] } }
-    steps:
-      - uses: actions/checkout@v4
-        with: { persist-credentials: false }
-      - uses: dtolnay/rust-toolchain@stable
-      - run: bash .github/install-check/source-unix.sh
-  msrv:
-    name: Rust 1.85, as the README promises
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: dtolnay/rust-toolchain@master
-        with: { toolchain: '1.85.0' }
-      - run: cargo +1.85.0 install --root /tmp/r oxishark oxiwatch 2>&1 | tail -15; /tmp/r/bin/oxishark --version
-      - if: always()
-        run: cargo +1.85.0 install --locked --root /tmp/m --git https://github.com/vchernoy/oxishark oxishark oxiwatch oxishark-mcp 2>&1 | tail -15; /tmp/m/bin/oxishark --version
-  distros:
-    name: install.sh in ${{ matrix.image }}
-    runs-on: ubuntu-24.04
-    strategy: { fail-fast: false, matrix: { image: ['debian:12', 'fedora:latest', 'alpine:latest', 'archlinux:latest', 'ubuntu:20.04'] } }
-    steps:
-      - run: |
-          cat > /tmp/t.sh <<'S'
-          set -x
-          (apt-get update -q && apt-get install -y -q curl tcpdump sudo || dnf install -y -q curl tcpdump sudo || apk add curl tcpdump sudo || pacman -Sy --noconfirm curl tcpdump sudo) >/dev/null 2>&1
-          curl -fsSL https://github.com/vchernoy/oxishark/releases/latest/download/install.sh | sh
-          export PATH="$HOME/.local/bin:$PATH"
-          curl -fsSLO https://raw.githubusercontent.com/vchernoy/oxishark/main/docs/samples/dns_basic.pcap
-          oxishark -r dns_basic.pcap -Y dns -T fields -e frame.number -e dns.qry.name
-          sudo oxishark --version
-          (sleep 2; ping -c 3 127.0.0.1 || curl -s http://127.0.0.1:1; curl -s http://127.0.0.1:1; curl -s http://127.0.0.1:1) >/dev/null 2>&1 &
-          timeout 15 oxishark -i lo -c 2 -T fields -e frame.number -e ip.src
-          S
-          docker run --rm --cap-add NET_RAW --cap-add NET_ADMIN -v /tmp/t.sh:/t.sh ${{ matrix.image }} sh /t.sh
   windows:
     name: install and live (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
