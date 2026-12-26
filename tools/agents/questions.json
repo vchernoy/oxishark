@@ -6,7 +6,8 @@
     "format": "a number",
     "answer": "531",
     "command": "oxishark summary varied.pcap | jq .capture.frames",
-    "reference": "tshark -r varied.pcap -T fields -e frame.number | tail -n 1"
+    "reference": "tshark -r varied.pcap -T fields -e frame.number | tail -n 1",
+    "server": "oxishark-mcp --root . call summary '{\"capture\": \"varied.pcap\"}' | jq -r '.totals.packets'"
   },
   {
     "id": "server-bytes",
@@ -15,7 +16,8 @@
     "format": "a number",
     "answer": "1031908",
     "command": "oxiwatch -r varied.pcap --stdout --log conn --json | jq -s 'map(select(.proto == \"tcp\" and .[\"id.resp_p\"] == 8080) | .resp_bytes // 0) | add'",
-    "reference": "tshark -r varied.pcap -Y 'tcp.srcport == 8080' -T fields -e tcp.len | awk '{ n += $1 } END { print n }'"
+    "reference": "tshark -r varied.pcap -Y 'tcp.srcport == 8080' -T fields -e tcp.len | awk '{ n += $1 } END { print n }'",
+    "server": "oxishark-mcp --root . call log '{\"capture\": \"varied.pcap\", \"log\": \"conn\", \"where\": \"proto == tcp and id.resp_p == 8080\", \"sum\": [\"resp_bytes\"]}' | jq -r '.rows[0][1]'"
   },
   {
     "id": "not-found",
@@ -24,7 +26,8 @@
     "format": "distinct paths, sorted, with commas between",
     "answer": "/missing.png,/nope",
     "command": "oxiwatch -r varied.pcap --stdout --log http --json | jq -r 'select(.status_code == 404) | .uri' | sort -u | paste -sd,",
-    "reference": "tshark -r varied.pcap -Y http -T fields -e tcp.stream -e http.response.code -e http.request.uri | awk -F'\\t' '$2 == \"\" { uri[$1] = $3 } $2 == 404 { print uri[$1] }' | sort -u | paste -sd,"
+    "reference": "tshark -r varied.pcap -Y http -T fields -e tcp.stream -e http.response.code -e http.request.uri | awk -F'\\t' '$2 == \"\" { uri[$1] = $3 } $2 == 404 { print uri[$1] }' | sort -u | paste -sd,",
+    "server": "oxishark-mcp --root . call log '{\"capture\": \"varied.pcap\", \"log\": \"http\", \"where\": \"status_code == 404\", \"group_by\": [\"uri\"], \"sort\": \"uri\"}' | jq -r '[.rows[][0]] | join(\",\")'"
   },
   {
     "id": "no-such-name",
@@ -33,7 +36,8 @@
     "format": "names, sorted, with commas between",
     "answer": "_ldap._tcp.example.invalid,nosuchhost.example.org,wwww.example.com",
     "command": "oxiwatch -r nxdomain.pcap --stdout --log dns --json | jq -r 'select(.rcode_name == \"NXDOMAIN\") | .query' | LC_ALL=C sort -u | paste -sd,",
-    "reference": "tshark -r nxdomain.pcap -Y 'dns.flags.rcode == 3' -T fields -e dns.qry.name | LC_ALL=C sort -u | paste -sd,"
+    "reference": "tshark -r nxdomain.pcap -Y 'dns.flags.rcode == 3' -T fields -e dns.qry.name | LC_ALL=C sort -u | paste -sd,",
+    "server": "oxishark-mcp --root . call log '{\"capture\": \"nxdomain.pcap\", \"log\": \"dns\", \"where\": \"rcode_name == NXDOMAIN\", \"group_by\": [\"query\"], \"sort\": \"query\"}' | jq -r '[.rows[][0]] | join(\",\")'"
   },
   {
     "id": "scanner",
@@ -42,7 +46,8 @@
     "format": "address,number",
     "answer": "10.0.0.66,11",
     "command": "oxiwatch -r portscan.pcap --stdout --log conn --json | jq -r -s 'group_by(.[\"id.orig_h\"])[] | \"\\(.[0][\"id.orig_h\"]),\\(map(.[\"id.resp_p\"]) | unique | length)\"'",
-    "reference": "tshark -r portscan.pcap -Y 'tcp.flags.syn == 1 && tcp.flags.ack == 0' -T fields -E separator=, -e ip.src -e tcp.dstport | sort -u | cut -d, -f1 | uniq -c | awk '{ print $2 \",\" $1 }'"
+    "reference": "tshark -r portscan.pcap -Y 'tcp.flags.syn == 1 && tcp.flags.ack == 0' -T fields -E separator=, -e ip.src -e tcp.dstport | sort -u | cut -d, -f1 | uniq -c | awk '{ print $2 \",\" $1 }'",
+    "server": "oxishark-mcp --root . call log '{\"capture\": \"portscan.pcap\", \"log\": \"conn\", \"group_by\": [\"id.orig_h\"], \"distinct\": [\"id.resp_p\"]}' | jq -r '\"\\(.rows[0][0]),\\(.rows[0][2])\"'"
   },
   {
     "id": "open-ports",
@@ -51,7 +56,8 @@
     "format": "ports in ascending order, with commas between",
     "answer": "22,80,443",
     "command": "oxiwatch -r portscan.pcap --stdout --log conn --json | jq -r 'select(.conn_state != \"REJ\" and .conn_state != \"S0\") | .[\"id.resp_p\"]' | sort -n | paste -sd,",
-    "reference": "tshark -r portscan.pcap -Y 'tcp.flags.syn == 1 && tcp.flags.ack == 1' -T fields -e tcp.srcport | sort -n | paste -sd,"
+    "reference": "tshark -r portscan.pcap -Y 'tcp.flags.syn == 1 && tcp.flags.ack == 1' -T fields -e tcp.srcport | sort -n | paste -sd,",
+    "server": "oxishark-mcp --root . call log '{\"capture\": \"portscan.pcap\", \"log\": \"conn\", \"where\": \"not conn_state in {REJ, S0}\", \"fields\": [\"id.resp_p\"], \"sort\": \"id.resp_p\"}' | jq -r '[.rows[][0]] | join(\",\")'"
   },
   {
     "id": "wrong-certificate",
@@ -60,7 +66,8 @@
     "format": "asked,certificate",
     "answer": "example.com,example.test",
     "command": "oxiwatch -r tls.pcap -d logs --json && jq -r -s '(.[] | select(.sni_matches_cert == false) | .server_name) as $asked | .[] | select(.[\"certificate.subject\"]) | \"\\($asked),\\(.[\"certificate.subject\"] | ltrimstr(\"CN=\"))\"' logs/ssl.log logs/x509.log",
-    "reference": "tshark -r tls.pcap -Y 'tcp.stream == 0 && (tls.handshake.type == 1 || tls.handshake.type == 11)' -T fields -E occurrence=l -e tls.handshake.extensions_server_name -e x509sat.uTF8String | tr -d '\\t' | paste -sd,"
+    "reference": "tshark -r tls.pcap -Y 'tcp.stream == 0 && (tls.handshake.type == 1 || tls.handshake.type == 11)' -T fields -E occurrence=l -e tls.handshake.extensions_server_name -e x509sat.uTF8String | tr -d '\\t' | paste -sd,",
+    "server": "{ oxishark-mcp --root . call log '{\"capture\": \"tls.pcap\", \"log\": \"ssl\", \"where\": \"sni_matches_cert == F\", \"fields\": [\"server_name\"]}' | jq -r '.rows[0][0]'; oxishark-mcp --root . call log '{\"capture\": \"tls.pcap\", \"log\": \"x509\", \"fields\": [\"certificate.subject\"]}' | jq -r '.rows[0][0] | ltrimstr(\"CN=\")'; } | paste -sd,"
   },
   {
     "id": "tls13",
@@ -69,7 +76,8 @@
     "format": "a name",
     "answer": "www.example.org",
     "command": "oxiwatch -r tls.pcap --stdout --log ssl --json | jq -r 'select(.version == \"TLSv13\") | .server_name'",
-    "reference": "tshark -r tls.pcap -T fields -E separator=, -e tcp.stream -e tls.handshake.type -e tls.handshake.extensions_server_name -e tls.handshake.extensions.supported_version | awk -F, '$2 == 1 { name[$1] = $3 } $2 == 2 && $4 == \"0x0304\" { print name[$1] }'"
+    "reference": "tshark -r tls.pcap -T fields -E separator=, -e tcp.stream -e tls.handshake.type -e tls.handshake.extensions_server_name -e tls.handshake.extensions.supported_version | awk -F, '$2 == 1 { name[$1] = $3 } $2 == 2 && $4 == \"0x0304\" { print name[$1] }'",
+    "server": "oxishark-mcp --root . call log '{\"capture\": \"tls.pcap\", \"log\": \"ssl\", \"where\": \"version == TLSv13\", \"fields\": [\"server_name\"]}' | jq -r '.rows[0][0]'"
   },
   {
     "id": "repeated-data",
@@ -78,7 +86,8 @@
     "format": "frame numbers in ascending order, with commas between",
     "answer": "14,19",
     "command": "oxishark -r retransmission.pcap -Y tcp.analysis.retransmission -T fields -e frame.number | paste -sd,",
-    "reference": "tshark -r retransmission.pcap -Y tcp.analysis.retransmission -T fields -e frame.number | paste -sd,"
+    "reference": "tshark -r retransmission.pcap -Y tcp.analysis.retransmission -T fields -e frame.number | paste -sd,",
+    "server": "oxishark-mcp --root . call packets '{\"capture\": \"retransmission.pcap\", \"filter\": \"tcp.analysis.retransmission\", \"fields\": [\"frame.number\"]}' | jq -r '[.rows[][0]] | join(\",\")'"
   },
   {
     "id": "refused-address",
@@ -87,7 +96,8 @@
     "format": "address,frame",
     "answer": "192.168.1.50,8",
     "command": "oxiwatch -r dhcp.pcap --stdout --log dhcp --json | jq -r 'select(.msg_types | index(\"NAK\")) | .requested_addr' | tr '\\n' , ; oxishark -r dhcp.pcap -Y 'dhcp.option.dhcp == 6' -T fields -e frame.number",
-    "reference": "tshark -r dhcp.pcap -T fields -E separator=, -e dhcp.option.dhcp -e dhcp.option.requested_ip_address -e frame.number | awk -F, '$1 == 3 && $2 { asked = $2 } $1 == 6 { print asked \",\" $3 }'"
+    "reference": "tshark -r dhcp.pcap -T fields -E separator=, -e dhcp.option.dhcp -e dhcp.option.requested_ip_address -e frame.number | awk -F, '$1 == 3 && $2 { asked = $2 } $1 == 6 { print asked \",\" $3 }'",
+    "server": "oxishark-mcp --root . call packets '{\"capture\": \"dhcp.pcap\", \"filter\": \"dhcp.option.dhcp == 3 || dhcp.option.dhcp == 6\", \"fields\": [\"frame.number\", \"dhcp.option.dhcp\", \"dhcp.option.requested_ip_address\"]}' | jq -r '(.rows | map(.[1]) | index(6)) as $i | \"\\(.rows[$i - 1][2]),\\(.rows[$i][0])\"'"
   },
   {
     "id": "route",
@@ -96,7 +106,8 @@
     "format": "addresses with commas between",
     "answer": "10.0.0.1,172.16.4.1,198.51.100.9",
     "command": "oxishark -r icmp.pcap -Y 'icmp.type == 11' -T fields -E occurrence=f -e ip.src | uniq | paste -sd,",
-    "reference": "tshark -r icmp.pcap -Y 'icmp.type == 11' -T fields -E occurrence=f -e ip.src | uniq | paste -sd,"
+    "reference": "tshark -r icmp.pcap -Y 'icmp.type == 11' -T fields -E occurrence=f -e ip.src | uniq | paste -sd,",
+    "server": "oxishark-mcp --root . call packets '{\"capture\": \"icmp.pcap\", \"filter\": \"icmp.type == 11\", \"fields\": [\"ip.src\"]}' | jq -r 'reduce .rows[][0][0] as $h ([]; if .[-1] == $h then . else . + [$h] end) | join(\",\")'"
   },
   {
     "id": "reset",
@@ -105,7 +116,8 @@
     "format": "port,client or port,server",
     "answer": "40003,server",
     "command": "oxiwatch -r teardown.pcap --stdout --log conn --json | jq -r 'select(.conn_state | startswith(\"RST\")) | \"\\(.[\"id.orig_p\"]),\\(if .conn_state == \"RSTR\" then \"server\" else \"client\" end)\"'",
-    "reference": "tshark -r teardown.pcap -Y 'tcp.flags.reset == 1' -T fields -e tcp.dstport | uniq | sed 's/$/,server/'"
+    "reference": "tshark -r teardown.pcap -Y 'tcp.flags.reset == 1' -T fields -e tcp.dstport | uniq | sed 's/$/,server/'",
+    "server": "oxishark-mcp --root . call log '{\"capture\": \"teardown.pcap\", \"log\": \"conn\", \"where\": \"conn_state in {RSTO, RSTR}\", \"fields\": [\"id.orig_p\", \"conn_state\"]}' | jq -r '\"\\(.rows[0][0]),\\(if .rows[0][1] == \"RSTR\" then \"server\" else \"client\" end)\"'"
   },
   {
     "id": "no-answer",
@@ -114,7 +126,8 @@
     "format": "an address",
     "answer": "192.168.1.99",
     "command": "oxishark -r arp.pcap -Y 'arp.opcode == 1 && arp.src.proto_ipv4 != 0.0.0.0' -T fields -e arp.dst.proto_ipv4 | sort | uniq -c | sort -rn | awk 'NR == 1 { print $2 }'",
-    "reference": "tshark -r arp.pcap -Y 'arp.opcode == 1 && arp.src.proto_ipv4 != 0.0.0.0' -T fields -e arp.dst.proto_ipv4 | sort | uniq -c | sort -rn | awk 'NR == 1 { print $2 }'"
+    "reference": "tshark -r arp.pcap -Y 'arp.opcode == 1 && arp.src.proto_ipv4 != 0.0.0.0' -T fields -e arp.dst.proto_ipv4 | sort | uniq -c | sort -rn | awk 'NR == 1 { print $2 }'",
+    "server": "oxishark-mcp --root . call packets '{\"capture\": \"arp.pcap\", \"filter\": \"arp.opcode == 1 && arp.src.proto_ipv4 != 0.0.0.0\", \"fields\": [\"arp.dst.proto_ipv4\"]}' | jq -r '[.rows[][0]] | group_by(.) | max_by(length)[0]'"
   },
   {
     "id": "upload",
@@ -123,7 +136,8 @@
     "format": "bytes,frame",
     "answer": "381,21",
     "command": "oxishark -r reassembly.pcap -Y 'http.request.method == POST' -T fields -E separator=, -e http.content_length -e frame.number",
-    "reference": "tshark -r reassembly.pcap -Y 'http.request.method == POST' -T fields -E separator=, -e http.content_length -e frame.number"
+    "reference": "tshark -r reassembly.pcap -Y 'http.request.method == POST' -T fields -E separator=, -e http.content_length -e frame.number",
+    "server": "oxishark-mcp --root . call packets '{\"capture\": \"reassembly.pcap\", \"filter\": \"http.request.method == \\\"POST\\\"\", \"fields\": [\"http.content_length\", \"frame.number\"]}' | jq -r '.rows[0] | join(\",\")'"
   },
   {
     "id": "absent",
@@ -132,6 +146,7 @@
     "format": "yes or no",
     "answer": "no",
     "command": "oxiwatch -r varied.pcap -d logs && if [ -e logs/ssh.log ]; then echo yes; else echo no; fi",
-    "reference": "if tshark -r varied.pcap -Y ssh -T fields -e frame.number | grep -q .; then echo yes; else echo no; fi"
+    "reference": "if tshark -r varied.pcap -Y ssh -T fields -e frame.number | grep -q .; then echo yes; else echo no; fi",
+    "server": "oxishark-mcp --root . call summary '{\"capture\": \"varied.pcap\"}' | jq -r 'if .log_rows.ssh then \"yes\" else \"no\" end'"
   }
 ]
