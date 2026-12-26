@@ -264,6 +264,35 @@ def elastic_mapping():
     print(f"Elastic mapping: glossary and three filters on {env['OXISHARK_COMPAT']}")
 
 
+# Rows of `-G values` that one release of a family lacks although the others have them (by exact
+# release), and tables whose order differs between releases of a family (by family); see
+# docs/tshark-behaviour.md, "Release differences of -G values". Nothing else is skipped.
+VALUE_ROWS_MISSING = {
+    "4.2.6": {
+        b"V\ttls.handshake.sig_hash_hash\t7\tSM3",
+        b"V\ttls.handshake.sig_hash_sig\t4\tSM2",
+    },
+}
+VALUE_TABLES_UNORDERED = {
+    "4.4": {
+        b"tls.handshake.extensions_supported_group",
+        b"tls.handshake.extensions_key_share_group",
+        b"tls.handshake.extensions_key_share_selected_group",
+        b"tls.handshake.server_named_curve",
+    },
+}
+
+
+def unordered_tables(rows, names):
+    """The rows with the rows of each table in `names` sorted among their own places."""
+    rows = list(rows)
+    for name in names:
+        places = [i for i, r in enumerate(rows) if r.split(b"\t")[1] == name]
+        for i, r in zip(places, sorted(rows[i] for i in places), strict=True):
+            rows[i] = r
+    return rows
+
+
 def check():
     elastic_mapping()
     field_count()
@@ -292,7 +321,7 @@ def check():
         for r in report(["tshark", "-G", "values"])
         if r.partition(b"\t")[2].partition(b"\t")[0] in supported
     ]
-    for name, want in [
+    for name, tshark_rows in [
         ("fields", expected),
         ("values", values),
         ("protocols", protocols),
@@ -301,6 +330,13 @@ def check():
         *dispatch(),
     ]:
         got = report([CLI, "-G", name])
+        want = tshark_rows
+        if name == "values":
+            skipped = VALUE_ROWS_MISSING.get(tshark_table.version(), set())
+            got = [r for r in got if r not in skipped]
+            family = ".".join(tshark_table.version().split(".")[:2])
+            loose = VALUE_TABLES_UNORDERED.get(family, set())
+            got, want = unordered_tables(got, loose), unordered_tables(want, loose)
         if got != want:
             for index, (a, b) in enumerate(zip(got, want, strict=False)):
                 if a != b:
