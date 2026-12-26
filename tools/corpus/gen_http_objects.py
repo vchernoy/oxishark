@@ -444,6 +444,27 @@ def odd_lines(p: Ports) -> None:
     c.close()
 
 
+def start_lines(p: Ports) -> None:
+    """A request line and a status line in one header section (#855): the request lines in front of
+    the last start line take their turn in the matching, one after the other."""
+    cl = b"Content-Length: 3\r\n"
+    ok_line, not_modified = b"HTTP/1.1 200 OK\r\n", b"HTTP/1.1 304 Not Modified\r\n"
+    get = lambda u: b"GET /%s HTTP/1.1\r\n" % u  # noqa: E731
+    c = p.conn()
+    c.send(0, get(b"sl-one") + ok_line + cl + b"\r\nabc")
+    c.send(0, get(b"sl-two") + get(b"sl-last") + ok_line + cl + b"\r\nabc")
+    c.send(0, get(b"sl-no-name") + ok_line + not_modified + cl + b"\r\nabc")
+    c.send(0, get(b"sl-100") + b"HTTP/1.1 100 Continue\r\n" + ok_line + cl + b"\r\nabc")
+    c.send(0, get(b"sl-after") + ok_line + cl + b"\r\nabc" + get(b"sl-next") + b"\r\n")
+    c.send(0, ok_line + get(b"sl-reverse") + cl + b"\r\nabc")
+    c.send(0, get(b"sl-host") + b"Host: h.example\r\n" + ok_line + cl + b"\r\nabc")
+    c.send(0, get(b"sl-kin") + b"NOTIFY /sl-notify HTTP/1.1\r\n" + ok_line + cl + b"\r\nabc")
+    c.send(
+        0, get(b"sl-chunked") + ok_line + b"Transfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n"
+    )
+    c.close()
+
+
 def cuts_and_tunnels(p: Ports) -> None:
     """Messages cut behind a blank line (#853, #854), malformed chunks and what is posted
     inside a CONNECT tunnel (#304)."""
@@ -514,6 +535,7 @@ def scenarios(cap: Capture) -> None:
     switches(p)
     udp(cap)
     odd_lines(p)
+    start_lines(p)
     cuts_and_tunnels(p)
     names_and_ends(p)
 
