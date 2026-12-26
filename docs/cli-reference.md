@@ -974,8 +974,10 @@ without a shell. If neither is installed, or the right is missing, the message s
 - `-a duration:` and `-b duration:` take plain numbers such as `10`, `0.5` or `1e3`. tshark also accepts `duration: 0.1` (a space), `1:2`,
   `5x`, `0x1`, `inf` and `nan`, which oxishark refuses.
 - Not supported: `-i` without a value for the first interface, tshark's extcap interfaces (`sshdump`, `randpkt` and
-  so on), `-Y` together with `-w` (tshark refuses it as well), `--time-stamp-type`. Live capture has not been
-  tried on Windows and macOS yet; on Windows Ctrl+C ends oxishark without its closing statistics.
+  so on), `-Y` together with `-w` (tshark refuses it as well), `--time-stamp-type`.
+- On Windows, Ctrl+C and Ctrl+Break end a capture as Ctrl+C does elsewhere. Of a run whose output nobody reads, a third one, half a
+  second after the second, ends the whole process at once. Closing the console window ends oxishark without its closing statistics.
+  Live capture on Windows was tested with `dumpcap` reading a named pipe, not yet on a real interface.
 
 ## Live input and flush policy
 
