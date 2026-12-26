@@ -1,6 +1,6 @@
 // Follow stream: the payload of one TCP or UDP stream as one text, the two directions in two
-// colors, as `oxishark -q -z follow,<proto>,<mode>,<stream>` prints it (the worker runs the same Rust
-// code, see worker-follow.js). Opened from the packet inspector ("Follow TCP stream") or from a row
+// colors, as `oxishark -q -z follow,<proto>,<mode>,<stream>` prints it for a whole stream (the worker runs the same Rust
+// code, see worker-follow.js). TCP Connections rows follow only their own frame range. Opened from the packet inspector ("Follow TCP stream") or from a row
 // of the Connections and Conversations tables. Everything is built here; app.js and stats.js only
 // call `offer`, `clear`, `decorateRow` and `message`.
 
@@ -39,12 +39,22 @@ export function packetTarget(fields) {
   return null;
 }
 
-/** What to follow for a statistics row's display filter (two hosts and two ports), or null. */
-export function rowTarget(selector) {
+/** What to follow for a statistics row's display filter (two hosts and two ports), or null.
+ * TCP Connections supply a stream number and inclusive frame bounds (null if unknown);
+ * Conversations still group by endpoints.
+ */
+export function rowTarget(selector, tcpTarget) {
   const hosts = [...selector.matchAll(/\bipv?6?\.addr == ([0-9A-Fa-f.:]+)/g)].map((m) => m[1]);
   const ports = [...selector.matchAll(/\b(tcp|udp)\.port == (\d+)/g)];
   if (hosts.length !== 2 || ports.length !== 2 || ports[0][1] !== ports[1][1]) return null;
   const proto = ports[0][1];
+  if (proto === "tcp" && tcpTarget !== undefined) {
+    // Never guess from ports when a connection's stream could not be identified.
+    if (!Array.isArray(tcpTarget) || tcpTarget.length !== 3 || !tcpTarget.every(Number.isSafeInteger)) return null;
+    const [stream, first, last] = tcpTarget;
+    if (stream < 0 || stream > 0xffffffff || first < 1 || last < first || last > 0xffffffff) return null;
+    return { proto, spec: `tcp,${stream}`, frames: [first, last], title: `TCP stream ${stream}, connection frames ${first}–${last}` };
+  }
   const a = hostPort(hosts[0], ports[0][2]);
   const b = hostPort(hosts[1], ports[1][2]);
   return { proto, spec: `${proto},${a},${b}`, title: `${proto.toUpperCase()} stream ${a} ⇄ ${b}` };
@@ -114,8 +124,9 @@ export function setupFollow({ send, select }) {
     delete text.dataset.mode;
     delete text.dataset.peer;
     filter.disabled = download.disabled = true;
+    filter.textContent = next.frames ? "Filter on this connection" : "Filter on this stream";
     if (!dialog.open) dialog.showModal();
-    send({ type: "follow", id, spec: next.spec });
+    send({ type: "follow", id, spec: next.spec, frames: next.frames });
   }
 
   function askText() {
@@ -171,8 +182,8 @@ export function setupFollow({ send, select }) {
       button.hidden = true;
     },
     /** Adds a Follow button to a statistics row whose filter names two hosts and two ports. */
-    decorateRow(tr, selector) {
-      const row = rowTarget(selector ?? "");
+    decorateRow(tr, selector, tcpTarget) {
+      const row = rowTarget(selector ?? "", tcpTarget);
       const cell = tr.firstElementChild;
       if (!row || !cell) return;
       // The label is drawn by CSS (::before): the cell's text stays the table's value.

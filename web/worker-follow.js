@@ -3,7 +3,7 @@
 // reassembly and the text are Rust's (the CLI's `-z follow`); this file paces the pass and reads the
 // frame bytes back from OPFS.
 //
-// Messages in:  {type:"follow", id, spec} | {type:"follow-text", id, mode, peer, max} |
+// Messages in:  {type:"follow", id, spec, frames?} | {type:"follow-text", id, mode, peer, max} |
 //               {type:"follow-download", id, mode} | {type:"follow-cancel"}
 // Messages out: {type:"follow-progress", id, done, total} | {type:"follow-ready", id} |
 //               {type:"follow-text", id, mode, peer, json} | {type:"follow-download", id, mode, text} |
@@ -16,11 +16,11 @@ const REPORT_MS = 100; // progress messages are at most this often
 export function createFollow(host) {
   let generation = 0;
 
-  async function run(id, spec) {
+  async function run(id, spec, frames) {
     const mine = ++generation;
     const s = host.session();
     if (!s) return;
-    const begun = JSON.parse(s.follow_begin(spec));
+    const begun = JSON.parse(frames ? s.follow_connection_begin(spec, ...frames) : s.follow_begin(spec));
     if (!begun.ok) {
       host.post({ type: "follow-error", id, message: begun.message });
       return;

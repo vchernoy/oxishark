@@ -259,11 +259,11 @@ impl StatRun {
         }
     }
 
-    fn result(&self) -> String {
+    fn result(&self, store: &Store) -> String {
         let mut out = String::from("{\"ok\":true,");
         match &self.stat {
             Stat::Phs(tree) => push_hierarchy(&mut out, tree),
-            Stat::Conn(watch) => watch.push_result(&mut out),
+            Stat::Conn(watch) => watch.push_result(&mut out, store),
             Stat::Problems(p) => p.push_result(&mut out),
             Stat::More(more) => {
                 if let Err(e) = more.push_result(&mut out) {
@@ -558,7 +558,7 @@ impl Session {
     #[must_use]
     pub fn stats_result(&self) -> String {
         match self.stats.as_ref() {
-            Some(r) if r.error.is_none() && r.next >= r.total => r.result(),
+            Some(r) if r.error.is_none() && r.next >= r.total => r.result(&self.store),
             Some(r) => failure(r.error.as_deref().unwrap_or("the pass is not finished")),
             None => failure("no statistics pass"),
         }

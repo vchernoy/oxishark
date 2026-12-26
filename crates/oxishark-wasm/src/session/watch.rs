@@ -6,7 +6,7 @@
 //! row a display filter that selects its connection's packets. The Alerts tab evaluates `oxiwatch`
 //! rules ([`oxiwatch::rules`]) on the same finished logs ([`Session::stats_notices`]).
 
-use super::Session;
+use super::{Session, Store};
 use crate::push_json_str;
 use oxishark_core::Frame;
 use oxishark_core::dissect::Fields;
@@ -58,6 +58,21 @@ impl Finished {
     }
 }
 
+/// The numbered TCP stream of this connection's first packet, from the capture index.
+fn tcp_stream(store: &Store, conn: &Conn) -> Option<u32> {
+    if conn.proto != oxiwatch::Proto::Tcp {
+        return None;
+    }
+    let (first, last) = conn.frames();
+    // The first frame may be an IP fragment without a TCP note. The last frame
+    // is also a packet of this connection, not an earlier connection on the same ports.
+    [first, last].into_iter().find_map(|number| {
+        let index = usize::try_from(number.checked_sub(1)?).ok()?;
+        let meta = store.metas.get(index)?;
+        Some(store.notes.get(meta.note)?.segment()?.stream_number())
+    })
+}
+
 impl Watch {
     pub(super) fn new(stamp: String, fingerprints: bool) -> Self {
         let mut logs = Logs::default();
@@ -101,11 +116,11 @@ impl Watch {
         })
     }
 
-    /// `"kind":"conn","rows":[[22 conn.log cells],..],"selectors":[..],"log":"..","logs":[..]`:
+    /// `"kind":"conn","rows":[[22 conn.log cells],..],"selectors":[..],"tcp_targets":[..],"log":"..","logs":[..]`:
     /// `conn.log` as before, and in `logs` every protocol log `oxiwatch` knows, in its order:
     /// `{"name":"dns","fields":[..],"types":[..],"rows":[[cells],..],"selectors":[..],"log":".."}`
     /// (no rows and an empty `log` when the capture has none, as `oxiwatch --stdout --log dns`).
-    pub(super) fn push_result(&self, out: &mut String) {
+    pub(super) fn push_result(&self, out: &mut String, store: &Store) {
         let f = self.finished();
         let conn = f.outputs.first().map_or(&[][..], |o| &o.rows[..]);
         out.push_str("\"kind\":\"conn\",\"rows\":[");
@@ -116,6 +131,21 @@ impl Watch {
                 out.push(',');
             }
             push_json_str(out, &log::selector(c));
+        }
+        // The stream number and inclusive frame bounds, in row order. Zeek timeouts can
+        // split rows within a single numbered TCP stream.
+        out.push_str("],\"tcp_targets\":[");
+        for (k, c) in f.conns.iter().enumerate() {
+            if k > 0 {
+                out.push(',');
+            }
+            match tcp_stream(store, c) {
+                Some(n) => {
+                    let (first, last) = c.frames();
+                    let _ = write!(out, "[{n},{first},{last}]");
+                }
+                None => out.push_str("null"),
+            }
         }
         out.push_str("],\"log\":");
         push_json_str(
@@ -1035,6 +1065,47 @@ mod tests {
             assert_eq!(rows.len() - ends.len(), repeats, "{capture}");
         }
         assert_eq!(reused, 7);
+    }
+
+    #[test]
+    fn connection_rows_name_their_stream_and_own_frame_range() {
+        for (capture, port, same_stream) in [
+            ("crates/oxiwatch/tests/data/conn_timers.pcap", 40001, true),
+            ("crates/oxiwatch/tests/data/conn_tcp_history.pcap", 40011, false),
+        ] {
+            let s = connections(capture);
+            let got = s.stats_result();
+            let f = s.stats.as_ref().and_then(|r| r.watch()).unwrap().finished();
+            // Check target/row ordering by constructing the expected array from inspector fields.
+            let mut expected = String::from("\"tcp_targets\":[");
+            let mut pair = Vec::new();
+            for (i, c) in f.conns.iter().enumerate() {
+                if i != 0 {
+                    expected.push(',');
+                }
+                if c.proto != oxiwatch::Proto::Tcp {
+                    expected.push_str("null");
+                    continue;
+                }
+                let (first, last) = c.frames();
+                let fields = s.details(u32::try_from(first - 1).unwrap(), &[]);
+                let stream = fields
+                    .split_once("\"tcp.stream\",[\"")
+                    .unwrap()
+                    .1
+                    .split_once('"')
+                    .unwrap()
+                    .0;
+                let _ = write!(expected, "[{stream},{first},{last}]");
+                if c.orig.1 == port {
+                    pair.push(stream.to_owned());
+                }
+            }
+            expected.push(']');
+            assert!(got.contains(&expected), "{capture}: {got}");
+            assert_eq!(pair.len(), 2, "{capture}");
+            assert_eq!(pair[0] == pair[1], same_stream, "{capture}");
+        }
     }
 
     #[test]

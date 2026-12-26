@@ -498,7 +498,7 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
         if (view.keys[i][c] !== null) td.className = "num";
         tr.append(td);
       });
-      decorate?.(tr, data.selectors[i]); // Follow stream (follow.mjs)
+      decorate?.(tr, data.selectors[i], data.tcp_targets?.[i] ?? null); // Follow this connection's stream
       tbody.append(tr);
     }
     tbody.addEventListener("click", (e) => { const r = e.target.closest("tr"); if (r) select(r.dataset.filter); });
