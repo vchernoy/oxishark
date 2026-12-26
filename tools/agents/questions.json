@@ -26,12 +26,8 @@
     "format": "distinct paths, sorted, with commas between",
     "answer": "/missing.png,/nope",
     "command": "oxiwatch -r varied.pcap --stdout --log http --json | jq -r 'select(.status_code == 404) | .uri' | sort -u | paste -sd,",
-<<<<<<< HEAD
-    "reference": "tshark -r varied.pcap -Y 'http.response.code == 404' -T fields -e http.response_for.uri | sed 's#.*example.com##' | sort -u | paste -sd,",
+    "reference": "tshark -r varied.pcap -Y http -T fields -e tcp.stream -e http.response.code -e http.request.uri | awk -F'\\t' '$2 == \"\" { uri[$1] = $3 } $2 == 404 { print uri[$1] }' | sort -u | paste -sd,",
     "server": "oxishark-mcp --root . call log '{\"capture\": \"varied.pcap\", \"log\": \"http\", \"where\": \"status_code == 404\", \"group_by\": [\"uri\"], \"sort\": \"uri\"}' | jq -r '[.rows[][0]] | join(\",\")'"
-=======
-    "reference": "tshark -r varied.pcap -Y http -T fields -e tcp.stream -e http.response.code -e http.request.uri | awk -F'\\t' '$2 == \"\" { uri[$1] = $3 } $2 == 404 { print uri[$1] }' | sort -u | paste -sd,"
->>>>>>> claude/agents-guide
   },
   {
     "id": "no-such-name",
