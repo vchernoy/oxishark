@@ -818,7 +818,7 @@ reassembly, `reasm::feed`). Also observed (4.2.2, 4.4.7 and 4.6.4, #87):
   one, but the lines in front of it take their turn in the request matching in the frame, one after the other, as messages with no body.
   `GET /a`, then `HTTP/1.1 200 OK` with a body, names the file `a`; `GET /a`, `GET /b`, `200 OK`: `b`; `GET /a`, `200 OK`, `304 Not Modified`: no
   request is left for the last reply (`object<frame>`); `GET /a`, `100 Continue`, `200 OK`: `a`; a `NOTIFY /n` in front of the status line
-  names the file `n` (`start_lines` in `gen_http_objects.py`);
+  names the file `n`; the reverse order, `200 OK` then `GET /x` with the body, names it `x` (`start_lines` in `gen_http_objects.py`, scenario `sl-reverse`);
 - header lines with no start line are no file, nor is a last line of them that is cut short, nor a single byte that starts no message;
 - a segment cut short by the capture is read by itself; it gives a file when the headers in it are whole and it does not end inside a
   chunk; on 4.2 a chunked message in it is none.
