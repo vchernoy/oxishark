@@ -2080,3 +2080,29 @@ fn summary_status_follows_fields_for_a_bad_pcapng_block() {
         assert!(err.contains("cut short"), "{err}");
     }
 }
+
+#[test]
+fn summary_of_a_capture_damaged_at_opening_gives_status_3() {
+    // A section header and an interface block whose two lengths differ: damaged before any packet.
+    let mut cap = Vec::new();
+    cap.extend([
+        0x0a, 0x0d, 0x0d, 0x0a, 28, 0, 0, 0, 0x4d, 0x3c, 0x2b, 0x1a, 1, 0, 0, 0,
+    ]);
+    cap.extend([0xff; 8]);
+    cap.extend([28, 0, 0, 0]);
+    cap.extend([
+        1, 0, 0, 0, 20, 0, 0, 0, 1, 0, 0, 0, 0xff, 0xff, 0, 0, 24, 0, 0, 0,
+    ]);
+    for (compat, code) in [("4.0", 2), ("4.2", 3), ("4.6", 3)] {
+        let (summary, _, err) = run_as(compat, &["summary", "-"], &cap);
+        let (fields, _, fields_err) = run_as(
+            compat,
+            &["-r", "-", "-T", "fields", "-e", "frame.number"],
+            &cap,
+        );
+        assert_eq!(summary, Some(code), "{compat}: {err}");
+        assert_eq!(summary, fields, "{compat}");
+        assert_eq!(err, fields_err, "{compat}");
+        assert!(err.contains("damaged or corrupt"), "{err}");
+    }
+}

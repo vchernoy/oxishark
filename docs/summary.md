@@ -2,10 +2,12 @@
 
 Run `oxishark summary <file|->` to read a capture once and emit one compact
 JSON object. Standard input is `-`. Check the exit status before using the
-result: a capture that ends in the middle of a packet is still summarised
-(what was read), but the status is the same as `-T fields` gives for such a
-capture (2, or 14 when imitating tshark 4.6) and a warning goes to standard
-error. No packet payloads, hostnames or application text are included.
+result: a capture that ends in the middle of a packet, or whose metadata is
+damaged, is still summarised (what was read), but the message on standard
+error and the status are the same as `-T fields` gives for such a capture:
+2 (14 when imitating tshark 4.6) for a cut or damaged capture, and 3 when it
+was damaged before the first packet (2 when imitating 4.0). No packet
+payloads, hostnames or application text are included.
 
 ```sh
 oxishark summary corpus/loopback/http_keepalive.pcap | jq .capture
