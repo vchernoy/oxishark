@@ -236,6 +236,7 @@ impl HttpObjects {
             self.dropped += o.too_big;
             for t in o.taken {
                 if t.message {
+                    out.track_ahead(shared, &t.ahead, fr.number);
                     out.message(shared, &t.data, fr.number, (t.reply, t.lost));
                 } else {
                     // The HTTP/2 connection preface too is an object (observed), then the
@@ -312,6 +313,7 @@ impl Out<'_> {
             }
             return payload.len();
         }
+        self.track_ahead(sh, payload.get(..line).unwrap_or_default(), frame);
         let m = payload.get(line..end).unwrap_or_default();
         self.message(sh, m, frame, (reply, tmp.7.lost));
         end
@@ -338,15 +340,8 @@ impl Out<'_> {
         });
     }
 
-    /// One complete message (from its first line): updates the request matching, and its body,
-    /// if any, becomes an object.
-    ///
-    /// `reply`: the request a response answers. One to a HEAD request that says it is chunked has
-    /// no body for the reassembly, but tshark still walks chunks in the bytes after it (they are
-    /// in `m`): they are its body, an object even when it is empty (observed). `lost`: the chunks
-    /// run past the end of the data, the packet is malformed and has no object.
-    fn message(&mut self, sh: &mut Shared, m: &[u8], frame: u64, (reply, lost): (Reply, bool)) {
-        let mut parsed = Parsed::new(m, self.compat);
+    /// Updates the request matching for the message `m`, read as `parsed`.
+    fn track(sh: &mut Shared, m: &[u8], parsed: &mut Parsed, frame: u64) {
         if sh.info_frame != frame {
             sh.info = None;
             sh.info_open = None;
@@ -392,6 +387,38 @@ impl Out<'_> {
         if let Kind::Response(code) = parsed.kind {
             sh.info_open = Some((100..200).contains(&code));
         }
+    }
+
+    /// The start lines that come in front of the last one of a message (`ahead`, in the same
+    /// frame) take their turn in the request matching, one after the other, but have no body
+    /// (observed: `GET /a`, then `200 OK` with a body, names the object `a`).
+    fn track_ahead(&self, sh: &mut Shared, ahead: &[u8], frame: u64) {
+        let mut starts = Vec::new();
+        let mut pos = 0;
+        while let Some((line, next)) = http::line(ahead, pos) {
+            if http::method(line).is_some() || is_response(line) {
+                starts.push(pos);
+            }
+            pos = next;
+        }
+        for (i, &at) in starts.iter().enumerate() {
+            let to = starts.get(i + 1).copied().unwrap_or(ahead.len());
+            let part = ahead.get(at..to).unwrap_or_default();
+            let mut parsed = Parsed::new(part, self.compat);
+            Self::track(sh, part, &mut parsed, frame);
+        }
+    }
+
+    /// One complete message (from its first line): updates the request matching, and its body,
+    /// if any, becomes an object.
+    ///
+    /// `reply`: the request a response answers. One to a HEAD request that says it is chunked has
+    /// no body for the reassembly, but tshark still walks chunks in the bytes after it (they are
+    /// in `m`): they are its body, an object even when it is empty (observed). `lost`: the chunks
+    /// run past the end of the data, the packet is malformed and has no object.
+    fn message(&mut self, sh: &mut Shared, m: &[u8], frame: u64, (reply, lost): (Reply, bool)) {
+        let mut parsed = Parsed::new(m, self.compat);
+        Self::track(sh, m, &mut parsed, frame);
         // A body read as chunked is an object even when it holds no data (an empty file); any
         // other body only when it is not empty. A response to HEAD and the codes with no body
         // (1xx, 204, 304) are not read as chunked.
