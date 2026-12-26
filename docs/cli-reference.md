@@ -949,8 +949,8 @@ An ordinary user usually has no right to capture:
   sudo "$(command -v oxishark)" -i eth0 -f "tcp port 80" -T fields -e ip.src -e http.host
   ```
 
-  Or give only the capture program the right, once, and do without `sudo` from then on:
-  `sudo setcap cap_net_raw,cap_net_admin=eip "$(command -v tcpdump)"`. For `dumpcap` on Debian and Ubuntu, `sudo dpkg-reconfigure
+  Or give only the capture program the right, once, and do without `sudo` from then on. Every user of the computer can capture then:
+  `sudo setcap cap_net_raw,cap_net_admin=eip /usr/bin/tcpdump` (the message of oxishark has the path on your system). For `dumpcap` on Debian and Ubuntu, `sudo dpkg-reconfigure
   wireshark-common` offers that to the members of the `wireshark` group (`sudo usermod -a -G wireshark $USER`, then log in again).
 - **macOS:** `sudo oxishark -i en0 ...` works, or install ChmodBPF, which comes with the Wireshark package from wireshark.org.
 - **Windows:** install Wireshark together with Npcap, which its installer offers. An ordinary user can capture then, unless
