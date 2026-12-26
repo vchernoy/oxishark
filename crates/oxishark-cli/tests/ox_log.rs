@@ -562,7 +562,7 @@ fn a_requested_log_without_rows_next_to_an_older_file() {
         // Two runs: the older dns.log stays as it was, with a warning.
         assert!(oxishark(&first, &args).status.success());
         let old = fs::read_to_string(dir.join("dns.log")).unwrap();
-        assert!(!old.is_empty());
+        assert_ne!(old, "");
         fs::write(dir.join("unrelated.txt"), "keep").unwrap();
         let out = oxishark(&second, &args);
         assert!(out.status.success());
