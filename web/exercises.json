@@ -1,0 +1,58 @@
+{
+  "nxdomain": {
+    "title": "DNS errors",
+    "question": "Which DNS replies say that the requested name does not exist?",
+    "hint": "Inspect DNS response codes. NXDOMAIN is code 3; a successful reply with no answer is different.",
+    "explanation": "Frames 4, 8 and 16 are NXDOMAIN replies. SERVFAIL and REFUSED are separate DNS errors; a NOERROR reply with an empty answer is not NXDOMAIN.",
+    "selections": [
+      {
+        "label": "NXDOMAIN replies",
+        "filter": "dns.flags.rcode == 3 && dns.flags.response == 1",
+        "frames": [
+          4,
+          8,
+          16
+        ]
+      }
+    ]
+  },
+  "retransmission": {
+    "title": "Lost and resent",
+    "question": "Which TCP frames are retransmissions, and which is the fast retransmission?",
+    "hint": "The TCP analysis fields mark likely retransmissions; compare sequence numbers and duplicate acknowledgments.",
+    "explanation": "Frames 14 and 19 resend data. Frame 14 follows the three duplicate acknowledgments in frames 11–13 and is marked as a fast retransmission. Frame 19 follows a longer delay. These are analysis observations from this capture, not direct proof of where a packet was lost.",
+    "selections": [
+      {
+        "label": "Retransmissions",
+        "filter": "tcp.analysis.retransmission",
+        "frames": [
+          14,
+          19
+        ]
+      },
+      {
+        "label": "Fast retransmission",
+        "filter": "tcp.analysis.fast_retransmission",
+        "frames": [
+          14
+        ]
+      }
+    ]
+  },
+  "reassembly": {
+    "title": "Split HTTP messages",
+    "question": "On which frame does each split HTTP request become complete?",
+    "hint": "Filter for the request method, rather than assuming that the first TCP segment contains a complete request.",
+    "explanation": "The GET completes on frame 7, and the POST completes on frame 21, after all 381 body bytes arrive. Earlier TCP segments alone do not contain the complete requests.",
+    "selections": [
+      {
+        "label": "Completed HTTP requests",
+        "filter": "http.request.method",
+        "frames": [
+          7,
+          21
+        ]
+      }
+    ]
+  }
+}

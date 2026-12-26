@@ -9,10 +9,13 @@ The files in web/examples/*.pcap are the manifest. The same set must appear in:
 - the names in the usage text of tools/corpus/gen_examples.py;
 - docs/wasm.md: the layout line, the table of examples (one row per file) and the
   regeneration list, and the number of buttons spelled out in words.
+- web/exercises.json: a subset of these IDs; exercise titles match buttons and
+  frame expectations fit the documented capture sizes.
 
 Usage: python3 tools/ci/check_examples.py   (exit status 1 and one line per disagreement)
 """
 
+import json
 import re
 import sys
 from pathlib import Path
@@ -96,6 +99,74 @@ def sources():
     return out, html, wasm, readme
 
 
+def exercise_catalog_problems(want, html, wasm, catalog):
+    """Check exercise IDs, labels and frame bounds against the built-in inventory."""
+    if not isinstance(catalog, dict):
+        return ["web/exercises.json: expected an object keyed by built-in example IDs"]
+
+    problems = []
+    required = {"nxdomain", "retransmission", "reassembly"}
+    for name in sorted(required - catalog.keys()):
+        problems.append(f"web/exercises.json: missing {name}")
+    for name, exercise in catalog.items():
+        prefix = f"web/exercises.json {name}: "
+        if name not in want or not re.fullmatch(r"[a-z]+", name):
+            problems.append(prefix + "unknown built-in example")
+            continue
+        if not isinstance(exercise, dict) or set(exercise) != {
+            "title",
+            "question",
+            "hint",
+            "explanation",
+            "selections",
+        }:
+            problems.append(prefix + "invalid exercise shape")
+            continue
+        title = re.search(
+            rf'data-example="{re.escape(name)}\.pcap"[^>]*>((?:(?!</button>).)*)</button>',
+            html,
+            re.S,
+        )
+        label = re.search(r"<strong>([^<]+)</strong>", title.group(1)) if title else None
+        if not label or exercise["title"] != label.group(1):
+            problems.append(prefix + "title differs from the example button")
+        for field in ("title", "question", "hint", "explanation"):
+            if not isinstance(exercise[field], str) or not exercise[field].strip():
+                problems.append(prefix + f"missing {field}")
+        row = re.search(rf"^\| `{re.escape(name)}\.pcap` \|[^|]*, (\d+) frames \|", wasm, re.M)
+        if row is None:
+            problems.append(prefix + "missing documented frame count")
+            continue
+        count = int(row.group(1))
+        selections = exercise["selections"]
+        if not isinstance(selections, list) or not selections:
+            problems.append(prefix + "missing selections")
+            continue
+        filters = set()
+        for selection in selections:
+            if not isinstance(selection, dict) or set(selection) != {"label", "filter", "frames"}:
+                problems.append(prefix + "invalid selection shape")
+                continue
+            label, expression, frames = (selection[k] for k in ("label", "filter", "frames"))
+            if not isinstance(label, str) or not label.strip():
+                problems.append(prefix + "missing selection label")
+            if not isinstance(expression, str) or not expression.strip() or expression in filters:
+                problems.append(prefix + "empty or duplicate filter")
+            else:
+                filters.add(expression)
+            if (
+                not isinstance(frames, list)
+                or not frames
+                or any(
+                    not isinstance(frame, int) or isinstance(frame, bool) or not 1 <= frame <= count
+                    for frame in frames
+                )
+                or frames != sorted(set(frames))
+            ):
+                problems.append(prefix + "invalid answer frames")
+    return problems
+
+
 def main():
     want = inventory()
     got, html, wasm, readme = sources()
@@ -106,6 +177,11 @@ def main():
                 problems.append(f"{where}: missing {', '.join(sorted(want - names))}")
             if names - want:
                 problems.append(f"{where}: unknown {', '.join(sorted(names - want))}")
+    try:
+        catalog = json.loads(read("web/exercises.json"))
+        problems.extend(exercise_catalog_problems(want, html, wasm, catalog))
+    except (ValueError, OSError) as exc:
+        problems.append(f"web/exercises.json: {exc}")
     buttons = len(re.findall(r'data-example="', html))
     if buttons != len(want):
         problems.append(f"web/index.html has {buttons} buttons for {len(want)} files")
