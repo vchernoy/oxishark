@@ -2,6 +2,7 @@
 import { copyFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path/posix";
 import { Marked } from "marked";
+import { escape, navigation } from "./docs-navigation.mjs";
 
 const read = path => readFileSync(path, "utf8");
 const repo = "https://github.com/vchernoy/oxishark";
@@ -10,10 +11,8 @@ const pages = new Map([["README.md", "index.html"]]);
 for (const file of readdirSync("docs").sort()) {
   if (file.endsWith(".md")) pages.set("docs/" + file, basename(file, ".md") + ".html");
 }
-const escape = text => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll('"', "&quot;");
-const titles = new Map([...pages.keys()].map(path => [path, escape(read(path).match(/^# (.+)$/m)[1])]));
-const contents = [...pages].slice(1).map(([path, output]) =>
-  `<li><a href="${output}">${titles.get(path)}</a></li>`).join("\n");
+const titles = new Map([...pages.keys()].map(path => [path, read(path).match(/^# (.+)$/m)[1]]));
+const contents = navigation([...pages].slice(1).map(([path, output]) => [output, titles.get(path)]));
 
 function link(source, href) {
   if (/^https?:\/\//.test(href) || href.startsWith("#")) return href;
@@ -58,11 +57,11 @@ for (const [source, output] of pages) {
 ${csp}
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${titles.get(source)} · oxishark</title>
+<title>${escape(titles.get(source))} · oxishark</title>
 <link rel="stylesheet" href="../docs.css">
 </head><body>
 <nav><a href="../index.html">Analyzer</a> · <a href="index.html">Documentation</a> · <a href="privacy.html">Privacy</a></nav>
-${source === "README.md" ? "<h2>Guides</h2><ul>" + contents + "</ul>" : ""}
+${source === "README.md" ? "<h2>Guides</h2>" + contents + `<p>The hosted analyzer and its built-in examples are cached for offline use, but the documentation pages are not precached.\nTo browse all generated guides without Internet access, keep the built web directory and serve it locally\n(see <a href="wasm.html#building-and-checking">Building and checking</a>).\nThe standalone analyzer HTML does not contain the guides.</p>` : ""}
 <main>${markdown.parse(read(source))}</main>
 </body></html>\n`);
 }
