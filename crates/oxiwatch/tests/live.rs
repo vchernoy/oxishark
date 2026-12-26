@@ -234,6 +234,21 @@ fn a_row_is_written_while_the_capture_runs() {
     }
 }
 
+/// Packets come faster than they are read, and no other row is finished.
+#[test]
+fn a_row_does_not_wait_for_a_pause() {
+    let body = "/bin/cat \"$D/in.pcap\"; while /bin/cat \"$D/more\"; do :; done";
+    let fake = Fake::new("dumpcap", body, &two());
+    let more = pcap(&vec![(20, udp(1002)); 50_000]);
+    std::fs::write(fake.dir.join("more"), &more[24..]).unwrap();
+    let mut run = fake.spawn(&["-i", "lo"]);
+    fake.wait_for_rows("conn.log", 1);
+    assert!(run.is_running());
+    run.signal("-INT");
+    assert_eq!(run.finish().0, Some(0));
+    fake.assert_gone();
+}
+
 /// Nothing arrives after the connection was closed: its row comes all the same.
 #[test]
 fn silence_ends_a_connection_too() {
