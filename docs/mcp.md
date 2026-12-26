@@ -20,6 +20,16 @@ cargo install --locked --git https://github.com/vchernoy/oxishark oxishark-mcp
 claude mcp add captures -- oxishark-mcp --root ~/captures
 ```
 
+In PowerShell on Windows, put the `--` in quotes and write `$HOME` instead of `~`:
+
+```powershell
+claude mcp add captures '--' oxishark-mcp --root $HOME\captures
+```
+
+Without the quotes PowerShell takes the `--` away when `claude` is the script that npm installs, and the answer is `error: unknown option '--root'`.
+Windows PowerShell 5.1 passes `~` on as it is, and the server then finds no such folder. In `cmd` it is
+`claude mcp add captures -- oxishark-mcp --root %USERPROFILE%\captures`. `claude mcp list` tells whether the server connects.
+
 **Claude Desktop** (`claude_desktop_config.json`) and other clients with a configuration of this form; paths have to be written out in full:
 
 ```json
@@ -33,6 +43,9 @@ claude mcp add captures -- oxishark-mcp --root ~/captures
 }
 ```
 
+On Windows each `\` in a path is written twice: `"command": "C:\\Users\\me\\.cargo\\bin\\oxishark-mcp.exe"` and
+`"args": ["--root", "C:\\Users\\me\\captures"]`.
+
 Then ask, for example: "What happened in scan.pcap? Which ports are open, and which packets show it?"
 
 | Option | |
@@ -43,7 +56,8 @@ Then ask, for example: "What happened in scan.pcap? Which ports are open, and wh
 | `call <tool> <json>` | answers one call and exits: `oxishark-mcp --root web/examples call summary '{"capture": "portscan.pcap"}'` |
 
 **Tested with** Claude Code 2.1.358 (connecting), and with calls of all tools from the official clients for Python (`mcp` 2.4.1) and TypeScript
-(`@modelcontextprotocol/client` 2.6.0), in the protocol versions 2026-07-28 and 2025-11-25, on Linux. Claude Desktop has not been tried.
+(`@modelcontextprotocol/client` 2.6.0), in the protocol versions 2026-07-28 and 2025-11-25, on Linux.
+Connecting from Claude Code was also checked on Windows. Claude Desktop has not been tried.
 
 ## Tools
 
