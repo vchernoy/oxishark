@@ -36,6 +36,8 @@ pub struct DnsNote {
 pub struct Fragment {
     defrag: ipdefrag::Note,
     udp: Option<udpconv::Note>,
+    /// The request of an echo reply in the reassembled datagram.
+    echo: Option<icmp::Reply>,
 }
 
 /// A note of a few numbers. [`LightNote::apply`] renders its fields.
@@ -74,8 +76,12 @@ impl Note {
         Self::Light(LightNote(Light::Echo(reply)))
     }
 
-    pub(crate) fn fragment(defrag: ipdefrag::Note, udp: Option<udpconv::Note>) -> Self {
-        Self::Fragment(Box::new(Fragment { defrag, udp }))
+    pub(crate) fn fragment(
+        defrag: ipdefrag::Note,
+        udp: Option<udpconv::Note>,
+        echo: Option<icmp::Reply>,
+    ) -> Self {
+        Self::Fragment(Box::new(Fragment { defrag, udp, echo }))
     }
 
     pub(crate) fn datagram(udp: Option<udpconv::Note>, matches: Vec<dns_match::Match>) -> Self {
@@ -162,6 +168,9 @@ impl Note {
                 note.defrag.apply(f);
                 if let Some(udp) = &note.udp {
                     udp.apply(f);
+                }
+                if let Some(echo) = &note.echo {
+                    echo.apply(f);
                 }
             }
         }

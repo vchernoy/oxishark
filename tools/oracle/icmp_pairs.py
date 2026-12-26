@@ -14,6 +14,17 @@ from pathlib import Path
 
 import tshark_table
 from icmp_srt import HEADER, packet, sample
+from scapy.all import (
+    ICMP,
+    IP,
+    Ether,
+    ICMPv6EchoReply,
+    ICMPv6EchoRequest,
+    IPv6,
+    fragment,
+    fragment6,
+    raw,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 CLI = os.getenv("OXISHARK", ROOT / "target/release/oxishark")
@@ -61,8 +72,62 @@ def sweep(v6):
     return HEADER + b"".join(frames)
 
 
+def fragments(v6):
+    """Echo pairs in which the request, the reply or both arrive in IP fragments (issue #775)."""
+
+    body = bytes(range(256)) * 6
+
+    def message(reply, seq):
+        if v6:
+            kind = ICMPv6EchoReply if reply else ICMPv6EchoRequest
+            return kind(id=7, seq=seq, data=body)
+        return ICMP(type=0 if reply else 8, id=7, seq=seq) / body
+
+    def pieces(reply, seq, whole, t):
+        a, b = ("10.0.0.9", "10.0.0.5") if reply else ("10.0.0.5", "10.0.0.9")
+        if v6:
+            a, b = ("fe80::9", "fe80::5") if reply else ("fe80::5", "fe80::9")
+            packet = IPv6(src=a, dst=b) / message(reply, seq)
+            parts = [packet] if whole else fragment6(packet, 600)
+        else:
+            packet = IP(src=a, dst=b, id=seq + 10 * reply) / message(reply, seq)
+            parts = [packet] if whole else fragment(packet, 600)
+        out = []
+        for part in parts:
+            frame = raw(Ether() / part)
+            out.append(struct.pack("<IIII", 1, t, len(frame), len(frame)) + frame)
+        return out
+
+    def build(cases):
+        return b"".join(b"".join(pieces(*case)) for case in cases)
+
+    yield "reply fragmented", build([(False, 1, True, 0), (True, 1, False, 1000)])
+    yield "request fragmented", build([(False, 1, False, 0), (True, 1, True, 1000)])
+    yield "both fragmented", build([(False, 1, False, 0), (True, 1, False, 1000)])
+    yield (
+        "two pairs",
+        build(
+            [(False, 1, False, 0), (False, 2, True, 1), (True, 2, False, 5), (True, 1, False, 9)]
+        ),
+    )
+    swapped = [pieces(True, 1, False, 1000), pieces(False, 1, False, 0)]
+    yield "reply first", b"".join(b"".join(group) for group in swapped)
+
+
 def check():
     count = 0
+    for v6 in (False, True):
+        proto = "icmpv6" if v6 else "icmp"
+        selected = [
+            arg
+            for name in ("frame.number", f"{proto}.resp_to", f"{proto}.resptime")
+            for arg in ("-e", name)
+        ]
+        for name, packets in fragments(v6):
+            data = HEADER + packets
+            expect(f"fragments {name}", ["-Tfields", *selected], data)
+            expect(f"fragments {name}", ["-Tfields", *selected, "-Y", f"{proto}.resp_to"], data)
+            count += 1
     for v6 in (False, True):
         proto = "icmpv6" if v6 else "icmp"
         seq = "icmpv6.echo.sequence_number" if v6 else "icmp.seq"

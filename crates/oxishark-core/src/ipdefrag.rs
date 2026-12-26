@@ -260,6 +260,8 @@ pub(crate) struct Note {
     done: bool,
     /// The UDP header of the reassembled datagram.
     pub(crate) udp: Option<crate::udpconv::Header>,
+    /// An echo message in the reassembled datagram.
+    pub(crate) echo: Option<crate::stats::icmp::Echo>,
     /// A whole first fragment quoted in an ICMP error: its upper layers (recorded in the fields) go.
     quoted: bool,
     /// Two passes: the frame that completes the datagram of this fragment (0 when unknown).
@@ -575,6 +577,7 @@ impl Note {
         self.upper = upper.fields;
         self.chain = upper.chain;
         self.udp = upper.udp;
+        self.echo = upper.echo;
         self.labels = upper.labels;
     }
 }
