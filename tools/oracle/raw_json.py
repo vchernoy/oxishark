@@ -413,7 +413,8 @@ def check():
     for invalid in (
         pcapng("<", link=127),
         pcapng("<", options=struct.pack("<HH4sI", 3, 4, b"hash", 0)),
-        pcapng("<", options=struct.pack("<HHI", 4, 8, 0)),
+        # A drop count of the wrong length (an option that does not fit is refused by the reader).
+        pcapng("<", options=struct.pack("<HHI", 4, 4, 0)),
         pcapng("<", options=struct.pack("<HHII", 2, 4, 0x100, 0)),
     ):
         result = subprocess.run(
