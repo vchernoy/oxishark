@@ -81,7 +81,7 @@ const status = (msg, err = false) => {
 const stats = setupStats({
   $, firstEpoch: () => firstEpoch, send: (m) => worker?.postMessage(m), filterText: () => $("filter").value,
   select: (expression) => { insertFilter(expression); stats.show("packets"); },
-  decorate: (tr, selector) => followUi.decorateRow(tr, selector),
+  decorate: (tr, selector, tcpTarget) => followUi.decorateRow(tr, selector, tcpTarget),
 });
 // Follow stream (follow.mjs): from the inspector and from statistics rows.
 const followUi = setupFollow({

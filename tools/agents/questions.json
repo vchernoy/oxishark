@@ -1,0 +1,137 @@
+[
+  {
+    "id": "frames",
+    "capture": "varied.pcap",
+    "question": "How many packets does the capture have?",
+    "format": "a number",
+    "answer": "531",
+    "command": "oxishark summary varied.pcap | jq .capture.frames",
+    "reference": "tshark -r varied.pcap -T fields -e frame.number | tail -n 1"
+  },
+  {
+    "id": "server-bytes",
+    "capture": "varied.pcap",
+    "question": "How many payload bytes did the server on TCP port 8080 send in all connections together?",
+    "format": "a number",
+    "answer": "1031908",
+    "command": "oxiwatch -r varied.pcap --stdout --log conn --json | jq -s 'map(select(.proto == \"tcp\" and .[\"id.resp_p\"] == 8080) | .resp_bytes // 0) | add'",
+    "reference": "tshark -r varied.pcap -Y 'tcp.srcport == 8080' -T fields -e tcp.len | awk '{ n += $1 } END { print n }'"
+  },
+  {
+    "id": "not-found",
+    "capture": "varied.pcap",
+    "question": "For which paths did a web server answer 404?",
+    "format": "distinct paths, sorted, with commas between",
+    "answer": "/missing.png,/nope",
+    "command": "oxiwatch -r varied.pcap --stdout --log http --json | jq -r 'select(.status_code == 404) | .uri' | sort -u | paste -sd,",
+    "reference": "tshark -r varied.pcap -Y http -T fields -e tcp.stream -e http.response.code -e http.request.uri | awk -F'\\t' '$2 == \"\" { uri[$1] = $3 } $2 == 404 { print uri[$1] }' | sort -u | paste -sd,"
+  },
+  {
+    "id": "no-such-name",
+    "capture": "nxdomain.pcap",
+    "question": "Which names were asked for that do not exist (answer NXDOMAIN)?",
+    "format": "names, sorted, with commas between",
+    "answer": "_ldap._tcp.example.invalid,nosuchhost.example.org,wwww.example.com",
+    "command": "oxiwatch -r nxdomain.pcap --stdout --log dns --json | jq -r 'select(.rcode_name == \"NXDOMAIN\") | .query' | LC_ALL=C sort -u | paste -sd,",
+    "reference": "tshark -r nxdomain.pcap -Y 'dns.flags.rcode == 3' -T fields -e dns.qry.name | LC_ALL=C sort -u | paste -sd,"
+  },
+  {
+    "id": "scanner",
+    "capture": "portscan.pcap",
+    "question": "Which host scans ports, and how many different ports did it try?",
+    "format": "address,number",
+    "answer": "10.0.0.66,11",
+    "command": "oxiwatch -r portscan.pcap --stdout --log conn --json | jq -r -s 'group_by(.[\"id.orig_h\"])[] | \"\\(.[0][\"id.orig_h\"]),\\(map(.[\"id.resp_p\"]) | unique | length)\"'",
+    "reference": "tshark -r portscan.pcap -Y 'tcp.flags.syn == 1 && tcp.flags.ack == 0' -T fields -E separator=, -e ip.src -e tcp.dstport | sort -u | cut -d, -f1 | uniq -c | awk '{ print $2 \",\" $1 }'"
+  },
+  {
+    "id": "open-ports",
+    "capture": "portscan.pcap",
+    "question": "Which of the scanned ports are open?",
+    "format": "ports in ascending order, with commas between",
+    "answer": "22,80,443",
+    "command": "oxiwatch -r portscan.pcap --stdout --log conn --json | jq -r 'select(.conn_state != \"REJ\" and .conn_state != \"S0\") | .[\"id.resp_p\"]' | sort -n | paste -sd,",
+    "reference": "tshark -r portscan.pcap -Y 'tcp.flags.syn == 1 && tcp.flags.ack == 1' -T fields -e tcp.srcport | sort -n | paste -sd,"
+  },
+  {
+    "id": "wrong-certificate",
+    "capture": "tls.pcap",
+    "question": "One server showed a certificate for another name than the one the client asked for. Which name was asked for, and which name is in the certificate?",
+    "format": "asked,certificate",
+    "answer": "example.com,example.test",
+    "command": "oxiwatch -r tls.pcap -d logs --json && jq -r -s '(.[] | select(.sni_matches_cert == false) | .server_name) as $asked | .[] | select(.[\"certificate.subject\"]) | \"\\($asked),\\(.[\"certificate.subject\"] | ltrimstr(\"CN=\"))\"' logs/ssl.log logs/x509.log",
+    "reference": "tshark -r tls.pcap -Y 'tcp.stream == 0 && (tls.handshake.type == 1 || tls.handshake.type == 11)' -T fields -E occurrence=l -e tls.handshake.extensions_server_name -e x509sat.uTF8String | tr -d '\\t' | paste -sd,"
+  },
+  {
+    "id": "tls13",
+    "capture": "tls.pcap",
+    "question": "For which server name was TLS 1.3 negotiated?",
+    "format": "a name",
+    "answer": "www.example.org",
+    "command": "oxiwatch -r tls.pcap --stdout --log ssl --json | jq -r 'select(.version == \"TLSv13\") | .server_name'",
+    "reference": "tshark -r tls.pcap -T fields -E separator=, -e tcp.stream -e tls.handshake.type -e tls.handshake.extensions_server_name -e tls.handshake.extensions.supported_version | awk -F, '$2 == 1 { name[$1] = $3 } $2 == 2 && $4 == \"0x0304\" { print name[$1] }'"
+  },
+  {
+    "id": "repeated-data",
+    "capture": "retransmission.pcap",
+    "question": "Which frames repeat data that was sent before?",
+    "format": "frame numbers in ascending order, with commas between",
+    "answer": "14,19",
+    "command": "oxishark -r retransmission.pcap -Y tcp.analysis.retransmission -T fields -e frame.number | paste -sd,",
+    "reference": "tshark -r retransmission.pcap -Y tcp.analysis.retransmission -T fields -e frame.number | paste -sd,"
+  },
+  {
+    "id": "refused-address",
+    "capture": "dhcp.pcap",
+    "question": "A client asked for an address and the DHCP server refused it. Which address, and which frame holds the refusal?",
+    "format": "address,frame",
+    "answer": "192.168.1.50,8",
+    "command": "oxiwatch -r dhcp.pcap --stdout --log dhcp --json | jq -r 'select(.msg_types | index(\"NAK\")) | .requested_addr' | tr '\\n' , ; oxishark -r dhcp.pcap -Y 'dhcp.option.dhcp == 6' -T fields -e frame.number",
+    "reference": "tshark -r dhcp.pcap -T fields -E separator=, -e dhcp.option.dhcp -e dhcp.option.requested_ip_address -e frame.number | awk -F, '$1 == 3 && $2 { asked = $2 } $1 == 6 { print asked \",\" $3 }'"
+  },
+  {
+    "id": "route",
+    "capture": "icmp.pcap",
+    "question": "Which hosts reported that a packet's time to live had run out, in the order in which they appear?",
+    "format": "addresses with commas between",
+    "answer": "10.0.0.1,172.16.4.1,198.51.100.9",
+    "command": "oxishark -r icmp.pcap -Y 'icmp.type == 11' -T fields -E occurrence=f -e ip.src | uniq | paste -sd,",
+    "reference": "tshark -r icmp.pcap -Y 'icmp.type == 11' -T fields -E occurrence=f -e ip.src | uniq | paste -sd,"
+  },
+  {
+    "id": "reset",
+    "capture": "teardown.pcap",
+    "question": "One connection was ended by a reset. Which port did its client use, and which side sent the reset?",
+    "format": "port,client or port,server",
+    "answer": "40003,server",
+    "command": "oxiwatch -r teardown.pcap --stdout --log conn --json | jq -r 'select(.conn_state | startswith(\"RST\")) | \"\\(.[\"id.orig_p\"]),\\(if .conn_state == \"RSTR\" then \"server\" else \"client\" end)\"'",
+    "reference": "tshark -r teardown.pcap -Y 'tcp.flags.reset == 1' -T fields -e tcp.dstport | uniq | sed 's/$/,server/'"
+  },
+  {
+    "id": "no-answer",
+    "capture": "arp.pcap",
+    "question": "For which address was ARP asked again and again without an answer?",
+    "format": "an address",
+    "answer": "192.168.1.99",
+    "command": "oxishark -r arp.pcap -Y 'arp.opcode == 1 && arp.src.proto_ipv4 != 0.0.0.0' -T fields -e arp.dst.proto_ipv4 | sort | uniq -c | sort -rn | awk 'NR == 1 { print $2 }'",
+    "reference": "tshark -r arp.pcap -Y 'arp.opcode == 1 && arp.src.proto_ipv4 != 0.0.0.0' -T fields -e arp.dst.proto_ipv4 | sort | uniq -c | sort -rn | awk 'NR == 1 { print $2 }'"
+  },
+  {
+    "id": "upload",
+    "capture": "reassembly.pcap",
+    "question": "A client uploaded data with POST. How long was the body in bytes, and which frame completes the request?",
+    "format": "bytes,frame",
+    "answer": "381,21",
+    "command": "oxishark -r reassembly.pcap -Y 'http.request.method == POST' -T fields -E separator=, -e http.content_length -e frame.number",
+    "reference": "tshark -r reassembly.pcap -Y 'http.request.method == POST' -T fields -E separator=, -e http.content_length -e frame.number"
+  },
+  {
+    "id": "absent",
+    "capture": "varied.pcap",
+    "question": "Is there SSH traffic in the capture?",
+    "format": "yes or no",
+    "answer": "no",
+    "command": "oxiwatch -r varied.pcap -d logs && if [ -e logs/ssh.log ]; then echo yes; else echo no; fi",
+    "reference": "if tshark -r varied.pcap -Y ssh -T fields -e frame.number | grep -q .; then echo yes; else echo no; fi"
+  }
+]
