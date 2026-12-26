@@ -1141,7 +1141,7 @@ impl Flows {
         // A fragment of the frame itself comes first: it replaces everything above IP, the quote too.
         let quoted = || {
             (f.5.quoted_fragment.is_some() && self.defrag_on[0])
-                .then(|| Note::fragment(crate::ipdefrag::Note::quoted(), None))
+                .then(|| Note::fragment(crate::ipdefrag::Note::quoted(), None, None))
         };
         if matches!(f.5.defrag, [None, None]) {
             return quoted();
@@ -1159,7 +1159,11 @@ impl Flows {
             .udp
             .filter(|_| note.is_done())
             .map(|h| self.udp.observe(&h, Self::nanos(fr)));
-        Some(Note::fragment(note, udp))
+        let echo = note
+            .echo
+            .filter(|_| note.is_done())
+            .and_then(|e| self.echoes.observe(fr, &e, f.compat().is_46()));
+        Some(Note::fragment(note, udp, echo))
     }
 
     /// Second pass: for the frame numbers of fragments, the frame that completes their datagram

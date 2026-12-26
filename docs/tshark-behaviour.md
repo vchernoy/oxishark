@@ -4195,6 +4195,8 @@ Observed on tshark 4.2.2 and 4.6.10 with `tools/oracle/icmp.py`: every message o
   gets a negative time. Frames are paired in file order whatever the display filter says. The time is printed as a double with fifteen
   significant digits and no trailing zeros, with an exponent below `1e-4`: `1e-06`, `1.5e-05`, `0.0001`, `123456.789012`, `-1e-06`.
   `resp_in` and `no_resp` (on the request) appear only with `-2`; they are not produced.
+  A request or reply that arrives in IP fragments takes part as well (#775): the frame that completes the datagram is the one that is
+  remembered and shown (`tools/oracle/icmp_pairs.py`: either side or both fragmented, reordered pairs, IPv4 and IPv6; 4.0.17 to 4.6.10 alike).
 - Not done: `icmp.data_time*`, Mobile IP advertisements (`icmp.mip.*`), extended echo (types 42 and 43),
   unknown address families in interface objects, messages cut on the wire inside an interface object, and the ICMPv6 options
   other than those below.

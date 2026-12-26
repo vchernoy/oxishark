@@ -8,7 +8,7 @@ struct Key {
     reply_sum: u16,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct Echo {
     key: Key,
     request: bool,
