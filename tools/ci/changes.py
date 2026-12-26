@@ -48,12 +48,16 @@ RULES = [
     # `oxishark --ox-log` and the page use oxiwatch, so that crate runs everything, like the shared
     # ones. Manifests and build scripts do too.
     (r"crates/oxishark-wasm/(src|tests)/.*", {"rust", "site", "browser"}),
+    # The server is a program of its own; `make oracle` asks it the questions of tools/agents.
+    (r"crates/oxishark-mcp/(src|tests)/.*", {"rust", "oracle"}),
     (r"tools/wasm/.*\.(mjs|js|py)", {"python", "site", "browser"}),
     # tools/wasm/check.mjs takes filters and captures from the oracle's modules.
     (r"tools/oracle/.*\.py", {"python", "site", "browser", "oracle"}),
     (r"tools/(agents|corpus)/.*\.(py|json)", {"python", "oracle"}),
     # Used by other workflows or by hand.
     (r"tools/(analytics|bench|names|release|zeek)/.*\.(py|json)", {"python"}),
+    # Known traffic played into oxiwatch (#875); `make oracle` runs it.
+    (r"tools/replay/.*\.py", {"python", "oracle"}),
 ]
 
 PAGE = "web/index.html"

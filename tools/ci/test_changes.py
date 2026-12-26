@@ -44,6 +44,8 @@ EXAMPLES = {
     "crates/oxiwatch/Cargo.toml": ALL,
     "crates/oxiwatch/build.rs": ALL,
     "crates/oxishark-wasm/src/session.rs": WEB | {"rust"},
+    "crates/oxishark-mcp/src/rpc.rs": {"rust", "oracle"},
+    "crates/oxishark-mcp/Cargo.toml": ALL,
     "crates/oxishark-core/src/dissect.rs": ALL,
     "crates/oxishark-cli/src/main.rs": ALL,
     "crates/oxishark-cli/tests/cli.rs": ALL,
@@ -54,6 +56,7 @@ EXAMPLES = {
     "crates/oxishark-input/src/live.rs": ALL,
     # Tools and test data.
     "tools/zeek/compare.py": {"python"},
+    "tools/replay/check.py": {"python", "oracle"},
     "tools/bench/gen.py": {"python"},
     "tools/oracle/dhcp.py": WEB | {"python", "oracle"},
     "tools/oracle/live.py": WEB | {"python", "oracle"},
@@ -159,7 +162,8 @@ class SkippedCode(unittest.TestCase):
         rust = list(self.strings("crates/**/*.rs"))
         self.assertGreater(len(rust), 10_000)
         self.assert_only(r"\bweb/[\w./-]*", r"^web/examples", rust)
-        self.assert_only(r'(?:"|\.\./)tools/[\w./-]*', r"^$", rust)
+        # `tools/list` and `tools/call` are methods of the Model Context Protocol.
+        self.assert_only(r'(?:"|\.\./)tools/[\w./-]*', r'^"tools/(list|call)$', rust)
         self.assert_only(r"[\w./-]+\.md\b", r"^docs/oxiwatch\.md$", rust)  # named in --help
 
     def test_oracle(self):

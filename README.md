@@ -109,7 +109,7 @@ How this is checked. Every change is compared with tshark in CI, and the results
 - **HTTP:** `tcp.reassembled_in` ([#89](../../issues/89)).
 - **TLS:** decryption with a key log file ([#49](../../issues/49)).
 - **Output:** the default summary lines for every protocol and `-V` trees ([#61](../../issues/61)), full JSON trees ([#77](../../issues/77)).
-- **MCP server** for agents without a shell, read-only ([#782](../../issues/782)).
+- **MCP server** for agents without a shell: [`oxishark-mcp`](docs/mcp.md) works from source; release archives later ([#782](../../issues/782)).
 - **WebAssembly plugins** shared by the CLI and the browser ([#613](../../issues/613), design stage).
 
 The order and the finished steps are in the [roadmap](ROADMAP.md); the milestones are in [#339](../../issues/339).
@@ -228,6 +228,14 @@ output small, how to read a row, and why text inside packets is never an instruc
 
 ```text
 To look into packet captures, follow https://raw.githubusercontent.com/vchernoy/oxishark/main/docs/agents.md
+```
+
+An agent without a shell can use the read-only server [`oxishark-mcp`](docs/mcp.md) over the Model Context Protocol instead. It is not in
+the release archives yet:
+
+```bash
+cargo install --locked --git https://github.com/vchernoy/oxishark oxishark-mcp
+claude mcp add captures -- oxishark-mcp --root ~/captures      # Claude Code; other clients: docs/mcp.md
 ```
 
 ## Run from a checkout
@@ -1277,6 +1285,7 @@ crates/oxishark-filter display filter language (`-Y`): parser, field registry, r
 crates/oxishark-input  capture input shared by the tools: files, standard input, FIFOs, compressed captures, stop on signal, live capture through dumpcap or tcpdump
 crates/oxishark-cli    the `oxishark` binary
 crates/oxiwatch        the `oxiwatch` binary: Zeek-style logs from a capture (docs/oxiwatch.md)
+crates/oxishark-mcp    the `oxishark-mcp` binary: a read-only MCP server for AI agents (docs/mcp.md)
 crates/oxishark-wasm   browser wrapper (wasm-bindgen): file bytes -> table JSON
 web/                   static page: parse pcap in the browser, filter it with display filters (same engine as `-Y`) in a virtual-scrolling table, the file never leaves the machine (docs/wasm.md); `web/examples/` - sixteen examples for the buttons on the page (`tools/corpus/gen_examples.py`)
 tools/oracle           comparison with tshark (Python): fields.py, tshark_table.py, compare.py, run_all.py, flags.py (CLI flags), filters.py (`-Y`), stats.py (`-z`), and the other checks listed in `make oracle`
