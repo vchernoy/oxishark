@@ -112,6 +112,7 @@ async function checkFile(page, file) {
   console.log(`[${browserName}] ${name}: ${rows} connections${logs.length ? `, ${logs.join(", ")}` : ""}; downloads equal oxiwatch`);
   // A display filter restricts the connections to its frames.
   await connections(page, "tcp");
+  assert.equal(await page.$("#log-cli code"), null, "no whole-input command for a filtered log");
   const tcpRows = await page.$$eval("#stats-table tbody tr", (r) => r.map((x) => x.children[3].textContent));
   // An ICMP error that quotes a TCP header matches `tcp` too (its connection is the ICMP one).
   assert.ok(tcpRows.every((p) => p === "tcp" || p.startsWith("icmp ")), `${name}: non-TCP rows with filter tcp`);
@@ -121,6 +122,7 @@ async function checkFile(page, file) {
 async function checkClick(page, file) {
   await open(page, file);
   await connections(page, "");
+  assert.equal(await page.textContent("#log-cli code"), "oxiwatch -r CAPTURE.pcap --stdout --log conn");
   const filter = await page.$eval("#stats-table tbody tr", (r) => r.dataset.filter);
   await page.click("#stats-table tbody tr");
   await page.waitForFunction(() => !document.getElementById("grid").hidden, null, { timeout: 5000 });
@@ -137,6 +139,7 @@ async function checkClick(page, file) {
   await page.fill("#filter", "");
   await connections(page, "");
   await pickLog(page, "dns");
+  assert.equal(await page.textContent("#log-cli code"), "oxiwatch -r CAPTURE.pcap --stdout --log dns");
   const transId = (await page.$$eval("#stats-table thead th", (t) => t.map((x) => x.textContent))).indexOf("trans_id") + 1;
   await page.click(`#stats-table thead th:nth-child(${transId}) button`);
   const ids = await page.$$eval(`#stats-table tbody td:nth-child(${transId})`, (t) => t.map((x) => Number(x.textContent)));
@@ -184,6 +187,7 @@ async function checkFingerprints(page, file) {
   await page.waitForFunction(() => document.getElementById("stats-body").dataset.key === "conn,fingerprints|", null, { timeout: 60000 });
   for (const log of ["ssl", "ssh"]) {
     await pickLog(page, log);
+    assert.equal(await page.textContent("#log-cli code"), `oxiwatch -r CAPTURE.pcap --fingerprints --stdout --log ${log}`);
     assert.deepEqual(body(await downloaded(page, log)), body(want(log)), `${log}.log with fingerprints differs from oxiwatch`);
   }
   await page.uncheck("#conn-fingerprints");

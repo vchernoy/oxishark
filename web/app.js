@@ -887,7 +887,7 @@ function onMessage({ data }) {
     $("scanbar").hidden = true;
     $("save-scope").value = "filtered";
     finishSave("");
-    stats.reset(true);
+    stats.reset(true, Boolean(data.warning) || Object.values(data.lostState ?? {}).some((n) => n > 0));
     objects.reset(true);
     const note = data.storage.keepNote;
     $("elapsed").textContent = `${data.storage.restored ? "Restored" : "Parsed"} in ${data.ms.toFixed(0)} ms`;
