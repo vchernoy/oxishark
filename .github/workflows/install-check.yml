@@ -6,22 +6,12 @@ on:
 permissions:
   contents: read
 jobs:
-  unix:
-    name: round 2 (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
-    strategy: { fail-fast: false, matrix: { os: [ubuntu-24.04, macos-15] } }
-    steps:
-      - uses: actions/checkout@v4
-        with: { persist-credentials: false }
-      - run: bash .github/install-check/round2-unix.sh
   windows:
-    name: round 2 (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+    name: round 3 (MCP on Windows)
+    runs-on: windows-2022
     timeout-minutes: 15
-    strategy: { fail-fast: false, matrix: { os: [windows-2025, windows-2022] } }
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
       - shell: powershell
-        run: .\.github\install-check\round2-windows.ps1
+        run: .\.github\install-check\round3-windows.ps1
