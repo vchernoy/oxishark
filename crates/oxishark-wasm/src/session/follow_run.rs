@@ -6,7 +6,7 @@
 //! done, like a statistics pass. The stream's chunks are then kept, and
 //! [`Session::follow_text`] prints them in any mode without another pass. The selection, the TCP
 //! reassembly and the text are `oxishark_core::follow`'s, the code the CLI runs, so the whole text
-//! equals the CLI's output for the same capture.
+//! equals the CLI's output for a whole stream. A Connections row additionally bounds the frame range.
 //!
 //! # Memory
 //!
@@ -52,6 +52,8 @@ pub(super) struct FollowRun {
     kept: Vec<Kept>,
     kept_bytes: usize,
     cut: bool,
+    /// Inclusive one-based frame bounds when following a connection row rather than the whole stream.
+    frames: Option<(u32, u32)>,
     next: usize,
     total: usize,
     error: Option<String>,
@@ -114,6 +116,20 @@ fn display_filter(
 }
 
 impl FollowRun {
+    fn start(&self) -> usize {
+        self.frames.map_or(0, |(first, _)| first as usize - 1)
+    }
+
+    /// Header filter and the page's display filter both describe the actual selection.
+    fn bounded_filter(&self, filter: String) -> String {
+        match self.frames {
+            Some((first, last)) if !filter.is_empty() => {
+                format!("{filter} && frame.number >= {first} && frame.number <= {last}")
+            }
+            _ => filter,
+        }
+    }
+
     fn take(&mut self, event: Event<'_>) {
         match event {
             Event::Nodes(a, b) => self.nodes = Some((a, b)),
@@ -206,7 +222,11 @@ impl FollowRun {
     fn text(&self, mode: Mode, peer: Option<u8>, max: usize) -> String {
         let mut writer = oxishark_core::follow::Writer::new(self.proto.name(), mode);
         let mut header = Vec::new();
-        let _ = writer.header(&mut header, &self.target.filter(self.proto), self.nodes);
+        let _ = writer.header(
+            &mut header,
+            &self.bounded_filter(self.target.filter(self.proto)),
+            self.nodes,
+        );
         let mut footer = Vec::new();
         let _ = writer.footer(&mut footer);
         let mut out = String::from("{\"ok\":true,\"header\":");
@@ -256,7 +276,7 @@ impl FollowRun {
         out.push_str(",\"filter\":");
         push_json_str(
             &mut out,
-            &display_filter(self.proto, self.stream, self.nodes),
+            &self.bounded_filter(display_filter(self.proto, self.stream, self.nodes)),
         );
         out.push_str(",\"stream\":");
         match self.stream {
@@ -285,7 +305,11 @@ impl FollowRun {
     fn whole(&self, mode: Mode) -> String {
         let mut writer = oxishark_core::follow::Writer::new(self.proto.name(), mode);
         let mut out = Vec::new();
-        let _ = writer.header(&mut out, &self.target.filter(self.proto), self.nodes);
+        let _ = writer.header(
+            &mut out,
+            &self.bounded_filter(self.target.filter(self.proto)),
+            self.nodes,
+        );
         for kept in &self.kept {
             let chunk = Chunk {
                 peer: kept.peer,
@@ -353,19 +377,24 @@ impl Session {
         self.follow = Some(run);
         done
     }
-}
 
-#[wasm_bindgen]
-impl Session {
-    /// Starts following a stream, dropping the pass in progress. `spec` is `tcp,<tcp.stream>`,
-    /// `udp,<stream number>` or `tcp|udp,<host:port>,<host:port>` (IPv6 in brackets), the CLI's
-    /// `-z follow,<proto>,<mode>,<target>` without the mode. Returns `{"ok":true,"total":N}` or
-    /// `{"ok":false,"message":".."}`.
-    pub fn follow_begin(&mut self, spec: &str) -> String {
+    fn start_follow(&mut self, spec: &str, frames: Option<(u32, u32)>) -> String {
         self.follow = None;
         let (proto, target) = match parse(spec) {
             Ok(parsed) => parsed,
             Err(e) => return failure(e),
+        };
+        let (next, total) = match frames {
+            None => (0, self.store.len()),
+            Some((first, last))
+                if matches!((proto, target), (Proto::Tcp, Target::Number(_)))
+                    && first > 0
+                    && first <= last
+                    && last as usize <= self.store.len() =>
+            {
+                (first as usize - 1, last as usize)
+            }
+            Some(_) => return failure("invalid TCP connection frame range"),
         };
         let follower = match proto {
             Proto::Tcp => Follower::Tcp(TcpFollow::default()),
@@ -375,7 +404,6 @@ impl Session {
                 oxishark_core::stats::UdpPayloads::default(),
             ))),
         };
-        let total = self.store.len();
         self.follow = Some(Box::new(FollowRun {
             proto,
             target,
@@ -385,11 +413,30 @@ impl Session {
             kept: Vec::new(),
             kept_bytes: 0,
             cut: false,
-            next: 0,
+            frames,
+            next,
             total,
             error: None,
         }));
-        format!("{{\"ok\":true,\"total\":{total}}}")
+        format!("{{\"ok\":true,\"total\":{}}}", total - next)
+    }
+}
+
+#[wasm_bindgen]
+impl Session {
+    /// Starts following a stream, dropping the pass in progress. `spec` is `tcp,<tcp.stream>`,
+    /// `udp,<stream number>` or `tcp|udp,<host:port>,<host:port>` (IPv6 in brackets), the CLI's
+    /// `-z follow,<proto>,<mode>,<target>` without the mode. Returns `{"ok":true,"total":N}` or
+    /// `{"ok":false,"message":".."}`.
+    pub fn follow_begin(&mut self, spec: &str) -> String {
+        self.start_follow(spec, None)
+    }
+
+    /// Follows the TCP stream named by `tcp,<tcp.stream>` only within a connection row's
+    /// inclusive one-based frame range. Connection tracking can split a numbered TCP stream
+    /// on timeouts, so the range also matters even when both rows have the same stream number.
+    pub fn follow_connection_begin(&mut self, spec: &str, first: u32, last: u32) -> String {
+        self.start_follow(spec, Some((first, last)))
     }
 
     /// Drops the pass and the stream it found.
@@ -450,7 +497,12 @@ impl Session {
                 } else {
                     0.0
                 };
-                vec![js_num(r.next as u64), js_num(r.total as u64), state]
+                let start = r.start();
+                vec![
+                    js_num((r.next - start) as u64),
+                    js_num((r.total - start) as u64),
+                    state,
+                ]
             }
         }
     }
@@ -468,7 +520,8 @@ impl Session {
     /// `chunks` (`[peer, frame, text]` of `peer` 0 or 1, every peer with -1, up to `max_bytes` of
     /// text), `footer`, `shown`, `count`, `cut` (the stream was longer than what is kept),
     /// `filter` (a display filter for its packets), `stream`, `nodes`. The header, every chunk's
-    /// text and the footer together are the CLI's output.
+    /// text and the footer together are the CLI's output for a whole stream; a connection
+    /// follows only its frame range.
     #[must_use]
     pub fn follow_text(&self, mode: &str, peer: i32, max_bytes: u32) -> String {
         let Some(mode) = Mode::parse(mode) else {
@@ -485,8 +538,8 @@ impl Session {
         }
     }
 
-    /// The whole text of the finished pass in `mode`, as `oxishark -q -z follow,...` prints it
-    /// (empty while the pass runs).
+    /// The whole text of the finished pass in `mode` (as `oxishark -q -z follow,...` prints it
+    /// for a whole stream; empty while the pass runs).
     #[must_use]
     pub fn follow_download(&self, mode: &str) -> String {
         match (Mode::parse(mode), self.follow.as_ref()) {
@@ -534,6 +587,79 @@ mod tests {
             "Filter: tcp.stream eq 0",
             "Filter: ((ip.src eq 93.184.216.34 and tcp.srcport eq 80) and (ip.dst eq 10.0.0.5 and tcp.dstport eq 41300)) or ((ip.src eq 10.0.0.5 and tcp.srcport eq 41300) and (ip.dst eq 93.184.216.34 and tcp.dstport eq 80))",
         ));
+    }
+
+    #[test]
+    fn follow_connection_rows_within_the_same_stream() {
+        // The second OxiWatch connection on port 40001 is frame 9; both rows have
+        // tcp.stream == 0. Its payload must not be inherited from frames 1–8.
+        let bytes = include_bytes!("../../../../crates/oxiwatch/tests/data/conn_timers.pcap");
+        let mut memory = Session::new(bytes).unwrap();
+        let mut spooled = Session::spooled();
+        assert!(spooled.push(bytes).is_ok());
+        let mut spool = spooled.take_spool();
+        assert!(spooled.finish().is_ok());
+        spool.extend(spooled.take_spool());
+
+        for (first, last) in [(1, 8), (9, 9)] {
+            assert!(
+                memory
+                    .follow_connection_begin("tcp,0", first, last)
+                    .starts_with("{\"ok\":true")
+            );
+            let n = f64::from(last - first + 1);
+            assert_eq!(memory.follow_progress(), [0.0, n, 0.0]);
+            while memory.follow_progress()[2] == 0.0 {
+                assert!(memory.follow_step(2) > 0);
+            }
+            assert_eq!(memory.follow_progress(), [n, n, 1.0]);
+            assert!(
+                spooled
+                    .follow_connection_begin("tcp,0", first, last)
+                    .starts_with("{\"ok\":true")
+            );
+            while spooled.follow_progress()[2] == 0.0 {
+                if spooled.follow_skip(2) == 2 || spooled.follow_progress()[2] != 0.0 {
+                    continue;
+                }
+                let [off, n, frames] = [0, 1, 2].map(|k| spooled.follow_plan(3000, 2)[k]);
+                assert!(frames >= 1.0);
+                let run = &spool[from_js(off) as usize..(from_js(off) + from_js(n)) as usize];
+                assert!(spooled.follow_step_bytes(run, off) >= 1);
+            }
+            let filter =
+                format!("tcp.stream == 0 && frame.number >= {first} && frame.number <= {last}");
+            let text = memory.follow_download("ascii");
+            let json = memory.follow_text("ascii", -1, 1 << 20);
+            assert!(json.contains(&format!("\"filter\":\"{filter}\"")), "{json}");
+            if first == 1 {
+                assert!(text.contains("\n10\naaaaaaaaaa\n"), "{text}");
+                assert!(!text.contains("later"), "{text}");
+            } else {
+                assert!(text.contains("\n5\nlater\n"), "{text}");
+                assert!(!text.contains("aaaaaaaaaa"), "{text}");
+            }
+            for mode in ["ascii", "hex", "raw", "yaml"] {
+                assert_eq!(memory.follow_download(mode), spooled.follow_download(mode));
+                assert_eq!(
+                    memory.follow_text(mode, -1, 1 << 20),
+                    spooled.follow_text(mode, -1, 1 << 20)
+                );
+            }
+        }
+        for (spec, first, last) in [
+            ("tcp,0", 0, 9),
+            ("tcp,0", 9, 8),
+            ("tcp,0", 9, u32::MAX),
+            ("udp,0", 1, 9),
+        ] {
+            assert!(
+                memory
+                    .follow_connection_begin(spec, first, last)
+                    .contains("\"ok\":false")
+            );
+            assert_eq!(memory.follow_download("ascii"), "");
+        }
     }
 
     #[test]

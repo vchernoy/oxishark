@@ -214,19 +214,15 @@ pub(crate) fn run(path: &str) -> ExitCode {
             }
         }
     }
-    let cut_short = reader.warning();
-    if let Some(warning) = &cut_short {
-        eprintln!("oxishark: warning: {warning}");
-    }
+    let report = reader.report();
     match super::sink(
         std::io::stdout()
             .lock()
             .write_all(&summary.render(flows.evicted())),
     ) {
         super::Sink::Failed(code) => code,
-        // A capture that ends inside a packet is partial: same status as `-T fields` (#798).
-        _ if cut_short.is_some() => ExitCode::from(compat.truncated_exit_code()),
-        _ => ExitCode::SUCCESS,
+        // The same message and status as `-T fields` for a capture that stops early (#798, #915).
+        _ => super::capture_status(compat, report),
     }
 }
 

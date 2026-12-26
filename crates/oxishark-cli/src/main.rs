@@ -898,6 +898,8 @@ fn stream(
     // Frames of a live capture that passed the display filter: what tshark reports as captured.
     let mut accepted = 0u64;
     let live = o.live.is_some();
+    // The packets are saved as they are, without dissecting: a live capture that only saves, and
+    // a file that is only copied (also used for file copies, #867).
     let copy_only = (live::only_saves(o) || live::file_only_copies(o)) && logs.is_none();
     let mut export = o
         .export_objects
@@ -1280,7 +1282,10 @@ fn finish(
     capture_status(compat, reader_report)
 }
 
-fn capture_status(compat: oxishark_core::Compat, report: Option<ReadReport>) -> ExitCode {
+pub(crate) fn capture_status(
+    compat: oxishark_core::Compat,
+    report: Option<ReadReport>,
+) -> ExitCode {
     if let Some(w) = report {
         eprintln!("oxishark: {}", w.message);
         if w.opening && compat != oxishark_core::Compat::V40 {

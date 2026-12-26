@@ -1982,7 +1982,7 @@ fn summary_of_a_cut_short_capture_fails_like_fields() {
     cut.truncate(cut.len() - 3);
     let (code, out, err) = run(&["summary", "-"], &cut);
     assert!(out.contains("\"frames\":1"), "{out}");
-    assert!(err.contains("truncated"), "{err}");
+    assert!(err.contains("cut short"), "{err}");
     let (fields_code, _, _) = run(&["-r", "-", "-T", "fields", "-e", "frame.number"], &cut);
     assert_eq!(code, fields_code);
     assert_ne!(code, Some(0));
@@ -2055,20 +2055,171 @@ fn fields_escape_bel_bs_vt_ff_like_each_release() {
 }
 
 #[test]
+fn summary_status_follows_fields_for_a_bad_pcapng_block() {
+    // A section header, an interface description and a block that is cut short (#915).
+    let mut cap = Vec::new();
+    cap.extend([
+        0x0a, 0x0d, 0x0d, 0x0a, 28, 0, 0, 0, 0x4d, 0x3c, 0x2b, 0x1a, 1, 0, 0, 0,
+    ]);
+    cap.extend([0xff; 8]);
+    cap.extend([28, 0, 0, 0]);
+    cap.extend([
+        1, 0, 0, 0, 20, 0, 0, 0, 1, 0, 0, 0, 0xff, 0xff, 0, 0, 20, 0, 0, 0,
+    ]);
+    cap.extend([6, 0, 0, 0, 7, 0, 0, 0, b'a', b'b', b'c']);
+    for compat in ["4.2", "4.6"] {
+        let (summary, out, err) = run_as(compat, &["summary", "-"], &cap);
+        let (fields, _, _) = run_as(
+            compat,
+            &["-r", "-", "-T", "fields", "-e", "frame.number"],
+            &cap,
+        );
+        assert_ne!(summary, Some(0), "{compat}");
+        assert_eq!(summary, fields, "{compat}");
+        assert!(out.contains("\"frames\":0"), "{out}");
+        assert!(err.contains("cut short"), "{err}");
+    }
+}
+
+#[test]
+fn summary_of_a_capture_damaged_at_opening_gives_status_3() {
+    // A section header and an interface block whose two lengths differ: damaged before any packet.
+    let mut cap = Vec::new();
+    cap.extend([
+        0x0a, 0x0d, 0x0d, 0x0a, 28, 0, 0, 0, 0x4d, 0x3c, 0x2b, 0x1a, 1, 0, 0, 0,
+    ]);
+    cap.extend([0xff; 8]);
+    cap.extend([28, 0, 0, 0]);
+    cap.extend([
+        1, 0, 0, 0, 20, 0, 0, 0, 1, 0, 0, 0, 0xff, 0xff, 0, 0, 24, 0, 0, 0,
+    ]);
+    for (compat, code) in [("4.0", 2), ("4.2", 3), ("4.6", 3)] {
+        let (summary, _, err) = run_as(compat, &["summary", "-"], &cap);
+        let (fields, _, fields_err) = run_as(
+            compat,
+            &["-r", "-", "-T", "fields", "-e", "frame.number"],
+            &cap,
+        );
+        assert_eq!(summary, Some(code), "{compat}: {err}");
+        assert_eq!(summary, fields, "{compat}");
+        assert_eq!(err, fields_err, "{compat}");
+        assert!(err.contains("damaged or corrupt"), "{err}");
+    }
+}
+
+/// One pcapng section with a comment on the packet: header, interface, then an enhanced packet.
+fn commented_pcapng() -> Vec<u8> {
+    fn block(kind: u32, body: &[u8]) -> Vec<u8> {
+        let len = u32::try_from(12 + body.len()).unwrap();
+        let mut b = kind.to_le_bytes().to_vec();
+        b.extend(len.to_le_bytes());
+        b.extend(body);
+        b.extend(len.to_le_bytes());
+        b
+    }
+    let pcap = sample_pcap();
+    let frame = pcap.get(40..).unwrap();
+    let mut shb = vec![0x4d, 0x3c, 0x2b, 0x1a, 1, 0, 0, 0];
+    shb.extend([0xff; 8]);
+    let mut epb = vec![0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    epb.extend(u32::try_from(frame.len()).unwrap().to_le_bytes());
+    epb.extend(u32::try_from(frame.len()).unwrap().to_le_bytes());
+    epb.extend(frame);
+    epb.resize(epb.len().next_multiple_of(4), 0);
+    // opt_comment "hi", then opt_endofopt.
+    epb.extend([1, 0, 2, 0, b'h', b'i', 0, 0, 0, 0, 0, 0]);
+    [
+        block(0x0a0d_0d0a, &shb),
+        block(1, &[1, 0, 0, 0, 0xff, 0xff, 0, 0]),
+        block(6, &epb),
+    ]
+    .concat()
+}
+
+#[test]
 fn copying_a_file_with_w_keeps_every_packet() {
-    // `-r in -w out` copies without dissecting (#867): the packets and their order stay.
+    // `-r in -w out` copies without dissecting (#867); `-Y frame` takes the full path. Both
+    // must write the same bytes, for a pcap and for a pcapng with a packet comment.
     let dir = std::env::temp_dir().join(format!("oxishark-copy-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let out = dir.join("out.pcap");
+    let fast = dir.join("fast");
+    let slow = dir.join("slow");
+    let rows = |path: &std::path::Path| {
+        run(
+            &[
+                "-r",
+                path.to_str().unwrap(),
+                "-T",
+                "fields",
+                "-e",
+                "frame.number",
+            ],
+            b"",
+        )
+        .1
+    };
+    for input in [sample_pcap(), commented_pcapng()] {
+        for path in [&fast, &slow] {
+            let _ = std::fs::remove_file(path);
+        }
+        let (code, _, _) = run(&["-r", "-", "-w", fast.to_str().unwrap()], &input);
+        assert_eq!(code, Some(0));
+        let (code, _, _) = run(
+            &["-r", "-", "-Y", "frame", "-w", slow.to_str().unwrap()],
+            &input,
+        );
+        assert_eq!(code, Some(0));
+        let (copy, full) = (std::fs::read(&fast).unwrap(), std::fs::read(&slow).unwrap());
+        assert_eq!(copy, full);
+        assert_eq!(rows(&fast), rows(&slow));
+        assert!(!rows(&fast).is_empty());
+        // The packets stay what they were: a copy of the copy is the same again.
+        let again = dir.join("again");
+        let _ = std::fs::remove_file(&again);
+        let (code, _, _) = run(
+            &["-r", fast.to_str().unwrap(), "-w", again.to_str().unwrap()],
+            b"",
+        );
+        assert_eq!(code, Some(0));
+        assert_eq!(std::fs::read(&again).unwrap(), copy);
+    }
+    // The pcapng comment survives the copy.
+    let _ = std::fs::remove_file(&fast);
+    run(
+        &["-r", "-", "-w", fast.to_str().unwrap()],
+        &commented_pcapng(),
+    );
+    assert!(std::fs::read(&fast).unwrap().windows(2).any(|w| w == b"hi"));
+    // -c still stops the copy.
+    let _ = std::fs::remove_file(&fast);
+    run(
+        &["-r", "-", "-c", "1", "-w", fast.to_str().unwrap()],
+        &sample_pcap(),
+    );
+    assert_eq!(rows(&fast), "1\n");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_filter_or_a_table_with_w_still_dissects() {
+    // The copy shortcut must not apply: -Y filters what is written, -z prints a table.
+    let dir = std::env::temp_dir().join(format!("oxishark-nocopy-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let out = dir.join("out");
     let out_arg = out.to_str().unwrap();
-    let (code, _, _) = run(&["-r", "-", "-w", out_arg], &sample_pcap());
+    let (code, _, _) = run(
+        &["-r", "-", "-Y", "frame.number == 2", "-w", out_arg],
+        &sample_pcap(),
+    );
     assert_eq!(code, Some(0));
-    let (_, rows, _) = run(&["-r", out_arg, "-T", "fields", "-e", "frame.number"], b"");
-    assert_eq!(rows, "1\n2\n");
+    let (_, kept, _) = run(&["-r", out_arg, "-T", "fields", "-e", "frame.number"], b"");
+    assert_eq!(kept, "1\n");
     std::fs::remove_file(&out).unwrap();
-    let (code, _, _) = run(&["-r", "-", "-c", "1", "-w", out_arg], &sample_pcap());
-    assert_eq!(code, Some(0));
-    let (_, rows, _) = run(&["-r", out_arg, "-T", "fields", "-e", "frame.number"], b"");
-    assert_eq!(rows, "1\n");
+    // Tables cannot be combined with -w at all.
+    let (code, _, err) = run(
+        &["-r", "-", "-q", "-z", "io,phs", "-w", out_arg],
+        &sample_pcap(),
+    );
+    assert_eq!(code, Some(2), "{err}");
     std::fs::remove_dir_all(&dir).unwrap();
 }
