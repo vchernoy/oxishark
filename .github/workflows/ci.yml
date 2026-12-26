@@ -121,7 +121,7 @@ jobs:
       - run: cargo test --locked -p oxishark --test cli load_completion_scripts
         if: needs.changes.outputs.rust == 'true'
       # Live capture waits with poll, which behaves differently here (#908).
-      - run: cargo test --locked -p oxishark --test live
+      - run: cargo test --locked -p oxishark -p oxiwatch --test live
         if: needs.changes.outputs.rust == 'true'
 
   deny:
@@ -306,4 +306,4 @@ jobs:
         if: needs.changes.outputs.oracle == 'true'
       - name: Live capture on loopback with dumpcap and with tcpdump
         if: needs.changes.outputs.oracle == 'true'
-        run: cargo test --release -p oxishark --test live loopback -- --nocapture
+        run: cargo test --release -p oxishark -p oxiwatch --test live loopback -- --nocapture

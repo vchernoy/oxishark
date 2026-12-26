@@ -171,6 +171,14 @@ impl Reader {
         self.inner.buffered() == 0 && !self.live.as_ref().is_some_and(live::Capturer::has_more)
     }
 
+    /// Waits up to `time` for a live capture that [`Reader::is_drained`]: whether the next frame, the
+    /// end or a signal has come. `None` for an input without such a wait: any other one, and a live
+    /// capture on Windows.
+    #[must_use]
+    pub fn wait_for_more(&self, time: std::time::Duration) -> Option<bool> {
+        self.live.as_ref()?.wait_for_more(time)
+    }
+
     /// The next frame, or `None` at the end (or where reading stopped early).
     ///
     /// # Errors

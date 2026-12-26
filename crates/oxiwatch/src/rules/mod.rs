@@ -9,13 +9,18 @@
 //! Rules read the finished rows of a log ([`crate::Output`]), so every log oxiwatch writes can be
 //! used, by its column names, and `conn.log` itself is not changed. A rule may also read the alerts
 //! of the others (`alerts`), or look for a row of one log after a row of another (`sequence`).
+//!
+//! [`Rules::notices`] works on whole logs. [`Live`] does the same on rows that come one by one.
 mod alerts;
 mod calc;
 mod expr;
+mod kept;
 mod list;
+mod live;
 mod load;
 mod parse;
 mod sequence;
+mod series;
 
 use crate::Output;
 use crate::analyzers::FINGERPRINTS;
@@ -26,6 +31,7 @@ use std::fmt;
 use std::path::PathBuf;
 use std::rc::Rc;
 
+pub use live::Live;
 pub use load::load;
 pub use parse::RuleError;
 
@@ -349,6 +355,12 @@ fn set_all(shown: &mut [bool], i: usize) {
     }
 }
 
+/// What a cell adds to a sum.
+fn amount(cell: &str) -> f64 {
+    let number = cell.parse::<f64>().ok();
+    number.filter(|x| x.is_finite()).unwrap_or(0.0)
+}
+
 /// A notice.log row; `cell` gives `ts`, `uid`, `id.*`, `proto`, `src`, `dst` and `p`.
 fn notice_row(
     name: &str,
@@ -393,6 +405,15 @@ fn notice_row(
 }
 
 impl Rule {
+    /// The columns that it groups by and counts.
+    fn columns(&self, take: &mut impl FnMut(usize)) {
+        self.group.iter().copied().for_each(&mut *take);
+        match self.agg {
+            Agg::Rows => {}
+            Agg::Distinct(i) | Agg::Sum(i) => take(i),
+        }
+    }
+
     fn cell<'r>(&self, row: &'r [Cow<'_, str>], name: &str) -> &'r str {
         column(self.log, name)
             .and_then(|i| row.get(i))
@@ -492,6 +513,19 @@ impl Rule {
     }
 }
 
+/// Adds the cells of a row; those of the columns in `shown` as the tab-separated log shows them (times
+/// and intervals with six decimals; see [`crate::writer`]).
+fn cells<'l>(spec: &LogSpec, row: &'l Row, shown: &[bool], out: &mut Vec<Cow<'l, str>>) {
+    let columns = spec.fields.iter().zip(shown);
+    out.extend(columns.zip(row.cells()).map(|(((_, ty), shown), cell)| {
+        if *shown {
+            ascii_cell(ty, cell)
+        } else {
+            Cow::Borrowed(cell)
+        }
+    }));
+}
+
 /// The rows of a log in time order, for the rules that read it.
 struct Timed<'l> {
     log: &'l Output,
@@ -546,21 +580,12 @@ impl<'l> Timed<'l> {
         rows.filter(move |(n, _)| hit(*n)).map(|(_, r)| *r)
     }
 
-    /// The cells of row `index`; those of the columns in `shown` as the tab-separated log shows
-    /// them (times and intervals with six decimals; see [`crate::writer`]).
+    /// The [`cells`] of row `index`.
     fn cells(&self, index: usize, shown: &[bool], out: &mut Vec<Cow<'l, str>>) {
         out.clear();
-        let Some(row) = self.log.rows.get(index) else {
-            return;
-        };
-        let columns = self.log.spec.fields.iter().zip(shown);
-        out.extend(columns.zip(row.cells()).map(|(((_, ty), shown), cell)| {
-            if *shown {
-                ascii_cell(ty, cell)
-            } else {
-                Cow::Borrowed(cell)
-            }
-        }));
+        if let Some(row) = self.log.rows.get(index) {
+            cells(self.log.spec, row, shown, out);
+        }
     }
 
     /// Tests all the conditions in one pass, so the cells they read are made once.
@@ -595,13 +620,7 @@ impl Rule {
     fn run(&self, log: &Timed<'_>, matching: &Matching, keep: bool) -> Vec<Fired> {
         let start = log.rows.first().map_or(0, |(t, _)| *t);
         let mut shown = vec![false; self.log.fields.len()];
-        let counted = match self.agg {
-            Agg::Rows => None,
-            Agg::Distinct(i) | Agg::Sum(i) => Some(i),
-        };
-        for i in self.group.iter().copied().chain(counted) {
-            set_all(&mut shown, i);
-        }
+        self.columns(&mut |i| set_all(&mut shown, i));
         let alerts = !log.begun.is_empty();
         let mut row = Vec::new();
         let mut groups: HashMap<Vec<String>, Group> = HashMap::new();
@@ -652,11 +671,7 @@ impl Rule {
                     Item::Value(value.to_string())
                 }
                 Agg::Sum(i) => {
-                    let value = row
-                        .get(i)
-                        .and_then(|c| c.parse::<f64>().ok())
-                        .filter(|x| x.is_finite())
-                        .unwrap_or(0.0);
+                    let value = row.get(i).map_or(0.0, |c| amount(c));
                     if !counted(group) {
                         group.sum += value;
                     }

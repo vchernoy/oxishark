@@ -177,6 +177,17 @@ fn rules_on_a_list() {
     assert!(columns(&dir.join("logs/ssl.log")).ends_with("\tja3\tja3s\tja4"));
     assert!(columns(&dir.join("logs/ssh.log")).ends_with("\thassh\thasshServer"));
 
+    // Also when the rows are written while the capture is read.
+    let live = at("live");
+    let (code, _, err) = run(&["-l", "-r", capture, "--rules", &rules, "-d", &live]);
+    assert_eq!(code, Some(0), "{err}");
+    let raised_live = std::fs::read_to_string(dir.join("live/notice.log")).unwrap();
+    assert_eq!(notices(&raised_live), got);
+    for log in ["ssl.log", "ssh.log"] {
+        let of = |logs: &str| columns(&dir.join(logs).join(log));
+        assert_eq!(of("live"), of("logs"));
+    }
+
     // The same on those logs, and on logs without the columns.
     let again = ["--rules", &rules, "--stdout", "--logs"];
     let (code, out, err) = run(&[&again[..], &[&logs]].concat());

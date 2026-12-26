@@ -13,6 +13,7 @@ endorsed by it.
 oxiwatch -r capture.pcap              # writes ./conn.log
 oxiwatch -r capture.pcapng.gz -d out  # writes out/conn.log
 cat capture.pcap | oxiwatch -r - --stdout
+oxiwatch -i eth0 -d logs              # live, see "Live capture" below
 ```
 
 ## Why a separate binary
@@ -48,6 +49,10 @@ rows in order; `writer::write_text` writes them in Zeek's format. An analyzer th
 from the same state gives the second one through `other_specs` and `finish_others` (`x509.log`
 beside `ssl.log`). The rows of `files.log` come from every analyzer that sees files
 (`finish_files`).
+
+For live input `Stream` (`src/stream.rs`) takes the rows after each packet and each end of a connection instead
+(`Analyzer::finished`), and the connection table uses the place of an ended connection again. Every row of every log passes
+`Stream::finished` once, in the order in which the rows were finished.
 
 A new log is one file under `crates/oxiwatch/src/analyzers/` that implements
 `analyzer::Analyzer`, plus one line in `analyzers::all()`, so work on different logs does not touch
@@ -128,7 +133,7 @@ bad IPv4 header is dropped, a bad TCP or UDP segment is recorded as `C`/`c` and 
 ignored, like `zeek -C`, because captures taken on the sending host often carry checksums the
 network card fills in later.
 
-Rows are written sorted by start time. Zeek writes a row when the connection is removed, so its
+Rows are written sorted by start time, except [live](#live-capture--i). Zeek writes a row when the connection is removed, so its
 order differs; the comparison sorts both.
 
 ## Agreement with Zeek
@@ -179,6 +184,63 @@ captures next to them) and fails on any new difference.
   IPv4 in a DLT 229 (IPv6) capture, and reads an IPv4 packet behind an Ethernet type that says
   IPv6; those rows differ (`corpus/synthetic/{loop,null,ppp,radiotap,rawip_229,rawip_dlt14}`,
   `web/examples/bad.pcap`).
+
+## Live capture (`-i`)
+
+```
+oxiwatch -D                                       # the interfaces
+oxiwatch -i eth0 -d logs                          # until Ctrl+C
+oxiwatch -i eth0 -f 'tcp port 80' --stdout --log http --json
+oxiwatch -i eth0 --rules my.rules --stdout --log notice    # alerts as they are raised
+tcpdump -U -w - -i eth0 | oxiwatch -l -r - -d logs
+```
+
+`-i` starts an installed `dumpcap` or `tcpdump`, as [`oxishark -i`](live-input.md#live-capture-from-an-interface)
+does, with the same `-f`, `-s`, `-p`, `-c`, `-a duration:<s>` (needs `dumpcap`), `-a packets:<n>` and `-D`. One interface is
+possible. Without either program the message says what to install.
+
+**When a row is written.** Once nothing can change it any more, while the capture goes on:
+
+| rows | written |
+|---|---|
+| `conn.log`, `ssl.log`, `http.log`, `files.log`, `ssh.log` without a successful login | when the connection is removed: 5 s after its close, 5 s after a SYN without an answer, about 10 to 20 s after the last packet on a UDP DNS port, otherwise once it has been quiet for the inactivity timeout and a minute more (UDP and ICMP 2 min, TCP 6 min, SSH and FTP an hour) |
+| `dns.log` | with the reply; a query without one when its connection is removed |
+| `x509.log`, `ftp.log`, the NTP logs, `ssh.log` with a successful login | with the packet that completes the row |
+| `dhcp.log` | with the first packet after the transaction has expired |
+| `notice.log` (`--rules`) | with the row that makes the alert true, see [Rules on a live capture](#rules-on-a-live-capture) |
+| everything else | when the capture ends |
+
+Then up to 1 s passes until the time goes on (see below) and up to 200 ms until the row is in the file,
+together with others. `conn.log` is there from the start, any other log from its first row. `#close` comes at the end. `--json` works as
+for a file. `-l` does the same for `-r`, where the times are those of the packets alone. When a pipe pauses in the
+middle of a packet (a writer that fills blocks, like `tcpdump` without `-U`), the rows of the last 200 ms wait for the rest of it.
+
+**Order.** Rows are in the order in which they were finished, as in Zeek, not sorted by start time as `-r`
+writes them. Apart from that they are the rows, cell by cell, that `-r` gives for the same packets
+(`tests/stream.rs` compares them on every capture of the repository).
+
+**Time without packets.** The time is that of the latest packet, as for a file. When nothing arrives, it goes on by the
+clock of the computer every second, one second behind, for a packet may still be on its way. Only what the next packet would end in any
+case, whenever it comes, ends then; a timer that would decide by the time of that packet waits for it. So silence never changes how packets are
+divided into connections. One cell can differ: `timed_out` in `files.log`, when a transfer
+stalls and only the silence after it tells that it was given up. With `-r` and `-l` a pause in a pipe means nothing. On Windows the time goes on with
+packets only.
+
+**Times that jump.** A clock may be set, or a packet have a wrong time. Silence is counted from the time and the arrival of the latest packet, not from
+the latest time so far, and it stops when the clock of the computer is set back. In the search for quiet connections a time far ahead counts only
+once all packets for 10 s, by their own times, have been that late. So one wrong time neither ends a busy connection nor keeps the rows of
+quiet ones back. Two differences from a file run remain, both for UDP and ICMP when the times go back by more than a minute: a connection that had ended by
+silence, or that ended while the times were ahead for longer than those 10 s, is one row in a file if its packets go on after the step, and two live.
+A connection whose own time is ahead stays open until the others have come to it, or until the end.
+
+**Memory** follows the open connections, as rows are not kept after they were written: 300,000 one-packet connections, 200 a second,
+take 24 MB with `-l`, and three times as many take the same. The requests of an open HTTP connection are kept until it ends.
+Rules keep what they need of the rows that match, for a limited time and up to 64 MiB each, see
+[below](#rules-on-a-live-capture).
+
+**The end.** Ctrl+C, SIGTERM, SIGHUP, `-c`, `-a` or a closed `--stdout` stop the capture program. The packets that it still has are read, all
+rows are written and the exit code is 0. A program that fails gives its message and exit code; the logs have what arrived
+before. If it fails before it begins, the logs of an earlier run stay as they are. Packets that the system dropped are reported.
 
 ## Next
 
@@ -256,6 +318,9 @@ How it works:
   per connection, by transaction id, first in first out, with Zeek's limits of 50 waiting ids and
   50 waiting messages per id; a reply seen first waits for its query; rows still waiting when the
   capture ends are written as they are. Messages to a multicast address are each a row of their own.
+- A row has what was known when the script writes it. The end of a message with another opcode on port 137 (a NetBIOS refresh, say) can complete a
+  query that still waits; its reply then gives a second row, with the answer, as the script writes the record again. Up to
+  0.0.4 both rows had the answer.
 - Which fields a message fills follows that script: `RD`, `TC`, `Z`, `qclass` and `qtype` come from
   the query; `rcode` from the reply; `AA`, `RA`, `rtt` and `query` (when the query was not seen)
   only from an answer record; `rejected` for a reply without any record, or with an error code and
@@ -1007,8 +1072,8 @@ oxiwatch -r capture.pcap --rules rules/examples.rules --rules rules/combined.rul
 - Rows: each rule reads the finished rows of its log (the same cells oxiwatch writes, so the
   same rules also work on Zeek's own logs: the tests check that they raise the same notices on
   Zeek's conn.log and dns.log as on oxiwatch's), sorted by `ts`, which for conn.log is the start
-  of the connection, not the time Zeek writes the row. Rules run at the end of the capture; a
-  streaming mode for live input would run them as rows are written.
+  of the connection, not the time Zeek writes the row. Rules run at the end of the capture; with `-i`
+  and `-l` they run [while packets arrive](#rules-on-a-live-capture).
 - Sliding window `w`: a row at time `t` counts the group's matching rows with `ts` in
   `(t - w, t]`.
 - Fixed window `w`: time is cut into epochs of `w` starting at the first row of the log (as
@@ -1026,6 +1091,50 @@ oxiwatch -r capture.pcap --rules rules/examples.rules --rules rules/combined.rul
   little, and conditions that calculate cost about as much as others: on 80,000 connections, 50 such rules add 40 to 60% to the run (they were 10 times the run,
   #777).
 
+### Rules on a live capture
+
+With `-i` and `-l` a rule sees each row when it is [written](#live-capture--i), and an alert is written with
+the row that makes it true, at most 200 ms later. It is written once: `notice.log` is only added to, never
+rewritten, so `tail -f` and log shippers can follow it, and there is no second pass at the end.
+
+How long an alert takes is thus how long its last row takes. A rejected or unanswered connection has its row
+about 6 s after it, so a port scan is reported about 6 s after the connection that brings it over the threshold (measured on the
+loopback interface with `dumpcap`: 6.4 s from the start of a scan of 8 ports with `builtin.rules`); a DNS answer has it at
+once; a UDP connection that nobody closes after 2 to 3 minutes.
+
+**Late rows.** Rows do not come in the order of `ts`: that of a connection has the time of its start and comes after
+its end. So a new row is put at its time, and every window that holds it is looked at again, also those that end
+later. For a sequence, `first` and `then` may come in any order; only their `ts` count. The quiet time (`suppress`) holds on both
+sides of an alert, as the alert of an earlier time may be raised later. Rules over alerts get the alerts as they are raised.
+
+**Against a file run** (`-r` without `-l`). If the rows come in the order of `ts`, the alerts are the same, cell by cell. Otherwise a
+threshold that is reached by the rows known so far is reached with all of them too, as counts and sums only grow. So the
+same rules over ordinary logs fire for the same groups. These are the differences:
+
+| difference | why |
+|---|---|
+| `{n}`, `n` and the row that the text names | the alert has the number at that moment, and the cells of the row that completed it; `ts` is the end of the window that went over the threshold |
+| `ts` of an alert, and the number of alerts of one group | with rows still to come, the threshold may be reached at a later `ts`, and what was counted for an alert does not count for another one |
+| rules over alerts (`log notice`): they may fire for a group for which the file run does not, or stay silent where it fires | they count the alerts above as they were raised, with their numbers, their `ts` and how many there are |
+| missed: rows of one window (or sequence) of which one comes more than **10 minutes** after its `ts` and the others need it | rows are kept for the window and 10 minutes more: a TCP connection that nobody closes has its row after 6 to 7 minutes, but one that lasts an hour has it an hour after its `ts`. A single row is never too late: `where duration > 1h` with `above 0` works |
+| twice: a row that comes more than 10 minutes after the quiet time of an alert | the alert is forgotten by then |
+| `window .. fixed` | the epochs start with the first packet of the capture, not with the first row of the log, which is not known yet |
+| a `sum` of negative numbers | the sum may have been over the threshold before they came |
+
+`tests/live_rules.rs` compares both runs on every capture of the repository, with `builtin.rules`, `examples.rules` and `combined.rules` and 21
+rules with low thresholds: the rules and groups are the same everywhere, and so is every cell when the rows
+are given in the order of `ts` (rules over alerts can tell in which order the alerts of the same microsecond came).
+
+**Memory.** Of a row that matches, a rule keeps its time and what it counts (for a sequence, the cells that its
+texts name), until no row that is at most 10 minutes late can need it: for the window (or `within`) and 10 minutes, an alert for `suppress`
+and 10 minutes. Rows in a quiet time that cannot count later are not kept at all. A rule without a window keeps one number for
+each group, or the distinct values, as long as the capture goes on: give it a window. 2 million connections, 110 a second for 5 hours, take 105 MB with
+`examples.rules` and `combined.rules`, the same after an hour as at the end, and 6 MB without rules.
+
+A rule keeps at most about **64 MiB**. When it needs more, as with long windows on a busy network or under a flood from millions of forged addresses, the older half is
+forgotten, and a message on the standard error says so, once for each rule: alerts may then be missed or come twice. Fast scans are still
+found, as what is forgotten first are the 10 minutes for late rows.
+
 ### notice.log columns
 
 The 26 columns of Zeek 9.0.2's default `notice.log`, with its header (checked against Zeek's
@@ -1034,7 +1143,7 @@ rule fired, as Zeek does.
 
 | column | value |
 |---|---|
-| `ts` | the `ts` of the row that crossed the threshold |
+| `ts` | the `ts` of the row that crossed the threshold ([live](#rules-on-a-live-capture): of the last row in that window) |
 | `uid`, `id.*` | that row's connection when the rule groups by `uid` (one notice per connection); otherwise `-` |
 | `fuid`, `file_mime_type`, `file_desc`, `peer_descr`, `remote_location.*` | `-` |
 | `proto` | the row's `proto` when the notice names a connection or a port `p`, as Zeek derives it; otherwise `-` |
@@ -1137,7 +1246,6 @@ attached connection, and duplicates with the same identifier dropped while suppr
 
 ### Not done yet
 
-- Rules run at the end of the capture, not while reading (streaming, for `-l` live input).
 - Sequences of more than two steps, and "`then` did not happen".
 - In the web page an example that is switched on is called `Example::<name>`, also in `note == ..`.
 - Zeek's other notice actions (e-mail, `ACTION_ALARM` to `notice_alarm.log`, dropping) and

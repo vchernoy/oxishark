@@ -129,7 +129,11 @@ impl Sequence {
         out
     }
 
-    fn notice(&self, first: &[Cow<'_, str>], then: &[Cow<'_, str>]) -> crate::writer::Row {
+    pub(super) fn notice(
+        &self,
+        first: &[Cow<'_, str>],
+        then: &[Cow<'_, str>],
+    ) -> crate::writer::Row {
         let msg = match &self.msg {
             Some(parts) => self.expand(parts, first, then),
             None => format!(

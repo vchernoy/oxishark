@@ -16,11 +16,13 @@ mod packet;
 pub mod read;
 pub mod rules;
 pub mod save;
+mod stream;
 mod tcp;
 pub mod writer;
 
 pub use conn::{Conn, Proto, Seen, Table, Uid};
 use oxishark_core::{Compat, Fields, Frame, dissect::FieldPlan, dissect_as};
+pub use stream::{Finished, Stream, in_file_order};
 
 /// Every log of a capture: the connection table and the protocol analyzers.
 pub struct Logs {
@@ -37,6 +39,8 @@ pub struct Logs {
     now: u64,
     /// The time of the packet before it.
     before: u64,
+    /// The rows that are finished, for a [`Stream`].
+    finished: Option<Vec<Finished>>,
 }
 
 impl Default for Logs {
@@ -82,6 +86,7 @@ impl Logs {
             fields: Fields::default(),
             now: 0,
             before: 0,
+            finished: None,
         }
     }
 
@@ -102,7 +107,7 @@ impl Logs {
         let seen = self.conn.add(&p);
         self.before = self.now;
         self.now = self.now.max(p.ts);
-        self.ended();
+        self.ended(self.now);
         if seen.ignored {
             return;
         }
@@ -124,6 +129,9 @@ impl Logs {
         if ctx.keep.get() {
             self.conn.keep(seen.index);
         }
+        if self.finished.is_some() {
+            self.collect(0);
+        }
     }
 
     /// The connections so far, as `conn.log` would list them now (the browser's Connections tab).
@@ -135,8 +143,9 @@ impl Logs {
         })
     }
 
-    /// Tells the analyzers which connections have ended, and completes their `service`.
-    fn ended(&mut self) {
+    /// Tells the analyzers at the time `now` which connections have ended, and completes their
+    /// `service`.
+    fn ended(&mut self, now: u64) {
         for i in 0..self.conn.ended().len() {
             let Some(&(index, at)) = self.conn.ended().get(i) else {
                 return;
@@ -144,7 +153,7 @@ impl Logs {
             let clock = analyzer::Clock {
                 // The first packet after that moment; when it was not this one, its time is not
                 // known.
-                now: if self.before < at { self.now } else { at },
+                now: if self.before < at { now } else { at },
                 before: self.before,
                 due: at,
             };
@@ -155,6 +164,9 @@ impl Logs {
             }
             if let Some(c) = self.conn.row_mut(index) {
                 service(&self.decided, c, found);
+            }
+            if self.finished.is_some() {
+                self.collect(index);
             }
         }
     }
@@ -183,7 +195,7 @@ impl Logs {
     pub fn finish_with_conns(mut self) -> (Vec<Conn>, Vec<Output>) {
         self.before = self.now;
         self.conn.end_all(self.now);
-        self.ended();
+        self.ended(self.now);
         let mut logs = Vec::new();
         let mut files = Vec::new();
         for mut a in self.analyzers {

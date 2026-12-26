@@ -343,15 +343,20 @@ fn checksum_ok(src: IpAddr, dst: IpAddr, proto: u8, segment: &[u8]) -> bool {
     sum16(segment, start)
 }
 
+/// The time of a frame in nanoseconds. Zeek reads captures with microsecond precision: nanoseconds
+/// are cut, not rounded.
+pub(crate) fn time(frame: &Frame<'_>) -> u64 {
+    frame
+        .ts_sec
+        .saturating_mul(1_000_000_000)
+        .saturating_add(u64::from(frame.ts_nsec / 1000 * 1000))
+}
+
 /// Reduces a dissected frame to a [`Packet`], or `None` for a frame without a usable IP header
 /// (ARP, a frame cut before the addresses, a transport header too short for Zeek to key).
 #[allow(clippy::too_many_lines)]
 pub(crate) fn extract(frame: &Frame<'_>, f: &Fields) -> Option<Packet> {
-    // Zeek reads captures with microsecond precision: nanoseconds are cut, not rounded.
-    let ts = frame
-        .ts_sec
-        .saturating_mul(1_000_000_000)
-        .saturating_add(u64::from(frame.ts_nsec / 1000 * 1000));
+    let ts = time(frame);
     let v4 = position(f, "ip.src");
     let v6 = position(f, "ipv6.src");
     let use_v6 = match (v4, v6) {

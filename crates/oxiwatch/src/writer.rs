@@ -235,37 +235,98 @@ pub fn write_text(
     opened: &str,
     closed: impl FnOnce() -> String,
 ) -> io::Result<()> {
-    let names: Vec<&str> = spec.fields.iter().map(|(n, _)| *n).collect();
-    let types: Vec<&str> = spec.fields.iter().map(|(_, t)| *t).collect();
-    write!(
-        out,
-        "#separator \\x09\n#set_separator\t,\n#empty_field\t(empty)\n#unset_field\t-\n#path\t{}\n#open\t{opened}\n#fields\t{}\n#types\t{}\n",
-        spec.path,
-        names.join("\t"),
-        types.join("\t")
-    )?;
-    // The cells after the last one that is not printed as it is are written in one piece.
-    let mut prints: Vec<Print> = types.iter().map(|ty| Print::of(ty)).collect();
-    let changed = prints.iter().rposition(|p| !matches!(p, Print::AsIs));
-    prints.truncate(changed.map_or(0, |i| i + 1));
-    prints.push(Print::AsIs);
-    let mut line = String::new();
+    let mut lines = Lines::new(spec, false);
+    lines.head(out, opened)?;
     for row in rows {
+        lines.row(out, row)?;
+    }
+    lines.end(out, closed)
+}
+
+/// Writes a log row by row, tab-separated or as JSON lines.
+pub struct Lines<'s> {
+    spec: &'s LogSpec,
+    json: bool,
+    /// How the first columns are printed; the last of these stands for all the others, which are
+    /// printed as they are.
+    prints: Vec<Print>,
+    line: String,
+}
+
+impl<'s> Lines<'s> {
+    /// A writer for one log.
+    #[must_use]
+    pub fn new(spec: &'s LogSpec, json: bool) -> Self {
+        let mut prints: Vec<Print> = spec.fields.iter().map(|(_, ty)| Print::of(ty)).collect();
+        let changed = prints.iter().rposition(|p| !matches!(p, Print::AsIs));
+        prints.truncate(changed.map_or(0, |i| i + 1));
+        prints.push(Print::AsIs);
+        Self {
+            spec,
+            json,
+            prints,
+            line: String::new(),
+        }
+    }
+
+    /// The log.
+    #[must_use]
+    pub fn spec(&self) -> &'s LogSpec {
+        self.spec
+    }
+
+    /// Writes the lines before the first row (none for JSON).
+    ///
+    /// # Errors
+    /// Any write error.
+    pub fn head(&self, out: &mut impl io::Write, opened: &str) -> io::Result<()> {
+        if self.json {
+            return Ok(());
+        }
+        let names: Vec<&str> = self.spec.fields.iter().map(|(n, _)| *n).collect();
+        let types: Vec<&str> = self.spec.fields.iter().map(|(_, t)| *t).collect();
+        write!(
+            out,
+            "#separator \\x09\n#set_separator\t,\n#empty_field\t(empty)\n#unset_field\t-\n#path\t{}\n#open\t{opened}\n#fields\t{}\n#types\t{}\n",
+            self.spec.path,
+            names.join("\t"),
+            types.join("\t")
+        )
+    }
+
+    /// Writes one row.
+    ///
+    /// # Errors
+    /// Any write error.
+    pub fn row(&mut self, out: &mut impl io::Write, row: &Row) -> io::Result<()> {
+        let line = &mut self.line;
         line.clear();
-        for (i, (print, cell)) in prints
-            .iter()
-            .zip(row.0.splitn(prints.len(), '\t'))
-            .enumerate()
-        {
-            if i > 0 {
-                line.push('\t');
+        if self.json {
+            json_row(line, self.spec, row);
+        } else {
+            // The cells after the last one that is not printed as it is are written in one piece.
+            let cells = row.0.splitn(self.prints.len(), '\t');
+            for (i, (print, cell)) in self.prints.iter().zip(cells).enumerate() {
+                if i > 0 {
+                    line.push('\t');
+                }
+                line.push_str(&print.cell(cell));
             }
-            line.push_str(&print.cell(cell));
         }
         line.push('\n');
-        out.write_all(line.as_bytes())?;
+        out.write_all(line.as_bytes())
     }
-    writeln!(out, "#close\t{}", closed())
+
+    /// Writes what follows the last row (nothing for JSON).
+    ///
+    /// # Errors
+    /// Any write error.
+    pub fn end(&self, out: &mut impl io::Write, closed: impl FnOnce() -> String) -> io::Result<()> {
+        if self.json {
+            return Ok(());
+        }
+        writeln!(out, "#close\t{}", closed())
+    }
 }
 
 /// The whole log as JSON lines, one object per row, as Zeek writes it with
@@ -285,14 +346,8 @@ pub fn json(spec: &LogSpec, rows: &[Row]) -> String {
 /// # Errors
 /// Any write error.
 pub fn write_json(out: &mut impl io::Write, spec: &LogSpec, rows: &[Row]) -> io::Result<()> {
-    let mut line = String::new();
-    for row in rows {
-        line.clear();
-        json_row(&mut line, spec, row);
-        line.push('\n');
-        out.write_all(line.as_bytes())?;
-    }
-    Ok(())
+    let mut lines = Lines::new(spec, true);
+    rows.iter().try_for_each(|row| lines.row(out, row))
 }
 
 /// Appends one row as a JSON object (without the newline), as Zeek writes it with

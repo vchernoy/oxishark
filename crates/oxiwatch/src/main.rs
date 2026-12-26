@@ -1,7 +1,12 @@
-//! `oxiwatch -r <capture|->`: writes Zeek-style logs (`conn.log` and the protocol logs) for a capture.
+//! `oxiwatch -r <capture|->`, `oxiwatch -i <interface>`: writes Zeek-style logs (`conn.log` and the
+//! protocol logs) for a capture.
+mod live;
 
 use oxishark_core::Compat;
-use oxishark_input::{OpenFailure, open_capture_variants, read_error};
+use oxishark_input::{
+    CaptureOptions, Interface, OpenFailure, Reader, list_interfaces, open_capture_variants,
+    read_error,
+};
 use oxiwatch::rules::{self, Rules};
 use oxiwatch::{Logs, Output, read, save};
 use std::io::BufWriter;
@@ -18,14 +23,31 @@ const VERSION: &str = concat!(
 
 const USAGE: &str =
     "usage: oxiwatch -r <capture|-> [-d <directory>] [--stdout [--log <name>]] [--json] [--checksums]
-                [--fingerprints] [--rules <file>]
+                [--fingerprints] [--rules <file>] [-l]
+       oxiwatch -i <interface> [-f <filter>] [-s <bytes>] [-p] [-c <n>] [-a <condition>]
+                [the options of -r]
+       oxiwatch -D
        oxiwatch --logs <directory> --rules <file> [-d <directory>] [--stdout] [--json]
 
 Reads a pcap or pcapng capture (also gzip, LZ4 or zstd compressed; '-' is the standard input)
 and writes Zeek-style logs in Zeek's tab-separated format: conn.log, and each protocol log
 (dns.log, http.log, ...) that has rows.
 
+With -i the packets come from a network interface, through an installed dumpcap or tcpdump, until
+Ctrl+C. Each row is written soon after it is finished: that of a connection when Zeek would
+remove it, about 6 s after it was closed, or once it has been quiet for long (UDP 2 min, TCP 6 min).
+
   -r <capture|->     the capture to read
+  -i <interface>     capture on this interface (a name or a number of the list -D)
+  -f <filter>        capture filter, such as 'tcp port 80'
+  -s <bytes>         capture only so many bytes of each packet: the data after them is missing in
+                     the logs
+  -p                 do not use promiscuous mode
+  -c <n>             stop after n packets
+  -a <condition>     stop after a time, duration:<seconds> (needs dumpcap), or packets:<n>
+  -D                 list the interfaces
+  -l                 with -r: write each row once it is finished, too, not all of them sorted by
+                     time at the end. The memory then follows the open connections
   -d <directory>     where to write the logs, created if missing (default: the current directory)
   --stdout           write one log to the standard output instead of files
   --log <name>       the log --stdout writes (default: conn)
@@ -38,7 +60,9 @@ and writes Zeek-style logs in Zeek's tab-separated format: conn.log, and each pr
   --fingerprints     add the columns ja3, ja3s and ja4 to ssl.log, and hassh and hasshServer to
                      ssh.log (rules that name one of them switch this on)
   --rules <file>     evaluate the threshold rules in <file> on the logs and write the
-                     notices to notice.log (format: docs/oxiwatch.md; may be repeated)
+                     notices to notice.log (format: docs/oxiwatch.md; may be repeated).
+                     With -i and -l each notice is written as soon as the finished rows make it
+                     true; a rule keeps the rows of its window for that, 64 MiB at the most
   --logs <directory> evaluate the rules on logs that Zeek or oxiwatch wrote there before
                      (conn.log, dns.log, ..., notice.log, tab-separated) instead of a capture,
                      and write only notice.log
@@ -50,15 +74,18 @@ enum Input {
     Capture(String),
     /// The logs in a directory.
     Logs(PathBuf),
+    /// Packets from an interface.
+    Live(CaptureOptions),
 }
 
 enum Command {
     Help,
     Version,
-    Run(Options),
+    Interfaces,
+    Run(Box<Options>),
 }
 
-#[allow(clippy::struct_excessive_bools)] // one per switch
+#[allow(clippy::struct_excessive_bools)] // one bool per command-line switch
 struct Options {
     input: Input,
     dir: PathBuf,
@@ -68,8 +95,68 @@ struct Options {
     fingerprints: bool,
     json: bool,
     rules: Vec<PathBuf>,
+    /// Write each row once it is finished.
+    live: bool,
 }
 
+/// The options of a live capture.
+#[derive(Default)]
+struct LiveArgs {
+    interface: Interface,
+    given: Option<&'static str>,
+    count: Option<u32>,
+    stop: Vec<String>,
+}
+
+fn number(option: &str, value: &str) -> Result<u32, String> {
+    let n = value.parse().ok().filter(|_| !value.starts_with('+'));
+    n.ok_or_else(|| format!("{option}: '{value}' is not a number"))
+}
+
+impl LiveArgs {
+    /// Takes `option` if it is one of them; `next` gives its value.
+    fn option<'a>(
+        &mut self,
+        option: &str,
+        mut next: impl FnMut(&str) -> Result<&'a String, String>,
+    ) -> Result<bool, String> {
+        let known = ["-f", "-s", "-p", "-c", "-a"];
+        let Some(known) = known.into_iter().find(|k| *k == option) else {
+            return Ok(false);
+        };
+        self.given = Some(known);
+        match known {
+            "-f" => self.interface.filter = Some(next("a capture filter")?.clone()),
+            "-s" => self.interface.snaplen = Some(number(known, next("a number of bytes")?)?),
+            "-c" => self.count = Some(count(known, next("a number of packets")?)?),
+            "-a" => {
+                let condition = next("duration:<seconds> or packets:<n>")?;
+                match condition.split_once(':') {
+                    Some(("packets", n)) => self.count = Some(count("-a packets", n)?),
+                    Some(("duration", n)) if n.parse::<f64>().is_ok_and(|n| n >= 0.0) => {
+                        self.stop.push(condition.clone());
+                    }
+                    _ => {
+                        return Err(format!(
+                            "-a: '{condition}' is not duration:<seconds> or packets:<n>"
+                        ));
+                    }
+                }
+            }
+            _ => self.interface.no_promiscuous = true,
+        }
+        Ok(true)
+    }
+}
+
+fn count(option: &str, value: &str) -> Result<u32, String> {
+    match number(option, value)? {
+        0 => Err(format!("{option}: 0 packets are none to capture")),
+        n => Ok(n),
+    }
+}
+
+#[allow(clippy::too_many_lines)] // one arm per option
 fn parse(args: &[String]) -> Result<Command, String> {
     let mut input = None;
     let mut dir = PathBuf::from(".");
@@ -80,13 +167,24 @@ fn parse(args: &[String]) -> Result<Command, String> {
     let mut log = None;
     let mut logs = None;
     let mut rules = Vec::new();
+    let mut live = false;
+    let mut interface = None;
+    let mut capture = LiveArgs::default();
     let mut it = args.iter();
     while let Some(a) = it.next() {
+        let next = |what: &str| it.next().ok_or_else(|| format!("{a} needs {what}"));
+        if capture.option(a, next)? {
+            continue;
+        }
         match a.as_str() {
             "-h" | "--help" => return Ok(Command::Help),
             "-v" | "--version" => return Ok(Command::Version),
             "-r" => input = Some(it.next().ok_or("-r needs a capture file")?.clone()),
             "-d" => dir = PathBuf::from(it.next().ok_or("-d needs a directory")?),
+            "-D" => return Ok(Command::Interfaces),
+            "-l" => live = true,
+            "-i" if interface.is_some() => return Err("only one -i is possible".into()),
+            "-i" => interface = Some(it.next().ok_or("-i needs an interface")?.clone()),
             "--stdout" => stdout = true,
             "--checksums" => checksums = true,
             "--fingerprints" => fingerprints = true,
@@ -97,10 +195,46 @@ fn parse(args: &[String]) -> Result<Command, String> {
             other => return Err(format!("unknown argument: {other}")),
         }
     }
+    if interface.is_none() {
+        if let Some(option) = capture.given {
+            return Err(format!("{option} needs a live capture (-i <interface>)"));
+        }
+    }
+    if let Some(name) = interface {
+        if input.is_some() || logs.is_some() {
+            return Err("-i does not go together with -r or --logs".into());
+        }
+        if name == "-" {
+            return Err("-i needs an interface; -r - reads the standard input".into());
+        }
+        let log = log.unwrap_or_else(|| "conn".into());
+        let input = Input::Live(CaptureOptions {
+            interfaces: vec![Interface {
+                name,
+                ..capture.interface
+            }],
+            count: capture.count,
+            stop: capture.stop,
+            follow_output: stdout,
+            ..CaptureOptions::default()
+        });
+        return Ok(Command::Run(Box::new(Options {
+            input,
+            dir,
+            stdout,
+            log,
+            checksums,
+            fingerprints,
+            json,
+            rules,
+            live: true,
+        })));
+    }
     let input = match (input, logs) {
         (Some(_), Some(_)) => return Err("-r and --logs do not go together".into()),
         (Some(capture), None) => Input::Capture(capture),
         (None, Some(_)) if rules.is_empty() => return Err("--logs needs --rules".into()),
+        (None, Some(_)) if live => return Err("-l needs a capture".into()),
         (None, Some(_)) if checksums => return Err("--checksums needs a capture".into()),
         (None, Some(_)) if fingerprints => return Err("--fingerprints needs a capture".into()),
         (None, Some(dir)) => {
@@ -111,9 +245,11 @@ fn parse(args: &[String]) -> Result<Command, String> {
             log = Some(notice.into());
             Input::Logs(dir)
         }
-        (None, None) => return Err("no capture given (use -r <capture|->)".into()),
+        (None, None) => {
+            return Err("no capture given (use -r <capture|-> or -i <interface>)".into());
+        }
     };
-    Ok(Command::Run(Options {
+    Ok(Command::Run(Box::new(Options {
         input,
         dir,
         stdout,
@@ -122,19 +258,22 @@ fn parse(args: &[String]) -> Result<Command, String> {
         fingerprints,
         json,
         rules,
-    }))
+        live,
+    })))
+}
+
+fn open(capture: &str) -> Result<Reader, String> {
+    open_capture_variants(capture, true, Compat::default()).map_err(|(e, kind)| match kind {
+        OpenFailure::Format => {
+            format!("{capture}: not a capture file oxiwatch understands ({e})")
+        }
+        _ => e,
+    })
 }
 
 /// The logs of a capture.
 fn from_capture(capture: &str, checksums: bool, fingerprints: bool) -> Result<Vec<Output>, String> {
-    let mut reader = open_capture_variants(capture, true, Compat::default()).map_err(
-        |(e, kind)| match kind {
-            OpenFailure::Format => {
-                format!("{capture}: not a capture file oxiwatch understands ({e})")
-            }
-            _ => e,
-        },
-    )?;
+    let mut reader = open(capture)?;
     let mut logs = if checksums {
         Logs::checking_checksums()
     } else {
@@ -180,7 +319,7 @@ fn make_dir(o: &Options) -> Result<(), String> {
     // With the directory there, `..` in its path can lead to the logs that were read.
     match &o.input {
         Input::Logs(logs) => keep_notices(logs, o),
-        Input::Capture(_) => Ok(()),
+        Input::Capture(_) | Input::Live(_) => Ok(()),
     }
 }
 
@@ -206,9 +345,27 @@ fn from_logs(dir: &Path, rules: &Rules, o: &Options) -> Result<Vec<Output>, Stri
     Ok(found.logs)
 }
 
+/// Prints the interfaces to capture on.
+fn interfaces() -> ExitCode {
+    use std::io::Write;
+    match list_interfaces() {
+        Ok(list) => match std::io::stdout().write_all(list.as_bytes()) {
+            Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => {
+                eprintln!("oxiwatch: write error: {e}");
+                ExitCode::from(2)
+            }
+            _ => ExitCode::SUCCESS,
+        },
+        Err(e) => {
+            eprintln!("oxiwatch: {e}");
+            ExitCode::from(1)
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let o = match parse(&args) {
+    let mut o = match parse(&args) {
         Ok(Command::Run(o)) => o,
         Ok(Command::Help) => {
             println!("{USAGE}");
@@ -218,6 +375,7 @@ fn main() -> ExitCode {
             println!("oxiwatch {VERSION}");
             return ExitCode::SUCCESS;
         }
+        Ok(Command::Interfaces) => return interfaces(),
         Err(e) => {
             eprintln!("oxiwatch: {e}\n{USAGE}");
             return ExitCode::from(1);
@@ -233,12 +391,12 @@ fn main() -> ExitCode {
     for note in rules.notes() {
         eprintln!("oxiwatch: note: {note}");
     }
+    o.fingerprints |= !rules.fingerprints().is_empty();
     let opened = save::now();
     let outputs = match &o.input {
-        Input::Capture(capture) => {
-            let fingerprints = o.fingerprints || !rules.fingerprints().is_empty();
-            from_capture(capture, o.checksums, fingerprints)
-        }
+        Input::Live(_) => return live::run(&o, &rules),
+        Input::Capture(_) if o.live => return live::run(&o, &rules),
+        Input::Capture(capture) => from_capture(capture, o.checksums, o.fingerprints),
         Input::Logs(dir) => from_logs(dir, &rules, &o),
     };
     let mut outputs = match outputs {

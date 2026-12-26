@@ -89,7 +89,7 @@ The released programs can be behind it; for changes made since the latest releas
 | First fields only | NTP, DHCPv6, SSDP, IGMP, OSPF, VRRP, SCTP, DCCP, MPLS, LLDP, AH, ESP |
 | tshark flags | `-r`, `-i` with `-f`, `-s`, `-p`, `-I`, `-B`, `-y`, `-a`, `-b`, `-D` and `-L`, `-Y`, `-T fields\|json\|ek\|pdml` with `-e` and `-E`, `-c`, `-w` and `-F`, `-x`, `-d`, `-G`, `--export-objects http`, and `-z` for conversations, endpoints, I/O, address trees, following a stream (TCP and UDP) and the protocol hierarchy (partial, [#199](../../issues/199)). Choose columns with `-e`: plain `oxishark -r file` has no summary output yet |
 | Browser | the same dissectors and nearly all the same filters, offline, with statistics, connections and alerts |
-| Zeek-style logs | [`--ox-log`](#zeek-style-logs-in-the-same-run), and a second program, [`oxiwatch`](docs/oxiwatch.md), installed together with `oxishark`. It is independent of the Zeek Project and not endorsed by it |
+| Zeek-style logs | [`--ox-log`](#zeek-style-logs-in-the-same-run), and a second program, [`oxiwatch`](docs/oxiwatch.md), installed together with `oxishark`, also [live](docs/oxiwatch.md#live-capture--i): `oxiwatch -i eth0` writes the row of a connection soon after its end, and with `--rules` an [alert](docs/oxiwatch.md#rules-on-a-live-capture) as soon as the rows make it true. It is independent of the Zeek Project and not endorsed by it |
 
 How this is checked. Every change is compared with tshark in CI, and the results are published:
 
@@ -109,8 +109,6 @@ How this is checked. Every change is compared with tshark in CI, and the results
 - **HTTP:** `tcp.reassembled_in` ([#89](../../issues/89)).
 - **TLS:** decryption with a key log file ([#49](../../issues/49)).
 - **Output:** the default summary lines for every protocol and `-V` trees ([#61](../../issues/61)), full JSON trees ([#77](../../issues/77)).
-- **Live capture in `oxiwatch`**, as `oxishark -i` has it ([#51](../../issues/51)). Until then, pipe a capture in:
-  `tcpdump -U -w - | oxiwatch -r - ...`.
 - **WebAssembly plugins** shared by the CLI and the browser ([#613](../../issues/613), design stage).
 
 The order and the finished steps are in the [roadmap](ROADMAP.md); the milestones are in [#339](../../issues/339).
@@ -1172,7 +1170,7 @@ without a shell. If neither is installed, or the right is missing, the message s
   or `--stats-*`. Run `oxishark -r` on the finished files for those.
 - [`--ox-log` and `--ox-rules`](#zeek-style-logs-in-the-same-run) work with `-i`, but the log files are written only when the capture ends, so
   a run that is killed (`kill -9`) leaves none. A capture that fails or is interrupted before it starts leaves the logs of an earlier
-  run as they are.
+  run as they are. [`oxiwatch -i`](docs/oxiwatch.md#live-capture--i) writes them while the capture runs.
 - Next to `-r`, `-a packets:<n>` works as `-c`, and `-a filesize:<n>` ends the reading at the first packet that begins at byte `<n>` or
   later, as in tshark (bytes, not kB). `-s`, `-B` and `-y` go unused there, but a wrong value is
   still an error.

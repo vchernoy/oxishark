@@ -129,6 +129,13 @@ pub trait Analyzer {
     /// Ends the capture: the rows of the log, cells in the order of [`LogSpec::fields`], sorted as
     /// the log should be written.
     fn finish(&mut self) -> Vec<Row>;
+    /// Takes the rows that will not change any more, while the capture goes on: called after each
+    /// packet and each end of a connection by [`crate::Stream`], as are [`Analyzer::finish_others`]
+    /// and [`Analyzer::finish_files`]. An analyzer whose [`Analyzer::finish`] completes rows has to
+    /// tell the two apart.
+    fn finished(&mut self) -> Vec<Row> {
+        self.finish()
+    }
     /// Further logs this analyzer writes from the same state (`x509.log` beside `ssl.log`), in the
     /// order of [`Analyzer::finish_others`].
     fn other_specs(&self) -> Vec<&'static LogSpec> {
