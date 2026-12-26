@@ -65,6 +65,13 @@ impl Stream {
         }
     }
 
+    /// As [`Logs::with_fingerprints`].
+    #[must_use]
+    pub fn with_fingerprints(mut self) -> Self {
+        self.logs = self.logs.with_fingerprints();
+        self
+    }
+
     /// Adds one captured frame.
     pub fn frame(&mut self, frame: &Frame<'_>) {
         self.latest = packet::time(frame);
@@ -224,7 +231,7 @@ mod tests {
         stream.idle(SECOND);
         udp(&mut stream, 1000 * SECOND, 1, 9999, b"data");
         stream.idle(1119 * SECOND);
-        assert!(names(&mut stream).is_empty());
+        assert_eq!(names(&mut stream), [] as [&str; 0]);
         stream.idle(1130 * SECOND);
         assert_eq!(names(&mut stream), ["conn"]);
         // The clock of the logs is still that of the packets.

@@ -21,32 +21,44 @@ use crate::conn::{Proto, Uid};
 use crate::log::seconds;
 use crate::packet::{TCP_ACK, TCP_SYN};
 use crate::writer::{EMPTY, LogSpec, Row, UNSET, escape};
+use oxishark_core::fingerprint::{self, Client};
 use std::collections::HashMap;
 use std::net::IpAddr;
 
-/// The columns of Zeek 9's default `ssl.log`.
+/// The columns of Zeek 9's default `ssl.log`, then the fingerprints.
+static COLUMNS: [(&str, &str); 21] = [
+    ("ts", "time"),
+    ("uid", "string"),
+    ("id.orig_h", "addr"),
+    ("id.orig_p", "port"),
+    ("id.resp_h", "addr"),
+    ("id.resp_p", "port"),
+    ("version", "string"),
+    ("cipher", "string"),
+    ("curve", "string"),
+    ("server_name", "string"),
+    ("resumed", "bool"),
+    ("last_alert", "string"),
+    ("next_protocol", "string"),
+    ("established", "bool"),
+    ("ssl_history", "string"),
+    ("cert_chain_fps", "vector[string]"),
+    ("client_cert_chain_fps", "vector[string]"),
+    ("sni_matches_cert", "bool"),
+    ("ja3", "string"),
+    ("ja3s", "string"),
+    ("ja4", "string"),
+];
+
 pub(crate) static SPEC: LogSpec = LogSpec {
     path: "ssl",
-    fields: &[
-        ("ts", "time"),
-        ("uid", "string"),
-        ("id.orig_h", "addr"),
-        ("id.orig_p", "port"),
-        ("id.resp_h", "addr"),
-        ("id.resp_p", "port"),
-        ("version", "string"),
-        ("cipher", "string"),
-        ("curve", "string"),
-        ("server_name", "string"),
-        ("resumed", "bool"),
-        ("last_alert", "string"),
-        ("next_protocol", "string"),
-        ("established", "bool"),
-        ("ssl_history", "string"),
-        ("cert_chain_fps", "vector[string]"),
-        ("client_cert_chain_fps", "vector[string]"),
-        ("sni_matches_cert", "bool"),
-    ],
+    fields: COLUMNS.split_at(18).0,
+};
+
+/// `ssl.log` with its fingerprints.
+static FULL_SPEC: LogSpec = LogSpec {
+    path: "ssl",
+    fields: &COLUMNS,
 };
 
 /// The columns of Zeek 9's default `x509.log`.
@@ -272,6 +284,34 @@ struct Session {
     confirmed: bool,
     /// A `ClientHello` was read: without one Zeek does not name the service.
     client_hello: bool,
+    /// The fingerprints of the hellos, when they are asked for.
+    prints: Option<Box<Prints>>,
+}
+
+/// The fingerprints of a connection.
+#[derive(Debug, Default)]
+struct Prints {
+    /// Of the first `ClientHello`: the one after a `HelloRetryRequest` differs with the server.
+    client: Option<Client>,
+    /// JA3S of the first `ServerHello` that is no `HelloRetryRequest`.
+    server: Option<String>,
+}
+
+impl Prints {
+    /// A `ClientHello` (`kind` 1) or `ServerHello` (2), read as the packet fields are.
+    fn hello(&mut self, kind: u8, msg: &[u8]) {
+        if kind == 1 {
+            self.client = self
+                .client
+                .take()
+                .or_else(|| fingerprint::client_hello(msg));
+        } else if msg.get(2..34) != Some(&HRR_RANDOM[..]) {
+            self.server = self
+                .server
+                .take()
+                .or_else(|| fingerprint::server_hello(msg));
+        }
+    }
 }
 
 impl Session {
@@ -311,6 +351,7 @@ struct Conn {
     /// Each direction has started encrypting.
     encrypted: [bool; 2],
     mode: Mode,
+    fingerprints: bool,
     session: Option<Box<Session>>,
 }
 
@@ -574,6 +615,9 @@ impl Conn {
     ) -> Option<()> {
         let tls13 = self.tls13();
         let s = self.session.as_mut()?;
+        if self.fingerprints && matches!(kind, 1 | 2) {
+            s.prints.get_or_insert_default().hello(kind, msg);
+        }
         let letter = match kind {
             0 => 'h',
             1 => {
@@ -757,6 +801,7 @@ fn server_key_exchange(s: &mut Session, msg: &[u8]) {
 /// The `ssl.log` analyzer.
 #[derive(Debug, Default)]
 pub(crate) struct Ssl {
+    fingerprints: bool,
     /// The open TCP connections that may carry TLS.
     conns: ByConn<Box<Conn>>,
     /// The rows of the connections that have ended, with their time and connection number.
@@ -764,9 +809,18 @@ pub(crate) struct Ssl {
     certs: Certificates,
 }
 
+impl Ssl {
+    pub(crate) fn new(fingerprints: bool) -> Self {
+        Self {
+            fingerprints,
+            ..Self::default()
+        }
+    }
+}
+
 impl Analyzer for Ssl {
     fn spec(&self) -> &'static LogSpec {
-        &SPEC
+        if self.fingerprints { &FULL_SPEC } else { &SPEC }
     }
 
     fn packet(&mut self, ctx: &Ctx<'_>) {
@@ -797,6 +851,7 @@ impl Analyzer for Ssl {
                 pending: [Vec::new(), Vec::new()],
                 encrypted: [false; 2],
                 mode: if ssl_port { Mode::Active } else { Mode::Probe },
+                fingerprints: self.fingerprints,
                 session: None,
             };
             self.conns.insert(ctx.conn.index, Box::new(conn));
@@ -902,7 +957,7 @@ fn row(c: &Conn, s: &Session) -> Vec<String> {
         .server_names
         .as_ref()
         .and_then(|names| Some(x509::matches(names, s.server_name.as_deref()?)));
-    vec![
+    let mut row = vec![
         seconds(s.ts),
         c.uid.to_string(),
         c.orig.0.to_string(),
@@ -925,7 +980,15 @@ fn row(c: &Conn, s: &Session) -> Vec<String> {
         chain(0),
         chain(1),
         sni_matches.map_or_else(|| UNSET.to_string(), flag),
-    ]
+    ];
+    if c.fingerprints {
+        let prints = s.prints.as_ref();
+        let client = prints.and_then(|p| p.client.as_ref());
+        row.push(opt(client.map(|c| c.ja3.clone())));
+        row.push(opt(prints.and_then(|p| p.server.clone())));
+        row.push(opt(client.map(|c| c.ja4.clone())));
+    }
+    row
 }
 
 #[cfg(test)]

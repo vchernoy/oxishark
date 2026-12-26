@@ -437,12 +437,13 @@ fn late_by_minutes() {
         // The scan is in the first second; each row comes 100 s after the one before.
         let ts = START + (5 - k) * 100_000;
         let now = START + k * 100_000_000;
-        assert!(raised.is_empty());
+        assert_eq!(raised, [] as [oxiwatch::writer::Row; 0]);
         raised.extend(live.row(&log::SPEC, &rejected(ts, "10.0.0.1", k), now * 1000));
         for i in 0..100 {
             let ts = now + i * 1_000_000;
             let other = rejected(ts, &format!("10.1.0.{i}"), 80);
-            assert!(live.row(&log::SPEC, &other, ts * 1000).is_empty());
+            let none: [oxiwatch::writer::Row; 0] = [];
+            assert_eq!(live.row(&log::SPEC, &other, ts * 1000), none);
         }
     }
     let names: Vec<_> = raised.iter().map(|r| cell(&SPEC, r, "note")).collect();

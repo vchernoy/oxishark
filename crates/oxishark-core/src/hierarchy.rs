@@ -119,6 +119,16 @@ impl Hierarchy {
             self.count(prefix.iter().copied().chain(["data"]), u64::from(bytes));
             return;
         }
+        // A whole first fragment quoted in an ICMP error is opaque by default, and not counted.
+        if let Some(prefix) = fields
+            .5
+            .quoted_fragment
+            .filter(|_| !self.first_fragments)
+            .and_then(|(start, _)| fields.chain().get(..start.1))
+        {
+            self.count(prefix.iter().copied(), u64::from(bytes));
+            return;
+        }
         // The payload of a TCP segment quoted in an ICMP error has fields, but no node here.
         let quoted = fields
             .segment()

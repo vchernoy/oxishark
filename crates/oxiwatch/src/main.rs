@@ -23,7 +23,7 @@ const VERSION: &str = concat!(
 
 const USAGE: &str =
     "usage: oxiwatch -r <capture|-> [-d <directory>] [--stdout [--log <name>]] [--json] [--checksums]
-                [--rules <file>] [-l]
+                [--fingerprints] [--rules <file>] [-l]
        oxiwatch -i <interface> [-f <filter>] [-s <bytes>] [-p] [-c <n>] [-a <condition>]
                 [the options of -r]
        oxiwatch -D
@@ -57,6 +57,8 @@ remove it, about 6 s after it was closed, or once it has been quiet for long (UD
                      bad checksum is only recorded as C/c in conn.log's history (by default
                      checksums are ignored, like zeek -C, since captures taken on the sending
                      host often carry checksums the network card fills in later)
+  --fingerprints     add the columns ja3, ja3s and ja4 to ssl.log, and hassh and hasshServer to
+                     ssh.log (rules that name one of them switch this on)
   --rules <file>     evaluate the threshold rules in <file> on the logs and write the
                      notices to notice.log (format: docs/oxiwatch.md; may be repeated).
                      With -i and -l each notice is written as soon as the finished rows make it
@@ -90,6 +92,7 @@ struct Options {
     stdout: bool,
     log: String,
     checksums: bool,
+    fingerprints: bool,
     json: bool,
     rules: Vec<PathBuf>,
     /// Write each row once it is finished.
@@ -153,11 +156,13 @@ fn count(option: &str, value: &str) -> Result<u32, String> {
     }
 }
 
+#[allow(clippy::too_many_lines)] // one arm per option
 fn parse(args: &[String]) -> Result<Command, String> {
     let mut input = None;
     let mut dir = PathBuf::from(".");
     let mut stdout = false;
     let mut checksums = false;
+    let mut fingerprints = false;
     let mut json = false;
     let mut log = None;
     let mut logs = None;
@@ -182,6 +187,7 @@ fn parse(args: &[String]) -> Result<Command, String> {
             "-i" => interface = Some(it.next().ok_or("-i needs an interface")?.clone()),
             "--stdout" => stdout = true,
             "--checksums" => checksums = true,
+            "--fingerprints" => fingerprints = true,
             "--json" => json = true,
             "--log" => log = Some(it.next().ok_or("--log needs a log name")?.clone()),
             "--logs" => logs = Some(PathBuf::from(it.next().ok_or("--logs needs a directory")?)),
@@ -218,6 +224,7 @@ fn parse(args: &[String]) -> Result<Command, String> {
             stdout,
             log,
             checksums,
+            fingerprints,
             json,
             rules,
             live: true,
@@ -229,6 +236,7 @@ fn parse(args: &[String]) -> Result<Command, String> {
         (None, Some(_)) if rules.is_empty() => return Err("--logs needs --rules".into()),
         (None, Some(_)) if live => return Err("-l needs a capture".into()),
         (None, Some(_)) if checksums => return Err("--checksums needs a capture".into()),
+        (None, Some(_)) if fingerprints => return Err("--fingerprints needs a capture".into()),
         (None, Some(dir)) => {
             let notice = rules::SPEC.path;
             if log.as_ref().is_some_and(|l| l != notice) {
@@ -247,6 +255,7 @@ fn parse(args: &[String]) -> Result<Command, String> {
         stdout,
         log: log.unwrap_or_else(|| "conn".into()),
         checksums,
+        fingerprints,
         json,
         rules,
         live,
@@ -263,13 +272,16 @@ fn open(capture: &str) -> Result<Reader, String> {
 }
 
 /// The logs of a capture.
-fn from_capture(capture: &str, checksums: bool) -> Result<Vec<Output>, String> {
+fn from_capture(capture: &str, checksums: bool, fingerprints: bool) -> Result<Vec<Output>, String> {
     let mut reader = open(capture)?;
     let mut logs = if checksums {
         Logs::checking_checksums()
     } else {
         Logs::default()
     };
+    if fingerprints {
+        logs = logs.with_fingerprints();
+    }
     loop {
         match reader.next_frame() {
             Ok(Some(frame)) => logs.frame(&frame),
@@ -315,16 +327,22 @@ fn make_dir(o: &Options) -> Result<(), String> {
 fn from_logs(dir: &Path, rules: &Rules, o: &Options) -> Result<Vec<Output>, String> {
     let names = rules.logs();
     keep_notices(dir, o)?;
-    let (logs, missing) = read::logs(dir, &names)?;
-    if logs.is_empty() && !names.is_empty() {
+    let found = read::logs(dir, &names)?;
+    if found.logs.is_empty() && !names.is_empty() {
         let files: Vec<String> = names.iter().map(|n| format!("{n}.log")).collect();
         return Err(format!("{}: no {} there", dir.display(), files.join(", ")));
     }
     // Rules over alerts see those of the other rules without any file.
-    for name in missing.iter().filter(|n| **n != rules::SPEC.path) {
+    for name in found.missing.iter().filter(|n| **n != rules::SPEC.path) {
         eprintln!("oxiwatch: note: no {name}.log in {}", dir.display());
     }
-    Ok(logs)
+    for (log, column) in rules.fingerprints() {
+        if found.absent.contains(&(log, column)) {
+            let dir = dir.display();
+            eprintln!("oxiwatch: note: {log}.log in {dir} has no column {column}");
+        }
+    }
+    Ok(found.logs)
 }
 
 /// Prints the interfaces to capture on.
@@ -347,7 +365,7 @@ fn interfaces() -> ExitCode {
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let o = match parse(&args) {
+    let mut o = match parse(&args) {
         Ok(Command::Run(o)) => o,
         Ok(Command::Help) => {
             println!("{USAGE}");
@@ -373,11 +391,12 @@ fn main() -> ExitCode {
     for note in rules.notes() {
         eprintln!("oxiwatch: note: {note}");
     }
+    o.fingerprints |= !rules.fingerprints().is_empty();
     let opened = save::now();
     let outputs = match &o.input {
         Input::Live(_) => return live::run(&o, &rules),
         Input::Capture(_) if o.live => return live::run(&o, &rules),
-        Input::Capture(capture) => from_capture(capture, o.checksums),
+        Input::Capture(capture) => from_capture(capture, o.checksums, o.fingerprints),
         Input::Logs(dir) => from_logs(dir, &rules, &o),
     };
     let mut outputs = match outputs {

@@ -291,6 +291,9 @@ pub(super) fn run(o: &Options, rules: &Rules) -> ExitCode {
         Err(e) => return failed(&e),
     };
     let mut stream = Stream::new(o.checksums);
+    if o.fingerprints {
+        stream = stream.with_fingerprints();
+    }
     let mut logs = Logs {
         options: o,
         open: Vec::new(),

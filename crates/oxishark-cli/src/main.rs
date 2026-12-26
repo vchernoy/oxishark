@@ -55,7 +55,7 @@ const USAGE: &str = "usage: oxishark -i <interface> [-f <capture filter>] [-s <l
        oxishark -r <file|-> [-Y <filter>] -x [--color] [--hexdump frames|ascii|delimit|noascii|time] [-t e|r|d|dd|a|ad|adoy|u|ud|udoy] [-u s|hms] [-S <separator>]\n\
        oxishark -G dissector-tables|dissectors|decodes|heuristic-decodes|values\n\
        oxishark -r <file|-> --export-objects http,<dir> [-q]   (HTTP bodies to files, named as tshark names them)\n\
-       oxishark -r <file|-> [--ox-log all|<log>,...] [--ox-rules <file>]... [--ox-log-dir <dir>|-] [--ox-log-format tsv|json] [-q | -T ...]   (Zeek-style logs: conn.log, dns.log, ...; notice.log from alert rules)\n\
+       oxishark -r <file|-> [--ox-log all|<log>,...] [--ox-rules <file>]... [--ox-fingerprints] [--ox-log-dir <dir>|-] [--ox-log-format tsv|json] [-q | -T ...]   (Zeek-style logs: conn.log, dns.log, ...; notice.log from alert rules)\n\
        oxishark --completions bash|zsh|fish\n\
        oxishark -nr <capture> -T psml [-Y <filter>]   (ARP, echo packets, UDP data and simple DNS queries)\n\
        oxishark summary <file|->   (JSON capture overview)\n\
@@ -222,6 +222,8 @@ fn opened(path: &str, input: Result<Reader, (String, OpenFailure)>) -> Result<Re
 fn new_flows(o: &Options, limits: oxishark_core::Limits) -> oxishark_core::Flows {
     let mut flows = oxishark_core::Flows::new(o.prefs, limits);
     let run_own = !o.stats.is_empty() || o.follow.is_some();
+    // Statistics runs do not defragment here, but the hierarchy hides what defragmentation hides
+    // (`first_fragments`) by the same preference, so a quoted whole first fragment agrees.
     flows.set_ip_defrag(o.defrag.v4 != Some(false) && !run_own);
     flows.set_ipv6_defrag(o.defrag.v6 != Some(false) && !run_own);
     flows

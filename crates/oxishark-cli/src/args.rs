@@ -146,7 +146,7 @@ pub(crate) struct Options {
     pub(crate) follow: Option<crate::follow::Spec>,
     /// `--export-objects http,<dir>`.
     pub(crate) export_objects: Option<crate::objects::Spec>,
-    /// `--ox-log`, `--ox-rules`, `--ox-log-dir` and `--ox-log-format`.
+    /// `--ox-log`, `--ox-rules`, `--ox-fingerprints`, `--ox-log-dir` and `--ox-log-format`.
     pub(crate) ox_log: crate::ox_log::Spec,
     /// `-z` statistics in the order given (tshark prints them in the reverse order).
     pub(crate) stats: Vec<StatArg>,
@@ -1059,13 +1059,18 @@ fn export_objects(value: &str, opts: &mut Options) -> Result<(), CliError> {
     Ok(())
 }
 
-/// `--ox-log`, `--ox-rules`, `--ox-log-dir` and `--ox-log-format`, with the value inline or as the next argument.
+/// `--ox-fingerprints`, and `--ox-log`, `--ox-rules`, `--ox-log-dir` and `--ox-log-format` with the value
+/// inline or as the next argument.
 fn ox_log<'a>(
     name: &str,
     inline: Option<&'a str>,
     it: &mut impl Iterator<Item = &'a String>,
     opts: &mut Options,
 ) -> Result<(), CliError> {
+    if name == "ox-fingerprints" && inline.is_none() {
+        opts.ox_log.add_fingerprints();
+        return Ok(());
+    }
     let value = inline
         .or_else(|| it.next().map(String::as_str))
         .ok_or_else(|| bad(format!("option requires an argument: {name}")))?;
@@ -1124,7 +1129,7 @@ fn long_option<'a>(
         export_objects(value, opts)?;
         return Ok(None);
     }
-    if name.starts_with("ox-log") || name == "ox-rules" {
+    if name.starts_with("ox-log") || matches!(name, "ox-rules" | "ox-fingerprints") {
         return ox_log(name, inline, it, opts).map(|()| None);
     }
     if long == "temp-dir" || long.starts_with("temp-dir=") {

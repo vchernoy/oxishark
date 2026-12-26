@@ -700,6 +700,8 @@ option; without it nothing changes.
   [rules](docs/oxiwatch.md#rules-and-noticelog) in the file (port scans, too
   many failed answers, names of a list, ...). It may be repeated, and needs no
   `--ox-log`; rules read their logs also when these are not written.
+- `--ox-fingerprints`: the columns `ja3`, `ja3s` and `ja4` in `ssl.log`, `hassh`
+  and `hasshServer` in `ssh.log`. A rule that names one switches them on.
 - `--ox-log-dir <dir>`: an existing directory, by default the current one.
   Log files that are there are replaced (one from an earlier run stays
   when this run has no rows for it). With `-q` alone, `--ox-log-dir -`
