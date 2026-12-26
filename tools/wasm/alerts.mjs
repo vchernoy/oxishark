@@ -187,9 +187,8 @@ async function checkScope(page, file) {
   await open(page, join(root, "web/examples/portscan.pcap"));
   await alerts(page);
   assert.deepEqual(await names(), body(notices(join(root, "web/examples/portscan.pcap"))).filter((l) => !l.startsWith("#")).map((l) => l.split("\t")[10]));
-  assert.match(await scope(), /^Scope: /);
-  await page.selectOption("#stats-scope-choice", "whole");
-  await settled("conn|");
+  assert.equal(await page.inputValue("#stats-scope-choice"), "whole", "a new capture starts with the default scope");
+  assert.match(await scope(), /^Scope: whole input$/);
   console.log(`[${browserName}] scope: whole input keeps the storm under a request filter, matching frames drop it (as oxiwatch on the requests)`);
 }
 

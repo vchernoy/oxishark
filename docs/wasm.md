@@ -311,8 +311,9 @@ the first one whose chain in `ssl.log` lists its fingerprint). `tools/wasm/conne
 against `oxiwatch` on every capture of `web/examples` and on captures with SSL, FTP, SSH, DHCP and NTP traffic, in
 Chromium and WebKit, on a desktop and a 390 px phone screen.
 
-**Alerts** shows the `notice.log` of oxiwatch rules on the logs of the same pass as Connections (switching between
-the two tabs does not count again): the built-in rules of `crates/oxiwatch/rules/builtin.rules` (a port scan, an
+**Alerts** shows the `notice.log` of oxiwatch rules on the logs of a pass over the whole input by default (see Frames used above;
+the Connections tab defaults to the frames matching the display filter, so switching between the two tabs counts again
+unless both have the same scope; a new capture starts with these defaults again): the built-in rules of `crates/oxiwatch/rules/builtin.rules` (a port scan, an
 NXDOMAIN storm, repeated failed connections), each with a switch that the browser remembers, and rules of the user's
 in the `oxiwatch --rules` format. A click on an alert sets a display filter for the connections of the log rows it
 counted; **Download notice.log** saves the same text as `oxiwatch -r <capture> --rules <file> --stdout --log notice`.

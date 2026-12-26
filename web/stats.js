@@ -295,6 +295,10 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
     range = null;
     resetRange.hidden = true;
     $("stats-scope").textContent = "";
+    // A new capture starts with the default scopes again.
+    scopes.connections = "matching";
+    scopes.alerts = "whole";
+    if (scoped()) $("stats-scope-choice").value = scopes[tab];
     shown = null;
     stale = true;
     seq += 1;
@@ -362,7 +366,7 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
 
   /** What a downloaded log is made of: the same text the command writes, unless the frames were narrowed. */
   const downloadTitle = (command) => (shown.filter.trim() && !shown.whole
-    ? `Made from the frames matching "${shown.filter.trim()}" only: ${command} on the whole input writes more`
+    ? `Writes the logs for the frames matching the display filter, not for the whole input (${command})`
     : `The same text ${command} writes for the whole input`);
 
   function draw() {
@@ -731,7 +735,7 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     });
-    const bar = el("p", { className: "bar" }, download, " ", el("span", { className: "hint", textContent: "Rules run on the logs of the Connections tab (crates/oxiwatch/rules/builtin.rules, the same file oxiwatch --rules reads). Click an alert to show the packets it counted. Frames used: choose Whole input (as oxiwatch) or the frames matching the display filter." }));
+    const bar = el("p", { className: "bar" }, download, " ", el("span", { className: "hint", textContent: "Rules run on the logs of the frames chosen under Frames used (crates/oxiwatch/rules/builtin.rules, the same file oxiwatch --rules reads). Click an alert to show the packets it counted." }));
     const wrap = el("div", { className: "scroll", tabIndex: 0, role: "region", "aria-label": title }, table);
     body.replaceChildren(head, bar, wrap, more(idx.length, upto, draw) ?? "");
   }

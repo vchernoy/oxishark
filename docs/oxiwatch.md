@@ -1227,8 +1227,8 @@ network start from `examples.rules`):
 | `Conn::Repeated_Failures` | conn | failed TCP connections (REJ/S0/RSTOS0) per originator and responder, above 5 in 60 s |
 
 On `web/examples/portscan.pcap` the first and the third fire once each, on `nxdomain.pcap` the
-second. The Alerts tab evaluates the rules in the browser on the logs of the Connections tab's
-pass (so the page's display filter applies), with the same code (`Rules::notices_with_triggers`):
+second. The Alerts tab evaluates the rules in the browser on the logs of a pass over the whole input
+(or, when chosen under Frames used, over the frames that match the display filter), with the same code (`Rules::notices_with_triggers`):
 
 - a switch per built-in rule (kept in the browser's local storage); the comment lines above a
   rule in the file are its description in the page;
