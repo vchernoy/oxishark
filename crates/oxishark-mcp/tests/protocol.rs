@@ -1,6 +1,6 @@
 //! The program as a client sees it: both eras of the protocol, errors, cancelling, the end.
 
-#![allow(clippy::panic, clippy::indexing_slicing)]
+#![allow(clippy::panic, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};

@@ -1,7 +1,7 @@
 //! What the tools answer: the values of `oxishark` and `oxiwatch`, within the limits, also for captures
 //! that somebody made to do harm.
 
-#![allow(clippy::panic, clippy::indexing_slicing)]
+#![allow(clippy::panic, clippy::expect_used, clippy::indexing_slicing)]
 
 use oxishark_mcp::files::Root;
 use oxishark_mcp::pass::Limits;
@@ -155,7 +155,7 @@ fn a_row_leads_to_its_packets() {
 #[test]
 fn pages_of_packets() {
     let all = json!({"capture": "varied.pcap", "fields": ["frame.number", "tcp.flags.syn", "protocols"], "limit": 200});
-    let (rows, _) = pages(&examples(), "packets", all.clone());
+    let (rows, _) = pages(&examples(), "packets", all);
     let numbers: Vec<u64> = rows.iter().filter_map(|r| r[0].as_u64()).collect();
     assert_eq!(numbers, (1..=531).collect::<Vec<_>>());
     assert_eq!(rows[0], json!([1, true, "eth:ip:tcp"]));
@@ -375,11 +375,11 @@ fn text_that_wants_to_be_more() {
     let dir = Scratch::new("text");
     dir.write("x.pcap", &http(request.as_bytes()));
     let root = dir.root();
-    let log = json!({"capture": "x.pcap", "log": "http"});
+    let rows = json!({"capture": "x.pcap", "log": "http"});
     let packets = json!({"capture": "x.pcap", "filter": "http.request", "fields": ["http.host", "http.request.uri"]});
     let packet = json!({"capture": "x.pcap", "frame": 4, "names": "http"});
     for (tool, arguments) in [
-        ("log", log),
+        ("log", rows),
         ("packets", packets),
         ("packet", packet),
         ("summary", json!({"capture": "x.pcap"})),

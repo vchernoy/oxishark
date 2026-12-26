@@ -21,7 +21,7 @@ oxishark-filter.workspace = true
 oxishark-input.workspace = true
 oxiwatch.workspace = true
 # The only program of the workspace that reads JSON.
-serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
 
 [dev-dependencies]
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
