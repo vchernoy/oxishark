@@ -37,8 +37,8 @@ const USUAL: [&str; 13] = [
 pub(super) fn input() -> Value {
     schema(
         json!({
-            "filter": {"type": "string", "description": "display filter, such as: tcp.port == 443 && tls.handshake.type == 1; http.response.code >= 400; dns; tcp.analysis.retransmission; frame.number in {20..40}. Default: all packets. ssh and ftp are only in the logs"},
-            "fields": {"type": "array", "items": {"type": "string"}, "description": "Wireshark field names, such as http.request.uri; protocols gives eth:ip:tcp:http. Default: number, time, addresses, ports, protocols, length, tcp.stream"},
+            "filter": {"type": "string", "description": "display filter, such as: tcp.port == 443 && tls.handshake.type == 1; http.response.code >= 400; dns; tcp.analysis.retransmission; frame.number in {20..40}. Default: all packets. tcp.analysis.retransmission includes the fast and spurious ones. ssh and ftp are only in the logs"},
+            "fields": {"type": "array", "items": {"type": "string"}, "description": "Wireshark field names, such as http.request.uri; protocols gives eth:ip:tcp:http. A list has the outer header's value first, such as ip.src of an ICMP error. Default: number, time, addresses, ports, protocols, length, tcp.stream"},
             "count": {"type": "boolean", "description": "also give matched, the number of packets that the filter selects from the cursor on; reads the whole file"},
         }),
         &[],

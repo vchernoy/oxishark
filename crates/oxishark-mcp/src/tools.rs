@@ -57,7 +57,7 @@ const TOOLS: [Tool; 5] = [
     Tool {
         name: "log",
         title: "Rows of a protocol log",
-        description: "Rows of one log of a capture, with the columns of Zeek: conn (one row per connection), dns, http, ssl (TLS), x509, files, ssh, ftp, dhcp, ntp. matched is the number of rows that where selects, so limit 1 is enough to count. packet_filter in a conn row is the filter for the tool packets that gives its packets.",
+        description: "Rows of one log of a capture, with the columns of Zeek: conn (one row per connection), dns, http, ssl (TLS), x509, files, ssh, ftp, dhcp, ntp. matched is the number of rows that where selects, so limit 1 is enough to count. packet_filter in a conn row is the filter for the tool packets that gives its packets. In conn, orig is the client and resp the server, orig_bytes and resp_bytes are payload; conn_state: SF closed normally, S0 no answer, REJ refused, RSTO and RSTR reset by client and server, S1 still open, OTH start not seen; history has upper case letters for the client and lower case ones for the server.",
         input: log::input,
         call: log::call,
     },
