@@ -88,9 +88,9 @@ Nothing is kept between calls: each one reads the file again. On a shared machin
 
 | Call | Time | Memory |
 |---|---:|---:|
-| `summary` | 0.91 s | 20 MB |
-| `log` (`conn`) | 0.31 s | 16 MB |
-| `packets` with a filter, counting all | 0.41 s | 12 MB |
+| `summary` | 0.75 s | 20 MB |
+| `log` (`conn`) | 0.28 s | 16 MB |
+| `packets` with a filter, counting all | 0.37 s | 12 MB |
 | `packets`, first page | under 0.01 s | 12 MB |
 
 One capture is read at a time; other calls wait, and a client can cancel them. A reading stops at 1.5 million connections, and on Linux also when it has taken 1 GiB of memory
