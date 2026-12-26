@@ -996,9 +996,10 @@ impl Capturer {
                 if report.rights && process.program.kind == Kind::Tcpdump {
                     let _ = writeln!(
                         stderr,
-                        "Run {tool} with sudo, or give {name} the rights:\n  \
+                        "Run {tool} with sudo:\n  {}\nor give {name} the rights:\n  \
                          Linux: sudo setcap cap_net_raw,cap_net_admin=eip {path}\n  \
-                         macOS: read access to /dev/bpf* (the Wireshark installer's ChmodBPF sets it up)"
+                         macOS: read access to /dev/bpf* (the Wireshark installer's ChmodBPF sets it up)",
+                        with_sudo()
                     );
                 }
                 1
@@ -1017,13 +1018,36 @@ impl Capturer {
     }
 }
 
+/// The command of this run with `sudo` in front, for a shell. It has the whole path of the program:
+/// on Linux `sudo` looks in directories of its own, and `~/.local/bin` is not one of them.
+fn with_sudo() -> String {
+    let mut args = std::env::args_os();
+    let name = args.next().unwrap_or_default();
+    let program = std::env::current_exe().map_or(name, PathBuf::into_os_string);
+    std::iter::once(program)
+        .chain(args)
+        .fold("sudo".to_owned(), |command, word| {
+            command + " " + &shell_word(&word.to_string_lossy())
+        })
+}
+
+/// `text` as one word of a POSIX shell.
+fn shell_word(text: &str) -> String {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "-_./:=,@%+".contains(c);
+    if !text.is_empty() && text.chars().all(plain) {
+        return text.to_owned();
+    }
+    format!("'{}'", text.replace('\'', r"'\''"))
+}
+
 fn cannot_run(program: &Program, e: &io::Error) -> String {
     let path = program.path.display();
     if program.kind == Kind::Dumpcap && e.kind() == io::ErrorKind::PermissionDenied {
         return format!(
             "cannot run {path}: {e}\nOn Debian and Ubuntu only members of the wireshark group may \
              run it. Add yourself with\n  sudo usermod -a -G wireshark $USER\nand log in again, or \
-             use sudo."
+             use sudo:\n  {}",
+            with_sudo()
         );
     }
     format!("cannot run {path}: {e}")
@@ -1205,6 +1229,23 @@ mod tests {
         Interface {
             name: name.into(),
             ..Interface::default()
+        }
+    }
+
+    #[test]
+    fn words_for_a_shell() {
+        for (text, word) in [
+            (
+                "/home/me/.local/bin/oxishark",
+                "/home/me/.local/bin/oxishark",
+            ),
+            ("-Tfields", "-Tfields"),
+            ("", "''"),
+            ("tcp port 80", "'tcp port 80'"),
+            ("$(id)", "'$(id)'"),
+            ("it's", r"'it'\''s'"),
+        ] {
+            assert_eq!(shell_word(text), word);
         }
     }
 

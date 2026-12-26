@@ -366,9 +366,19 @@ fn tcpdump_stands_in_for_dumpcap() {
     assert!(
         err.starts_with(
             "oxishark: lo: You don't have permission to capture on that device\n(socket: Operation"
-        ) && err.contains("sudo"),
+        ) && err.contains("\nor give tcpdump the rights:\n"),
         "{err}"
     );
+    // The line can be pasted: sudo has a PATH of its own, so it names the whole path (#1001).
+    let command = err.lines().find(|line| line.starts_with("  sudo /"));
+    let output = Command::new("/bin/sh")
+        .args(["-c", "sudo() { printf '%s\\n' \"$@\"; }; eval \"$1\"", "sh"])
+        .arg(command.expect(&err))
+        .output()
+        .unwrap();
+    let words = String::from_utf8(output.stdout).unwrap();
+    let expected = [&[env!("CARGO_BIN_EXE_oxishark")], &args[..]].concat();
+    assert_eq!(words.lines().collect::<Vec<_>>(), expected);
 }
 
 #[test]
