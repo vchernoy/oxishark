@@ -69,6 +69,7 @@ oracle:
 	@# Live capture on loopback; without the right to capture it is skipped, or fails with OXISHARK_REQUIRE_CAPTURE=1 (#51).
 	python3 tools/oracle/live.py
 	@# Known attacks played into oxiwatch: every alert, none too many, how soon, at any speed, for hours (#875).
+	python3 -m unittest discover -s tools/replay -p 'test_*.py'
 	python3 tools/replay/check.py
 	python3 tools/oracle/preferences.py
 	python3 tools/oracle/log_level.py

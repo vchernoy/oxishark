@@ -13,6 +13,7 @@ traffic that really is ten times faster; with `--keep-times` the times stay thos
 from __future__ import annotations
 
 import argparse
+import math
 import struct
 import sys
 import time
@@ -44,7 +45,14 @@ def read_pcap(file: BinaryIO) -> tuple[int, Iterator[Packet]]:
     def packets() -> Iterator[Packet]:
         while len(head := file.read(16)) == 16:
             seconds, part, kept, wire = record.unpack(head)
-            yield seconds * NANO + part * unit, file.read(kept), wire
+            data = file.read(kept)
+            if len(data) < kept:
+                break
+            yield seconds * NANO + part * unit, data, wire
+        else:
+            if not head:
+                return
+        print("play.py: the capture is cut short, without its last packet", file=sys.stderr)
 
     return struct.unpack(f"{order}I", head[20:])[0], packets()
 
@@ -89,7 +97,7 @@ def play(
             if (pause := due - time.monotonic()) > 0:
                 time.sleep(pause)
             if not keep_times:
-                stamp = first + round((at - first) / speed)
+                stamp = max(0, first + round((at - first) / speed))
         now = time.monotonic()
         # In one piece and at once, like `tcpdump -U`.
         out.write(pcap_record((stamp, data, wire)))
@@ -109,12 +117,15 @@ def main() -> None:
     add("--gap", type=float, default=1, help="seconds between two repetitions (default 1)")
     add("--hold", type=float, default=0, help="keep the pipe open for so many seconds at the end")
     o = parser.parse_args()
-    if o.speed < 0 or o.repeat < 1 or o.gap < 0 or o.hold < 0:
-        parser.error("numbers below zero make no sense here")
+    if not all(0 <= x < math.inf for x in (o.speed, o.gap, o.hold)) or o.repeat < 1:
+        parser.error("--speed, --gap and --hold need a number from 0 on, --repeat one from 1 on")
     out = sys.stdout.buffer
     if out.isatty():
         parser.error("the output is a capture; send it to a program or a file")
-    file = sys.stdin.buffer if o.capture == "-" else Path(o.capture).open("rb")  # noqa: SIM115
+    try:
+        file = sys.stdin.buffer if o.capture == "-" else Path(o.capture).open("rb")  # noqa: SIM115
+    except OSError as e:
+        raise SystemExit(f"{o.capture}: {e.strerror}") from None
     try:
         link, packets = read_pcap(file)
         if o.repeat > 1:

@@ -29,12 +29,17 @@ class Alert:
     dst: str | None
     # The number of the packet after which the attack is over the threshold.
     packet: int
-    # How many seconds of capture time pass after it before the row is there.
+    # What the rule has counted then, and the time of the row that it counted last, in seconds since
+    # the start.
+    n: int
+    ts: float
+    # How many seconds of capture time pass after the packet before the row is there.
     wait: float
 
-    @property
-    def key(self) -> tuple[str, str, str]:
-        return (self.note, self.src or "-", self.dst or "-")
+    def key(self, speed: float = 1) -> tuple[str, str, str, int, float]:
+        """What the alert has to say, when the times in the packets were moved together."""
+        ts = round(START / NANO + self.ts / speed, 6)
+        return (self.note, self.src or "-", self.dst or "-", self.n, ts)
 
 
 class Scene:
@@ -44,7 +49,7 @@ class Scene:
         self.net = net
         self.port = 20_000
         self.packets: list[tuple[float, bytes]] = []
-        self.marks: list[tuple[str, str | None, str | None, int, float]] = []
+        self.marks: list[tuple[str, str | None, str | None, int, int, float, float]] = []
 
     def host(self, last: int) -> str:
         return f"{self.net}.{last}"
@@ -54,28 +59,35 @@ class Scene:
         return len(self.packets) - 1
 
     def alert(
-        self, note: str, src: str | None, dst: str | None, packet: int, wait: float = CLOSED
+        self,
+        note: str,
+        src: str | None,
+        dst: str | None,
+        n: int,
+        row: tuple[float, int],
+        wait: float = CLOSED,
     ) -> None:
-        """An alert that has to come after the packet that was added as number `packet`."""
-        self.marks.append((note, src, dst, packet, wait))
+        """An alert that has to come with this row, when the rule has counted `n`. A row is given by
+        its time and the number of its last packet, as the functions below return it."""
+        self.marks.append((note, src, dst, row[1], n, row[0], wait))
 
     def next_port(self) -> int:
         self.port += 1
         return self.port
 
-    def rejected(self, at: float, src: str, dst: str, port: int) -> int:
-        """A connection that is refused. Gives the packet that ends it."""
+    def rejected(self, at: float, src: str, dst: str, port: int) -> tuple[float, int]:
+        """A connection that is refused."""
         own = self.next_port()
         self.add(at, tcp(src, own, dst, port, 100, 0, SYN))
-        return self.add(at + 0.0005, tcp(dst, port, src, own, 0, 101, RST | ACK))
+        return at, self.add(at + 0.0005, tcp(dst, port, src, own, 0, 101, RST | ACK))
 
-    def unanswered(self, at: float, src: str, dst: str, port: int) -> int:
-        return self.add(at, tcp(src, self.next_port(), dst, port, 100, 0, SYN))
+    def unanswered(self, at: float, src: str, dst: str, port: int) -> tuple[float, int]:
+        return at, self.add(at, tcp(src, self.next_port(), dst, port, 100, 0, SYN))
 
     def session(
         self, at: float, src: str, dst: str, port: int, talk: list[tuple[bytes, bytes]]
-    ) -> int:
-        """A whole connection with questions and answers, closed by both. Gives the last packet."""
+    ) -> tuple[float, int]:
+        """A whole connection with questions and answers, closed by both."""
         own, c, s = self.next_port(), 101, 501
         step = iter(range(10_000))
 
@@ -95,9 +107,9 @@ class Scene:
         c += 1
         send(False, FIN | ACK)
         s += 1
-        return send(True, ACK)
+        return at, send(True, ACK)
 
-    def lookup(self, at: float, src: str, name: str, exists: bool) -> int:
+    def lookup(self, at: float, src: str, name: str, exists: bool) -> tuple[float, int]:
         """A DNS question and its answer: no such name, or a name without an address."""
         own, number = self.next_port(), self.port & 0xFFFF
         server = "10.250.0.53"
@@ -105,7 +117,7 @@ class Scene:
         if exists:
             answer[3] = 0x80
         self.add(at, udp(src, own, server, 53, dns(number, name, False)))
-        return self.add(at + 0.001, udp(server, 53, src, own, bytes(answer)))
+        return at, self.add(at + 0.001, udp(server, 53, src, own, bytes(answer)))
 
     def finish(self) -> tuple[list[tuple[int, bytes, int]], list[Alert]]:
         """The packets by their times, and the alerts with the packets' numbers in that order."""
@@ -115,7 +127,7 @@ class Scene:
         for n in order:
             at, frame = self.packets[n]
             packets.append((START + round(at * NANO), frame, len(frame)))
-        alerts = [Alert(a, b, c, place[n], wait) for a, b, c, n, wait in self.marks]
+        alerts = [Alert(a, b, c, place[n], *rest) for a, b, c, n, *rest in self.marks]
         return packets, alerts
 
 
@@ -129,48 +141,62 @@ SSH = [(b"SSH-2.0-client\r\n", b"SSH-2.0-server\r\n")]
 
 
 def attacks(net: str = "10.0.0", tail: float = 8.0) -> Scene:
-    """14 seconds with ten alerts, then `tail` seconds of normal traffic only."""
+    """14 seconds with twelve alerts, then `tail` seconds of normal traffic only."""
     s = Scene(net)
     web, target, victim, ssh = (f"10.250.0.{n}" for n in (80, 10, 20, 22))
     # Three kinds of alerts about one host, so a fourth one about the three.
     bad = s.host(66)
     names = [s.lookup(1 + i * 0.05, bad, f"n{i}.example", False) for i in range(25)]
-    s.alert("DNS::NXDOMAIN_Storm", bad, None, names[20], 0)
+    s.alert("DNS::NXDOMAIN_Storm", bad, None, 21, names[20], 0)
     ports = [s.rejected(3 + i * 0.05, bad, target, 1 + i) for i in range(60)]
-    s.alert("Conn::Many_Rejected", bad, None, ports[20])
-    s.alert("Scan::Port_Scan", bad, None, ports[50])
-    s.alert("Multi::Several_Alerts", bad, None, ports[50])
+    s.alert("Conn::Many_Rejected", bad, None, 21, ports[20])
+    s.alert("Scan::Port_Scan", bad, None, 51, ports[50])
+    s.alert("Multi::Several_Alerts", bad, None, 3, ports[50])
     # One port on many hosts.
     worm = s.host(67)
     hosts = [s.unanswered(4 + i * 0.1, worm, f"10.251.0.{1 + i}", 445) for i in range(30)]
-    s.alert("Scan::Address_Scan", worm, None, hosts[25])
+    s.alert("Scan::Address_Scan", worm, None, 26, hosts[25])
     # Many sources, one server.
     flood = [s.unanswered(6 + i * 0.02, s.host(100 + i), victim, 443) for i in range(110)]
-    s.alert("Flood::S0_Storm", None, victim, flood[100])
+    s.alert("Flood::S0_Storm", None, victim, 101, flood[100])
     # Sessions, requests and names in number.
     guess = s.host(68)
     logins = [s.session(2 + i * 0.3, guess, ssh, 22, SSH) for i in range(25)]
-    s.alert("SSH::Many_Connections", guess, ssh, logins[20])
+    s.alert("SSH::Many_Connections", guess, ssh, 21, logins[20])
     crawler = s.host(69)
     missing = [
         s.session(5 + i * 0.1, crawler, web, 80, [http(f"/no/{i}", "404 Not Found")])
         for i in range(40)
     ]
-    s.alert("HTTP::Many_Not_Found", crawler, None, missing[30])
+    s.alert("HTTP::Many_Not_Found", crawler, None, 31, http_row(missing[30], 0))
+    # All requests of one connection, whose rows come when it has ended.
     inject = [http(f"/item?id={i}'%20or%201=1", "200 OK") for i in range(55)]
-    s.alert(
-        "HTTP::SQL_Injection_Attacker", s.host(70), None, s.session(9, s.host(70), web, 80, inject)
-    )
+    thief = s.host(70)
+    requests = s.session(9, thief, web, 80, inject)
+    s.alert("HTTP::SQL_Injection_Attacker", thief, None, 51, http_row(requests, 50))
     tunnel = s.host(71)
     long = [s.lookup(7 + i * 0.1, tunnel, f"{i:03}{'x' * 58}.t.example", True) for i in range(55)]
-    s.alert("DNS::Many_Long_Names", tunnel, None, long[50], 0)
+    s.alert("DNS::Many_Long_Names", tunnel, None, 51, long[50], 0)
+    # Two kinds of alerts about one host are not yet several.
+    leak = s.host(72)
+    both = [s.lookup(7.03 + i * 0.1, leak, f"{i:03}{'z' * 58}.t.example", False) for i in range(55)]
+    s.alert("DNS::NXDOMAIN_Storm", leak, None, 21, both[20], 0)
+    s.alert("DNS::Many_Long_Names", leak, None, 51, both[50], 0)
     decoys(s)
     normal(s, 14 + tail)
     return s
 
 
+def http_row(session: tuple[float, int], before: int) -> tuple[float, int]:
+    """The row of a request that has so many before it on its connection: its time is that of the
+    request, the fourth packet and then every second one."""
+    at, last = session
+    return at + (3 + 2 * before) * 0.0002, last
+
+
 def decoys(s: Scene) -> None:
-    """Each as much as its rule allows, and not one more."""
+    """Each as much as its rule allows, and not one more. (The one for `Multi::Several_Alerts` is in
+    `attacks`.)"""
     web, quiet, ssh = "10.250.0.80", "10.250.0.11", "10.250.0.22"
     for i in range(50):
         s.unanswered(1 + i * 0.1, s.host(80), quiet, 1 + i)
@@ -183,6 +209,8 @@ def decoys(s: Scene) -> None:
         s.session(3.03 + i * 0.1, s.host(84), web, 80, [http(f"/old/{i}", "404 Not Found")])
     for i in range(25):
         s.unanswered(2 + i * 0.2, s.host(85), f"10.251.0.{1 + i}", 139)
+    for i in range(100):
+        s.unanswered(9 + i * 0.02, s.host(100 + i), "10.250.0.12", 443)
     for i in range(50):
         s.lookup(3.04 + i * 0.1, s.host(86), f"{i:03}{'y' * 58}.t.example", True)
     s.session(
@@ -202,6 +230,6 @@ def slow_scan() -> Scene:
     """60 ports, one every 3 seconds: no scan within a minute, unless it is played faster."""
     s = Scene()
     ports = [s.unanswered(i * 3.0, s.host(90), "10.250.0.10", 1 + i) for i in range(60)]
-    s.alert("Scan::Port_Scan", s.host(90), None, ports[50])
+    s.alert("Scan::Port_Scan", s.host(90), None, 51, ports[50])
     normal(s, 188)
     return s

@@ -1103,17 +1103,17 @@ loopback interface with `dumpcap`: 6.4 s from the start of a scan of 8 ports wit
 once; a UDP connection that nobody closes after 2 to 3 minutes.
 
 **Checked with known attacks.** `python3 tools/replay/check.py` (part of `make oracle`) plays 14 seconds of attacks and normal traffic into the
-program through a pipe that stays open, and reads the alerts from its standard output. Ten alerts have to come, and none for traffic
-that stays just under each threshold. By the clock of the rig, from the packet that completes the attack to its alert:
+program through a pipe that stays open, and reads the alerts from its standard output. Twelve alerts have to come, each with the right number and time,
+and none for traffic that stays exactly at the threshold of a rule. By the clock of the rig, from the packet that completes the attack to its alert:
 
 | | `-l -r -` (pipe) | `-i` (live) |
 |---|---:|---:|
 | names that do not exist, long names (`dns.log`, at once) | under 0.01 s | 0.2 s |
 | scans, floods, SSH sessions, 404 answers (the connection's row comes 5 s after it) | 5.0 s | 5.2 s |
-| the last connection before silence | after the next packet | 7.1 s |
+| the last connection before silence (the time goes on once a second, one second behind) | after the next packet | 6 to 7.2 s |
 
 The alerts are the same, cell by cell, without pauses, five times faster and with a pause of 5 s in the middle, and
-in 5 hours of traffic (1.2 million packets) none of 3000 is missing. `tools/replay/play.py` plays any pcap file the same way:
+in 5 hours of traffic (1.3 million packets) none of 3600 is missing. The rig fails when an alert comes more than 3 s later than its row can. `tools/replay/play.py` plays any pcap file the same way:
 
 ```
 python3 tools/replay/play.py capture.pcap | oxiwatch -l -r - --rules my.rules --stdout --log notice
