@@ -1054,6 +1054,7 @@ pub struct Flows {
     defrag: Option<Box<crate::ipdefrag::IpDefrag>>,
     /// For IPv4 and for IPv6.
     defrag_on: [bool; 2],
+    reassembled_in: HashMap<u32, u32>,
     /// UDP conversations, for `udp.stream` and the times.
     udp: crate::udpconv::UdpConvs,
     /// Keep a copy of what the HTTP reassembly is fed (for the object export).
@@ -1097,6 +1098,7 @@ impl Flows {
             http_last: None,
             defrag: None,
             defrag_on: [false; 2],
+            reassembled_in: HashMap::new(),
             udp: crate::udpconv::UdpConvs::default(),
         }
     }
@@ -1148,19 +1150,22 @@ impl Flows {
             return quoted();
         };
         let table = self.defrag.as_mut()?;
-        let note = table.observe(
-            u32::try_from(fr.number).unwrap_or(u32::MAX),
-            fr.data,
-            &h,
-            f,
-            f.compat(),
-            self.defrag_on,
-        );
+        let number = u32::try_from(fr.number).unwrap_or(u32::MAX);
+        let mut note = table.observe(number, fr.data, &h, f, f.compat(), self.defrag_on);
+        if let Some(done) = self.reassembled_in.get(&number) {
+            note.set_reassembled_in(*done);
+        }
         let udp = note
             .udp
             .filter(|_| note.is_done())
             .map(|h| self.udp.observe(&h, Self::nanos(fr)));
         Some(Note::fragment(note, udp))
+    }
+
+    /// Second pass: for the frame numbers of fragments, the frame that completes their datagram
+    /// (`ip.reassembled_in`), as the first pass found out.
+    pub fn set_reassembled_in(&mut self, frames: HashMap<u32, u32>) {
+        self.reassembled_in = frames;
     }
 
     /// First pass of a two-pass run: the read filter's verdict on the capture record `record`, for

@@ -11,6 +11,8 @@ pub(super) struct Selection {
     records: Vec<[u64; 2]>,
     /// How many are kept.
     pub(super) kept: u64,
+    /// The frame that completes the datagram of each earlier fragment (`ip.reassembled_in`).
+    pub(super) reassembled: std::collections::HashMap<u32, u32>,
 }
 
 /// What the first pass found out about a record.
@@ -134,10 +136,22 @@ pub(super) fn scan(
         let physical = fr.number;
         let mut fragment = false;
         fr.number = keep.kept + 1;
-        if read.is_some() {
+        // Without a read filter the numbers of this pass are those of the second.
+        let wants_in = read.is_none() && o.wants_reassembled_in();
+        if read.is_some() || wants_in {
             plan.extract_record(&fr, crate::compat(), &mut fields, false, None, Some(&info));
             if let Some(note) = flows.defrag(&fr, &fields) {
                 fragment = !note.is_quote_cut();
+                let done = u32::try_from(fr.number).unwrap_or(u32::MAX);
+                if wants_in {
+                    for frame in note
+                        .completed_fragments()
+                        .into_iter()
+                        .filter(|n| *n != done)
+                    {
+                        keep.reassembled.insert(frame, done);
+                    }
+                }
                 note.apply(&mut fields);
             }
             info.add_fields(&mut fields);

@@ -970,7 +970,7 @@ fragmentation compared field by field through `-T fields`). With the default pre
   one included. The frame that completes the datagram carries `ip.fragments`, one `ip.fragment` per fragment
   (frame numbers, ordered by fragment offset, equal offsets in arrival order), `ip.fragment.count`,
   `ip.reassembled.length`, `ip.reassembled.data` and the fields of the protocols above IP, dissected from the
-  reassembled bytes. Earlier frames do not show `ip.reassembled_in` without `-2` (not implemented yet).
+  reassembled bytes. Earlier frames show `ip.reassembled_in` (`ipv6.reassembled.in`: the frame that completes the datagram) only with `-2`, from the first pass (#690); oxishark does this without `-R` (with a read filter the numbers differ and it shows nothing).
 - Datagrams are told apart by source, destination and `ip.id` XOR `ip.proto` XOR the number of the outermost 802.1Q tag (0 without one, #887; observed on 4.2.2, 4.4.7 and 4.6.4): two datagrams whose three values mix to one number share fragments (the pieces that disagree show up as `ip.fragment.error`), and the same `ip.id` in two VLANs are two datagrams. IPv6 fragments are joined across VLANs and use the identification alone. After a datagram completes, the
   next fragment with the same four values starts a new one (a duplicate of a completed fragment never completes).
 - The first fragment seen with `MF` clear (the tail) fixes the length. A later tail that ends elsewhere is flagged

@@ -843,6 +843,9 @@ fn stream(
     select_io_columns(&mut tables, o, display_filter, compat);
     let limits = limits();
     let mut flows = new_flows(o, limits);
+    if let Some(keep) = selection {
+        flows.set_reassembled_in(keep.reassembled.clone());
+    }
     let (selectors, record_fields) = output::resolve(o, compat);
     let mut rows = output::Rows::new(&selectors);
     let format = o.format.as_deref();
