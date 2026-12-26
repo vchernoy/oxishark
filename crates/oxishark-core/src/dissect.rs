@@ -2871,6 +2871,8 @@ pub(crate) struct Reassembled {
     pub(crate) udp: Option<crate::udpconv::Header>,
     /// The labels of the IP layers inside, when they are collected.
     pub(crate) labels: Option<Box<IpLabels>>,
+    /// An ICMP or `ICMPv6` echo message in the datagram, for the pairing with its request or reply.
+    pub(crate) echo: Option<crate::stats::icmp::Echo>,
 }
 
 /// Dissects the payload of a reassembled IP datagram: its fields and its protocol chain.
@@ -2921,6 +2923,7 @@ pub(crate) fn dissect_reassembled(
     }
     Reassembled {
         udp: f.5.udp_hdr,
+        echo: f.5.echo,
         fields: f.0,
         chain: f.11,
         labels: f.13,
