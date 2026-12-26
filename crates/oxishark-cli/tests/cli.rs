@@ -2053,3 +2053,52 @@ fn fields_escape_bel_bs_vt_ff_like_each_release() {
     expect("4.4.19", &[b"x\\ay", b"x\\by", b"x\\vy", b"x\\fy"]);
     expect("4.6.10", &[b"x\\ay", b"x\\by", b"x\\vy", b"x\\fy"]);
 }
+<<<<<<< Updated upstream
+=======
+
+#[test]
+fn summary_status_follows_fields_for_a_bad_pcapng_block() {
+    // A section header, an interface description and a block that is cut short (#915).
+    let mut cap = Vec::new();
+    cap.extend([
+        0x0a, 0x0d, 0x0d, 0x0a, 28, 0, 0, 0, 0x4d, 0x3c, 0x2b, 0x1a, 1, 0, 0, 0,
+    ]);
+    cap.extend([0xff; 8]);
+    cap.extend([28, 0, 0, 0]);
+    cap.extend([
+        1, 0, 0, 0, 20, 0, 0, 0, 1, 0, 0, 0, 0xff, 0xff, 0, 0, 20, 0, 0, 0,
+    ]);
+    cap.extend([6, 0, 0, 0, 7, 0, 0, 0, b'a', b'b', b'c']);
+    for compat in ["4.2", "4.6"] {
+        let (summary, out, err) = run_as(compat, &["summary", "-"], &cap);
+        let (fields, _, _) = run_as(
+            compat,
+            &["-r", "-", "-T", "fields", "-e", "frame.number"],
+            &cap,
+        );
+        assert_ne!(summary, Some(0), "{compat}");
+        assert_eq!(summary, fields, "{compat}");
+        assert!(out.contains("\"frames\":0"), "{out}");
+        assert!(err.contains("cut short"), "{err}");
+    }
+}
+
+#[test]
+fn copying_a_file_with_w_keeps_every_packet() {
+    // `-r in -w out` copies without dissecting (#867): the packets and their order stay.
+    let dir = std::env::temp_dir().join(format!("oxishark-copy-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let out = dir.join("out.pcap");
+    let out_arg = out.to_str().unwrap();
+    let (code, _, _) = run(&["-r", "-", "-w", out_arg], &sample_pcap());
+    assert_eq!(code, Some(0));
+    let (_, rows, _) = run(&["-r", out_arg, "-T", "fields", "-e", "frame.number"], b"");
+    assert_eq!(rows, "1\n2\n");
+    std::fs::remove_file(&out).unwrap();
+    let (code, _, _) = run(&["-r", "-", "-c", "1", "-w", out_arg], &sample_pcap());
+    assert_eq!(code, Some(0));
+    let (_, rows, _) = run(&["-r", out_arg, "-T", "fields", "-e", "frame.number"], b"");
+    assert_eq!(rows, "1\n");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+>>>>>>> Stashed changes

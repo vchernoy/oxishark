@@ -86,6 +86,23 @@ pub(crate) fn only_saves(o: &Options) -> bool {
         && o.export_objects.is_none()
 }
 
+/// Whether a file is only copied to another file (`-r in -w out`, no filter, no tables, no
+/// output of packets): then the packets are not dissected either (#867).
+pub(crate) fn file_only_copies(o: &Options) -> bool {
+    o.live.is_none()
+        && o.destination.is_some()
+        && o.format.is_none()
+        && !o.write_names
+        && o.export_objects.is_none()
+        && o.display_filter.is_none()
+        && o.stats.is_empty()
+        && !o.two_pass
+        && !o.capture_names
+        && !o.capture_dns
+        && !o.print_packets
+        && o.hex.is_none()
+}
+
 /// Saves a packet of such a capture.
 #[inline(never)] // out of the loop that reads files
 pub(crate) fn copy(
