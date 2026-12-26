@@ -869,7 +869,7 @@ mod tests {
         let mut f = Fields::scratch(Compat::V42);
         neighbor_options(&d, d.len(), 134, &mut f);
         f.get_all("icmpv6.opt.type")
-            .map(|v| v.to_string())
+            .map(ToString::to_string)
             .collect()
     }
 
