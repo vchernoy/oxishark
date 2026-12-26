@@ -28,7 +28,7 @@ claude mcp add captures '--' oxishark-mcp --root $HOME\captures
 
 Without the quotes PowerShell takes the `--` away when `claude` is the script that npm installs, and the answer is `error: unknown option '--root'`.
 Windows PowerShell 5.1 passes `~` on as it is, and the server then finds no such folder. In `cmd` it is
-`claude mcp add captures -- oxishark-mcp --root %USERPROFILE%\captures`. `claude mcp list` tells whether the server connects.
+`claude mcp add captures -- oxishark-mcp --root "%USERPROFILE%\captures"`. `claude mcp list` tells whether the server connects.
 
 **Claude Desktop** (`claude_desktop_config.json`) and other clients with a configuration of this form; paths have to be written out in full:
 
