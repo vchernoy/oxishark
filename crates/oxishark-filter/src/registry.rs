@@ -3621,6 +3621,11 @@ static FIELDS: &[FieldDef] = &[
         source: Source::Direct("ip.fragment"),
     },
     FieldDef {
+        name: "ip.reassembled_in",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("ip.reassembled_in"),
+    },
+    FieldDef {
         name: "ip.reassembled.length",
         ty: FieldType::Uint(32),
         source: Source::Direct("ip.reassembled.length"),
@@ -3659,6 +3664,11 @@ static FIELDS: &[FieldDef] = &[
         name: "ipv6.fragment",
         ty: FieldType::Uint(32),
         source: Source::Direct("ipv6.fragment"),
+    },
+    FieldDef {
+        name: "ipv6.reassembled.in",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("ipv6.reassembled.in"),
     },
     FieldDef {
         name: "ipv6.reassembled.length",

@@ -129,6 +129,15 @@ impl Note {
         matches!(self, Self::Fragment(_))
     }
 
+    /// For a frame that completes an IP datagram: the frames of its fragments.
+    #[must_use]
+    pub fn completed_fragments(&self) -> Vec<u32> {
+        match self {
+            Self::Fragment(note) if note.defrag.is_done() => note.defrag.pieces(),
+            _ => Vec::new(),
+        }
+    }
+
     /// The note only hides the upper layers of a whole first fragment quoted in an ICMP error; the
     /// frame itself is no fragment.
     #[must_use]

@@ -429,8 +429,12 @@ def check(count=300):
     # The read filter of two-pass mode sees whole datagrams, whose first fragments it may reject,
     # and `-e ip` labels belong to the frame that completes one.
     short = ["-e", "frame.number", "-e", "udp.dstport"]
+    # The frame that completes a datagram, known to the second of two passes (without -R).
+    later = ["-e", "ip.reassembled_in", "-e", "ipv6.reassembled.in"]
     modes = (
         args,
+        ["-2", *args, *later],
+        ["-2", "-Y", "ip.reassembled_in || ipv6.reassembled.in", *short, *later],
         ["-2", "-R", "udp", *args],
         ["-2", "-R", "ip.fragment || ipv6.fragment", "-Y", "udp", *args],
         [*short, "-e", "ip", "-e", "ipv6"],
