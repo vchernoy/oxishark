@@ -4628,6 +4628,18 @@ fields), `tls_x509_bad.pcap` and `tls_ocsp.pcap` (`tools/corpus/gen_tls_x509.py`
   field. The rest differ in how much is shown behind the damage: tshark resumes, or gives up on the segment, by rules that depend on where
   an element ends.
 
+### Certificate protocols as filters (#901)
+
+Input `corpus/synthetic/tlsf_12_clientcert.pcap` (17 frames, a Certificate message in frames 6 and 8 among others),
+command `tshark -r <file> -Y <name>`, on tshark 4.0.17, 4.2.2, 4.2.6, 4.4.19, 4.6.4 and 4.6.10:
+
+- `x509af`, `x509ce`, `x509if`, `x509sat`, `pkix1explicit` and `pkix1implicit` are accepted on all of them, exit code 0 and no
+  frame selected, although `frame.protocols` of a frame with a Certificate message lists `x509sat`, `x509ce` and `pkcs-1`.
+- `pkcs-1` is accepted (no frame) on 4.0, 4.2 and 4.4, and rejected on 4.6.4 and 4.6.10 with exit code 4 ("is not a valid
+  protocol or protocol field").
+- `-Y 'x509ce || tls'` selects the TLS frames and `-Y 'not x509sat'` selects all 17 frames, on every version.
+
+
 ## TLS Certificate message (#567)
 
 Input: `corpus/synthetic/tlsf_12_clientcert.pcap` (real openssl handshake, TLS 1.2, a certificate in each direction).
@@ -4756,3 +4768,12 @@ after it are split as for IPv4: zero padding up to the 60 byte minimum (`eth.pad
 last four bytes of a frame of 64 bytes or more are `eth.fcs`. A length of 0 or one that exceeds the frame leaves
 no padding, trailer or FCS. The 4.2.2 rule that a non-zero byte inside the padding window turns the whole tail
 into a trailer applies as well.
+
+## An ICMP error that quotes a whole first IPv4 fragment (#888, #693)
+
+Observed on tshark 4.0.17, 4.2.2, 4.4.19, 4.6.4 and 4.6.10 with `tools/oracle/icmp.py` (every version alike). When the copy
+quoted inside an ICMP error has "more fragments" set, offset 0 and all its bytes are captured (the quoted `ip.len` fits the quote),
+tshark does not dissect the upper layer (with `-o ip.defragment:FALSE` it does, as for any other quote): the chain ends `ip:data`, for UDP, TCP, ICMP and other protocols alike, so `udp.srcport`,
+`tcp.srcport` and the like are absent. The protocol hierarchy statistics do not count that data. Once the quote is cut short (4 or
+20 bytes missing) the transport header is dissected as for any other quote. The quote of a non-first fragment shows no upper layer
+either, as before.

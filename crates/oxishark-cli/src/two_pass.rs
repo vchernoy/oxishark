@@ -137,7 +137,7 @@ pub(super) fn scan(
         if read.is_some() {
             plan.extract_record(&fr, crate::compat(), &mut fields, false, None, Some(&info));
             if let Some(note) = flows.defrag(&fr, &fields) {
-                fragment = true;
+                fragment = !note.is_quote_cut();
                 note.apply(&mut fields);
             }
             info.add_fields(&mut fields);

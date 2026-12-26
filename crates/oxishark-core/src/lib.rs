@@ -14,6 +14,7 @@ mod dns_opt;
 mod dns_rr;
 mod dns_sec;
 mod dns_svcb;
+pub mod fingerprint;
 pub mod flow;
 pub mod follow;
 mod hart;
