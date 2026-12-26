@@ -340,6 +340,10 @@
     <div class="bar">
       <label id="stats-type-label">Type <select id="stats-type"></select></label>
       <label id="stats-interval-label">Interval <select id="stats-interval"></select></label>
+      <label id="stats-scope-label" hidden>Frames used <select id="stats-scope-choice">
+        <option value="whole">Whole input</option>
+        <option value="matching">Frames matching the filter</option>
+      </select></label>
       <label id="stats-more-label" hidden>Statistic <select id="stats-more-kind"></select></label>
       <fieldset id="stats-metric-label" class="metric"><legend>Chart shows</legend>
         <label><input type="radio" name="stats-metric" value="frames" checked> packets</label>

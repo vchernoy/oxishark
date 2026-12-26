@@ -188,6 +188,8 @@ pub(crate) struct Pairs {
     pending: HashMap<Key, (u32, i64)>,
     /// The most requests kept; the oldest tenth goes when it is passed.
     limit: usize,
+    /// Requests dropped because of the limit (a reply may have found them).
+    dropped: u64,
 }
 
 impl Pairs {
@@ -195,7 +197,13 @@ impl Pairs {
         Self {
             pending: HashMap::new(),
             limit: limit.max(1),
+            dropped: 0,
         }
+    }
+
+    /// Requests dropped so far to stay within the limit.
+    pub(crate) fn dropped(&self) -> u64 {
+        self.dropped
     }
 
     /// Takes the next echo frame in file order: a request waits for its reply (a later request
@@ -215,7 +223,9 @@ impl Pairs {
                 let drop = (seen.len() / 10).max(1);
                 let (_, cut, _) = seen.select_nth_unstable(drop - 1);
                 let cut = *cut;
+                let before = self.pending.len();
                 self.pending.retain(|_, v| v.0 > cut);
+                self.dropped += (before - self.pending.len()) as u64;
             }
             return None;
         }

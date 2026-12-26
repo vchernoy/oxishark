@@ -722,17 +722,19 @@ option; without it nothing changes.
 - `--ox-fingerprints`: the columns `ja3`, `ja3s` and `ja4` in `ssl.log`, `hassh`
   and `hasshServer` in `ssh.log`. A rule that names one switches them on.
 - `--ox-log-dir <dir>`: an existing directory, by default the current one.
-  Log files that are there are replaced. A requested log with no rows
-  writes no file and deletes none: an older file of that name stays as it
-  was, and oxishark warns that it is from an earlier run (stderr, also for
-  `notice.log`; nothing is said when no such file is there). A
-  failed write is a different message (`cannot write a log`). Unrelated
-  files are never touched. With `-q` alone, `--ox-log-dir -`
-  prints the logs, after any `-z` statistics.
+  Log files that are there are replaced. A requested log with no rows writes
+  no file and deletes none: a file of that name stays as it was, and oxishark
+  warns on stderr that it is from an earlier run (also for `notice.log`;
+  nothing is said when no such file is there). A failed write is a different
+  message (`cannot write a log`). Unrelated files are never touched. With `-q`
+  alone, `--ox-log-dir -` prints the logs, after any `-z` statistics.
 - `--ox-log-format tsv|json`: Zeek's text format (default) or JSON lines.
-- `--ox-log-strict`: a requested log without rows whose file is already in the
-  directory fails the run with exit code 2 (the logs with rows are still written, the older file is left as it is). Use a fresh
-  directory per run to avoid the case.
+- `--ox-log-strict`: the stale-file case above fails the run with exit code 2
+  (the logs with rows are still written and the older file is left as it is).
+  Any other non-zero status of the run, a read error, a cut capture or exit 20
+  of `--ox-strict`, wins over it, so the two options compose by "the first
+  real failure keeps its status". Using a fresh directory per run avoids the
+  case.
 - The logs cover every frame that is read, up to `-c` and after `-R`. They
   follow Zeek, so `-Y`, `-d`, `-o` and `-n` do not change them: a
   connection's state needs all of its packets.

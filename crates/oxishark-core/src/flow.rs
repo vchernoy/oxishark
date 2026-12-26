@@ -135,6 +135,40 @@ impl Default for Limits {
     }
 }
 
+/// Analysis state that a bounded memory dropped, by kind. Each number counts dropped items, not the
+/// output rows that changed; a conversation that sends nothing more after it was dropped changes
+/// nothing.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct LostState {
+    /// TCP conversations (`flow_evictions`).
+    pub tcp_conversations: u64,
+    /// Echo requests waiting for a reply (`icmp.resp_to`, `icmp.resptime`).
+    pub pending_pings: u64,
+    /// DNS queries waiting for an answer (`dns.response_to`, `dns.time`).
+    pub pending_dns: u64,
+    /// UDP conversations (`udp.stream` numbers).
+    pub udp_conversations: u64,
+    /// Unfinished IPv4 and IPv6 datagrams (fragment reassembly).
+    pub ip_datagrams: u64,
+}
+
+impl LostState {
+    /// Whether nothing was dropped.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Adds the counts of another table (for a table that is started again).
+    pub fn add(&mut self, other: &Self) {
+        self.tcp_conversations += other.tcp_conversations;
+        self.pending_pings += other.pending_pings;
+        self.pending_dns += other.pending_dns;
+        self.udp_conversations += other.udp_conversations;
+        self.ip_datagrams += other.ip_datagrams;
+    }
+}
+
 /// An IPv4 or IPv6 address.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
 pub struct Addr {
@@ -1235,6 +1269,18 @@ impl Flows {
     #[must_use]
     pub fn evicted(&self) -> u64 {
         self.evicted
+    }
+
+    /// Everything dropped so far to stay within the limits, by kind.
+    #[must_use]
+    pub fn lost(&self) -> LostState {
+        LostState {
+            tcp_conversations: self.evicted,
+            pending_pings: self.echoes.dropped(),
+            pending_dns: self.dns.dropped(),
+            udp_conversations: self.udp.dropped(),
+            ip_datagrams: self.defrag.as_ref().map_or(0, |d| d.dropped()),
+        }
     }
 
     /// Drops the conversations seen longest ago, a tenth of them at a time, until the table fits.

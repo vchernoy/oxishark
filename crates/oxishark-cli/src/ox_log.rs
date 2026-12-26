@@ -144,6 +144,25 @@ fn place(path: &Path) -> Option<PathBuf> {
     })
 }
 
+/// Why [`Run::finish`] failed.
+pub(crate) enum Failure {
+    /// The logs could not be written and nothing else was asked for: this exit code.
+    Write(ExitCode),
+    /// `--ox-log-strict` and a stale file. It does not hide the other failures of the run.
+    Stale,
+}
+
+impl Failure {
+    /// The exit code of the run, whose own status without this failure is `base`.
+    pub(crate) fn apply(self, base: ExitCode) -> ExitCode {
+        match self {
+            Self::Write(code) => code,
+            Self::Stale if base == ExitCode::SUCCESS => ExitCode::from(2),
+            Self::Stale => base,
+        }
+    }
+}
+
 /// The logs of a run. Dropped without [`Run::finish`], as the run failed before its end, it says that
 /// there are none. The packets of a live capture do not come again, so its log files are written.
 pub(crate) struct Run<'a> {
@@ -237,11 +256,11 @@ impl<'a> Run<'a> {
     }
 
     /// Writes the logs that have rows. `Err` when that failed and the run's exit code has to say so.
-    pub(crate) fn finish(mut self) -> Result<(), ExitCode> {
+    pub(crate) fn finish(mut self) -> Result<(), Failure> {
         self.write()
     }
 
-    fn write(&mut self) -> Result<(), ExitCode> {
+    fn write(&mut self) -> Result<(), Failure> {
         let names: Vec<_> = self.spec.written().collect();
         let json = self.spec.json == Some(true);
         let mut outputs = self.logs.take().map_or_else(Vec::new, |l| l.finish());
@@ -257,7 +276,7 @@ impl<'a> Run<'a> {
             let mut out = BufWriter::new(crate::stdout(self.options));
             let written = chosen.try_for_each(|o| o.write(&mut out, &self.opened, json));
             return match crate::sink(written) {
-                Sink::Failed(code) => Err(code),
+                Sink::Failed(code) => Err(Failure::Write(code)),
                 Sink::Ok | Sink::Closed => Ok(()),
             };
         }
@@ -269,12 +288,13 @@ impl<'a> Run<'a> {
                 let kind = if self.alone { "" } else { "warning: " };
                 eprintln!("oxishark: {kind}cannot write a log: {e}");
                 if self.alone {
-                    result = Err(ExitCode::from(2));
+                    result = Err(Failure::Write(ExitCode::from(2)));
                 }
             }
         }
-        if self.stale(&empty) {
-            result = Err(ExitCode::from(2));
+        let stale = self.stale(&empty);
+        if stale && result.is_ok() {
+            result = Err(Failure::Stale);
         }
         result
     }
@@ -291,8 +311,13 @@ impl<'a> Run<'a> {
             }
             found = true;
             let kind = if self.spec.strict { "error" } else { "warning" };
+            let what = if path.is_dir() {
+                "is a directory and is left as it is"
+            } else {
+                "is from an earlier run and is left as it is"
+            };
             eprintln!(
-                "oxishark: {kind}: {name}.log has no rows in this run and was not written; {} is from an earlier run and is left as it is",
+                "oxishark: {kind}: {name}.log has no rows in this run and was not written; {} {what}",
                 path.display()
             );
         }

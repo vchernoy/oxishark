@@ -562,7 +562,11 @@ fn a_requested_log_without_rows_next_to_an_older_file() {
         // Two runs: the older dns.log stays as it was, with a warning.
         assert!(oxishark(&first, &args).status.success());
         let old = fs::read_to_string(dir.join("dns.log")).unwrap();
-        assert_ne!(old, "");
+        // The older file is a real log of the first capture.
+        assert!(
+            old.contains(if json { "\"query\"" } else { "#path\tdns" }),
+            "{old}"
+        );
         fs::write(dir.join("unrelated.txt"), "keep").unwrap();
         let out = oxishark(&second, &args);
         assert!(out.status.success());
@@ -587,6 +591,23 @@ fn a_requested_log_without_rows_next_to_an_older_file() {
         assert_eq!(fs::read_to_string(dir.join("dns.log")).unwrap(), old);
         // Strict with nothing stale, and a log that has rows, succeeds.
         assert!(oxishark(&first, &strict).status.success());
+        // Strict does not hide another failure: a cut capture keeps its own status.
+        let whole = fs::read(&second).unwrap();
+        let cut = dir.join("cut.pcap");
+        fs::write(&cut, &whole[..whole.len() - 10]).unwrap();
+        let plain = oxishark(&cut, &["-q"]);
+        assert!(!plain.status.success());
+        let out = oxishark(&cut, &strict);
+        assert_eq!(out.status, plain.status);
+        // A directory in the place of the log has its own wording.
+        fs::remove_file(dir.join("dns.log")).unwrap();
+        fs::create_dir(dir.join("dns.log")).unwrap();
+        let out = oxishark(&second, &args);
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            err.contains("dns.log is a directory") && !err.contains("earlier run"),
+            "{err}"
+        );
         // The standard output is unchanged and checks no files.
         let out = oxishark(
             &second,
