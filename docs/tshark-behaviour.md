@@ -1479,6 +1479,15 @@ The rules for "malformed" frames were tuned against divergences on `generated` a
 seeds (`python3 tools/corpus/gen_random.py corpus/gen3 7`, `gen_edge.py <directory> N`). On the fresh seeds `edge_seed11..26` and
 `gen_random` 7 and 8 there are no divergences, apart from a remainder in HTTP (frames with an empty `Host`; the header line continuations of that list are done, #759).
 
+### Release differences of `-G values` (#747)
+
+Observed with `tshark -G values`, restricted to the fields oxishark lists (tshark 4.0.17, 4.2.6, 4.4.19, 4.6.4 and 4.6.10):
+
+- **4.6.4 and 4.6.10** differ in one table: `tls.handshake.sig_hash_alg` has the 16 GREASE values (0x0a0a, 0x1a1a ... 0xfafa) only on 4.6.10, listed after `0x91c slhdsa_shake_256f`. In `crates/oxishark-cli/src/values.txt` the first column of a row may also hold a release token: `4.6.4` (4.6.0 to 4.6.9, the profile `V46Early`) or `4.6.10` (4.6.10 and newer, `V46`). A row marked `4.6` is for both. The release is chosen by `OXISHARK_COMPAT` as above: `4.6.4` selects the first, `4.6.10` and a bare `4.6` the second (a bare `4.6` keeps meaning the newest).
+- **4.4.19** has the same rows as 4.6.4 but lists the tables `tls.handshake.extensions_supported_group`, `extensions_key_share_group`, `extensions_key_share_selected_group` and `server_named_curve` in another order (for example `0x2f00 p256_frodo640aes` before `0x200 MLKEM512`). oxishark keeps the 4.6 order; `tools/oracle/reports.py` compares those four tables of 4.4 as sets and everything else in order.
+- **4.2.2 and 4.2.6**: 4.2.2 has `tls.handshake.sig_hash_hash 7 SM3` and `tls.handshake.sig_hash_sig 4 SM2`, 4.2.6 does not. The file marks them `4.0,4.2`; `reports.py` skips exactly these two rows on 4.2.6.
+- **4.0.17**: `reports.py` stops before the values at `-G fields` (a `ber` protocol row), an older difference not related to values.
+
 ## Differences between tshark versions
 
 Comparison runs against whichever tshark is in `PATH` (4.2.2 locally, 4.6.4 in CI; 4.6.4 and 4.6.10 were unpacked from packages only for comparison); `generated` is 100% on all three.

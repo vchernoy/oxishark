@@ -15,6 +15,16 @@ pub(crate) fn family(compat: Compat) -> &'static str {
     }
 }
 
+/// The release inside a family that a row can be limited to: `4.6.4` stands for 4.6.0 to 4.6.9 (what
+/// Ubuntu 26.04 ships) and `4.6.10` for 4.6.10 and newer. A row marked `4.6` is for both.
+fn release(compat: Compat) -> &'static str {
+    match compat {
+        Compat::V46Early => "4.6.4",
+        Compat::V46 => "4.6.10",
+        _ => "",
+    }
+}
+
 fn listed(name: &str) -> bool {
     if crate::args::PACKET_COLUMNS.contains(&name) {
         return true;
@@ -31,7 +41,12 @@ fn listed(name: &str) -> bool {
 fn selected_rows<'a>(version: &'a str, rows: &'a str) -> impl Iterator<Item = &'a str> {
     rows.lines().filter_map(move |line| {
         let (versions, row) = line.split_once('|')?;
-        if versions != "*" && !versions.split(',').any(|v| v == version) {
+        let release = release(crate::compat());
+        if versions != "*"
+            && !versions
+                .split(',')
+                .any(|v| v == version || (!release.is_empty() && v == release))
+        {
             return None;
         }
         if row.starts_with("F|") && !row.split('|').nth(2).is_some_and(listed) {
