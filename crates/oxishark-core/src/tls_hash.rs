@@ -7,6 +7,18 @@
     clippy::too_many_lines
 )]
 
+use std::sync::LazyLock;
+
+/// The constants of MD5: `floor(2^32 * abs(sin(i + 1)))`.
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+static SINES: LazyLock<[u32; 64]> = LazyLock::new(|| {
+    let mut i = 0.0_f64;
+    [(); 64].map(|()| {
+        i += 1.0;
+        (i.sin().abs() * 4_294_967_296.0) as u32
+    })
+});
+
 /// MD5 (RFC 1321).
 pub(crate) fn md5(data: &[u8]) -> [u8; 16] {
     const S: [u32; 64] = [
@@ -14,15 +26,7 @@ pub(crate) fn md5(data: &[u8]) -> [u8; 16] {
         9, 14, 20, 5, 9, 14, 20, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 6, 10,
         15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
     ];
-    let k: Vec<u32> = (0..64)
-        .map(|i| {
-            // floor(2^32 * abs(sin(i + 1)))
-            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-            {
-                (f64::from(i + 1).sin().abs() * 4_294_967_296.0) as u32
-            }
-        })
-        .collect();
+    let k = &*SINES;
     let mut st: [u32; 4] = [0x6745_2301, 0xefcd_ab89, 0x98ba_dcfe, 0x1032_5476];
     let mut msg = data.to_vec();
     msg.push(0x80);

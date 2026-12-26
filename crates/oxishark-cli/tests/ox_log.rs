@@ -404,3 +404,128 @@ fn rules_that_calculate() {
     assert!(stderr.contains("my.rules: line 3: in where: 'fingerprint' is the column"));
     fs::remove_dir_all(dir).unwrap();
 }
+
+/// The text of a log that is printed, as rows of cells by column name.
+fn printed(out: &Output) -> Vec<BTreeMap<String, String>> {
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut names = Vec::new();
+    let mut rows = Vec::new();
+    for line in text.lines() {
+        if let Some(fields) = line.strip_prefix("#fields\t") {
+            names = fields.split('\t').map(str::to_owned).collect();
+        } else if !line.starts_with('#') {
+            let cells = line.split('\t').map(str::to_owned);
+            rows.push(names.iter().cloned().zip(cells).collect());
+        }
+    }
+    rows
+}
+
+/// `--ox-fingerprints`: JA3, JA3S and JA4 of `ssl.log` are the values of the packet fields, on every
+/// TLS capture of the repository.
+#[test]
+fn fingerprints_are_the_packet_fields() {
+    const RETRY: &str = "cf21ad74e59a6111be1d8c021e65b891c2a211167abb8c5e079e09e2c8a8339c";
+    let mut found = Vec::new();
+    for dir in ["corpus", "web/examples", "crates/oxiwatch/tests/data"] {
+        captures(&Path::new(ROOT).join(dir), &mut found);
+    }
+    let log = ["-q", "--ox-log=ssl", "--ox-fingerprints", "--ox-log-dir=-"];
+    let fields = [
+        "ip.src",
+        "ipv6.src",
+        "tcp.srcport",
+        "ip.dst",
+        "ipv6.dst",
+        "tcp.dstport",
+        "tls.handshake.random",
+        "tls.handshake.ja3",
+        "tls.handshake.ja4",
+        "tls.handshake.ja3s",
+    ];
+    let fields = [
+        "-T",
+        "fields",
+        "-Y",
+        "tls.handshake.ja3 || tls.handshake.ja3s",
+    ]
+    .into_iter()
+    .chain(fields.iter().flat_map(|f| ["-e", *f]))
+    .collect::<Vec<_>>();
+    let (mut clients, mut servers) = (0, 0);
+    for capture in &found {
+        let rows = printed(&oxishark(capture, &log));
+        if rows.is_empty() {
+            continue;
+        }
+        // The first hello of each side, by (client, server); a retry is no answer.
+        let mut hellos: BTreeMap<[String; 4], [Option<String>; 3]> = BTreeMap::new();
+        let packets = oxishark(capture, &fields);
+        for line in String::from_utf8_lossy(&packets.stdout).lines() {
+            let c: Vec<&str> = line.split('\t').collect();
+            let from = [c[0], c[1]].concat();
+            let to = [c[3], c[4]].concat();
+            let first = |cell: &str| cell.split(',').next().map(str::to_owned);
+            if !c[7].is_empty() {
+                let key = [from.clone(), c[2].into(), to.clone(), c[5].into()];
+                let of = hellos.entry(key).or_default();
+                of[0] = of[0].take().or_else(|| first(c[7]));
+                of[1] = of[1].take().or_else(|| first(c[8]));
+            }
+            let answers = c[9].split(',').zip(c[6].split(','));
+            for (ja3s, _) in answers.filter(|(j, r)| !j.is_empty() && *r != RETRY) {
+                let of = hellos.entry([to.clone(), c[5].into(), from.clone(), c[2].into()]);
+                of.or_default()[2].get_or_insert(ja3s.to_owned());
+            }
+        }
+        for row in rows {
+            let key = ["id.orig_h", "id.orig_p", "id.resp_h", "id.resp_p"].map(|k| row[k].clone());
+            let want = hellos.get(&key).cloned().unwrap_or_default();
+            let want = want.map(|v| v.unwrap_or_else(|| "-".into()));
+            let name = capture.display();
+            assert_eq!([&row["ja3"], &row["ja4"]], [&want[0], &want[1]], "{name}");
+            // Like Zeek, ssl.log has nothing of a server whose SYN-ACK is missing.
+            if row["version"] != "-" || row["ssl_history"] != "C" {
+                assert_eq!(row["ja3s"], want[2], "{name}");
+            }
+            clients += usize::from(row["ja3"] != "-");
+            servers += usize::from(row["ja3s"] != "-");
+        }
+    }
+    assert!(clients > 200 && servers > 100, "{clients} {servers}");
+}
+
+/// The columns are there with the option or a rule that names one, and not otherwise.
+#[test]
+fn fingerprints_only_on_request() {
+    let capture = Path::new(ROOT).join("crates/oxiwatch/tests/data/fingerprints.pcap");
+    let dir = scratch("fingerprints");
+    let rules = dir.join("ja3.rules");
+    let text = "rule A { log ssl; where ja3 == \"11138d9933242c3a03b6aad35a296476\"; above 0 }";
+    fs::write(&rules, text).unwrap();
+    let both = ["-q", "--ox-log=ssl,ssh", "--ox-log-dir=-"];
+    let run = |more: &[&str]| oxishark(&capture, &[&both[..], more].concat());
+    let has = |out: &Output| {
+        let rows = printed(out);
+        ["ja3", "ja3s", "ja4", "hassh", "hasshServer"]
+            .map(|c| rows.iter().filter(|r| r.contains_key(c)).count())
+    };
+    assert_eq!(has(&run(&[])), [0; 5]);
+    let columns = [6, 6, 6, 1, 1];
+    assert_eq!(has(&run(&["--ox-fingerprints"])), columns);
+    let out = run(&["--ox-rules", rules.to_str().unwrap()]);
+    assert_eq!(has(&out), columns);
+    let notices = printed(&out).into_iter().filter(|r| r.contains_key("note"));
+    assert_eq!(notices.count(), 1);
+    fs::remove_dir_all(dir).unwrap();
+
+    for (args, message) in [
+        (&["--ox-fingerprints", "-q"][..], "requires --ox-log"),
+        (&["--ox-fingerprints=1", "-q"], "unrecognized"),
+    ] {
+        let out = oxishark(&capture, args);
+        assert_eq!(out.status.code(), Some(1), "{args:?}");
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        assert!(stderr.contains(message), "{stderr}");
+    }
+}

@@ -159,6 +159,7 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
   let limit = SHOW;
   let metric = "frames";
   let logName = "conn"; // the log the Connections tab shows
+  let fingerprints = false; // ssl.log and ssh.log with JA3, JA4 and HASSH (oxiwatch --fingerprints)
   // Alerts: built-in rules turned off (names) and the user's own rules, kept in the browser.
   const stored = (k) => { try { return localStorage.getItem(k) ?? ""; } catch { return ""; } };
   const store = (k, v) => { try { localStorage.setItem(k, v); } catch { /* this visit only */ } };
@@ -199,7 +200,7 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
   const captureName = () => $("capture-name")?.textContent ?? "";
 
   const spec = () => {
-    if (tab === "connections" || tab === "alerts") return "conn";
+    if (tab === "connections" || tab === "alerts") return fingerprints ? "conn,fingerprints" : "conn";
     if (tab === "protocols") return "io,phs";
     if (tab === "more") return moreKind.value;
     if (tab === "problems") return "problems";
@@ -254,7 +255,7 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
     note.className = "";
     setBusy(true);
     // The connection log carries the page's clock in its #open/#close lines, as Zeek's does.
-    const sent = spec() === "conn" ? `conn,${Math.floor(Date.now() / 1000)}` : tab === "more" ? moreSpec(spec(), captureName()) : spec();
+    const sent = spec().startsWith("conn") ? spec().replace("conn", `conn,${Math.floor(Date.now() / 1000)}`) : tab === "more" ? moreSpec(spec(), captureName()) : spec();
     send({ type: "stats", id, spec: sent, filter: filterText().trim() });
     pendingKey = { id, key: key(), filter: filterText() };
   }
@@ -293,7 +294,12 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
       if (m.id !== noticeSeq || !shown) return;
       const result = JSON.parse(m.json);
       // The worker dropped the pass (another tab ran, or the packet list was shown): count again.
-      if (!result.ok && /no finished/.test(result.message)) { start(); return; }
+      // Or a rule names a fingerprint column, which this pass does not have.
+      if (!result.ok && /no finished/.test(result.message)) {
+        fingerprints ||= /with fingerprints/.test(result.message);
+        start();
+        return;
+      }
       shown.notices = result;
       if (m.library) {
         const lib = JSON.parse(m.library);
@@ -535,7 +541,17 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     });
-    return el("p", { className: "bar" }, el("label", {}, "Log ", picker), " ", download, " ", el("span", { className: "hint", textContent: hint }));
+    const bar = el("p", { className: "bar" }, el("label", {}, "Log ", picker), " ", download, " ");
+    if (name === "ssl" || name === "ssh") {
+      const box = el("input", { type: "checkbox", id: "conn-fingerprints", checked: fingerprints });
+      box.addEventListener("change", () => {
+        fingerprints = box.checked;
+        start();
+      });
+      bar.append(el("label", { title: "Adds the columns that oxiwatch --fingerprints adds; the capture is read again" }, box, name === "ssl" ? " JA3, JA3S and JA4" : " HASSH"), " ");
+    }
+    bar.append(el("span", { className: "hint", textContent: hint }));
+    return bar;
   }
 
   /** A protocol log of the Connections tab (dns.log, http.log, ...) with Zeek's columns. */

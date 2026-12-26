@@ -172,6 +172,37 @@ async function checkSamePorts(page, file) {
   console.log(`[${browserName}] two connections on the same ports: 8 packets and 1 packet`);
 }
 
+/** The JA3, JA4 and HASSH columns: by the box above ssl.log, and by a rule that names one (#878). */
+async function checkFingerprints(page, file) {
+  const want = (log) => execFileSync(oxiwatch, ["-r", file, "--fingerprints", "--stdout", "--log", log], { encoding: "utf8" });
+  const columns = () => page.$$eval("#stats-table thead th", (t) => t.map((x) => x.textContent));
+  await open(page, file);
+  await connections(page, "");
+  await pickLog(page, "ssl");
+  assert.ok(!(await columns()).includes("ja3"), "ja3 without asking for it");
+  await page.check("#conn-fingerprints");
+  await page.waitForFunction(() => document.getElementById("stats-body").dataset.key === "conn,fingerprints|", null, { timeout: 60000 });
+  for (const log of ["ssl", "ssh"]) {
+    await pickLog(page, log);
+    assert.deepEqual(body(await downloaded(page, log)), body(want(log)), `${log}.log with fingerprints differs from oxiwatch`);
+  }
+  await page.uncheck("#conn-fingerprints");
+  await page.waitForFunction(() => document.getElementById("stats-body").dataset.key === "conn|", null, { timeout: 60000 });
+  assert.ok(!(await columns()).includes("hassh"), "hassh after the box was cleared");
+  // A rule switches them on.
+  await page.click("#tab-alerts");
+  await page.waitForSelector("#alert-custom", { state: "attached" });
+  await page.evaluate(() => { document.getElementById("alert-own").open = true; });
+  await page.fill("#alert-custom", 'rule My::Client { log ssl; where ja3 == "11138d9933242c3a03b6aad35a296476"; group id.orig_h; above 0 }');
+  await page.click("#alert-apply");
+  await page.waitForFunction(() => /My::Client/.test(document.getElementById("stats-table")?.textContent ?? ""), null, { timeout: 60000 });
+  assert.equal(await page.$$eval("#stats-table tbody tr", (r) => r.length), 1, "one client is on the list");
+  await page.evaluate(() => { document.getElementById("alert-own").open = true; });
+  await page.fill("#alert-custom", "");
+  await page.click("#alert-apply");
+  console.log(`[${browserName}] fingerprints: ssl.log and ssh.log equal oxiwatch --fingerprints, and a rule on ja3 switches them on`);
+}
+
 async function checkPhone(browser, file) {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   page.on("pageerror", (e) => fail("page error", String(e)));
@@ -213,6 +244,7 @@ try {
   for (const f of files) await checkFile(page, f);
   await checkClick(page, join(root, "web/examples/varied.pcap"));
   await checkSamePorts(page, join(root, "crates/oxiwatch/tests/data/conn_timers.pcap"));
+  await checkFingerprints(page, join(root, "crates/oxiwatch/tests/data/fingerprints.pcap"));
   await page.close();
   await checkPhone(browser, join(root, "web/examples/varied.pcap"));
 } finally {

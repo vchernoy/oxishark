@@ -1,5 +1,6 @@
 //! Reading logs that Zeek or `oxiwatch` wrote before, for the rules (`oxiwatch --logs <dir>`).
 
+use crate::analyzers::FINGERPRINTS;
 use crate::writer::{Builder, EMPTY, LogSpec, UNSET};
 use crate::{Output, analyzers, log, rules};
 use std::io::{self, BufRead, BufReader};
@@ -40,7 +41,12 @@ fn header(line: &str, spec: &LogSpec) -> Result<Option<(Places, usize)>, String>
 ///
 /// # Errors
 /// With the line: a file that cannot be read or is no such log.
-pub fn log(spec: &'static LogSpec, mut from: impl BufRead) -> Result<Output, String> {
+pub fn log(spec: &'static LogSpec, from: impl BufRead) -> Result<Output, String> {
+    read_log(spec, from).map(|(log, _)| log)
+}
+
+/// [`log`], and the places of its columns in the last `#fields` line (none without such a line).
+fn read_log(spec: &'static LogSpec, mut from: impl BufRead) -> Result<(Output, Places), String> {
     let mut rows = Vec::new();
     let mut places: Option<(Places, usize)> = None;
     let mut bytes = Vec::new();
@@ -92,20 +98,30 @@ pub fn log(spec: &'static LogSpec, mut from: impl BufRead) -> Result<Output, Str
         }
         rows.push(row.row());
     }
-    Ok(Output { spec, rows })
+    let places = places.map_or_else(Vec::new, |(places, _)| places);
+    Ok((Output { spec, rows }, places))
 }
 
-/// Reads `<name>.log` in `dir` for each of `names`, as far as the files are there; returns also the
-/// names without a file.
+/// The logs of a directory.
+#[derive(Default)]
+pub struct Found<'a> {
+    /// Those that have a file.
+    pub logs: Vec<Output>,
+    /// The names of those without one.
+    pub missing: Vec<&'a str>,
+    /// The fingerprint columns ([`FINGERPRINTS`]) that a file does not have, as (log, column).
+    pub absent: Vec<(&'static str, &'static str)>,
+}
+
+/// Reads `<name>.log` in `dir` for each of `names`, as far as the files are there.
 ///
 /// # Errors
 /// With the path: a file that cannot be read or is no log of that name.
-pub fn logs<'a>(dir: &Path, names: &[&'a str]) -> Result<(Vec<Output>, Vec<&'a str>), String> {
-    let mut found = Vec::new();
-    let mut missing = Vec::new();
+pub fn logs<'a>(dir: &Path, names: &[&'a str]) -> Result<Found<'a>, String> {
+    let mut found = Found::default();
     let specs: Vec<&'static LogSpec> = [&log::SPEC, &rules::SPEC]
         .into_iter()
-        .chain(analyzers::specs())
+        .chain(analyzers::specs_with_fingerprints())
         .collect();
     for name in names {
         let path = dir.join(format!("{name}.log"));
@@ -113,15 +129,21 @@ pub fn logs<'a>(dir: &Path, names: &[&'a str]) -> Result<(Vec<Output>, Vec<&'a s
             continue;
         };
         match std::fs::File::open(&path) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => missing.push(*name),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => found.missing.push(*name),
             file => {
                 let read = file.map_err(|e| e.to_string());
-                let read = read.and_then(|f| log(spec, BufReader::new(f)));
-                found.push(read.map_err(|e| format!("{}: {e}", path.display()))?);
+                let read = read.and_then(|f| read_log(spec, BufReader::new(f)));
+                let (log, places) = read.map_err(|e| format!("{}: {e}", path.display()))?;
+                found.logs.push(log);
+                let columns = spec.fields.iter().zip(places);
+                let absent = columns.filter(|((c, _), p)| p.is_none() && FINGERPRINTS.contains(c));
+                found
+                    .absent
+                    .extend(absent.map(|((c, _), _)| (spec.path, *c)));
             }
         }
     }
-    Ok((found, missing))
+    Ok(found)
 }
 
 #[cfg(test)]

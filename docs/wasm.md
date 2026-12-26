@@ -288,7 +288,7 @@ the page applies to every tab, like `-z conv,tcp,<filter>`. The counting is the 
 as a coloured label (its meaning on hover) and the history letters as small chips (upper case: originator, lower
 case: responder). A click on a row sets a display filter for that connection's packets; **Download conn.log**
 saves the same text as `oxiwatch -r <capture> --stdout` (only the `#open`/`#close` times differ). The display filter
-of the page restricts the frames counted, like the other tabs. The Wasm spec is `conn,<unix seconds>`; the seconds
+of the page restricts the frames counted, like the other tabs. The Wasm spec is `conn,<unix seconds>`, with `,fingerprints` after it for the columns of `oxiwatch --fingerprints` (the box above `ssl.log` and `ssh.log`, or a rule that names one); the seconds
 are the page's clock for the `#open`/`#close` lines.
 
 The **Log** picker of the tab shows the other logs of the same pass: `dns.log`, `http.log`, `ssl.log`, `x509.log`, `files.log`, `ftp.log`,

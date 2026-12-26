@@ -5,6 +5,7 @@
 //! are in `tls_hash` (no dependency is needed).
 
 use crate::tls_hash::{md5, sha256};
+use std::fmt::{Display, Write as _};
 
 /// A GREASE value (RFC 8701): both bytes are the same and end in `a`.
 fn grease(v: u16) -> bool {
@@ -29,8 +30,13 @@ pub(crate) struct Hello {
     pub(crate) cut: bool,
 }
 
-fn join<T: Copy + ToString>(v: impl Iterator<Item = T>) -> String {
-    v.map(|x| x.to_string()).collect::<Vec<_>>().join("-")
+fn join(v: impl Iterator<Item = impl Display>) -> String {
+    let mut out = String::new();
+    for x in v {
+        let dash = if out.is_empty() { "" } else { "-" };
+        let _ = write!(out, "{dash}{x}");
+    }
+    out
 }
 
 fn hex(b: &[u8]) -> String {
@@ -38,10 +44,12 @@ fn hex(b: &[u8]) -> String {
 }
 
 fn hex4(v: &[u16]) -> String {
-    v.iter()
-        .map(|x| format!("{x:04x}"))
-        .collect::<Vec<_>>()
-        .join(",")
+    let mut out = String::with_capacity(v.len() * 5);
+    for x in v {
+        let comma = if out.is_empty() { "" } else { "," };
+        let _ = write!(out, "{comma}{x:04x}");
+    }
+    out
 }
 
 /// The first 12 hex digits of a SHA-256 (tshark 4.6 shows zeros for an empty list, 4.2 the hash

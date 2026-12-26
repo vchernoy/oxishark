@@ -23,6 +23,8 @@ pub(super) struct Watch {
     done: OnceCell<Finished>,
     /// The `#open`/`#close` stamp (the page's clock).
     stamp: String,
+    /// `ssl.log` and `ssh.log` have their fingerprint columns.
+    fingerprints: bool,
 }
 
 /// The logs once the pass is over.
@@ -57,11 +59,16 @@ impl Finished {
 }
 
 impl Watch {
-    pub(super) fn new(stamp: String) -> Self {
+    pub(super) fn new(stamp: String, fingerprints: bool) -> Self {
+        let mut logs = Logs::default();
+        if fingerprints {
+            logs = logs.with_fingerprints();
+        }
         Watch {
-            logs: RefCell::new(Logs::default()),
+            logs: RefCell::new(logs),
             done: OnceCell::new(),
             stamp,
+            fingerprints,
         }
     }
 
@@ -116,7 +123,12 @@ impl Watch {
             &writer::text(&log::SPEC, conn, &self.stamp, &self.stamp),
         );
         out.push_str(",\"logs\":[");
-        for (k, spec) in oxiwatch::analyzers::specs().into_iter().enumerate() {
+        let specs = if self.fingerprints {
+            oxiwatch::analyzers::specs_with_fingerprints()
+        } else {
+            oxiwatch::analyzers::specs()
+        };
+        for (k, spec) in specs.into_iter().enumerate() {
             if k > 0 {
                 out.push(',');
             }
@@ -232,7 +244,8 @@ impl Session {
     /// Returns `{"ok":true,"builtin":[{"name","about","on"},..],"remark":"..",` (names in the rules
     /// that no rule has, or empty) and the notices (see
     /// `Watch::push_notices`) `}`, or `{"ok":false,"message":".."}` when `custom` does not parse
-    /// (`your rules: line N: ..`) or no Connections pass is finished.
+    /// (`your rules: line N: ..`) or no Connections pass is finished; `.. with fingerprints` when a
+    /// rule names a fingerprint column and the pass was begun without them.
     #[must_use]
     #[allow(clippy::needless_pass_by_value)] // wasm-bindgen gives vectors by value
     pub fn stats_notices(
@@ -316,6 +329,9 @@ impl Session {
             Ok(remarks) => remarks,
             Err(e) => return failure(&format!("your rules: {e}")),
         };
+        if !watch.fingerprints && !rules.fingerprints().is_empty() {
+            return failure("no finished Connections pass with fingerprints");
+        }
         out.push_str("],\"remark\":");
         let notes = rules.notes().iter().cloned();
         let remarks: Vec<String> = waiting.into_iter().chain(remarks).chain(notes).collect();
@@ -762,6 +778,38 @@ mod tests {
             got.contains("\"ok\":true") && !got.contains("\"remark\":\"\""),
             "{got}"
         );
+    }
+
+    /// The pass of the page with the fingerprint columns, and what makes the page start it.
+    #[test]
+    fn fingerprints() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../oxiwatch/tests/data/fingerprints.pcap"
+        );
+        let bytes = std::fs::read(path).unwrap_or_default();
+        let mut s = Session::from_bytes(&bytes).unwrap_or_else(|_| unreachable!());
+        let mut run = |spec: &str| {
+            assert!(s.stats_begin(spec, "").starts_with("{\"ok\":true"));
+            while s.stats_progress()[2] == 0.0 {
+                assert!(s.stats_step(500) > 0);
+            }
+            let rule =
+                "rule My::Client { log ssl; where ja3 == \"11138d9933242c3a03b6aad35a296476\"
+                                          group id.orig_h; above 0 }";
+            let notices = s.stats_notices("", "", rule, vec![], vec![]);
+            (s.stats_result(), notices)
+        };
+        let ssl = "\"sni_matches_cert\",\"ja3\",\"ja3s\",\"ja4\"]";
+        let ssh = "\"host_key_fingerprint\",\"hassh\",\"hasshServer\"]";
+        let (result, notices) = run("conn,0");
+        assert!(!result.contains(ssl) && !result.contains(ssh));
+        let again = "{\"ok\":false,\"message\":\"no finished Connections pass with fingerprints\"}";
+        assert_eq!(notices, again);
+        let (result, notices) = run("conn,0,fingerprints");
+        assert!(result.contains(ssl) && result.contains(ssh), "{result}");
+        assert!(notices.contains("My::Client") && notices.contains("10.9.1.2"));
+        assert!(!notices.contains("10.9.1.1"), "{notices}");
     }
 
     /// Conditions on two columns, and what the page says about mistakes in them.
