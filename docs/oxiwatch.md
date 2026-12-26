@@ -229,7 +229,10 @@ packets only.
 **Times that jump.** A clock may be set, or a packet have a wrong time. Silence is counted from the time and the arrival of the latest packet, not from
 the latest time so far, and it stops when the clock of the computer is set back. In the search for quiet connections a time far ahead counts only
 once all packets for 10 s, by their own times, have been that late. So one wrong time neither ends a busy connection nor keeps the rows of
-quiet ones back. Two differences from a file run remain, both for UDP and ICMP when the times go back by more than a minute: a connection that had ended by
+quiet ones back. Recurrent zero timestamps no longer reset the streaming packet sweep clock; their original
+values are still used for packet accounting and log rows, not replaced by estimated times. A capture with no
+advancing timestamps cannot use an elapsed-time sweep. Other clock jumps are handled as before.
+Two differences from a file run remain, both for UDP and ICMP when the times go back by more than a minute: a connection that had ended by
 silence, or that ended while the times were ahead for longer than those 10 s, is one row in a file if its packets go on after the step, and two live.
 A connection whose own time is ahead stays open until the others have come to it, or until the end.
 

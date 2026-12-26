@@ -737,6 +737,10 @@ impl Table {
     fn sweep_time(&mut self, now: u64) -> Option<u64> {
         let open = self.open.len();
         match &mut self.places {
+            // Captures can contain records whose timestamp was not set. A zero time
+            // cannot establish elapsed capture time, and must not reset the streaming
+            // sweep's low-water mark. The packet itself still retains its timestamp.
+            Some(_) if now == 0 => None,
             Some(places) => places.sweep.at(now, open),
             None => (open >= self.sweep_open).then_some(now),
         }
