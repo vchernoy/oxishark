@@ -3116,6 +3116,29 @@ interface and two enhanced packets (any block type gives the same message):
   was read before it; 2 for a packet block (also the first one), a custom
   block, and any block after the first packet.
 
+### pcapng: options that do not fit, and cuts before the first packet (#858, #919)
+
+Observed on 4.2.2 and 4.6.10 (4.6.10 exits with 14 where 4.2.2 exits with
+2); `tools/oracle/reader_faults.py` compares them. The exit codes for 4.4
+(assumed like 4.2) and 4.0 (assumed 2 for opening errors) are not observed.
+
+- An option whose length, padded to 4 bytes, does not fit in the rest of
+  its block ends the read with "pcapng: Not enough data to handle option of
+  length N". It is checked in section header, interface description, name
+  resolution (after the records), statistics and packet blocks (the packet
+  itself is not delivered); custom blocks are not checked. An option with
+  code 0 and length 0 ends the list, so what follows it is not checked; code
+  0 with a length is an ordinary option.
+- The exit status follows the block: 3 for a metadata block before the
+  first packet, 2 for a packet block and for any block after a packet.
+- A file cut before its first packet exits 3 ("cut short in the middle of
+  a packet or other data") when the cut is in a metadata block or in a block
+  header of fewer than 8 bytes, and 2 ("in the middle of a packet") when
+  the complete block header of a packet block was read; after a packet it
+  is always 2.
+- A classic pcap with major version 0 or 1 (any minor, any of the three
+  magics) is refused: "pcap: major version N unsupported", exit 3.
+
 ### How 4.2.2 tells Red Hat 6.1 from plain pcap (#761)
 
 Found by changing one field at a time in files with the plain magic and
