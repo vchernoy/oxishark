@@ -178,6 +178,7 @@ jobs:
       - name: Wasm in Node vs `oxishark table` on corpus/
         if: needs.changes.outputs.browser == 'true'
         run: |
+          OXISHARK_PACKET_COMMAND_CLI=1 node --test tools/wasm/packet-command.test.mjs
           node tools/wasm/check.mjs
           node tools/wasm/check.mjs web/examples
           node tools/wasm/hostile.mjs
