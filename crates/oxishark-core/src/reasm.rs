@@ -156,6 +156,8 @@ impl Body {
 pub(crate) struct Taken {
     /// From its last start line on.
     pub data: Vec<u8>,
+    /// What is in front of `data` (earlier start lines, blank lines).
+    pub ahead: Vec<u8>,
     /// How it is read, if it is a response.
     pub reply: Reply,
     /// It starts with a start line or a header.
@@ -263,8 +265,10 @@ impl Pending {
     /// The bytes of the message up to `end`, for the export.
     fn taken(&self, end: usize, lost: bool) -> Option<Taken> {
         let data = &self.body.as_deref()?.data;
+        let line = self.line as usize;
         Some(Taken {
-            data: data.get(self.line as usize..end.min(data.len()))?.to_vec(),
+            data: data.get(line..end.min(data.len()))?.to_vec(),
+            ahead: data.get(..line).unwrap_or_default().to_vec(),
             reply: self.reply,
             message: true,
             lost,
@@ -885,6 +889,7 @@ fn scan(
             if let Some((from, to)) = end {
                 out.taken.push(Taken {
                     data: rest.get(from..to).unwrap_or_default().to_vec(),
+                    ahead: rest.get(..from).unwrap_or_default().to_vec(),
                     reply,
                     message: !matches!(ext, Extent::NotMessage),
                     lost: tmp.7.lost,
