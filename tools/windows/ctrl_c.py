@@ -122,10 +122,12 @@ def main():
 
         table = ["-n", "-q", "-z", "conv,tcp"]
         expected = run.plain("oxishark", *table)
-        for mode in ("flush", "stays", "deaf"):
+        for mode in ("flush", "stays", "deaf", "fails"):
             code, out, err, took = run.live(mode, "oxishark", *table)
-            if code or out != expected or "failed" in err or "cut short" in err:
-                fail(f"statistics, dumpcap {mode}", code, out.decode(), err)
+            # 0.7 s for the last packets, then 1 s for one that stays; 3 s for one that is silent.
+            slow = took > {"stays": 4, "deaf": 6}.get(mode, 3)
+            if code or out != expected or slow or "failed" in err or "cut short" in err:
+                fail(f"statistics, dumpcap {mode}", code, took, out.decode(), err)
             print(f"ok: statistics after Ctrl+C, dumpcap {mode} ({took:.1f} s)")
 
         saved = work / "saved.pcapng"

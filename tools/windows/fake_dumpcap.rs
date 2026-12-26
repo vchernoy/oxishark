@@ -3,8 +3,8 @@
 //! It writes the pcap file `FAKE_SOURCE` to its standard output, all but the last packets, creates
 //! the file `FAKE_READY` and then waits, as a quiet interface would. `FAKE_MODE` tells what Ctrl+C does:
 //! `flush` writes the rest and ends, as dumpcap does; `stays` closes its output then, but goes on
-//! running, as dumpcap does at a named pipe; `deaf` ignores it; `dies` leaves half a record
-//! and has no handler for it; `early` has none either and writes nothing before.
+//! running, as dumpcap does at a named pipe; `deaf` ignores it; `fails` ends at once with exit code 1
+//! and no message; `dies` leaves half a record and has no handler for it; `early` has none either and writes nothing before.
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -36,7 +36,7 @@ fn wait() {
 fn main() {
     let env = |name| std::env::var(name).expect(name);
     let mode = env("FAKE_MODE");
-    if matches!(mode.as_str(), "flush" | "stays" | "deaf") {
+    if matches!(mode.as_str(), "flush" | "stays" | "deaf" | "fails") {
         assert_ne!(unsafe { SetConsoleCtrlHandler(on_key, 1) }, 0);
     }
     let ready = || std::fs::write(env("FAKE_READY"), "").expect("FAKE_READY");
@@ -61,6 +61,9 @@ fn main() {
     out.flush().expect("stdout");
     ready();
     wait();
+    if mode == "fails" {
+        std::process::exit(1);
+    }
     if mode == "deaf" {
         std::thread::sleep(Duration::from_secs(60));
     }

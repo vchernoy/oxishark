@@ -966,7 +966,7 @@ without a shell. If neither is installed, or the right is missing, the message s
 - Next to `-r`, `-a packets:<n>` works as `-c`, and `-a filesize:<n>` ends the reading at the first packet that begins at byte `<n>` or
   later, as in tshark (bytes, not kB). `-s`, `-B` and `-y` go unused there, but a wrong value is
   still an error.
-- When the reader of the output has stalled, another Ctrl+C at least half a second later ends the run without the rest of the
+- On Linux and macOS, when the reader of the output has stalled, another Ctrl+C at least half a second later ends the run without the rest of the
   output, with exit code 2: the second one for rows and `-w -`, the third one for what is printed at the end (`-z` tables with `-q`,
   `--ox-log-dir -`), where the first one ends the capture. Log files of `--ox-log` are written all the
   same, with the packets read so far.
@@ -976,7 +976,8 @@ without a shell. If neither is installed, or the right is missing, the message s
 - Not supported: `-i` without a value for the first interface, tshark's extcap interfaces (`sshdump`, `randpkt` and
   so on), `-Y` together with `-w` (tshark refuses it as well), `--time-stamp-type`.
 - On Windows, Ctrl+C ends a capture as elsewhere. A second one, at least half a second later, gives up packets that have not been read yet, and
-  a third one, again half a second later, ends the whole process, also when nobody reads the output. Ctrl+Break and closing
+  a third one, again half a second later, ends the whole process, also when nobody reads the output, and then without the log files
+  of `--ox-log`. Ctrl+Break and closing
   the console window end oxishark at once, without its closing statistics.
   Live capture on Windows was tested with `dumpcap` reading a named pipe, not yet on a real interface.
 

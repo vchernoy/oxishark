@@ -1068,6 +1068,11 @@ impl Capturer {
         }
         lock(&process.out).take();
         let status = process.wait();
+        // The key that ended the program may not have been looked for yet.
+        #[cfg(windows)]
+        if status.as_ref().is_ok_and(|status| !status.success()) {
+            std::thread::sleep(crate::console::LOOK * 2);
+        }
         // Everything has been written by now. The thread needs no time to speak of, unless a process
         // that the program started keeps writing messages.
         #[cfg(unix)]
