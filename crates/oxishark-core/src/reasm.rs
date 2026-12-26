@@ -578,10 +578,10 @@ impl Pending {
                 self.ctype = tmp.7.ctype;
                 self.chain = tmp.11;
                 self.fields = tmp.0;
+                self.preface = tmp.7.open_preface(&self.held, mode.0).0;
                 let body = tmp.7.body.min(self.held.len());
                 self.held.drain(..body);
                 self.base = body;
-                self.preface = tmp.7.preface.0;
                 if self.shrink(mode.0) {
                     Step::Wait
                 } else {
@@ -604,7 +604,7 @@ impl Pending {
                 self.ctype = tmp.7.ctype;
                 self.chain = tmp.11;
                 self.fields = tmp.0;
-                self.note_preface(tmp.7.preface, 0);
+                self.note_preface(tmp.7.open_preface(&self.held, mode.0), 0);
                 for (off, data) in std::mem::take(&mut self.early) {
                     if self.preface != Preface::No {
                         self.check_preface(off, &data, mode.0);
@@ -969,7 +969,7 @@ fn scan(
                 if !matches!(need, Need::OneMore | Need::Chunks) {
                     p.chain = tmp.11;
                     p.fields = tmp.0;
-                    p.note_preface(tmp.7.preface, start_in_rest);
+                    p.note_preface(tmp.7.open_preface(rest, mode.0), start_in_rest);
                 }
                 *slot = Some(Box::new(p));
                 out.touched = true;

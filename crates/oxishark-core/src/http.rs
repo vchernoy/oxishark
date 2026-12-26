@@ -105,7 +105,8 @@ pub(crate) struct Switch {
     coded: bool,
     /// The conversation goes to the protocol of a `101`: what is behind it in the data is not read.
     pub(crate) left: bool,
-    /// Whether the body of the message read last, at this offset, starts an HTTP/2 connection.
+    /// Whether the body of the message read last, at this offset, starts an HTTP/2 connection
+    /// (when it may, see `open_preface`).
     pub(crate) preface: (Preface, u32),
     /// Offset of the body of the last chunked message whose headers were read.
     pub(crate) body: usize,
@@ -158,6 +159,9 @@ impl Media {
         if is(&["text/xml", "application/xml", "image/svg+xml"]) {
             return Self::Xml;
         }
+        if listed(name) {
+            return Self::Taken;
+        }
         let all_of_them = name
             .get(..10)
             .is_some_and(|f| f.eq_ignore_ascii_case(b"multipart/"));
@@ -177,7 +181,7 @@ impl Media {
                     "message/bhttp",
                 ])
         };
-        if all_of_them || by_release || listed(name) {
+        if all_of_them || by_release {
             Self::Taken
         } else {
             Self::Open
@@ -185,23 +189,56 @@ impl Media {
     }
 }
 
+/// Where the lines of [`TAKEN`] begin, plus one, each at its [`slot`] or the next free one behind it.
+static LINES: [u16; SLOTS] = lines();
+const SLOTS: usize = 1024;
+
+/// A number below [`SLOTS`] for the name in `d` from `from` to `end`, the same in any case. Some of its
+/// bytes tell the names well enough apart.
+#[allow(clippy::indexing_slicing)] // (from + len / 2 and end - back are in the name)
+const fn slot(d: &[u8], from: usize, end: usize) -> usize {
+    let len = end - from;
+    let mut sum = len * 37 + if len > 0 { d[from + len / 2] | 0x20 } else { 0 } as usize;
+    let backs = [1, 2, 4, 7, 11];
+    let mut n = 0;
+    while n < backs.len() && backs[n] <= len {
+        // (the bit that tells the case of a letter is always set)
+        sum = (sum * 37 + (d[end - backs[n]] | 0x20) as usize) % (1 << 24);
+        n += 1;
+    }
+    sum % SLOTS
+}
+
+#[allow(clippy::indexing_slicing)] // evaluated by the compiler
+const fn lines() -> [u16; SLOTS] {
+    let mut lines = [0; SLOTS];
+    let (mut from, mut at) = (0, 0);
+    while at < TAKEN.len() {
+        if TAKEN[at] == b'\n' {
+            let mut slot = slot(TAKEN, from, at);
+            while lines[slot] != 0 {
+                slot = (slot + 1) % SLOTS;
+            }
+            lines[slot] = from as u16 + 1;
+            from = at + 1;
+        }
+        at += 1;
+    }
+    lines
+}
+
 /// Whether `name`, in any case, is a line of [`TAKEN`].
 fn listed(name: &[u8]) -> bool {
-    let (mut from, mut to) = (0, TAKEN.len());
-    while let Some(part) = TAKEN.get(from..to).filter(|p| !p.is_empty()) {
-        let (ahead, behind) = part.split_at(part.len() / 2);
-        let start = from + memchr::memrchr(b'\n', ahead).map_or(0, |n| n + 1);
-        let end = from + ahead.len() + memchr::memchr(b'\n', behind).unwrap_or(behind.len());
-        let line = TAKEN.get(start..end).unwrap_or_default();
-        match name
-            .iter()
-            .map(u8::to_ascii_lowercase)
-            .cmp(line.iter().copied())
-        {
-            std::cmp::Ordering::Less => to = start,
-            std::cmp::Ordering::Equal => return true,
-            std::cmp::Ordering::Greater => from = end + 1,
+    let mut slot = slot(name, 0, name.len());
+    while let Some(at) = LINES.get(slot).and_then(|n| n.checked_sub(1)) {
+        let line = TAKEN.get(usize::from(at)..).unwrap_or_default();
+        let same = line
+            .split_at_checked(name.len())
+            .is_some_and(|(l, rest)| rest.first() == Some(&b'\n') && l.eq_ignore_ascii_case(name));
+        if same {
+            return true;
         }
+        slot = (slot + 1) % SLOTS;
     }
     false
 }
@@ -261,6 +298,23 @@ fn png_throws(d: &[u8]) -> bool {
 }
 
 impl Switch {
+    /// Which dissector gets the body of the message read last, whose data was `d`.
+    fn media_of(&self, d: &[u8], compat: Compat) -> Media {
+        let (at, len) = self.media;
+        let value = d.get(at as usize..).and_then(|v| v.get(..len as usize));
+        Media::of(value.unwrap_or_default(), compat)
+    }
+
+    /// `preface` for a message in `d` that goes on: a body that may still start an HTTP/2 connection
+    /// does not when a dissector takes it.
+    pub(crate) fn open_preface(&self, d: &[u8], compat: Compat) -> (Preface, u32) {
+        let (preface, at) = self.preface;
+        if preface == Preface::Maybe && self.media_of(d, compat) != Media::Open {
+            return (Preface::No, at);
+        }
+        (preface, at)
+    }
+
     /// A message begins: forgets what the headers of the last one said.
     fn no_headers_yet(&mut self) {
         self.upgrade = false;
@@ -1299,14 +1353,24 @@ fn look_into(
     if f.7.coded || end <= body && now {
         return;
     }
-    let (preface, throws) = match coding {
+    let (preface, throws, picture) = match coding {
         Coding::Unsaid => {
-            let throws = part.len() == 1 || part.first() == PNG.first();
-            (Preface::of(part, compat), throws)
+            let first = part.first();
+            let picture = first == PNG.first();
+            if part.len() > 1 && !picture && first != H2_MAGIC.first() {
+                return; // (nearly every body)
+            }
+            (
+                Preface::of(part, compat),
+                part.len() == 1 || picture,
+                picture,
+            )
         }
         Coding::Chunked => {
-            // (what the first byte of the data, if it is here, says)
-            let first = line(part, 0).and_then(|(_, at)| part.get(at));
+            // (what the first byte of the data, if it is here, and its length say)
+            let size = line(part, 0);
+            let first = size.and_then(|(_, at)| part.get(at));
+            let one = size.is_some_and(|(text, _)| size_line(text).size == Some(1));
             let picture = first == PNG.first();
             // (nothing gets the body when the walk over the chunks failed)
             let preface = if f.7.broken || first.is_some_and(|b| Some(b) != H2_MAGIC.first()) {
@@ -1314,7 +1378,7 @@ fn look_into(
             } else {
                 Preface::of_chunks(part, compat)
             };
-            (preface, picture || part.len() < 64)
+            (preface, one || picture, picture)
         }
         Coding::Other => return,
     };
@@ -1323,17 +1387,20 @@ fn look_into(
     if preface == Preface::No && !throws {
         return;
     }
-    let (at, len) = f.7.media;
-    let value = d.get(at as usize..).and_then(|v| v.get(..len as usize));
-    let media = Media::of(value.unwrap_or_default(), compat);
-    if throws {
+    let at = u32::try_from(body).unwrap_or(0);
+    if preface == Preface::Maybe && !throws {
+        f.7.preface = (preface, at);
+        return;
+    }
+    let media = f.7.media_of(d, compat);
+    if throws && (media == Media::Xml || media == Media::Open && picture) {
         f.7.broken |= match coding {
             Coding::Chunked => body_throws(media, &dechunk(part)),
             _ => body_throws(media, part),
         };
     }
     if media == Media::Open {
-        f.7.preface = (preface, u32::try_from(body).unwrap_or(0));
+        f.7.preface = (preface, at);
         f.7.switched |= now && preface == Preface::Yes;
     }
 }
@@ -1892,5 +1959,28 @@ mod open_line_tests {
             }
         }
         assert!(waits > 5000);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{TAKEN, listed};
+
+    #[test]
+    fn every_type_is_found_in_any_case() {
+        let names: Vec<&[u8]> = TAKEN.split(|b| *b == b'\n').collect();
+        let (last, names) = names.split_last().unwrap();
+        assert_eq!((last.len(), names.len()), (0, 303));
+        for name in names {
+            assert!(listed(name) && listed(&name.to_ascii_uppercase()));
+            let mut longer = name.to_vec();
+            longer.push(b'x');
+            for other in [&longer[..], &name[1..], &name[..name.len() - 1]] {
+                assert_eq!(listed(other), names.contains(&other));
+            }
+        }
+        for other in [&b""[..], b"\n", b"/", b"text/none", b"application/json\n"] {
+            assert!(!listed(other));
+        }
     }
 }
