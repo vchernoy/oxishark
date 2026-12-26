@@ -25,14 +25,19 @@ kernel32.FreeConsole()
 if not kernel32.AttachConsole(int(sys.argv[1])):
     sys.exit(f"AttachConsole: error {ctypes.get_last_error()}")
 kernel32.SetConsoleCtrlHandler(None, 1)
-if not kernel32.GenerateConsoleCtrlEvent(0, 0):
-    sys.exit(f"GenerateConsoleCtrlEvent: error {ctypes.get_last_error()}")
+for pause in sys.argv[2:]:
+    time.sleep(float(pause))
+    # The last keys may come too late, when all is done.
+    if not kernel32.GenerateConsoleCtrlEvent(0, 0) and pause is sys.argv[2]:
+        sys.exit(f"GenerateConsoleCtrlEvent: error {ctypes.get_last_error()}")
 time.sleep(0.2)
 """
 
 
-def press(pid):
-    subprocess.run([sys.executable, "-I", "-c", PRESS, str(pid)], check=True, timeout=LIMIT)
+def press(pid, pauses):
+    """Ctrl+C after each of the pauses, given in seconds."""
+    command = [sys.executable, "-I", "-c", PRESS, str(pid), *map(str, pauses)]
+    subprocess.run(command, check=True, timeout=LIMIT)
 
 
 def fail(what, *details):
@@ -60,8 +65,8 @@ class Runner:
         return subprocess.run(command, check=True, capture_output=True, timeout=LIMIT).stdout
 
     def live(self, mode, tool, *args, keys=(0.3,), stalled=False):
-        """Runs `tool -i`, presses Ctrl+C after each of the times in `keys`, the first one counted
-        from the last packet. Returns the exit code, both outputs and the time since the first."""
+        """Runs `tool -i`, presses Ctrl+C after each of the pauses in `keys`, the first one counted
+        from the last packet. Returns the exit code, both outputs and the time since that packet."""
         ready = self.work / "ready"
         ready.unlink(missing_ok=True)
         env = os.environ | {
@@ -85,13 +90,10 @@ class Runner:
                     if process.poll() is not None or time.monotonic() - start > LIMIT:
                         fail(f"{tool} {args}: the capture did not start")
                     time.sleep(0.02)
-                first = None
-                for pause in keys:
-                    time.sleep(pause)
-                    first = first or time.monotonic()
-                    press(process.pid)
+                start = time.monotonic()
+                press(process.pid, keys)
                 code = process.wait(LIMIT)
-                took = time.monotonic() - first
+                took = time.monotonic() - start
             finally:
                 process.kill()
                 if process.stdout:
@@ -120,9 +122,9 @@ def main():
 
         table = ["-n", "-q", "-z", "conv,tcp"]
         expected = run.plain("oxishark", *table)
-        for mode in ("flush", "deaf"):
+        for mode in ("flush", "stays", "deaf"):
             code, out, err, took = run.live(mode, "oxishark", *table)
-            if code or out != expected or "damaged" in err or "cut short" in err:
+            if code or out != expected or "failed" in err or "cut short" in err:
                 fail(f"statistics, dumpcap {mode}", code, out.decode(), err)
             print(f"ok: statistics after Ctrl+C, dumpcap {mode} ({took:.1f} s)")
 
@@ -150,6 +152,13 @@ def main():
         if code or live != file or not all(closed for _, closed in live.values()):
             fail("oxiwatch logs", code, err, {k: len(v[0]) for k, v in live.items()})
         print(f"ok: all rows of {len(live)} logs, and each log is closed")
+
+        # A key that is held down: nothing of what has been read is lost.
+        held = [0.3, 0.6, *[0.03] * 30]
+        code, _, err, _ = run.live("deaf", "oxiwatch", "-d", str(work / "held"), keys=held)
+        if code or logs(work / "held") != file:
+            fail("oxiwatch logs, Ctrl+C held down", code, err)
+        print("ok: all rows with Ctrl+C held down")
 
         rows = run.plain("oxishark", *numbers).splitlines()
         code, out, err, _ = run.live("dies", "oxishark", *numbers)

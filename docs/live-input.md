@@ -88,8 +88,10 @@ Implemented (issue #51): `crates/oxishark-input/src/live.rs`, used by `oxishark 
 - **Stopping on Windows.** The console sends Ctrl+C to the capture program as well, which then writes out what it holds and
   ends. oxishark only sets a flag (`signal-hook`, on the signals of the C runtime library), and a thread looks at it every 50 ms:
   a blocked read of a pipe cannot wait for a key without `unsafe` code. The program is killed when it stays silent for 3 s after the
-  key or is not done after 10 s, and at once after a second key, at least half a second later; what is in the pipe is
-  read in the first two cases. After that, and after the capture, the next key ends oxishark as usual.
+  key, is not done after 10 s, or still runs 1 s after the end of its output (dumpcap does while a named pipe that it reads
+  stays open), and what it had written is still read. A second key, at least half a second later, kills it at once and gives up the rest.
+  The next key half a second after that ends oxishark itself, so that a stalled reader cannot hold it. Ctrl+Break is not caught: the
+  C runtime library reports a user who logs off in the same way, and that must not stop a capture that runs as a service.
   `tools/windows/ctrl_c.py` tests this in CI with a stand-in for `dumpcap`.
 - **A closed output.** `poll` on the standard output, if that is a pipe or a socket, reports a reader that has gone. Linux does so
   whatever event is asked for; macOS, OpenBSD and illumos only if one is. oxishark asks for `POLLRDBAND`, which never comes on a pipe, as

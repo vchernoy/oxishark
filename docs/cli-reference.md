@@ -975,8 +975,9 @@ without a shell. If neither is installed, or the right is missing, the message s
   `5x`, `0x1`, `inf` and `nan`, which oxishark refuses.
 - Not supported: `-i` without a value for the first interface, tshark's extcap interfaces (`sshdump`, `randpkt` and
   so on), `-Y` together with `-w` (tshark refuses it as well), `--time-stamp-type`.
-- On Windows, Ctrl+C and Ctrl+Break end a capture as Ctrl+C does elsewhere. Of a run whose output nobody reads, a third one, half a
-  second after the second, ends the whole process at once. Closing the console window ends oxishark without its closing statistics.
+- On Windows, Ctrl+C ends a capture as elsewhere. A second one, at least half a second later, gives up packets that have not been read yet, and
+  a third one, again half a second later, ends the whole process, also when nobody reads the output. Ctrl+Break and closing
+  the console window end oxishark at once, without its closing statistics.
   Live capture on Windows was tested with `dumpcap` reading a named pipe, not yet on a real interface.
 
 ## Live input and flush policy

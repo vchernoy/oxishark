@@ -26,6 +26,9 @@ const STOP_TOTAL: Duration = Duration::from_secs(10);
 /// A second signal this long after the first one stops at once. Sooner, both have one cause:
 /// `timeout` signals the process and then its group.
 pub(super) const STOP_AGAIN: Duration = Duration::from_millis(500);
+/// How long a program that Ctrl+C has stopped may still run after the end of its output.
+#[cfg(windows)]
+const STAY: Duration = Duration::from_secs(1);
 /// How often a program that still runs is asked to stop. dumpcap forgets a SIGTERM that arrives
 /// while it starts (observed), and would capture for ever.
 #[cfg(unix)]
@@ -823,6 +826,12 @@ impl Process {
             if start.elapsed() > STOP_IDLE {
                 self.stop();
             }
+            // After Ctrl+C dumpcap can stay when it has written everything (observed with a named pipe
+            // that stays open).
+            #[cfg(windows)]
+            if start.elapsed() > STAY && self.is_stopped() {
+                self.terminate();
+            }
             #[cfg(unix)]
             self.repeat_stop();
             std::thread::sleep(Duration::from_millis(2));
@@ -830,38 +839,37 @@ impl Process {
     }
 }
 
-/// Looks for Ctrl+C as long as the capture runs. The first one ends the capture, and what the program
-/// had captured is read and reported. A second one, at least [`STOP_AGAIN`] later, gives up the
-/// rest of the packets. After that, or after the capture, Ctrl+C ends this process as usual.
+/// Looks for Ctrl+C as long as the capture is being read. The first one ends it, and what the program
+/// had captured is read and reported. A second one, at least [`STOP_AGAIN`] later, gives up the rest
+/// of the packets. The next one after that, or after the capture, ends this process, but not one that
+/// follows the last within [`STOP_AGAIN`]: rows and statistics are being written, and a key
+/// that is held down repeats itself.
 #[cfg(windows)]
 fn watch_console(process: &std::sync::Weak<Process>, keys: &crate::console::Keys) {
     let mut first: Option<Instant> = None;
-    while let Some(process) = process.upgrade() {
-        if keys.take() {
-            match first {
-                None => {
-                    first = Some(Instant::now());
-                    process.stop_by_console();
-                }
-                Some(first) if first.elapsed() >= STOP_AGAIN => {
-                    process.given_up.store(true, Ordering::Relaxed);
-                    process.terminate();
-                    keys.release();
-                }
-                Some(_) => {}
-            }
+    let mut last = None;
+    loop {
+        let pressed = keys.take();
+        if pressed {
+            last = Some(Instant::now());
         }
-        if first.is_some() {
+        let process = process.upgrade();
+        if let Some(process) = &process {
+            if pressed && first.is_none() {
+                first = last;
+                process.stop_by_console();
+            } else if pressed && first.is_some_and(|first| first.elapsed() >= STOP_AGAIN) {
+                process.given_up.store(true, Ordering::Relaxed);
+                process.terminate();
+            }
             process.limit_stop();
         }
-        drop(process);
+        let over = process.is_none_or(|process| process.given_up.load(Ordering::Relaxed));
+        if over && last.is_none_or(|last: Instant| last.elapsed() >= STOP_AGAIN) {
+            return keys.release();
+        }
         std::thread::sleep(crate::console::LOOK);
     }
-    // A key that was pressed twice in a row must not end the output of the statistics.
-    if let Some(first) = first {
-        std::thread::sleep(STOP_AGAIN.saturating_sub(first.elapsed()));
-    }
-    keys.release();
 }
 
 /// The output of the program, read in large pieces: the capture reader asks for 4 KiB at a time
@@ -1066,7 +1074,8 @@ impl Capturer {
         drop(self.messages.take());
         let _ = self.reported.recv_timeout(Duration::from_secs(1));
         let report = std::mem::take(&mut *lock(&self.report));
-        let interrupted = process.interrupted.load(Ordering::Relaxed);
+        let interrupted =
+            process.interrupted.load(Ordering::Relaxed) || (cfg!(windows) && process.is_stopped());
         let name = process.program.kind.name();
         let path = process.program.path.display();
         let mut stderr = io::stderr();
