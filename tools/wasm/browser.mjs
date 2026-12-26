@@ -438,6 +438,58 @@ async function checkCompressedStorage(page, file, tsv, codec) {
   await until(async () => (await opfsFiles(page)).length === 0);
 }
 
+// Give the first fragment of the sample 4,097 distinct IPv4 IDs. Only 4,096
+// unfinished datagrams fit, so exactly one is discarded, including on restore.
+function unfinishedDatagrams() {
+  const sample = readFileSync(join(root, "web/examples/fragments.pcap"));
+  const record = sample.subarray(24, 24 + 16 + sample.readUInt32LE(24 + 8));
+  const buffer = Buffer.alloc(24 + 4097 * record.length);
+  sample.copy(buffer, 0, 0, 24);
+  for (let id = 0; id < 4097; id++) {
+    const at = 24 + id * record.length;
+    record.copy(buffer, at);
+    const ip = at + 16 + 14; // pcap record header and Ethernet
+    buffer.writeUInt16BE(id, ip + 4);
+    buffer.writeUInt16BE(0, ip + 10);
+    let sum = 0;
+    for (let j = 0; j < 20; j += 2) sum += buffer.readUInt16BE(ip + j);
+    while (sum > 0xffff) sum = (sum & 0xffff) + (sum >>> 16);
+    buffer.writeUInt16BE(0xffff - sum, ip + 10);
+  }
+  return { name: "unfinished.pcap", mimeType: "application/octet-stream", buffer };
+}
+
+async function checkLostState(page) {
+  const capture = unfinishedDatagrams();
+  const warning = page.locator("#lost-state");
+  await openFile(page, capture);
+  assert.ok(await warning.isVisible());
+  const message = await warning.textContent();
+  assert.match(message, /discarded state for 1 unfinished IP datagram\.$/);
+  // Both whole-input hints must honor the counters from the real opened message.
+  const checkHint = async (tab) => {
+    await page.click(tab);
+    await page.waitForSelector("#log-cli");
+    assert.match(await page.textContent("#log-cli"), /incomplete/);
+    assert.equal(await page.$("#log-cli code"), null);
+    await page.click("#tab-packets");
+  };
+  await checkHint("#tab-alerts");
+  await setFilter(page, "frame.number == 1", 1, 30000, "1");
+  assert.equal(await warning.textContent(), message);
+  await page.click("#close");
+  await page.waitForFunction(() => document.getElementById("filter").disabled);
+  await page.waitForSelector("#stored-list .open-stored");
+  assert.ok(await warning.isHidden());
+  await openStoredFirst(page, capture.name);
+  assert.ok(await warning.isVisible());
+  assert.equal(await warning.textContent(), message);
+  await checkHint("#tab-connections");
+  await page.click("#forget");
+  await page.waitForFunction(() => document.getElementById("filter").disabled);
+  assert.ok(await warning.isHidden());
+}
+
 async function checkStorage(browser, base, file) {
   const filters = ["tcp", "dns.qry.name contains \"example\"", "udp.port in {53, 9}"];
   const tsv = tableTsv(file);
@@ -456,9 +508,11 @@ async function checkStorage(browser, base, file) {
   // 1. Spooling: a spool file and its manifest in OPFS, a compact index, filters over spooled data.
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 700 } });
   const a = await newTab(ctx);
+  await checkLostState(a);
   for (const codec of ["gzip", "zstd", "lz4"]) await checkCompressedStorage(a, file, tsv, codec);
   await a.check("#keep");
   await openFile(a, file);
+  assert.ok(await a.isHidden("#lost-state"), "a normal capture has no state-loss warning");
   const st = await storageInfo(a);
   const files = await spools(a);
   const captured = readFileSync(file).length;

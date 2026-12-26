@@ -129,8 +129,11 @@ changed rows:
 - **One HTTP message:** it is given up when its headers are longer than 256 KiB, and `tcp.segment`
   lists at most 65,536 segments. Both are fixed and not counted. A body or a chunk may have any length.
 
-The web page uses the default limits. Its `Session.lost_state()` returns the same five counts as
-JSON; the page does not show them yet.
+The browser uses the default limits. When any of these five counts is nonzero, a warning
+above the packet table lists the affected categories and how many items were discarded.
+The counts apply to the whole capture, even when you filter it. They are recomputed when
+you reopen a saved copy. A separate warning reports a file that ends mid-packet.
+For larger TCP histories, rerun the query in the CLI with the limits described above.
 
 `python3 tools/oracle/eviction.py` checks this page's example, including the comparison with tshark;
 CI runs it on every change.
