@@ -709,7 +709,7 @@ self.onmessage = async ({ data }) => {
     else if (data.type === "stats") await stats.run(data.id, data.spec, data.filter);
     else if (data.type === "stats-cancel") stats.cancel();
     else if (data.type === "stats-notices") stats.notices(data.id, data.off, data.on, data.custom, data.lists, data.library);
-    else if (data.type === "follow") await follow.run(data.id, data.spec);
+    else if (data.type === "follow") await follow.run(data.id, data.spec, data.frames);
     else if (data.type === "follow-text") follow.text(data.id, data.mode, data.peer, data.max);
     else if (data.type === "follow-download") follow.download(data.id, data.mode);
     else if (data.type === "follow-cancel") follow.cancel();

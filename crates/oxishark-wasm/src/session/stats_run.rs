@@ -248,7 +248,14 @@ impl StatRun {
             }
             Stat::Conn(table) => {
                 if pass {
-                    table.frame_fields(fr, &fields);
+                    let stream = session
+                        .store
+                        .metas
+                        .get(i)
+                        .and_then(|m| session.store.notes.get(m.note))
+                        .and_then(super::notes::Stored::segment)
+                        .map(oxishark_core::Annotation::stream_number);
+                    table.frame_fields(fr, &fields, stream);
                     if table.len() > MAX_ROWS {
                         self.error = Some(format!(
                             "more than {MAX_ROWS} connections, narrow the filter"
