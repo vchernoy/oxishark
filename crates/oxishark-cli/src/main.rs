@@ -1280,7 +1280,10 @@ fn finish(
     capture_status(compat, reader_report)
 }
 
-fn capture_status(compat: oxishark_core::Compat, report: Option<ReadReport>) -> ExitCode {
+pub(crate) fn capture_status(
+    compat: oxishark_core::Compat,
+    report: Option<ReadReport>,
+) -> ExitCode {
     if let Some(w) = report {
         eprintln!("oxishark: {}", w.message);
         if w.opening && compat != oxishark_core::Compat::V40 {
