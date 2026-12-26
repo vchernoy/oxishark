@@ -832,10 +832,19 @@ completes it. The next segment is read as usual.
   Not with `text/plain`, `application/json`, `application/octet-stream`, `multipart/*`, `audio/mpeg` and others whose dissector takes any body, nor with a
   `Content-Encoding` other than `identity`.
 - XML (`text/xml`, `application/xml`, `image/svg+xml` and some 160 more types): a body of exactly one byte, whatever it is.
-- Also seen when the file is cut, not done in oxishark: GIF and JPEG (from 20 bytes on, by type or first bytes), and by their type only MP4, TIFF and MP3 and, on 4.6.4, WAV.
+- GIF (starts with `GIF87a` or `GIF89a`, case matters, 20 bytes or more; `GIF88a`, `GIF89b`, `gif89a` are no GIFs; same types as the PNG): a body that ends
+  inside a block. Cut at every length, a valid file is read only when it ends at the start of a block: the end of the screen descriptor with its global palette
+  (not inside the palette), of an extension with all its sub-blocks, of an image (descriptor, local palette, code size byte, sub-blocks up to the one with length 0) or the whole
+  file. A byte that starts no block (`\x00`, `\x99`) is skipped; the trailer `;` ends the file, nothing behind it is looked at; a sub-block length that runs past the end is cut.
+  Lengths below 20 are never cut (4.2.2, 4.4.19 and 4.6.4 alike; `GIFS` in `gen_tcp_cases.py`).
+- Also seen when the file is cut, not done in oxishark: JPEG (from 20 bytes on, by type or first bytes), and by their type only MP4, TIFF and MP3 and, on 4.6.4, WAV.
+  What was seen of JPEG (4.2.2, a valid file cut at every length, `FFD8`, `FFE0` JFIF, DQT, SOF, DHT, SOS, data, `FFD9`): with an `APP0` or `APP1` segment first, a
+  cut is read only at the end of a segment or inside the data of the scan up to the last byte before an `FF`; a lone `FF` at the end, or a cut inside a segment, ends the packet;
+  non-`FF` bytes between segments are skipped; `FF00` and `FFD0` to `FFD7` in the data do not end it; the length of a segment below 2 ends the packet; what follows `FFD9`
+  is not looked at. With a `COM` or `DQT` segment first none of it happens (a cut never ends the packet), which was not explained further.
 - Never: JSON, HTML, plain text, `multipart/form-data`, `application/x-www-form-urlencoded`, PDF, ZIP, gzip, ELF.
 
-**Known differences** (each its own issue): cut or broken GIF, JPEG, MP4, TIFF, MP3 and WAV files, a broken PNG whose body is not in the segment that ends its headers, and one with
+**Known differences** (each its own issue): cut or broken JPEG, MP4, TIFF, MP3 and WAV files, a broken PNG whose body is not in the segment that ends its headers, and one with
 an `application/*` type unknown to tshark (#719); a size line that is no number at the start of a chunked body. On the repository captures and the cases
 above the files are identical, and on the seeded corpora of `gen_reasm.py` (one of 7,000 files differs), `gen_overlap.py`, `gen_detect.py`
 and `gen_http_header.py` too; the differences looked at on `gen_http.py` and `gen_http_zeek.py --random` are odd requests and cases of
@@ -3106,6 +3115,29 @@ interface and two enhanced packets (any block type gives the same message):
   description, name resolution, statistics, an unknown type) and no packet
   was read before it; 2 for a packet block (also the first one), a custom
   block, and any block after the first packet.
+
+### pcapng: options that do not fit, and cuts before the first packet (#858, #919)
+
+Observed on 4.2.2 and 4.6.10 (4.6.10 exits with 14 where 4.2.2 exits with
+2); `tools/oracle/reader_faults.py` compares them. The exit codes for 4.4
+(assumed like 4.2) and 4.0 (assumed 2 for opening errors) are not observed.
+
+- An option whose length, padded to 4 bytes, does not fit in the rest of
+  its block ends the read with "pcapng: Not enough data to handle option of
+  length N". It is checked in section header, interface description, name
+  resolution (after the records), statistics and packet blocks (the packet
+  itself is not delivered); custom blocks are not checked. An option with
+  code 0 and length 0 ends the list, so what follows it is not checked; code
+  0 with a length is an ordinary option.
+- The exit status follows the block: 3 for a metadata block before the
+  first packet, 2 for a packet block and for any block after a packet.
+- A file cut before its first packet exits 3 ("cut short in the middle of
+  a packet or other data") when the cut is in a metadata block or in a block
+  header of fewer than 8 bytes, and 2 ("in the middle of a packet") when
+  the complete block header of a packet block was read; after a packet it
+  is always 2.
+- A classic pcap with major version 0 or 1 (any minor, any of the three
+  magics) is refused: "pcap: major version N unsupported", exit 3.
 
 ### How 4.2.2 tells Red Hat 6.1 from plain pcap (#761)
 

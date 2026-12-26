@@ -901,7 +901,9 @@ fn stream(
     // Frames of a live capture that passed the display filter: what tshark reports as captured.
     let mut accepted = 0u64;
     let live = o.live.is_some();
-    let copy_only = live::only_saves(o) && logs.is_none();
+    // The packets are saved as they are, without dissecting: a live capture that only saves, and
+    // a file that is only copied (also used for file copies, #867).
+    let copy_only = (live::only_saves(o) || live::file_only_copies(o)) && logs.is_none();
     let mut export = o
         .export_objects
         .as_ref()

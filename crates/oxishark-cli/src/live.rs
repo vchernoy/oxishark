@@ -77,7 +77,8 @@ pub(crate) fn file_format(o: &Options, header: Option<(u32, u32, bool)>) -> Opti
 }
 
 /// Whether the packets of a live capture only go to a file. Then they are not dissected: every
-/// microsecond per packet that is saved keeps the capture from losing some.
+/// microsecond per packet that is saved keeps the capture from losing some. A file that is only
+/// copied is `file_only_copies`.
 pub(crate) fn only_saves(o: &Options) -> bool {
     o.live.is_some()
         && o.destination.is_some()
@@ -86,7 +87,25 @@ pub(crate) fn only_saves(o: &Options) -> bool {
         && o.export_objects.is_none()
 }
 
-/// Saves a packet of such a capture.
+/// Whether a file is only copied to another file (`-r in -w out`, no filter, no tables, no
+/// output of packets): then the packets are not dissected either (#867).
+pub(crate) fn file_only_copies(o: &Options) -> bool {
+    o.live.is_none()
+        && o.destination.is_some()
+        && o.format.is_none()
+        && !o.write_names
+        && o.export_objects.is_none()
+        && o.display_filter.is_none()
+        && o.stats.is_empty()
+        && !o.two_pass
+        && !o.capture_names
+        && !o.capture_dns
+        && !o.print_packets
+        && o.hex.is_none()
+}
+
+/// Saves a packet without dissecting it: of a live capture that only saves (`only_saves`) or of a
+/// file that is only copied (`file_only_copies`).
 #[inline(never)] // out of the loop that reads files
 pub(crate) fn copy(
     writer: Option<&mut Writer>,
