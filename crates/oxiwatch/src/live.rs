@@ -39,6 +39,8 @@ struct Logs<'a> {
     open: Vec<Open>,
     /// When the oldest row came that has not been written out.
     waiting: Option<Instant>,
+    /// The frames read.
+    frames: u64,
     /// The logs that the rules read, and their rows: rules are evaluated at the end.
     read: Vec<&'static str>,
     kept: Vec<Finished>,
@@ -102,12 +104,14 @@ impl Logs<'_> {
 
     /// Takes the finished rows of `stream`.
     fn take(&mut self, stream: &mut Stream) -> io::Result<()> {
-        if stream.has_finished() {
+        let finished = stream.has_finished();
+        if finished {
             stream.finished().try_for_each(|row| self.row(row))?;
-            // Under load nothing else would write them out.
-            if self.waiting.is_some_and(|since| since.elapsed() >= FLUSH) {
-                self.flush()?;
-            }
+        }
+        // Under load nothing else would write them out. The clock is not read for every frame.
+        let look = finished || self.frames % 256 == 0;
+        if look && self.waiting.is_some_and(|since| since.elapsed() >= FLUSH) {
+            self.flush()?;
         }
         Ok(())
     }
@@ -242,7 +246,6 @@ fn read(
     name: &str,
     stream: &mut Stream,
     logs: &mut Logs<'_>,
-    frames: &mut u64,
 ) -> Result<(), Failure> {
     let mut clock = Clock::new();
     loop {
@@ -255,7 +258,7 @@ fn read(
             Ok(None) => return Ok(()),
             Err(e) => return Err(Failure::Read(read_error(name, &e))),
         }
-        *frames += 1;
+        logs.frames += 1;
         logs.take(stream).map_err(Failure::Write)?;
     }
 }
@@ -324,12 +327,12 @@ pub(super) fn run(o: &Options, rules: &Rules) -> ExitCode {
         options: o,
         open: Vec::new(),
         waiting: None,
+        frames: 0,
         read: read_logs,
         kept: Vec::new(),
     };
     // A capture that did not begin leaves the logs of an earlier run alone.
     let mut begun = !(matches!(o.input, Input::Live(_)) && reader.is_empty());
-    let mut frames = 0;
     let mut result = Ok(());
     if begun {
         // conn.log is there from the start, so that `tail -f` finds it.
@@ -338,7 +341,7 @@ pub(super) fn run(o: &Options, rules: &Rules) -> ExitCode {
             .map_err(Failure::Write)
             // Even if the first packet takes long to come.
             .and_then(|_| logs.flush().map_err(Failure::Write))
-            .and_then(|()| read(&mut reader, name, &mut stream, &mut logs, &mut frames));
+            .and_then(|()| read(&mut reader, name, &mut stream, &mut logs));
     }
     let end = reader.end_capture();
     if let Some(CaptureEnd {
@@ -364,7 +367,7 @@ pub(super) fn run(o: &Options, rules: &Rules) -> ExitCode {
         }
     }
     if let Some(end) = &end {
-        report(end, frames);
+        report(end, logs.frames);
     }
     let code = end.map_or(0, |end| end.code);
     match result {
