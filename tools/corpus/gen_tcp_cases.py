@@ -895,7 +895,43 @@ PICTURE = _png(HEAD_CHUNK, (b"IDAT", b"data"), (b"IEND", b""))
 KINDS = ((b"IHDR", 13), (b"tIME", 7), (b"pHYs", 9), (b"sRGB", 1), (b"gAMA", 4), (b"cHRM", 32))
 TYPES = [b"", b"image/png", b"Image/JPEG; q=1", b"image/svg+xml", b"video/mp4", b"text/plain",
          b"application/json"]  # fmt: skip
+
+
+def _gif(palette=2, local=0, extra=b"", blocks=(b"\x44\x01",), version=b"89a"):
+    """A GIF of 1 by 1 pixel with a graphic control extension, `extra` blocks and one image."""
+    flags = lambda n: bytes([0x80 | (n.bit_length() - 2)])  # noqa: E731
+    data = b"GIF" + version + b"\1\0\1\0" + (flags(palette) if palette else b"\0") + b"\0\0"
+    data += b"\x00\x11\x22" * palette + b"\x21\xf9\x04\0\0\0\0\0" + extra
+    data += b"\x2c\0\0\0\0\1\0\1\0" + (flags(local) + b"\x55\x66\x77" * local if local else b"\0")
+    data += b"\x02" + b"".join(bytes([len(b)]) + b for b in blocks) + b"\0\x3b"
+    return data
+
+
+# Valid GIFs of several shapes and what is cut off them (#719).
+GIFS = [
+    _gif(),
+    _gif(palette=0),
+    _gif(palette=4, local=2),
+    _gif(
+        extra=b"\x21\xfe\x05hello\0\x21\xff\x0bNETSCAPE2.0\x03\1\0\0\0",
+        blocks=(b"\x44\x01", b"\1\2\3"),
+    ),
+]
+
 BODY_CASES = [
+    *(_sent(_with_body(gif[:n]), ASK) for gif in GIFS for n in range(len(gif) + 1)),
+    *(
+        _sent(_with_body(GIFS[0][:n], b"Content-Type: " + t + END), ASK)
+        for t in (b"image/gif", b"text/plain", b"application/x-foo", b"application/octet-stream")
+        for n in (19, 20, 26, 27, 28, 41, 42)
+    ),
+    # Another version, a block that is none, what is behind the trailer.
+    *(_sent(_with_body(sig + GIFS[0][6:30]), ASK) for sig in (b"GIF88a", b"GIF87a", b"gif89a")),
+    _sent(_with_body(GIFS[0][:27] + b"\x99\x01\x02\x03" + GIFS[0][27:31]), ASK),
+    _sent(_with_body(GIFS[0] + b"JUNKJUNK"), ASK),
+    _sent(_with_body(GIFS[0][:30])[:30], _with_body(GIFS[0][:30])[30:], ASK),
+    _sent(LINE_A.replace(b"GET", b"PUT") + CHUNKED + END + b"%x\r\n" % 30 + GIFS[0][:30]
+          + b"\r\n0\r\n\r\n" + LINE_A + END, ASK),
     *(_sent(_with_body(PICTURE[:n]), ASK) for n in (8, 19, 20, 32, 33, 34, 48, 49, 60, 61)),
     _sent(_with_body(PICTURE + b"x"), ASK),
     *(

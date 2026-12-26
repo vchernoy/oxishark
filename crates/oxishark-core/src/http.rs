@@ -244,17 +244,75 @@ fn listed(name: &[u8]) -> bool {
 }
 
 /// Whether tshark takes the packet for malformed when it dissects this body, so that nothing behind
-/// the message is read (observed on 4.2.2, 4.4.7 and 4.6.4, #719): XML of one byte, and a PNG with a
-/// chunk that is not all there or too short for its type.
+/// the message is read (observed on 4.2.2, 4.4.7 and 4.6.4, #719): XML of one byte, a PNG with a
+/// chunk that is not all there or too short for its type, and a GIF cut inside a block.
 fn body_throws(media: Media, body: &[u8]) -> bool {
     match media {
         Media::Xml => body.len() == 1,
-        Media::Open => png_throws(body),
+        Media::Open => png_throws(body) || gif_throws(body),
         Media::Taken => false,
     }
 }
 
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
+
+/// Whether `d` starts as one of the pictures whose cut or broken files end the packet.
+fn is_picture(d: &[u8]) -> bool {
+    d.starts_with(PNG) || d.starts_with(b"GIF87a") || d.starts_with(b"GIF89a")
+}
+
+/// A GIF (the signature `GIF87a` or `GIF89a`, 20 bytes or more) that ends inside a block: the
+/// screen descriptor and its palette, an extension or an image with its palette, or the sub-blocks
+/// of either. Observed on 4.2.2, 4.4.7 and 4.6.4 by cutting valid files at every length: only a cut
+/// at the start of a block (or the whole file) is read. A byte that starts no block is skipped, the
+/// trailer ends the file, and what is behind it is not looked at.
+fn gif_throws(d: &[u8]) -> bool {
+    if d.len() < 20 || !(d.starts_with(b"GIF87a") || d.starts_with(b"GIF89a")) {
+        return false;
+    }
+    let palette = |flags: u8| 3usize << (usize::from(flags & 7) + 1);
+    // The sub-blocks (a length and that many bytes each) up to the one with length 0.
+    let sub_blocks = |mut at: usize| -> Option<usize> {
+        loop {
+            let size = usize::from(*d.get(at)?);
+            at += 1 + size;
+            if size == 0 {
+                return Some(at);
+            }
+            if at > d.len() {
+                return None;
+            }
+        }
+    };
+    let screen = d.get(10).copied().unwrap_or(0);
+    let mut at = 13
+        + if screen & 0x80 != 0 {
+            palette(screen)
+        } else {
+            0
+        };
+    if at > d.len() {
+        return true;
+    }
+    while let Some(&block) = d.get(at) {
+        let next = match block {
+            0x3b => return false,
+            // An extension: its label, then sub-blocks.
+            0x21 => sub_blocks(at + 2),
+            // An image: the descriptor with its flags, a local palette, the code size, then sub-blocks.
+            0x2c => d.get(at + 9).and_then(|&flags| {
+                let local = if flags & 0x80 != 0 { palette(flags) } else { 0 };
+                sub_blocks(at + 11 + local)
+            }),
+            _ => Some(at + 1),
+        };
+        match next {
+            Some(n) if n <= d.len() => at = n,
+            _ => return true,
+        }
+    }
+    false
+}
 
 fn png_throws(d: &[u8]) -> bool {
     // (a shorter one is not taken for a PNG)
@@ -1356,7 +1414,7 @@ fn look_into(
     let (preface, throws, picture) = match coding {
         Coding::Unsaid => {
             let first = part.first();
-            let picture = first == PNG.first();
+            let picture = is_picture(part);
             if part.len() > 1 && !picture && first != H2_MAGIC.first() {
                 return; // (nearly every body)
             }
@@ -1371,7 +1429,8 @@ fn look_into(
             let size = line(part, 0);
             let first = size.and_then(|(_, at)| part.get(at));
             let one = size.is_some_and(|(text, _)| size_line(text).size == Some(1));
-            let picture = first == PNG.first();
+            let picture =
+                size.is_some_and(|(_, at)| is_picture(part.get(at..).unwrap_or_default()));
             // (nothing gets the body when the walk over the chunks failed)
             let preface = if f.7.broken || first.is_some_and(|b| Some(b) != H2_MAGIC.first()) {
                 Preface::No
@@ -1964,7 +2023,34 @@ mod open_line_tests {
 
 #[cfg(test)]
 mod tests {
-    use super::{TAKEN, listed};
+    use super::{TAKEN, gif_throws, listed};
+
+    /// Cut at every length, a GIF is read only where a block ends (observed on tshark 4.2.2,
+    /// 4.4.19 and 4.6.4, #719): after the palette (25), the extension (33), the image (48), the file (49).
+    #[test]
+    fn gif_is_cut_between_blocks() {
+        let mut gif = b"GIF89a\x01\0\x01\0\x81\0\0".to_vec();
+        gif.extend_from_slice(&[0, 0x11, 0x22].repeat(4));
+        gif.extend_from_slice(b"\x21\xf9\x04\0\0\0\0\0");
+        gif.extend_from_slice(b"\x2c\0\0\0\0\x01\0\x01\0\0\x02\x02\x44\x01\0\x3b");
+        assert_eq!(gif.len(), 49);
+        let ends: Vec<usize> = (0..=gif.len())
+            .filter(|&n| !gif_throws(&gif[..n]))
+            .collect();
+        assert_eq!(
+            ends,
+            [
+                0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 25, 33, 48,
+                49
+            ]
+        );
+        // A byte that starts no block is skipped, and nothing behind the trailer is read.
+        assert!(!gif_throws(&[&gif[..33], b"\x99\x01", &gif[..0]].concat()));
+        assert!(!gif_throws(&[&gif[..], b"JUNKJUNK"].concat()));
+        // Not the signature of a GIF.
+        gif[3] = b'9';
+        assert!(!gif_throws(&gif[..30]));
+    }
 
     #[test]
     fn every_type_is_found_in_any_case() {
