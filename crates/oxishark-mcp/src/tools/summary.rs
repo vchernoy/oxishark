@@ -163,6 +163,8 @@ pub(super) fn call(root: &Root, limits: &Limits, args: &Args<'_>) -> Answer {
     let mut pass = Pass::new(opened, limits)?;
     let compat = Compat::default();
     let mut flows = Flows::new(Prefs::default(), oxishark_core::Limits::default());
+    // As in `packets`, so that both name the same protocols.
+    flows.set_ip_defrag(true);
     let mut hierarchy = Hierarchy::new(None);
     let mut logs = Logs::default();
     let mut totals = Totals::default();

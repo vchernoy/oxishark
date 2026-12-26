@@ -677,3 +677,14 @@ fn flags() {
     );
     assert_eq!(a["rows"], json!([[true, false]]));
 }
+
+/// The protocols of fragments are those that `tshark -z io,phs` counts with defragmentation, as in
+/// `packets`: the datagram belongs to its last fragment.
+#[test]
+fn protocols_of_fragments() {
+    let root = Root::new(&repository().join("corpus/synthetic")).expect("root");
+    let a = ask(&root, "summary", &json!({"capture": "ipv4_fragments.pcap"})).expect("answer");
+    let rows = a["protocols"]["rows"].as_array().expect("rows");
+    assert!(rows.contains(&json!(["eth/ip/data", 3, 3102])), "{a}");
+    assert!(rows.contains(&json!(["eth/ip/udp", 1, 42])), "{a}");
+}
