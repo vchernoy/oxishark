@@ -1113,7 +1113,8 @@ and none for traffic that stays exactly at the threshold of a rule. By the clock
 | | `-l -r -` (pipe) | `-i` (live) |
 |---|---:|---:|
 | names that do not exist, long names (`dns.log`, at once) | under 0.01 s | 0.2 s |
-| scans, floods, SSH sessions, 404 answers (the connection's row comes 5 s after it) | 5.0 s | 5.2 s |
+| completed HTTP replies (404 and SQL injection rules, timed from the response) | about 0 s | about 0.2 s |
+| scans, floods, SSH sessions (the connection's row comes 5 s after it) | 5.0 s | 5.2 s |
 | the last connection before silence (the time goes on once a second, one second behind) | after the next packet | 6 to 7.2 s |
 
 The alerts are the same, cell by cell, without pauses, five times faster and with a pause of 5 s in the middle, and

@@ -466,7 +466,7 @@ fn http_and_its_alert_do_not_wait_for_eof() {
     fake.wait_for_rows("live/http.log", 5);
     fake.wait_for_rows("live/notice.log", 1);
     assert!(run.is_running());
-    assert!(rows(&fake.read("live/conn.log")).is_empty());
+    assert_eq!(rows(&fake.read("live/conn.log")).len(), 0);
     drop(input);
     let (code, err) = run.finish();
     assert_eq!(code, Some(0), "{err}");
