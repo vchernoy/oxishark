@@ -21,18 +21,6 @@ fn remember(
     true
 }
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn the_table_of_completing_frames_is_bounded() {
-        let mut table = std::collections::HashMap::new();
-        assert!(super::remember(&mut table, (1, 3), 2));
-        assert!(super::remember(&mut table, (2, 3), 2));
-        assert!(!super::remember(&mut table, (4, 6), 2));
-        assert_eq!(table.len(), 2);
-    }
-}
-
 /// The verdicts of the first pass.
 #[derive(Default)]
 pub(super) struct Selection {
@@ -225,4 +213,16 @@ pub(super) fn scan(
     drop(reader);
     file.rewind().map_err(failure)?;
     Ok((open(file)?, keep))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_table_of_completing_frames_is_bounded() {
+        let mut table = std::collections::HashMap::new();
+        assert!(super::remember(&mut table, (1, 3), 2));
+        assert!(super::remember(&mut table, (2, 3), 2));
+        assert!(!super::remember(&mut table, (4, 6), 2));
+        assert_eq!(table.len(), 2);
+    }
 }
