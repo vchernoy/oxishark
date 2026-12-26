@@ -50,10 +50,10 @@ RULES = [
     # tools/wasm/check.mjs takes filters and captures from the oracle's modules.
     (r"tools/oracle/.*\.py", {"python", "site", "browser", "oracle"}),
     (r"tools/corpus/.*\.py", {"python", "oracle"}),
-    # Known traffic played into oxiwatch (#875); `make oracle` runs it.
-    (r"tools/replay/.*\.py", {"python", "oracle"}),
     # Used by other workflows or by hand.
     (r"tools/(analytics|bench|names|release|zeek)/.*\.(py|json)", {"python"}),
+    # Known traffic played into oxiwatch (#875); `make oracle` runs it.
+    (r"tools/replay/.*\.py", {"python", "oracle"}),
 ]
 
 PAGE = "web/index.html"

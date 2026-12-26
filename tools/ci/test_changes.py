@@ -53,10 +53,10 @@ EXAMPLES = {
     "crates/oxishark-input/src/live.rs": ALL,
     # Tools and test data.
     "tools/zeek/compare.py": {"python"},
+    "tools/replay/check.py": {"python", "oracle"},
     "tools/bench/gen.py": {"python"},
     "tools/oracle/dhcp.py": WEB | {"python", "oracle"},
     "tools/oracle/live.py": WEB | {"python", "oracle"},
-    "tools/replay/check.py": {"python", "oracle"},
     "tools/corpus/gen_random.py": {"python", "oracle"},
     "corpus/synthetic/dns_basic.pcap": ALL,
     "docs/samples/dns_basic.pcap": ALL,
