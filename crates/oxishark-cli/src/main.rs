@@ -844,7 +844,7 @@ fn stream(
     let limits = limits();
     let mut flows = new_flows(o, limits);
     if let Some(keep) = selection {
-        flows.set_reassembled_in(keep.reassembled.clone());
+        flows.set_reassembled_in(std::sync::Arc::clone(&keep.reassembled));
     }
     let (selectors, record_fields) = output::resolve(o, compat);
     let mut rows = output::Rows::new(&selectors);

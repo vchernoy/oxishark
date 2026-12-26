@@ -1054,7 +1054,7 @@ pub struct Flows {
     defrag: Option<Box<crate::ipdefrag::IpDefrag>>,
     /// For IPv4 and for IPv6.
     defrag_on: [bool; 2],
-    reassembled_in: HashMap<u32, u32>,
+    reassembled_in: std::sync::Arc<HashMap<u32, u32>>,
     /// UDP conversations, for `udp.stream` and the times.
     udp: crate::udpconv::UdpConvs,
     /// Keep a copy of what the HTTP reassembly is fed (for the object export).
@@ -1098,7 +1098,7 @@ impl Flows {
             http_last: None,
             defrag: None,
             defrag_on: [false; 2],
-            reassembled_in: HashMap::new(),
+            reassembled_in: std::sync::Arc::default(),
             udp: crate::udpconv::UdpConvs::default(),
         }
     }
@@ -1164,7 +1164,7 @@ impl Flows {
 
     /// Second pass: for the frame numbers of fragments, the frame that completes their datagram
     /// (`ip.reassembled_in`), as the first pass found out.
-    pub fn set_reassembled_in(&mut self, frames: HashMap<u32, u32>) {
+    pub fn set_reassembled_in(&mut self, frames: std::sync::Arc<HashMap<u32, u32>>) {
         self.reassembled_in = frames;
     }
 
