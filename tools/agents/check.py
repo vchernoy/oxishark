@@ -24,13 +24,14 @@ ROOT = Path(__file__).resolve().parents[2]
 BIN = Path(os.getenv("OXISHARK_BIN_DIR", ROOT / "target/release"))
 GUIDE = ROOT / "docs/agents.md"
 QUESTIONS = json.loads((Path(__file__).parent / "questions.json").read_text())
+COMPARED = 5  # `text` blocks in the guide
 BLOCK = re.compile(r"^( *)```(\w+)\n(.*?)^\1```$", re.M | re.S)
 
 
 def run(command, cwd):
     """Standard output of a bash command that must succeed; the built programs come first."""
     env = dict(os.environ, PATH=f"{BIN}{os.pathsep}{os.environ['PATH']}", TZ="UTC")
-    script = ["bash", "-o", "pipefail", "-c", command]
+    script = ["bash", "-e", "-o", "pipefail", "-c", command]
     done = subprocess.run(script, cwd=cwd, env=env, capture_output=True, text=True, check=False)
     if done.returncode:
         raise SystemExit(f"exit code {done.returncode}: {command}\n{done.stdout}{done.stderr}")
@@ -65,8 +66,8 @@ def check_guide(cwd):
             compared += 1
             if got != expected:
                 raise SystemExit(f"{GUIDE.name}: {command}\n{got}expected:\n{expected}")
-    if compared < 4:
-        raise SystemExit(f"{GUIDE.name}: only {compared} blocks with an expected output")
+    if compared != COMPARED:
+        raise SystemExit(f"{GUIDE.name}: {compared} expected outputs, not {COMPARED}")
     print(f"{GUIDE.name}: {len(commands)} commands run, {compared} outputs equal")
 
 
@@ -116,6 +117,9 @@ def main():
     elif args.grade:
         grade(args.grade)
     else:
+        for program in ("oxishark", "oxiwatch"):
+            if not (BIN / program).is_file():
+                raise SystemExit(f"{BIN / program} not found: cargo build --release")
         with tempfile.TemporaryDirectory() as parent:
             check_guide(fresh(parent, "guide"))
             check_questions(parent)
