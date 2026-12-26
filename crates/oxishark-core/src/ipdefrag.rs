@@ -234,6 +234,8 @@ pub(crate) struct IpDefrag {
     pieces: usize,
     bytes: usize,
     limits: Limits,
+    /// Unfinished datagrams dropped to stay within the limits.
+    dropped: u64,
     /// The datagram of the last fragment, how deep the fragment was, and whether it completed it.
     last: Option<(Key, usize, bool)>,
     /// First pass: the datagrams completed by rejected frames since the last accepted one, with
@@ -463,6 +465,11 @@ impl IpDefrag {
         Some((key, complete))
     }
 
+    /// Unfinished datagrams dropped so far to stay within the limits.
+    pub(crate) fn dropped(&self) -> u64 {
+        self.dropped
+    }
+
     fn take(&mut self, key: &Key) -> Option<Datagram> {
         let gone = self.map.remove(key)?;
         self.order.remove(&gone.serial);
@@ -492,6 +499,7 @@ impl IpDefrag {
             if gone.and_then(|k| self.take(&k)).is_none() {
                 break;
             }
+            self.dropped += 1;
         }
     }
 }

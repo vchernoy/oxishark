@@ -138,13 +138,24 @@ def check():
     for limits in (one, both):
         expect("packet fields", fields(CLI, data, LOCAL, limits), local)
     export = [CLI, "-r", "-", "-T", "fields", "-e", "tcp.stream"]
-    for what, body, failed in (("evicted", data, False), ("cut short", data[:-3], True)):
-        run = subprocess.run(export, input=body, env=one, capture_output=True, check=False)
-        expect(
-            f"{what}: status and diagnostic",
-            (run.returncode != 0, run.stderr != b""),
-            (failed,) * 2,
-        )
+    strict = [CLI, "--ox-strict", *export[1:]]
+    # (exit status class, "forgot 2 TCP conversations" on the standard error, "cut short" there).
+    # Strict mode turns a successful run that forgot history into status 20; a capture that is cut
+    # short keeps its own failure status (2 or 14).
+    for what, command, body, env_, want in (
+        ("evicted", export, data, one, ("ok", True, False)),
+        ("evicted, strict", strict, data, one, ("lost", True, False)),
+        ("room, strict", strict, data, both, ("ok", False, False)),
+        ("cut short", export, data[:-3], one, ("failed", True, True)),
+        ("cut short, strict", strict, data[:-3], one, ("failed", True, True)),
+    ):
+        run = subprocess.run(command, input=body, env=env_, capture_output=True, check=False)
+        text = run.stderr.decode()
+        code = {0: "ok", 20: "lost"}.get(run.returncode, "failed")
+        got = (code, "forgot 2 TCP conversations" in text, "cut short" in text)
+        expect(f"{what}: status and diagnostic", got, want)
+        if want[1] is False:
+            expect(f"{what}: quiet", text, "")
     print(f"TCP eviction: 2 evictions, then 0 and the rows of tshark {release}")
 
 

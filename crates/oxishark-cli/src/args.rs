@@ -69,6 +69,8 @@ pub(crate) struct Options {
     /// Request packet coloring. Raw trees can include extra metadata.
     pub(crate) color: bool,
     pub(crate) log_file: Option<String>,
+    /// `--ox-strict`: exit with status 20 when the run dropped analysis state and nothing failed.
+    pub(crate) strict_state: bool,
     pub(crate) log_info: bool,
     pub(crate) services: bool,
     /// MAC address names (`-N m`, on by default as in tshark).
@@ -159,6 +161,7 @@ impl Default for Options {
             unique_keys: false,
             color: false,
             log_file: None,
+            strict_state: false,
             log_info: false,
             services: false,
             mac_names: true,
@@ -1059,7 +1062,7 @@ fn export_objects(value: &str, opts: &mut Options) -> Result<(), CliError> {
     Ok(())
 }
 
-/// `--ox-fingerprints`, and `--ox-log`, `--ox-rules`, `--ox-log-dir` and `--ox-log-format` with the value
+/// `--ox-strict`, `--ox-fingerprints`, and `--ox-log`, `--ox-rules`, `--ox-log-dir` and `--ox-log-format` with the value
 /// inline or as the next argument.
 fn ox_log<'a>(
     name: &str,
@@ -1069,6 +1072,10 @@ fn ox_log<'a>(
 ) -> Result<(), CliError> {
     if name == "ox-fingerprints" && inline.is_none() {
         opts.ox_log.add_fingerprints();
+        return Ok(());
+    }
+    if name == "ox-strict" && inline.is_none() {
+        opts.strict_state = true;
         return Ok(());
     }
     let value = inline
@@ -1129,7 +1136,7 @@ fn long_option<'a>(
         export_objects(value, opts)?;
         return Ok(None);
     }
-    if name.starts_with("ox-log") || matches!(name, "ox-rules" | "ox-fingerprints") {
+    if name.starts_with("ox-log") || matches!(name, "ox-rules" | "ox-fingerprints" | "ox-strict") {
         return ox_log(name, inline, it, opts).map(|()| None);
     }
     if long == "temp-dir" || long.starts_with("temp-dir=") {

@@ -159,6 +159,14 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
   let limit = SHOW;
   let metric = "frames";
   let logName = "conn"; // the log the Connections tab shows
+  // Which frames the connection pass (Connections tab and Alerts tab) works on: "whole" is every frame of
+  // the input, as `oxiwatch -r` and `oxishark --ox-log` do, "matching" only those that pass the display filter.
+  // The display filter then only chooses what the packet list shows. A filter can remove the frames an alert
+  // is made of (the replies of an NXDOMAIN storm), so the Alerts tab starts with the whole input.
+  const scopes = { connections: "matching", alerts: "whole" };
+  const scoped = () => tab === "connections" || tab === "alerts";
+  /** The filter text the pass is given: the display filter, or nothing when the whole input is used. */
+  const passFilter = () => (scoped() && scopes[tab] === "whole" ? "" : filterText().trim());
   let fingerprints = false; // ssl.log and ssh.log with JA3, JA4 and HASSH (oxiwatch --fingerprints)
   // Alerts: built-in rules turned off (names) and the user's own rules, kept in the browser.
   const stored = (k) => { try { return localStorage.getItem(k) ?? ""; } catch { return ""; } };
@@ -223,6 +231,8 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
     $("stats-type-label").hidden = !(name === "conversations" || name === "endpoints");
     $("stats-interval-label").hidden = name !== "io";
     $("stats-more-label").hidden = name !== "more";
+    $("stats-scope-label").hidden = !scoped();
+    if (scoped()) $("stats-scope-choice").value = scopes[tab];
     // The Connections and Alerts tabs say what they do next to their own buttons.
     $("stats-hint").hidden = name === "connections" || name === "alerts" || name === "more" || name === "problems";
     $("stats-metric-label").hidden = name !== "io";
@@ -232,11 +242,11 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
     } else {
       send({ type: "stats-cancel" });
       setBusy(false);
-      stale = shown?.filter !== filterText();
+      stale = shown?.whole ? false : shown?.filter !== filterText();
     }
   }
 
-  const key = () => `${spec()}|${filterText().trim()}`;
+  const key = () => `${spec()}|${passFilter()}`;
 
   function setBusy(on, done = 0, total = 1) {
     $("stats-progress").hidden = !on;
@@ -256,8 +266,8 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
     setBusy(true);
     // The connection log carries the page's clock in its #open/#close lines, as Zeek's does.
     const sent = spec().startsWith("conn") ? spec().replace("conn", `conn,${Math.floor(Date.now() / 1000)}`) : tab === "more" ? moreSpec(spec(), captureName()) : spec();
-    send({ type: "stats", id, spec: sent, filter: filterText().trim() });
-    pendingKey = { id, key: key(), filter: filterText() };
+    send({ type: "stats", id, spec: sent, filter: passFilter() });
+    pendingKey = { id, key: key(), filter: passFilter(), whole: scoped() && scopes[tab] === "whole" };
   }
   let pendingKey = null;
 
@@ -267,8 +277,15 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
       range = null;
       resetRange.hidden = true;
     }
-    stale = true;
-    if (tab === "packets") return;
+    if (tab === "packets") { stale = !shown?.whole; return; }
+    // On the whole input the filter text does not change the pass: nothing to count again.
+    if (scoped() && scopes[tab] === "whole") {
+      stale = shown?.key !== key();
+      draw_scope();
+      if (!stale) return;
+    } else {
+      stale = true;
+    }
     clearTimeout(timer);
     timer = setTimeout(start, 250);
   }
@@ -278,6 +295,10 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
     range = null;
     resetRange.hidden = true;
     $("stats-scope").textContent = "";
+    // A new capture starts with the default scopes again.
+    scopes.connections = "matching";
+    scopes.alerts = "whole";
+    if (scoped()) $("stats-scope-choice").value = scopes[tab];
     shown = null;
     stale = true;
     seq += 1;
@@ -321,7 +342,7 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
     } else if (m.type === "stats-result") {
       setBusy(false);
       const data = JSON.parse(m.json);
-      shown = { key: pendingKey?.key, filter: pendingKey?.filter ?? "", data, ms: m.ms };
+      shown = { key: pendingKey?.key, filter: pendingKey?.filter ?? "", whole: pendingKey?.whole ?? false, data, ms: m.ms };
       stale = false;
       sort = { col: -1, dir: 1 };
       limit = SHOW;
@@ -330,10 +351,28 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
   }
 
   // Drawing
+  /** Says which frames the table on screen was made of (and what the display filter does meanwhile). */
+  function draw_scope() {
+    if (!shown) return;
+    if (scoped() && shown.whole) {
+      const f = filterText().trim();
+      $("stats-scope").textContent = "Scope: whole input" + (f ? ` (the display filter "${f}" only chooses the packets shown on a click)` : "");
+    } else if (scoped()) {
+      $("stats-scope").textContent = "Scope: " + (shown.filter.trim() ? `frames matching "${shown.filter.trim()}"` : "whole input (no display filter)");
+    } else {
+      $("stats-scope").textContent = "Table filter: " + (shown.filter.trim() || "All frames");
+    }
+  }
+
+  /** What a downloaded log is made of: the same text the command writes, unless the frames were narrowed. */
+  const downloadTitle = (command) => (shown.filter.trim() && !shown.whole
+    ? `Writes the logs for the frames matching the display filter, not for the whole input (${command})`
+    : `The same text ${command} writes for the whole input`);
+
   function draw() {
     const { data, ms } = shown;
     body.replaceChildren();
-    $("stats-scope").textContent = "Table filter: " + (shown.filter.trim() || "All frames");
+    draw_scope();
     body.dataset.key = shown.key ?? ""; // for tests: which pass the table on screen is for
     note.className = "";
     const time = `${ms.toFixed(0)} ms`;
@@ -535,7 +574,7 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
       draw();
       $("conn-log")?.focus();
     });
-    const download = el("button", { type: "button", id: "conn-download", textContent: `Download ${name}.log`, title: "The same text the oxiwatch command writes" });
+    const download = el("button", { type: "button", id: "conn-download", textContent: `Download ${name}.log`, title: downloadTitle("the oxiwatch command") });
     download.disabled = !count;
     download.addEventListener("click", () => {
       const url = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
@@ -686,7 +725,7 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
     const title = "Alerts (Zeek notice.log)";
     const caption = el("caption", { textContent: `${title}${shown.filter.trim() ? ` (filter: ${shown.filter.trim()})` : ""}` });
     const table = el("table", { className: "stats zeek", id: "stats-table" }, caption, header(view.columns, true, view.keys[0]?.map((k) => k === null) ?? []), tbody);
-    const download = el("button", { type: "button", id: "notice-download", textContent: "Download notice.log", title: "The same text as oxiwatch --rules writes" });
+    const download = el("button", { type: "button", id: "notice-download", textContent: "Download notice.log", title: downloadTitle("oxiwatch --rules") });
     download.disabled = !result.rows.length;
     download.addEventListener("click", () => {
       const url = URL.createObjectURL(new Blob([result.log], { type: "text/plain" }));
@@ -696,7 +735,7 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     });
-    const bar = el("p", { className: "bar" }, download, " ", el("span", { className: "hint", textContent: "Rules run on the logs of the Connections tab (crates/oxiwatch/rules/builtin.rules, the same file oxiwatch --rules reads). Click an alert to show the packets it counted." }));
+    const bar = el("p", { className: "bar" }, download, " ", el("span", { className: "hint", textContent: "Rules run on the logs of the frames chosen under Frames used (crates/oxiwatch/rules/builtin.rules, the same file oxiwatch --rules reads). Click an alert to show the packets it counted." }));
     const wrap = el("div", { className: "scroll", tabIndex: 0, role: "region", "aria-label": title }, table);
     body.replaceChildren(head, bar, wrap, more(idx.length, upto, draw) ?? "");
   }
@@ -977,6 +1016,11 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
   }
   type.addEventListener("change", () => start());
   interval.addEventListener("change", () => start());
+  $("stats-scope-choice").addEventListener("change", (e) => {
+    if (!scoped()) return;
+    scopes[tab] = e.target.value;
+    start();
+  });
   moreKind.addEventListener("change", () => start());
   for (const r of document.querySelectorAll("input[name=stats-metric]")) {
     r.addEventListener("change", () => { metric = r.value; if (shown?.data.kind === "io") draw(); });
