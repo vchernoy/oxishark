@@ -646,12 +646,15 @@ pub(super) fn neighbor_options(d: &[u8], reported: usize, kind: u8, f: &mut Fiel
     if !f.check(sizes, at) {
         return;
     }
+    // The option before is a DNS server list whose length leaves half an address (an even number
+    // of units): a zero-length option that ends the message right behind it is not shown.
+    let mut misfit = false;
     while at < reported && f.check(sizes, at + 2) {
         let (Some(ty), Some(units)) = (byte(d, at), byte(d, at + 1)) else {
             return;
         };
-        // An option of length zero is only shown when its eight bytes are captured.
-        if units == 0 && d.len() < at + 8 {
+        // An option of length zero is shown as far as its two bytes are captured.
+        if units == 0 && d.len() < at + 8 && misfit {
             return;
         }
         f.set("icmpv6.opt", 1);
@@ -662,6 +665,7 @@ pub(super) fn neighbor_options(d: &[u8], reported: usize, kind: u8, f: &mut Fiel
         }
         let end = at + usize::from(units) * 8;
         option_fields(ty, units, d.get(at..).unwrap_or_default(), f);
+        misfit = ty == 25 && units % 2 == 0;
         at = end;
         if !f.check(sizes, at) {
             return;
