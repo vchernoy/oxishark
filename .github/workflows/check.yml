@@ -1,0 +1,28 @@
+name: MCP command check
+# One-off check on this branch only; not meant for main.
+on:
+  push:
+    branches: [claude/mcp-powershell-check]
+permissions:
+  contents: read
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix: { os: [windows-2022, windows-2025] }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: |
+          cargo install --locked --path crates/oxishark-mcp
+          npm install -g --silent @anthropic-ai/claude-code
+          New-Item -ItemType Directory -Force "$HOME\captures" | Out-Null
+          Copy-Item web\examples\portscan.pcap "$HOME\captures\"
+      - shell: powershell
+        run: .github\check\mcp.ps1
+      - shell: pwsh
+        run: .github\check\mcp.ps1
