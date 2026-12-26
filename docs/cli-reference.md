@@ -940,6 +940,22 @@ none, `tcpdump`, and reads the packets from a pipe, so only that small program n
 looked up on `PATH` and in the usual directories for such programs, never in the current directory, and started
 without a shell. If neither is installed, or the right is missing, the message says what to do.
 
+An ordinary user usually has no right to capture:
+
+- **Linux:** run oxishark with `sudo`, and give the whole path. `sudo` does not look in `~/.local/bin`, where the install script
+  puts the programs, or in Homebrew's directory:
+
+  ```sh
+  sudo "$(command -v oxishark)" -i eth0 -f "tcp port 80" -T fields -e ip.src -e http.host
+  ```
+
+  Or give only the capture program the right, once, and do without `sudo` from then on:
+  `sudo setcap cap_net_raw,cap_net_admin=eip "$(command -v tcpdump)"`. For `dumpcap` on Debian and Ubuntu, `sudo dpkg-reconfigure
+  wireshark-common` offers that to the members of the `wireshark` group (`sudo usermod -a -G wireshark $USER`, then log in again).
+- **macOS:** `sudo oxishark -i en0 ...` works, or install ChmodBPF, which comes with the Wireshark package from wireshark.org.
+- **Windows:** install Wireshark together with Npcap, which its installer offers. An ordinary user can capture then, unless
+  the option that restricts Npcap to administrators was chosen; if it was, start the terminal as administrator.
+
 | Option | Meaning | With `tcpdump` only |
 | --- | --- | --- |
 | `-i <interface>` | a name, a number from `-D`, or `-` for a capture on standard input; several `-i` are possible | one interface, not `-` |
