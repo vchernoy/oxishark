@@ -258,6 +258,8 @@ pub(crate) struct Note {
     done: bool,
     /// The UDP header of the reassembled datagram.
     pub(crate) udp: Option<crate::udpconv::Header>,
+    /// A whole first fragment quoted in an ICMP error: its upper layers (recorded in the fields) go.
+    quoted: bool,
 }
 
 impl Note {
@@ -271,6 +273,19 @@ impl Note {
         })
     }
 
+    /// For a whole first fragment quoted in an ICMP error: nothing of it above IP.
+    pub(crate) fn quoted() -> Self {
+        Self {
+            quoted: true,
+            ..Self::default()
+        }
+    }
+
+    /// The note only cuts a quoted whole first fragment: its frame is not a fragment.
+    pub(crate) fn is_quoted_only(&self) -> bool {
+        self.quoted
+    }
+
     pub(crate) fn is_done(&self) -> bool {
         self.done
     }
@@ -278,6 +293,12 @@ impl Note {
     /// Replaces what the dissector made of the fragment: no upper layer unless the datagram is
     /// complete here.
     pub(crate) fn apply(&self, f: &mut Fields) {
+        if self.quoted {
+            if let Some((start, end)) = f.5.quoted_fragment {
+                f.cut_span(start, end);
+            }
+            return;
+        }
         // The lengths are those of this dissection: a plan that keeps fewer fields has fewer.
         let [v4, v6] = &f.5.defrag;
         let Some(h) = (if self.v6 { v6 } else { v4 }).as_deref().copied() else {
@@ -531,6 +552,24 @@ impl Note {
 #[allow(clippy::expect_used, clippy::indexing_slicing)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_quoted_note_cuts_the_recorded_span_and_is_no_fragment() {
+        let mut f = Fields::default();
+        f.set("ip.src", 1);
+        f.set("udp.srcport", 2);
+        f.set("icmp.checksum", 3);
+        f.5.quoted_fragment = Some(((1, 0, 0), (2, 0, 0)));
+        let note = Note::quoted();
+        assert!(note.is_quoted_only());
+        note.apply(&mut f);
+        let names: Vec<_> = f.0.iter().map(|(n, _)| *n).collect();
+        assert_eq!(names, ["ip.src", "icmp.checksum"]);
+        // Without a recorded span there is nothing to cut.
+        f.5.quoted_fragment = None;
+        note.apply(&mut f);
+        assert_eq!(f.0.len(), 2);
+    }
 
     /// The rules as they were first written down: everything is walked again for each fragment.
     fn reference(pieces: &[(Piece, Vec<u8>)]) -> Option<(Vec<u8>, Vec<Shown>)> {
