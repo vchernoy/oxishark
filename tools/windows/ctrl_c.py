@@ -90,6 +90,8 @@ class Runner:
                     if process.poll() is not None or time.monotonic() - start > LIMIT:
                         fail(f"{tool} {args}: the capture did not start")
                     time.sleep(0.02)
+                if stalled:
+                    time.sleep(2)  # Never ready: the pipes are full. Its console has to be there.
                 start = time.monotonic()
                 press(process.pid, keys)
                 code = process.wait(LIMIT)
@@ -181,7 +183,7 @@ def main():
         # Nobody reads the rows. As the capture cannot go on, the third key ends the process.
         wide = ["-T", "fields", *[x for n in ("eth.src", "ip.src", "ip.dst") for x in ("-e", n)]]
         code, _, err, _ = run.live(
-            "flush", "oxishark", "-l", *wide, keys=(3, 0.8, 0.8), stalled=True
+            "flush", "oxishark", "-l", *wide, keys=(0.3, 0.8, 0.8), stalled=True
         )
         if code != ENDED_BY_CTRL_C:
             fail("a third Ctrl+C with a stalled reader", hex(code), err)
