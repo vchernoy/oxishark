@@ -216,6 +216,45 @@ async function checkSamePorts(page) {
   }
 }
 
+/** A filter hiding the new SYN can create a row that is not a single TCP stream. */
+async function checkFilteredConnections(page) {
+  const file = join(root, "crates/oxiwatch/tests/data/conn_tcp_history.pcap");
+  await open(page, file);
+  const show = async (filter) => {
+    await page.fill("#filter", filter);
+    await page.press("#filter", "Escape");
+    await page.click("#tab-connections");
+    await page.waitForFunction((f) => document.getElementById("stats-body").dataset.key === `conn|${f}`, filter, { timeout: 60000 });
+    assert.equal(await page.locator("#stats-table tbody tr").count(), 1);
+    return page.locator("#stats-table tbody tr");
+  };
+  const ambiguous = await show("frame.number == 197 || frame.number == 201");
+  const unavailable = ambiguous.locator(".follow-row");
+  assert.ok(await unavailable.isDisabled(), "a filtered row crossing streams must not follow the first stream");
+  assert.match(await unavailable.getAttribute("aria-label"), /multiple or unidentified TCP streams/);
+  // Row packet navigation is still available.
+  const selector = await ambiguous.getAttribute("data-filter");
+  await ambiguous.click();
+  assert.equal(await page.inputValue("#filter"), selector);
+  assert.ok(!(await page.isVisible("#follow")), "row navigation is not a misleading Follow dialog");
+
+  const single = await show("frame.number == 201");
+  const scope = connectionScope(file, await single.getAttribute("data-filter"));
+  const available = single.locator(".follow-row");
+  assert.ok(await available.isEnabled(), "a row in only one stream remains followable");
+  assert.equal(await available.getAttribute("aria-label"), scope.title);
+  await available.click();
+  await shown(page, "ascii");
+  await page.click("#follow-filter");
+  const filter = `tcp.stream == ${scope.stream}${scope.suffix}`;
+  assert.equal(await page.inputValue("#filter"), filter);
+  assert.equal(count(file, filter), 1);
+  await page.waitForFunction(() => document.querySelector("#displayed").textContent.startsWith("1 of"), null, { timeout: 30000 });
+  await page.fill("#filter", "");
+  await page.press("#filter", "Escape");
+  console.log(`[${browserName}] filtered connection across two TCP streams is unavailable; a single-stream row still follows`);
+}
+
 async function checkPhone(browser) {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   page.on("pageerror", (e) => fail("page error", String(e)));
@@ -253,6 +292,7 @@ try {
   await checkInspector(page);
   await checkRows(page);
   await checkSamePorts(page);
+  await checkFilteredConnections(page);
   await page.close();
   await checkPhone(browser);
 } finally {

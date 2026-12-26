@@ -248,7 +248,14 @@ impl StatRun {
             }
             Stat::Conn(table) => {
                 if pass {
-                    table.frame_fields(fr, &fields);
+                    let stream = session
+                        .store
+                        .metas
+                        .get(i)
+                        .and_then(|m| session.store.notes.get(m.note))
+                        .and_then(super::notes::Stored::segment)
+                        .map(oxishark_core::Annotation::stream_number);
+                    table.frame_fields(fr, &fields, stream);
                     if table.len() > MAX_ROWS {
                         self.error = Some(format!(
                             "more than {MAX_ROWS} connections, narrow the filter"
@@ -259,11 +266,11 @@ impl StatRun {
         }
     }
 
-    fn result(&self, store: &Store) -> String {
+    fn result(&self) -> String {
         let mut out = String::from("{\"ok\":true,");
         match &self.stat {
             Stat::Phs(tree) => push_hierarchy(&mut out, tree),
-            Stat::Conn(watch) => watch.push_result(&mut out, store),
+            Stat::Conn(watch) => watch.push_result(&mut out),
             Stat::Problems(p) => p.push_result(&mut out),
             Stat::More(more) => {
                 if let Err(e) = more.push_result(&mut out) {
@@ -558,7 +565,7 @@ impl Session {
     #[must_use]
     pub fn stats_result(&self) -> String {
         match self.stats.as_ref() {
-            Some(r) if r.error.is_none() && r.next >= r.total => r.result(&self.store),
+            Some(r) if r.error.is_none() && r.next >= r.total => r.result(),
             Some(r) => failure(r.error.as_deref().unwrap_or("the pass is not finished")),
             None => failure("no statistics pass"),
         }

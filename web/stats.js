@@ -501,7 +501,11 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
       decorate?.(tr, data.selectors[i], data.tcp_targets?.[i] ?? null); // Follow this connection's stream
       tbody.append(tr);
     }
-    tbody.addEventListener("click", (e) => { const r = e.target.closest("tr"); if (r) select(r.dataset.filter); });
+    tbody.addEventListener("click", (e) => {
+      if (e.target.closest(".follow-row")) return;
+      const r = e.target.closest("tr");
+      if (r) select(r.dataset.filter);
+    });
     tbody.addEventListener("keydown", (e) => {
       const r = e.target.closest("tr");
       if (r && e.key === "Enter") { select(r.dataset.filter); e.preventDefault(); }

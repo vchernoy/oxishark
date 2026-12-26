@@ -380,8 +380,10 @@ row follows its two endpoints (`-z follow,tcp,<mode>,<a:p>,<b:q>`). A TCP Connec
 stream of that row, limited to its first and last frame, with reassembly starting within those bounds.
 OxiWatch can split rows on connection timeouts even when they belong to the same `tcp.stream`, so following
 just the number would include another row's payload. The dialog names the frame range and **Filter on this
-connection** selects that range of the numbered stream. If the index cannot identify a TCP stream, no Follow
-button is offered for that row rather than guessing by endpoints. UDP row handling is unchanged.
+connection** selects that range of the numbered stream. A statistics filter can hide a new SYN and group
+packets from multiple numbered TCP streams into one row. If any counted packet has a different or unknown
+stream, Follow is disabled rather than guessing: narrow the filter or follow an individual packet. UDP row
+handling is unchanged.
 
 The selection, the TCP reassembly (retransmissions, overlaps, segments out of order, holes declared lost) and the
 text are `oxishark_core::follow`'s, the code of the CLI, so the dialog and the download equal the CLI's output

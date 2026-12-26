@@ -185,7 +185,16 @@ export function setupFollow({ send, select }) {
     decorateRow(tr, selector, tcpTarget) {
       const row = rowTarget(selector ?? "", tcpTarget);
       const cell = tr.firstElementChild;
-      if (!row || !cell) return;
+      if (!cell) return;
+      // A filtered connection can cover more than one stream if the new SYN was hidden.
+      // Make the unavailable action explicit, but leave the ordinary row click available.
+      if (!row) {
+        if (tcpTarget === null && rowTarget(selector ?? "")?.proto === "tcp") {
+          const reason = "Follow unavailable: connection contains multiple or unidentified TCP streams. Narrow the filter or follow an individual packet.";
+          cell.prepend(el("button", { type: "button", className: "follow-row", disabled: true, title: reason, "aria-label": reason }));
+        }
+        return;
+      }
       // The label is drawn by CSS (::before): the cell's text stays the table's value.
       const b = el("button", { type: "button", className: "follow-row", title: `Follow ${row.title}`, "aria-label": `Follow ${row.title}` });
       b.addEventListener("click", (e) => { e.stopPropagation(); open(row); });
