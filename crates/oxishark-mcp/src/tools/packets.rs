@@ -2,9 +2,10 @@
 
 use super::Answer;
 use super::args::{Args, quoted, schema};
-use crate::answer::{CELL, Cursor, LONG_CELL, Table, begin};
+use crate::answer::{CELL, Cursor, LONG_CELL, Table, begin, within};
 use crate::files::Root;
 use crate::pass::{Limits, Pass};
+use crate::text::{head, visible};
 use oxishark_core::capture::{PacketInterface, RecordInfo};
 use oxishark_core::table::{self, field_values, is_supported_field};
 use oxishark_core::{Compat, Fields, Flows, Frame, Prefs};
@@ -178,16 +179,46 @@ fn no_field(name: &str) -> String {
     format!("no field {}; {hint}", quoted(name))
 }
 
-/// A value as JSON: a number when the field is one and it is written in decimal.
+/// A value as JSON: a number when the field is one and it is written in decimal, true or false when
+/// it is a flag.
 fn json_value(name: &str, text: &str) -> Value {
-    let is_number = registry::lookup(name)
-        .is_some_and(|f| matches!(f.ty, FieldType::Uint(_) | FieldType::Int8));
-    if is_number {
-        if let Some(n) = text.parse::<i64>().ok().filter(|n| n.to_string() == text) {
-            return n.into();
+    match (registry::lookup(name).map(|f| f.ty), text) {
+        (Some(FieldType::Bool), "True") => return true.into(),
+        (Some(FieldType::Bool), "False") => return false.into(),
+        (Some(FieldType::Uint(_) | FieldType::Int8), _) => {
+            if let Some(n) = text.parse::<i64>().ok().filter(|n| n.to_string() == text) {
+                return n.into();
+            }
         }
+        _ => {}
     }
     text.into()
+}
+
+/// The names of all fields that a packet can have, each flag of a header behind the field that has it.
+fn all_fields() -> Vec<&'static str> {
+    let mut flags = Vec::new();
+    registry::completions(|field, _, _| {
+        if registry::lookup(field).is_some_and(registry::FieldDef::is_header_flag) {
+            flags.push(field);
+        }
+    });
+    let mut names = vec![PROTOCOLS];
+    for name in table::COLUMNS.iter().copied() {
+        names.push(name);
+        let of = |f: &&str| {
+            f.strip_prefix(name)
+                .is_some_and(|rest| rest.starts_with('.'))
+        };
+        names.extend(flags.iter().copied().filter(of));
+        flags.retain(|f| !of(f));
+    }
+    names.extend(flags);
+    names.extend(CAPTURE_TIMES);
+    names.extend(RecordInfo::PACKET_COLUMNS);
+    let mut seen = std::collections::HashSet::new();
+    names.retain(|n| seen.insert(*n));
+    names
 }
 
 /// The values of a field in a frame: none, one, or a list.
@@ -279,7 +310,7 @@ pub(super) fn call(root: &Root, limits: &Limits, args: &Args<'_>) -> Answer {
         table.drop_unset(|_| false);
     }
     table.into_answer(&mut answer, is_text);
-    Ok(answer)
+    within(answer, bytes)
 }
 
 /// The message for a filter that is not understood, with the names that an unknown one looks like.
@@ -294,7 +325,7 @@ fn filter_error(filter: &str, error: &str) -> String {
     } else {
         format!("; similar: {}", near.join(", "))
     };
-    format!("filter: {error}{hint}")
+    format!("filter: {}{hint}", visible(head(error, 500)))
 }
 
 pub(super) fn one(root: &Root, limits: &Limits, args: &Args<'_>) -> Answer {
@@ -314,11 +345,7 @@ pub(super) fn one(root: &Root, limits: &Limits, args: &Args<'_>) -> Answer {
         if frame.number != number {
             continue;
         }
-        let names = std::iter::once(PROTOCOLS)
-            .chain(table::COLUMNS.iter().copied())
-            .chain(CAPTURE_TIMES)
-            .chain(RecordInfo::PACKET_COLUMNS)
-            .filter(|n| n.contains(part.as_str()));
+        let names = all_fields().into_iter().filter(|n| n.contains(&part));
         let columns = vec!["field".to_owned(), "value".to_owned()];
         let mut table = Table::new(columns, limit, bytes.saturating_sub(500), LONG_CELL);
         let (mut at, mut more) = (0, false);
@@ -337,7 +364,7 @@ pub(super) fn one(root: &Root, limits: &Limits, args: &Args<'_>) -> Answer {
         let mut answer = begin(None, next);
         answer.insert("frame".into(), number.into());
         table.into_answer(&mut answer, |c| c == "value");
-        return Ok(answer);
+        return within(answer, bytes);
     }
     Err(match pass.problem() {
         Some(problem) => format!("frame {number} was not reached: {problem}"),
@@ -369,6 +396,8 @@ mod tests {
     fn numbers_and_texts() {
         assert_eq!(json_value("tcp.dstport", "80"), json!(80));
         assert_eq!(json_value("tcp.flags", "0x0002"), json!("0x0002"));
+        assert_eq!(json_value("http.request", "True"), json!(true));
+        assert_eq!(json_value("http.host", "True"), json!("True"));
         assert_eq!(json_value("ip.src", "10.0.0.1"), json!("10.0.0.1"));
     }
 }

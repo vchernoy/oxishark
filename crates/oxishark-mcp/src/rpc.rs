@@ -245,20 +245,20 @@ impl Server {
         (!cancelled.load(Ordering::Relaxed)).then(|| respond(id, result))
     }
 
-    /// Answers a message or a batch of them (`2025-03-26` has batches).
-    #[must_use]
-    pub fn answer_all(&self, message: &Value, cancelled: &Arc<AtomicBool>) -> Option<Value> {
+    /// Answers a message or a batch of them (`2025-03-26` has batches), each with what cancels it.
+    fn answer_all(&self, message: &Value, flags: &Flags) -> Option<Value> {
+        let one = |m: &Value| {
+            let flag = m.get("id").and_then(|id| flags.get(&id.to_string()));
+            self.answer(m, &flag.cloned().unwrap_or_default())
+        };
         let Value::Array(batch) = message else {
-            return self.answer(message, cancelled);
+            return one(message);
         };
         if batch.is_empty() {
             let failure = Failure::new(INVALID_REQUEST, "Invalid request");
             return Some(respond(&Value::Null, Err(failure)));
         }
-        let answers: Vec<Value> = batch
-            .iter()
-            .filter_map(|m| self.answer(m, cancelled))
-            .collect();
+        let answers: Vec<Value> = batch.iter().filter_map(one).collect();
         (!answers.is_empty()).then_some(Value::Array(answers))
     }
 }
@@ -298,8 +298,10 @@ fn line(input: &mut impl BufRead) -> io::Result<Option<Line>> {
     })
 }
 
-/// The calls that wait or run, by their ids, with what cancels them.
-type Waiting = Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>;
+/// What cancels the requests with these ids.
+type Flags = HashMap<String, Arc<AtomicBool>>;
+/// The calls that wait or run.
+type Waiting = Arc<Mutex<Flags>>;
 
 fn locked<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
@@ -343,16 +345,16 @@ pub fn serve(
     let server = Arc::new(server);
     let output = Arc::new(Mutex::new(output));
     let waiting = Waiting::default();
-    let (calls, queue) = mpsc::channel::<(Value, Arc<AtomicBool>)>();
+    let (calls, queue) = mpsc::channel::<(Value, Flags)>();
     let (done, finished) = mpsc::channel::<io::Result<()>>();
     let worker = {
         let (server, output, waiting) = (server.clone(), output.clone(), waiting.clone());
         move || {
-            for (message, cancelled) in queue {
-                let answer = server.answer_all(&message, &cancelled);
+            for (message, flags) in queue {
+                let answer = server.answer_all(&message, &flags);
                 let mut waiting = locked(&waiting);
-                for id in ids(&message) {
-                    waiting.remove(&id);
+                for id in flags.keys() {
+                    waiting.remove(id);
                 }
                 drop(waiting);
                 // Cancelled between the answer and here: too late, which the client has to expect.
@@ -398,25 +400,26 @@ pub fn serve(
             }
             continue;
         }
-        let cancelled = Arc::<AtomicBool>::default();
         if !is_call(&message) {
-            if let Some(answer) = server.answer_all(&message, &cancelled) {
+            if let Some(answer) = server.answer_all(&message, &Flags::new()) {
                 send(&output, &answer)?;
             }
             continue;
         }
         let mut waits = locked(&waiting);
-        if waits.len() >= MAX_WAITING {
+        let flags: Flags = ids(&message)
+            .into_iter()
+            .map(|id| (id, Arc::default()))
+            .collect();
+        if waits.len() + flags.len() > MAX_WAITING {
             drop(waits);
             let id = message.get("id").unwrap_or(&Value::Null);
             refuse(id, INTERNAL, "too many calls are waiting")?;
             continue;
         }
-        for id in ids(&message) {
-            waits.insert(id, cancelled.clone());
-        }
+        waits.extend(flags.clone());
         drop(waits);
-        if calls.send((message, cancelled)).is_err() {
+        if calls.send((message, flags)).is_err() {
             break;
         }
     }

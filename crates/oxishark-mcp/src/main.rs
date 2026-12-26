@@ -16,7 +16,7 @@ const VERSION: &str = concat!(
 );
 
 const USAGE: &str = "\
-usage: oxishark-mcp --root <folder> [--timeout <seconds>] [--max-bytes <MiB>]
+usage: oxishark-mcp --root <folder> [--timeout <seconds>] [--max-mib <MiB>]
        oxishark-mcp --root <folder> call <tool> [<arguments as a JSON object>]
 
 An MCP server on the standard input and output for the packet captures (pcap, pcapng, also
@@ -27,7 +27,7 @@ them on to a language model in the cloud.
 
   --root <folder>      the folder with the captures
   --timeout <seconds>  stop reading a capture after this time and answer with what was read (default 60)
-  --max-bytes <MiB>    the same after this many MiB of packets, decompressed (default 65536)
+  --max-mib <MiB>      the same after this many MiB of packets, decompressed (default 65536)
   call <tool>          answer one call and exit, for scripts and tests; without a name, list the tools
   -v, --version        print the version and the commit it was built from
   -h, --help           show this help";
@@ -62,7 +62,7 @@ fn parse(args: &mut impl Iterator<Item = String>) -> Result<Options, String> {
             "-v" | "--version" => o.command = Command::Version,
             "--root" => o.root = Some(value()?),
             "--timeout" => o.limits.time = Duration::from_secs(number(value()?)?.min(86_400)),
-            "--max-bytes" => o.limits.bytes = number(value()?)?.saturating_mul(1 << 20),
+            "--max-mib" => o.limits.bytes = number(value()?)?.saturating_mul(1 << 20),
             "call" => {
                 o.command = Command::Call(args.next(), args.next());
                 if let Some(more) = args.next() {
@@ -110,7 +110,15 @@ fn main() -> ExitCode {
         eprintln!("oxishark-mcp: {message}");
         ExitCode::from(1)
     };
-    let o = match parse(&mut std::env::args().skip(1)) {
+    let args: Result<Vec<String>, _> = std::env::args_os()
+        .skip(1)
+        .map(std::ffi::OsString::into_string)
+        .collect();
+    let args = match args {
+        Ok(args) => args,
+        Err(e) => return fail(format!("{} is no UTF-8", e.to_string_lossy())),
+    };
+    let o = match parse(&mut args.into_iter()) {
         Ok(o) => o,
         Err(e) => return fail(format!("{e}\n{USAGE}")),
     };

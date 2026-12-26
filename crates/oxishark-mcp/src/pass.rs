@@ -1,5 +1,5 @@
-//! One reading of a capture, with limits: time, size after decompression, and a client that no longer
-//! wants the answer.
+//! One reading of a capture, with limits: time, size after decompression, memory, and a client that no
+//! longer wants the answer.
 
 use crate::files::Opened;
 use oxishark_core::Compat;
@@ -13,6 +13,18 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+/// How many bytes the memory of the program may grow while a capture is read, where the system tells
+/// it (Linux). Making the answer can take about as much again.
+const MAX_GROWTH: u64 = 1 << 30;
+
+/// The memory of the program in bytes, on Linux.
+fn memory() -> Option<u64> {
+    let text = std::fs::read_to_string("/proc/self/statm").ok()?;
+    let pages: u64 = text.split(' ').nth(1)?.parse().ok()?;
+    // Pages can be larger than 4 KiB, and are never smaller.
+    Some(pages * 4096)
+}
+
 /// The limits of a call.
 #[derive(Debug, Clone)]
 pub struct Limits {
@@ -20,6 +32,9 @@ pub struct Limits {
     pub time: Duration,
     /// How many bytes of packets it may read, after decompression.
     pub bytes: u64,
+    /// How many connections are kept. A capture that was made to do harm has millions in a few
+    /// megabytes, compressed.
+    pub connections: usize,
     /// Set when the client has cancelled the call.
     pub cancelled: Arc<AtomicBool>,
 }
@@ -29,6 +44,7 @@ impl Default for Limits {
         Self {
             time: Duration::from_secs(60),
             bytes: 64 << 30,
+            connections: 1_500_000,
             cancelled: Arc::default(),
         }
     }
@@ -39,6 +55,8 @@ impl Default for Limits {
 enum Stop {
     Time,
     Bytes,
+    Memory,
+    Connections,
     Cancelled,
 }
 
@@ -77,6 +95,8 @@ pub struct Pass {
     stop: Rc<Cell<Option<Stop>>>,
     frames: u64,
     bytes: u64,
+    /// The memory at the beginning.
+    memory: Option<u64>,
 }
 
 impl Pass {
@@ -104,6 +124,7 @@ impl Pass {
             stop,
             frames: 0,
             bytes: 0,
+            memory: memory(),
         })
     }
 
@@ -118,6 +139,12 @@ impl Pass {
                 self.stop.set(Some(Stop::Cancelled));
             } else if Instant::now() >= self.until {
                 self.stop.set(Some(Stop::Time));
+            } else if self.frames % 8192 == 0 {
+                if let (Some(before), Some(now)) = (self.memory, memory()) {
+                    if now.saturating_sub(before) > MAX_GROWTH {
+                        self.stop.set(Some(Stop::Memory));
+                    }
+                }
             }
         }
         if self.bytes > self.limits.bytes {
@@ -143,6 +170,30 @@ impl Pass {
         }
     }
 
+    /// Ends the reading when there are too many connections to keep.
+    pub fn connections(&self, seen: usize) {
+        if seen > self.limits.connections && self.stop.get().is_none() {
+            self.stop.set(Some(Stop::Connections));
+        }
+    }
+
+    /// Whether the client still wants the answer; to be asked during work after the reading.
+    ///
+    /// # Errors
+    /// When it has cancelled the call.
+    pub fn wanted(&self) -> Result<(), String> {
+        if self.limits.cancelled.load(Ordering::Relaxed) {
+            return Err("cancelled".into());
+        }
+        Ok(())
+    }
+
+    /// Whether another reading of the same file would stop at the same frame.
+    #[must_use]
+    pub fn repeatable(&self) -> bool {
+        !matches!(self.stop.get(), Some(Stop::Time | Stop::Memory))
+    }
+
     /// Why the capture was not read to its end, if so: a limit, or a file that is cut short or damaged.
     #[must_use]
     pub fn problem(&self) -> Option<String> {
@@ -154,7 +205,14 @@ impl Pass {
                     "stopped after {seconds} s and {frames} frames (--timeout)"
                 ))
             }
-            Some(Stop::Bytes) => Some(format!("stopped after {frames} frames (--max-bytes)")),
+            Some(Stop::Bytes) => Some(format!("stopped after {frames} frames (--max-mib)")),
+            Some(Stop::Memory) => Some(format!(
+                "stopped after {frames} frames: it takes too much memory"
+            )),
+            Some(Stop::Connections) => Some(format!(
+                "stopped after {frames} frames and {} connections, the most that are kept",
+                self.limits.connections
+            )),
             Some(Stop::Cancelled) => Some("cancelled".into()),
             None => self.reader.report().map(|r| r.message),
         }

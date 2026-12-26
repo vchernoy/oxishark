@@ -66,17 +66,23 @@ impl Totals {
     }
 }
 
-/// A table inside the summary: `{"columns": [..], "rows": [..]}`.
+/// A table inside the summary: `{"columns": [..], "rows": [..]}`, and `"more": true` when it has more
+/// rows than are shown.
 /// The columns `msg` and `sub` of alerts can name what the packets say.
 fn table_of(columns: &[&str], rows: impl Iterator<Item = Vec<Value>>, most: usize) -> Value {
     let columns = columns.iter().map(|c| (*c).to_owned()).collect();
     let mut table = Table::new(columns, most, BYTES.1 / 8, CELL);
+    let mut more = false;
     for row in rows {
         if !table.push(row) {
+            more = true;
             break;
         }
     }
     let mut m = Map::new();
+    if more {
+        m.insert("more".into(), true.into());
+    }
     table.into_answer(&mut m, |c| matches!(c, "msg" | "sub"));
     Value::Object(m)
 }
@@ -179,8 +185,11 @@ pub(super) fn call(root: &Root, limits: &Limits, args: &Args<'_>) -> Answer {
             *first = at.min(*first);
             *last = at.max(*last);
         }
+        pass.connections(logs.len());
     }
+    pass.wanted()?;
     let (conns, outputs) = logs.finish_with_conns();
+    pass.wanted()?;
     let mut answer = begin(pass.problem().as_deref(), None);
     answer.insert("capture".into(), json!({"name": name, "file_bytes": size}));
     answer.insert("totals".into(), totals.write());

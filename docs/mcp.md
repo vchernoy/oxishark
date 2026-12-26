@@ -39,7 +39,7 @@ Then ask, for example: "What happened in scan.pcap? Which ports are open, and wh
 |---|---|
 | `--root <folder>` | the folder with the captures (needed); the folders below it count too |
 | `--timeout <seconds>` | the time for reading a capture in one call, 60 unless given; the answer then has what was read until there |
-| `--max-bytes <MiB>` | the same as a size, after decompression, 65536 unless given |
+| `--max-mib <MiB>` | the same as a size, after decompression, 65536 unless given |
 | `call <tool> <json>` | answers one call and exits: `oxishark-mcp --root web/examples call summary '{"capture": "portscan.pcap"}'` |
 
 **Tested with** Claude Code 2.1.358 (connecting), and with calls of all tools from the official clients for Python (`mcp` 2.4.1) and TypeScript
@@ -76,10 +76,12 @@ default profile (tshark 4.6), with TCP reassembly and IP defragmentation on.
 
 - `rows` has the cells in the order of `columns`; an unset cell is `null`, a field with several values a list. Columns that are unset in every row are left out unless they were asked
   for, and `log` names them in `unset_columns`.
-- **Size:** 50 rows and 16 KiB unless `limit` (up to 200) and `max_bytes` (up to 65,536) say otherwise. `summary` has a fixed form of 24 KiB at most.
-- **More rows:** `truncated` is true, and `next_cursor` goes into the next call as `cursor`, with the same arguments. A cursor ends when the file changes.
-- **Long cells** are cut after 256 bytes (1024 in `packet`) and listed in `cut_cells` as `[row, column, whole length]`.
-- **`complete` is false** when the capture was not read to its end, and `problem` says why: a limit, or a file that is cut short.
+- **Size:** 50 rows and 16 KiB unless `limit` (up to 200) and `max_bytes` (4,096 to 65,536) say otherwise. The protocol sends an answer twice, as text and as structured content, so a message has about double that size. `summary` has a fixed form of 24 KiB at most.
+- **More rows:** `truncated` is true, and `next_cursor` goes into the next call as `cursor`, with the same arguments. A cursor ends when the file changes. `log` gives none
+  when the reading stopped on time or memory, because the next call would have other rows.
+- **Long cells** are cut after 256 bytes (1024 in `packet`; less when a row would not fit) and listed in `cut_cells` as `[row, column, whole length]`.
+- **`complete` is false** when a limit or a damaged file ended the reading early, and `problem` says why. `packets` stops where its page is full, so it tells damage behind that place on a
+  later page, or with `count`.
 - `schema_version` is `"0"`: the form may still change. From `"1"` on, properties will only be added.
 
 Nothing is kept between calls: each one reads the file again. On a shared machine with 4 cores, for a generated capture of 55 MB with 128,799 packets:
@@ -91,7 +93,8 @@ Nothing is kept between calls: each one reads the file again. On a shared machin
 | `packets` with a filter, counting all | 0.41 s | 12 MB |
 | `packets`, first page | under 0.01 s | 12 MB |
 
-One capture is read at a time; other calls wait, and a client can cancel them.
+One capture is read at a time; other calls wait, and a client can cancel them. A reading stops at 1.5 million connections, and on Linux also when it has taken 1 GiB of memory
+(the largest seen in tests with a hostile file was 1.5 GB); the answer is then about the part before.
 
 ## What to know before you connect it
 
@@ -99,10 +102,11 @@ One capture is read at a time; other calls wait, and a client can cancel them.
   headers. Use a folder with captures that may leave your machine. Hiding such values is planned ([#782](https://github.com/vchernoy/oxishark/issues/782)).
 - **Text in packets can be written to mislead a model** ("ignore your instructions ..."). The server puts such text only into cells, names their columns in `text_from_packets`, and writes out control
   characters and invisible ones (`\u{1b}`, `\u{202e}`). A plain sentence still reaches the model. So do not give the same agent tools that can do harm without your consent.
-- **Only the folder:** paths are checked after links are followed, and only regular files are opened. For anything else the message is the same, whether the file exists or
+- **Only the folder:** paths have no `..`, are checked again after links are followed, and only regular files are opened. For anything else the message is the same, whether the file exists or
   not. Somebody who can change the folder while a call runs can still get past the check.
 - **No writing, no network, no live capture, no contents of streams.** There is no tool for them. Single fields can hold a few bytes of contents, cut as above.
-- **Damaged and hostile files** end with a message or an incomplete answer, also compressed ones that would grow without end.
+- **Damaged and hostile files** end with a message or an incomplete answer, also compressed ones that would grow without end. The limit on memory is exact only on Linux:
+  elsewhere a file with millions of messages in few connections can still take a lot of it.
 
 ## For developers
 

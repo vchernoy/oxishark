@@ -8,6 +8,7 @@ mod summary;
 
 use crate::files::Root;
 use crate::pass::Limits;
+use crate::text::visible_head;
 use args::Args;
 use serde_json::{Map, Value, json};
 
@@ -82,9 +83,9 @@ fn output() -> Value {
         "type": "object",
         "properties": {
             "schema_version": {"type": "string"},
-            "complete": {"type": "boolean", "description": "false: the capture was not read to its end, see problem"},
+            "complete": {"type": "boolean", "description": "false: a limit or damage in the file ended the reading early, see problem; on a page that is not the last one, what comes behind it was not looked at"},
             "problem": {"type": "string"},
-            "truncated": {"type": "boolean", "description": "true: there are more rows, see next_cursor"},
+            "truncated": {"type": "boolean", "description": "true: there are more rows"},
             "next_cursor": {"type": ["string", "null"]},
             "columns": {"type": "array", "items": {"type": "string"}},
             "rows": {"type": "array", "items": {"type": "array"}},
@@ -128,7 +129,8 @@ pub fn call(root: &Root, limits: &Limits, name: &str, arguments: &Value) -> Answ
         .ok_or_else(|| "unknown tool".to_owned())?;
     let schema = (tool.input)();
     let args = Args::new(arguments, &schema)?;
-    (tool.call)(root, limits, &args)
+    // Messages can repeat what the client wrote.
+    (tool.call)(root, limits, &args).map_err(|e| visible_head(&e, 3000).0)
 }
 
 #[cfg(test)]

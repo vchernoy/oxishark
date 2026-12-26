@@ -10,6 +10,11 @@ fn is_hidden(c: char) -> bool {
     c.is_control()
         || matches!(c,
             '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}'
+            | '\u{600}'..='\u{605}' | '\u{6dd}' | '\u{70f}' | '\u{890}' | '\u{891}' | '\u{8e2}'
+            | '\u{2800}' | '\u{110bd}' | '\u{110cd}'
+            | '\u{13430}'..='\u{1345f}'
+            | '\u{1bca0}'..='\u{1bca3}'
+            | '\u{1d173}'..='\u{1d17a}'
             | '\u{180b}'..='\u{180f}'
             | '\u{200b}'..='\u{200f}'
             | '\u{2028}'..='\u{202e}'
@@ -37,6 +42,26 @@ pub fn visible(text: &str) -> Cow<'_, str> {
     Cow::Owned(out)
 }
 
+/// The beginning of a text with hidden characters written out, at most `max` bytes of the result, and
+/// whether something was cut.
+#[must_use]
+pub fn visible_head(text: &str, max: usize) -> (String, bool) {
+    let mut out = String::new();
+    for c in text.chars() {
+        let before = out.len();
+        if is_hidden(c) {
+            let _ = write!(out, "\\u{{{:x}}}", u32::from(c));
+        } else {
+            out.push(c);
+        }
+        if out.len() > max {
+            out.truncate(before);
+            return (out, true);
+        }
+    }
+    (out, false)
+}
+
 /// The beginning of a text, at most `max` bytes of it.
 #[must_use]
 pub fn head(text: &str, max: usize) -> &str {
@@ -62,6 +87,14 @@ mod tests {
             visible("\u{202e}x\u{200b}\u{e0041}"),
             "\\u{202e}x\\u{200b}\\u{e0041}"
         );
+    }
+
+    #[test]
+    fn a_visible_head_counts_what_is_written_out() {
+        assert_eq!(visible_head("abc", 3), ("abc".into(), false));
+        assert_eq!(visible_head("a\x1bbc", 7), ("a\\u{1b}".into(), true));
+        assert_eq!(visible_head("a\x1bbc", 6), ("a".into(), true));
+        assert_eq!(visible_head("caf\u{e9}", 4), ("caf".into(), true));
     }
 
     #[test]

@@ -290,7 +290,7 @@ fn answers_keep_to_their_size() {
             let a =
                 ask(&root, "summary", &json!({"capture": name})).unwrap_or_else(|e| panic!("{e}"));
             assert!(a.to_string().len() < 24 * 1024, "{name}");
-            for bytes in [1024, 16 * 1024] {
+            for bytes in [4096, 16 * 1024] {
                 let one = ask(
                     &root,
                     "packet",
@@ -298,9 +298,7 @@ fn answers_keep_to_their_size() {
                 );
                 // An empty capture has no first frame.
                 if let Ok(a) = one {
-                    // One row is always there, however long.
-                    let one_row = a["rows"].as_array().is_some_and(|r| r.len() == 1);
-                    assert!(one_row || a.to_string().len() <= bytes, "{name} {bytes}");
+                    assert!(a.to_string().len() <= bytes, "{name} {bytes}");
                 }
                 let a = ask(
                     &root,
@@ -440,6 +438,11 @@ fn nothing_outside_the_folder() {
             .expect("name")
     );
     let whole = secret.to_str().expect("UTF-8");
+    let around = format!(
+        "{}/../{}/in.pcap",
+        outside.0.display(),
+        dir.0.file_name().and_then(|n| n.to_str()).expect("name")
+    );
     let mut messages = BTreeSet::new();
     for name in [
         up.as_str(),
@@ -451,13 +454,16 @@ fn nothing_outside_the_folder() {
         "sub",
         "",
         "in.pcap\0",
+        // Would tell whether the folder in the middle is there.
+        "sub/../in.pcap",
+        around.as_str(),
     ] {
         let e = ask(&root, "summary", &json!({"capture": name})).expect_err(name);
         messages.insert(e.split('"').next_back().unwrap_or_default().to_owned());
     }
     // The same message for what is not there and what is not allowed.
     assert_eq!(messages.len(), 1, "{messages:?}");
-    assert!(ask(&root, "summary", &json!({"capture": "sub/../in.pcap"})).is_ok());
+    assert!(ask(&root, "summary", &json!({"capture": "./sub/b.pcap"})).is_ok());
     // A whole path is fine when it leads inside.
     let own = root.path().join("in.pcap");
     assert!(ask(&root, "summary", &json!({"capture": own.to_str()})).is_ok());
@@ -555,4 +561,119 @@ fn a_bomb_stops_at_the_time_limit() {
         Ok(a) => assert_eq!(a["complete"], false, "{a:?}"),
         Err(e) => assert!(e.contains("bomb.pcapng.gz"), "{e}"),
     }
+}
+
+/// Answers keep to their size also when the capture and the question are made to break it.
+#[test]
+fn hostile_sizes() {
+    let dir = Scratch::new("sizes");
+    let odd = "\u{1b}\u{202e}\\\"".repeat(600);
+    let request = format!(
+        "GET /{odd} HTTP/1.1\r\nHost: {odd}\r\nReferer: {odd}\r\nUser-Agent: {odd}\r\nCookie: {odd}\r\n\r\n"
+    );
+    dir.write("x.pcap", &http(request.as_bytes()));
+    let fields = ["http.host", "http.request.uri"];
+    let same = "conn_state == service or ".repeat(300) + "duration > 0";
+    for bytes in [4096, 16 * 1024] {
+        for (tool, mut arguments) in [
+            ("packets", json!({"filter": "http", "fields": fields})),
+            ("packet", json!({"frame": 4})),
+            ("log", json!({"log": "http"})),
+            (
+                "log",
+                json!({"log": "http", "group_by": ["host", "uri", "referrer", "user_agent"]}),
+            ),
+            ("log", json!({"log": "conn", "where": same})),
+        ] {
+            arguments["capture"] = "x.pcap".into();
+            arguments["max_bytes"] = bytes.into();
+            let a = ask(&dir.root(), tool, &arguments).unwrap_or_else(|e| panic!("{tool}: {e}"));
+            assert!(
+                a.to_string().len() <= bytes,
+                "{tool} {bytes}: {}",
+                a.to_string().len()
+            );
+            assert!(
+                a["rows"].as_array().is_some_and(|r| !r.is_empty()),
+                "{tool}: {a}"
+            );
+        }
+    }
+    let wrong = json!({"capture": "x.pcap", "log": "conn", "where": format!("proto == \"{odd}")});
+    let e = ask(&dir.root(), "log", &wrong).expect_err("no closing quote");
+    assert!(e.len() < 3000 && !e.contains(['\u{1b}', '\u{202e}']), "{e}");
+}
+
+/// A capture with very many connections does not take all the memory.
+#[test]
+fn many_connections() {
+    let dir = Scratch::new("many");
+    let mut one = segment(true, 2, 1, 0, b"");
+    let frames: Vec<Vec<u8>> = (0u16..600)
+        .map(|port| {
+            one[34..36].copy_from_slice(&port.to_be_bytes());
+            one.clone()
+        })
+        .collect();
+    dir.write("a.pcap", &pcap(&frames));
+    let limits = Limits {
+        connections: 100,
+        ..Limits::default()
+    };
+    for (tool, arguments) in [
+        ("summary", json!({"capture": "a.pcap"})),
+        (
+            "log",
+            json!({"capture": "a.pcap", "log": "conn", "limit": 1}),
+        ),
+    ] {
+        let a = Value::Object(tools::call(&dir.root(), &limits, tool, &arguments).expect("answer"));
+        assert_eq!(a["complete"], false, "{tool}");
+        assert!(
+            a["problem"]
+                .as_str()
+                .is_some_and(|p| p.contains("100 connections")),
+            "{a}"
+        );
+        // The same place each time, so the pages fit together.
+        assert_eq!(a["next_cursor"].is_null(), tool == "summary");
+    }
+}
+
+/// A row leads to its packets with a whole filter, or with none.
+#[test]
+fn a_filter_is_never_cut() {
+    let root = Root::new(&repository().join("crates/oxiwatch/tests/data")).expect("root");
+    let a = ask(
+        &root,
+        "log",
+        &json!({"capture": "zeek_dhcp.pcap", "log": "dhcp", "fields": "uids,packet_filter"}),
+    )
+    .expect("answer");
+    let mut long = 0;
+    for row in a["rows"].as_array().expect("rows") {
+        if let Some(filter) = row[1].as_str() {
+            long += usize::from(filter.len() > 256);
+            let packets = json!({"capture": "zeek_dhcp.pcap", "filter": filter, "limit": 1});
+            ask(&root, "packets", &packets).unwrap_or_else(|e| panic!("{e}"));
+        }
+    }
+    assert!(long > 0, "{a}");
+}
+
+/// The flags inside a header are fields of the packet, and true or false like all others.
+#[test]
+fn flags() {
+    let a = answer(
+        "packet",
+        &json!({"capture": "varied.pcap", "frame": 1, "names": "tcp.flags"}),
+    );
+    let rows = a["rows"].as_array().expect("rows");
+    assert!(rows.contains(&json!(["tcp.flags.syn", true])), "{a}");
+    assert!(rows.contains(&json!(["tcp.flags.ack", false])), "{a}");
+    let a = answer(
+        "packets",
+        &json!({"capture": "varied.pcap", "filter": "http.request", "fields": "http.request,tcp.flags.syn", "limit": 1.0}),
+    );
+    assert_eq!(a["rows"], json!([[true, false]]));
 }

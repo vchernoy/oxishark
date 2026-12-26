@@ -244,9 +244,24 @@ fn a_call_can_be_cancelled_and_others_go_on() {
         (&r["id"], &r["result"]["isError"]),
         (&json!(4), &json!(false))
     );
+    // One of a batch (which clients of 2025-03-26 may send); a batch that is too long is refused.
+    c.send(&json!([
+        call(6, "summary", json!({"capture": "large.pcap"})),
+        call(7, "packets", json!({"capture": "large.pcap", "limit": 1}))
+    ]));
+    c.send(
+        &json!({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 6}}),
+    );
+    let r = c.read();
+    assert_eq!(r.as_array().map(Vec::len), Some(1), "{r}");
+    assert_eq!(r[0]["id"], 7);
+    let many: Vec<Value> = (0..100)
+        .map(|id| call(id, "list_captures", json!({})))
+        .collect();
+    assert_eq!(c.ask(&json!(many))["error"]["code"], -32603);
     c.end();
 
-    let mut c = Client::new(&dir, &["--max-bytes", "1"]);
+    let mut c = Client::new(&dir, &["--max-mib", "1"]);
     let r = c.modern(
         1,
         "tools/call",
@@ -257,7 +272,7 @@ fn a_call_can_be_cancelled_and_others_go_on() {
     assert!(
         r["problem"]
             .as_str()
-            .is_some_and(|p| p.contains("--max-bytes")),
+            .is_some_and(|p| p.contains("--max-mib")),
         "{r}"
     );
     assert!(

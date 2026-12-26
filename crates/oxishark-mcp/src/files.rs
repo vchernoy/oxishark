@@ -2,7 +2,7 @@
 
 use std::fs::File;
 use std::io::Read as _;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 /// How deep [`Root::list`] goes, and how many directory entries it looks at.
@@ -95,7 +95,8 @@ impl Root {
         &self.0
     }
 
-    /// Opens a capture. `name` is a path below the folder, or a whole path that leads there.
+    /// Opens a capture. `name` is a path below the folder without `..`, or the folder's own whole path
+    /// with such a path behind it.
     ///
     /// # Errors
     /// One message for everything that is not a regular file inside, so that nothing is told about
@@ -106,7 +107,18 @@ impl Root {
             let name = crate::text::visible(crate::text::head(name, 200)).into_owned();
             format!("no capture \"{name}\" in the folder (list_captures gives the names)")
         };
-        let real = self.0.join(name).canonicalize().map_err(|_| none())?;
+        // By its text first: following a path through a folder outside would tell whether that is there.
+        let path = Path::new(name);
+        let inside = if path.is_absolute() {
+            path.strip_prefix(&self.0).map_err(|_| none())?
+        } else {
+            path
+        };
+        let plain = |c| matches!(c, Component::Normal(_) | Component::CurDir);
+        if !inside.components().all(plain) {
+            return Err(none());
+        }
+        let real = self.0.join(inside).canonicalize().map_err(|_| none())?;
         let below = real.strip_prefix(&self.0).map_err(|_| none())?;
         let is_file = |m: std::io::Result<std::fs::Metadata>| m.is_ok_and(|m| m.is_file());
         // Before opening, too: opening a named pipe would wait for its writer.

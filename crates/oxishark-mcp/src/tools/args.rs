@@ -69,7 +69,13 @@ impl<'a> Args<'a> {
             return Ok(None);
         };
         // Some clients send every argument as text.
-        let number = value.as_u64().or_else(|| value.as_str()?.parse().ok());
+        let number = value.as_u64().or_else(|| match value {
+            Value::String(s) => s.parse().ok(),
+            // 50.0 is a whole number, too.
+            v => format!("{:.0}", v.as_f64().filter(|f| f.fract() == 0.0)?)
+                .parse()
+                .ok(),
+        });
         number
             .map(Some)
             .ok_or_else(|| format!("{name} has to be a whole number"))
@@ -84,7 +90,7 @@ impl<'a> Args<'a> {
         }
     }
 
-    /// A list of texts; one text counts as a list, with commas between its parts.
+    /// A list of texts, each once; one text counts as a list, with commas between its parts.
     pub(super) fn list(&self, name: &str) -> Result<Vec<&'a str>, String> {
         let list: Option<Vec<&str>> = match self.get(name) {
             None => Some(Vec::new()),
@@ -97,7 +103,9 @@ impl<'a> Args<'a> {
             Some(Value::Array(a)) => a.iter().map(Value::as_str).collect(),
             Some(_) => None,
         };
-        let list = list.ok_or_else(|| format!("{name} has to be a list of strings"))?;
+        let mut list = list.ok_or_else(|| format!("{name} has to be a list of strings"))?;
+        let mut seen = std::collections::HashSet::new();
+        list.retain(|s| seen.insert(*s));
         if list.len() > MAX_LIST {
             return Err(format!("{name} has more than {MAX_LIST} entries"));
         }
@@ -158,8 +166,7 @@ mod tests {
         let e = Args::new(&bad, &schema).err().unwrap();
         assert!(e.contains("\"wher\"") && e.contains("where"), "{e}");
         assert!(Args::new(&json!([1]), &schema).is_err());
-        let v =
-            json!({"limit": 9999, "max_bytes": "5", "fields": "a, b,", "where": 3, "cursor": null});
+        let v = json!({"limit": 9999, "max_bytes": "5", "fields": "a, b,a,", "where": 3, "cursor": null});
         let a = Args::new(&v, &schema).unwrap();
         assert_eq!(a.bounds(), Ok((ROWS.1, LEAST_BYTES)));
         assert_eq!(a.list("fields").unwrap(), ["a", "b"]);

@@ -2,9 +2,10 @@
 
 use super::Answer;
 use super::args::{Args, quoted, schema};
-use crate::answer::{CELL, Cursor, Table, begin};
+use crate::answer::{CELL, Cursor, Table, begin, size, within};
 use crate::files::Root;
 use crate::pass::{Limits, Pass};
+use crate::text::{head, visible};
 use oxiwatch::rules::Condition;
 use oxiwatch::writer::{LogSpec, Row, UNSET, json_row};
 use oxiwatch::{Conn, Logs, Output};
@@ -14,6 +15,12 @@ use std::collections::{HashMap, HashSet};
 
 /// The column that leads from a row to its packets.
 const FILTER: &str = "packet_filter";
+/// The longest filter that is given: the tool `packets` takes 8 KiB.
+const MAX_FILTER: usize = 2048;
+/// The most remarks on a condition.
+const MAX_NOTES: usize = 5;
+/// How many rows are looked at before the next look at whether the client has cancelled.
+const STEP: usize = 4096;
 
 /// Columns of `conn.log` that are left out unless asked for.
 const PLAIN: [&str; 6] = [
@@ -57,7 +64,9 @@ pub(super) fn read(pass: &mut Pass) -> Result<(Vec<Conn>, Vec<Output>), String> 
     let mut logs = Logs::default();
     while let Some((frame, _)) = pass.next_frame()? {
         logs.frame(&frame);
+        pass.connections(logs.len());
     }
+    pass.wanted()?;
     Ok(logs.finish_with_conns())
 }
 
@@ -114,7 +123,7 @@ pub(super) fn values(spec: &LogSpec, row: &Row) -> Value {
     serde_json::from_str(&text).unwrap_or_default()
 }
 
-/// The display filter for the packets of a row's connections.
+/// The display filter for the packets of a row's connections; none when it would be too long.
 fn packet_filter(row: &Value, by_uid: &HashMap<String, &Conn>) -> Value {
     let named = |v: &Value| v.as_str().and_then(|uid| by_uid.get(uid).copied());
     let mut conns: Vec<&Conn> = row.get("uid").and_then(named).into_iter().collect();
@@ -124,7 +133,11 @@ fn packet_filter(row: &Value, by_uid: &HashMap<String, &Conn>) -> Value {
     if conns.is_empty() {
         return Value::Null;
     }
-    oxiwatch::log::selector_of(&conns).into()
+    let filter = oxiwatch::log::selector_of(&conns);
+    if filter.len() > MAX_FILTER {
+        return Value::Null;
+    }
+    filter.into()
 }
 
 /// What is counted of a group of rows.
@@ -185,10 +198,18 @@ impl Grouping {
     }
 
     /// One line of JSON values for each group, in the order in which the groups begin.
-    fn collect(&self, spec: &LogSpec, rows: &[&Row]) -> Vec<Vec<Value>> {
+    fn collect(
+        &self,
+        pass: &Pass,
+        spec: &LogSpec,
+        rows: &[&Row],
+    ) -> Result<Vec<Vec<Value>>, String> {
         let mut places: HashMap<Vec<&str>, usize> = HashMap::new();
         let mut groups: Vec<(&Row, Group)> = Vec::new();
-        for row in rows {
+        for (n, row) in rows.iter().enumerate() {
+            if n % STEP == 0 {
+                pass.wanted()?;
+            }
             let cells: Vec<&str> = row.cells().collect();
             let cell = |i: &usize| cells.get(*i).copied().unwrap_or(UNSET);
             let at = *places
@@ -227,7 +248,7 @@ impl Grouping {
             line.extend(group.values.iter().map(|v| Value::from(v.len())));
             line
         };
-        groups.into_iter().map(line).collect()
+        Ok(groups.into_iter().map(line).collect())
     }
 }
 
@@ -247,7 +268,7 @@ fn page(
     (limit, bytes): (usize, usize),
     mut row: impl FnMut(usize) -> Option<Vec<Value>>,
 ) -> (Table, u64) {
-    let mut table = Table::new(columns, limit, bytes.saturating_sub(700), CELL);
+    let mut table = Table::new(columns, limit, bytes.saturating_sub(700), CELL).keep_whole(FILTER);
     let mut at = usize::try_from(from).unwrap_or(usize::MAX);
     while let Some(cells) = row(at) {
         if !table.push(cells) {
@@ -291,9 +312,15 @@ impl<'a> Question<'a> {
             Some(text) => {
                 let (condition, remarks) = Condition::parse(spec, text).map_err(|e| {
                     let names: Vec<&str> = spec.fields.iter().map(|(n, _)| *n).collect();
+                    let e = visible(head(&e, 500));
                     format!("where: {e} (columns of {name}: {})", names.join(", "))
                 })?;
-                notes = remarks;
+                for r in remarks {
+                    let r = visible(head(&r, 300)).into_owned();
+                    if notes.len() < MAX_NOTES && !notes.contains(&r) {
+                        notes.push(r);
+                    }
+                }
                 Some(condition)
             }
             None => None,
@@ -322,6 +349,8 @@ impl<'a> Question<'a> {
             // The largest groups first.
             None => (grouping.as_ref().map(|(g, _)| g.by.len()), true),
         };
+        let mut bounds = args.bounds()?;
+        bounds.1 = bounds.1.saturating_sub(size(&json!(notes)));
         let list = |name| args.list(name);
         let groups = (list("group_by")?, list("sum")?, list("distinct")?);
         let asked = format!("{:?}", (args.text("where")?, sort, groups));
@@ -334,22 +363,27 @@ impl<'a> Question<'a> {
             sort: by,
             down,
             fields,
-            bounds: args.bounds()?,
+            bounds,
             from: cursor.read(args.text("cursor")?)?,
             cursor,
         })
     }
 
     /// One page of groups; where it ends, and how many there are.
-    fn groups(&self, grouping: &Grouping, names: &[String], rows: &[&Row]) -> (Table, u64, usize) {
-        let mut lines = grouping.collect(self.spec, rows);
+    fn groups(
+        &self,
+        pass: &Pass,
+        (grouping, names): &(Grouping, Vec<String>),
+        rows: &[&Row],
+    ) -> Result<(Table, u64, usize), String> {
+        let mut lines = grouping.collect(pass, self.spec, rows)?;
         if let Some(at) = self.sort {
             lines.sort_by_cached_key(|line| Key(text_of(line.get(at)), self.down));
         }
-        let (table, end) = page(names.to_vec(), self.from, self.bounds, |n| {
+        let (table, end) = page(names.clone(), self.from, self.bounds, |n| {
             lines.get(n).cloned()
         });
-        (table, end, lines.len())
+        Ok((table, end, lines.len()))
     }
 
     /// One page of rows, and where it ends.
@@ -387,23 +421,23 @@ impl<'a> Question<'a> {
 pub(super) fn call(root: &Root, limits: &Limits, args: &Args<'_>) -> Answer {
     let opened = root.open(args.needed("capture")?)?;
     // Mistakes are told before the capture is read, which may take a while.
-    let question = Question::new(args, &opened.stamp)?;
+    let mut question = Question::new(args, &opened.stamp)?;
     let mut pass = Pass::new(opened, limits)?;
     let (conns, outputs) = read(&mut pass)?;
     let path = question.spec.path;
     let all = outputs.iter().find(|o| o.spec.path == path);
     let selected = |r: &&Row| question.condition.as_ref().is_none_or(|c| c.matches(r));
-    let rows: Vec<&Row> = all
-        .map_or(&[][..], |o| &o.rows)
-        .iter()
-        .filter(selected)
-        .collect();
+    let mut rows: Vec<&Row> = Vec::new();
+    for some in all.map_or(&[][..], |o| &o.rows).chunks(STEP) {
+        pass.wanted()?;
+        rows.extend(some.iter().filter(selected));
+    }
 
     let matched = rows.len();
     let mut groups = None;
     let mut unset = Vec::new();
-    let (table, end, total) = if let Some((grouping, names)) = &question.grouping {
-        let (table, end, total) = question.groups(grouping, names, &rows);
+    let (table, end, total) = if let Some(grouping) = &question.grouping {
+        let (table, end, total) = question.groups(&pass, grouping, &rows)?;
         groups = Some(total);
         (table, end, total)
     } else {
@@ -413,8 +447,15 @@ pub(super) fn call(root: &Root, limits: &Limits, args: &Args<'_>) -> Answer {
         }
         (table, end, matched)
     };
-    let next = (end < total as u64).then(|| question.cursor.text(end));
+    pass.wanted()?;
+    let more = end < total as u64;
+    // Where the reading stops by the clock, the next one has other rows, so no place among them.
+    let next = (more && pass.repeatable()).then(|| question.cursor.text(end));
     let mut answer = begin(pass.problem().as_deref(), next);
+    if more && !pass.repeatable() {
+        answer.insert("truncated".into(), true.into());
+        question.notes.push("no next_cursor: a call that stops on time or memory gives other rows each time; select or group with fewer rows".into());
+    }
     answer.insert("matched".into(), matched.into());
     if let Some(groups) = groups {
         answer.insert("groups".into(), groups.into());
@@ -426,7 +467,7 @@ pub(super) fn call(root: &Root, limits: &Limits, args: &Args<'_>) -> Answer {
         answer.insert("unset_columns".into(), json!(unset));
     }
     table.into_answer(&mut answer, |c| is_text(question.spec, c));
-    Ok(answer)
+    within(answer, args.bounds()?.1)
 }
 
 /// A cell to sort by, and whether the largest come first.

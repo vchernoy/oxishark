@@ -1,6 +1,6 @@
 //! Answers of a bounded size: rows of cells, cut where they are too long, with a cursor to go on.
 
-use crate::text::{head, visible};
+use crate::text::{head, visible, visible_head};
 use serde_json::{Map, Value, json};
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash as _, Hasher as _};
@@ -12,14 +12,16 @@ pub const SCHEMA_VERSION: &str = "0";
 pub const ROWS: (usize, usize) = (50, 200);
 /// Bytes of an answer as JSON: the default and the most.
 pub const BYTES: (usize, usize) = (16 * 1024, 64 * 1024);
-/// The least that can be asked for, so that a row always fits.
-pub const LEAST_BYTES: usize = 1024;
+/// The least that can be asked for, so that a row nearly always fits.
+pub const LEAST_BYTES: usize = 4096;
 /// Bytes of the text in one cell of a table, and of a frame shown alone.
 pub const CELL: usize = 256;
 /// See [`CELL`].
 pub const LONG_CELL: usize = 1024;
 /// How many cut cells are listed.
 const MAX_CUT: usize = 100;
+/// Texts are not made shorter than this to fit a row.
+const LEAST_CELL: usize = 16;
 /// The most values shown of a list in one cell.
 const MAX_LIST: usize = 50;
 
@@ -42,10 +44,17 @@ impl Cursor {
         }
     }
 
+    /// The check of a position, so that a changed one is noticed.
+    fn check(&self, at: u64) -> String {
+        let mut hash = DefaultHasher::new();
+        (self.question, at).hash(&mut hash);
+        format!("{:016x}", hash.finish())
+    }
+
     /// The text for the client.
     #[must_use]
     pub fn text(&self, at: u64) -> String {
-        format!("{at}-{:016x}", self.question)
+        format!("{at}-{}", self.check(at))
     }
 
     /// Reads a text that the client sent back; 0 without one.
@@ -53,10 +62,13 @@ impl Cursor {
     /// # Errors
     /// With a message, when it belongs to another question or the file has changed.
     pub fn read(&self, text: Option<&str>) -> Result<u64, String> {
-        let Some(text) = text else { return Ok(0) };
+        let Some(text) = text.filter(|t| !t.is_empty()) else {
+            return Ok(0);
+        };
         text.split_once('-')
-            .filter(|(_, question)| *question == format!("{:016x}", self.question))
-            .and_then(|(at, _)| at.parse().ok())
+            .and_then(|(at, check)| Some((at.parse().ok()?, check)))
+            .filter(|(at, check)| *check == self.check(*at))
+            .map(|(at, _)| at)
             .ok_or_else(|| {
                 "this cursor does not fit: use it with the same arguments, or start again without \
                  one when the file has changed"
@@ -66,7 +78,7 @@ impl Cursor {
 }
 
 /// The size of a value as JSON.
-fn size(value: &Value) -> usize {
+pub(crate) fn size(value: &Value) -> usize {
     match value {
         Value::Null => 4,
         Value::Bool(_) => 5,
@@ -88,6 +100,38 @@ pub struct Table {
     max_rows: usize,
     left: usize,
     cell: usize,
+    whole: Option<&'static str>,
+}
+
+/// Makes a value safe and short: at most `max` bytes. Gives its length when it was cut.
+fn shorten(value: &mut Value, max: usize) -> Option<usize> {
+    match value {
+        Value::String(text) => {
+            let (short, cut) = visible_head(text, max);
+            let whole = text.len();
+            *text = short;
+            cut.then_some(whole)
+        }
+        Value::Array(list) => {
+            let whole = list.iter().map(size).sum();
+            let mut cut = list.len() > MAX_LIST;
+            list.truncate(MAX_LIST);
+            let mut room = max;
+            let mut kept = 0;
+            for v in list.iter_mut() {
+                if kept > 0 && room == 0 {
+                    break;
+                }
+                cut |= shorten(v, max).is_some();
+                room = room.saturating_sub(size(v));
+                kept += 1;
+            }
+            cut |= kept < list.len();
+            list.truncate(kept);
+            cut.then_some(whole)
+        }
+        _ => None,
+    }
 }
 
 impl Table {
@@ -104,7 +148,15 @@ impl Table {
             max_rows,
             left: bytes.saturating_sub(names),
             cell,
+            whole: None,
         }
+    }
+
+    /// Never cuts the cells of this column.
+    #[must_use]
+    pub fn keep_whole(mut self, column: &'static str) -> Self {
+        self.whole = Some(column);
+        self
     }
 
     /// The number of rows.
@@ -119,52 +171,34 @@ impl Table {
         self.rows.is_empty()
     }
 
-    /// Makes a value safe and short. Gives its length when it was cut.
-    fn shorten(&self, value: &mut Value) -> Option<usize> {
-        match value {
-            Value::String(text) => {
-                let whole = text.len();
-                let short = head(text, self.cell);
-                let cut = (short.len() < whole).then_some(whole);
-                *text = visible(short).into_owned();
-                cut
-            }
-            Value::Array(list) => {
-                let whole = list.iter().map(size).sum();
-                let mut cut = list.len() > MAX_LIST;
-                list.truncate(MAX_LIST);
-                let mut room = self.cell;
-                let mut kept = 0;
-                for v in list.iter_mut() {
-                    if kept > 0 && room == 0 {
-                        break;
-                    }
-                    cut |= self.shorten(v).is_some();
-                    room = room.saturating_sub(size(v));
-                    kept += 1;
-                }
-                cut |= kept < list.len();
-                list.truncate(kept);
-                cut.then_some(whole)
-            }
-            _ => None,
-        }
-    }
-
-    /// Adds a row if there is room for it. The first one always has.
-    pub fn push(&mut self, mut row: Vec<Value>) -> bool {
-        if self.rows.len() >= self.max_rows {
-            return false;
-        }
+    /// A row with cells of at most `max` bytes, its cut cells and its size.
+    fn cells(&self, mut row: Vec<Value>, max: usize) -> (Vec<Value>, Vec<Value>, usize) {
         let mut cut = Vec::new();
         for (value, column) in row.iter_mut().zip(&self.columns) {
-            if let Some(whole) = self.shorten(value) {
-                cut.push(json!([self.rows.len(), column, whole]));
+            let whole = self.whole.is_some_and(|w| w == column);
+            if let Some(length) = shorten(value, if whole { usize::MAX } else { max }) {
+                cut.push(json!([self.rows.len(), column, length]));
             }
         }
         let room = row.iter().chain(&cut).map(|v| size(v) + 1).sum::<usize>() + 3;
-        if room > self.left && !self.rows.is_empty() {
+        (row, cut, room)
+    }
+
+    /// Adds a row if there is room for it. The first one is there always, with shorter cells when they
+    /// do not fit otherwise.
+    pub fn push(&mut self, row: Vec<Value>) -> bool {
+        if self.rows.len() >= self.max_rows {
             return false;
+        }
+        let first = self.rows.is_empty().then(|| row.clone());
+        let (mut row, mut cut, mut room) = self.cells(row, self.cell);
+        if room > self.left {
+            let Some(whole) = first else { return false };
+            let mut max = self.cell;
+            while room > self.left && max > LEAST_CELL {
+                max /= 2;
+                (row, cut, room) = self.cells(whole.clone(), max);
+            }
         }
         self.left = self.left.saturating_sub(room);
         self.rows.push(row);
@@ -231,6 +265,21 @@ impl Table {
     }
 }
 
+/// The answer if it keeps to its size.
+///
+/// # Errors
+/// With a message: not even one short row fits.
+pub fn within(answer: Map<String, Value>, bytes: usize) -> Result<Map<String, Value>, String> {
+    let answer = Value::Object(answer);
+    let size = size(&answer);
+    match answer {
+        Value::Object(answer) if size <= bytes => Ok(answer),
+        _ => Err(format!(
+            "one row takes {size} bytes: ask for fewer fields or raise max_bytes"
+        )),
+    }
+}
+
 /// The beginning of every answer. `problem`: why the capture was not read to its end; `next`: the cursor
 /// for the rest of the rows.
 #[must_use]
@@ -272,6 +321,10 @@ mod tests {
         // One row is there however little fits.
         let mut t = table(100, 0);
         assert!(t.push(vec!["12345678".into(), "12345678".into()]) && !t.push(vec![]));
+        // Its cells are cut shorter if that helps.
+        let mut t = Table::new(vec!["a".into(), "b".into()], 9, 200, 256);
+        assert!(t.push(vec!["x".repeat(300).into(), "y".repeat(300).into()]));
+        assert_eq!(t.rows[0][0].as_str().map(str::len), Some(64));
     }
 
     #[test]
@@ -319,7 +372,9 @@ mod tests {
                 .read(Some(&c.text(50)))
                 .is_err()
         );
-        for bad in ["", "50", "x-1", "-", "50-"] {
+        assert_eq!(c.read(Some("")), Ok(0));
+        let moved = c.text(50).replacen("50", "51", 1);
+        for bad in ["50", "x-1", "-", "50-", &moved] {
             assert!(c.read(Some(bad)).is_err(), "{bad}");
         }
     }

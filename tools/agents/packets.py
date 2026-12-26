@@ -64,6 +64,9 @@ def cli(capture, display_filter):
     done = subprocess.run(
         command, capture_output=True, text=True, errors="replace", env=env, check=False
     )
+    # 1 and 2: the capture is damaged, which has rows up to there and is wanted here.
+    if done.returncode not in (0, 1, 2):
+        raise SystemExit(f"{capture} {display_filter!r}: oxishark ended with {done.returncode}")
     return [line.split("\t") for line in done.stdout.split("\n")[:-1]]
 
 
@@ -120,6 +123,8 @@ def main():
                     if a != b and plain(a) and (capture.name, field) not in KNOWN:
                         place = f"{capture} {display_filter!r} frame {want_row[0]} {field}"
                         raise SystemExit(f"{place}: {b!r}, not {a!r}")
+    if cells < 500_000:
+        raise SystemExit(f"only {cells} cells on {len(captures)} captures were compared")
     print(f"packets: {cells} cells equal on {len(captures)} captures")
 
 
