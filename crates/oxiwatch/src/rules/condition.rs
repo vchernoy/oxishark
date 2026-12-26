@@ -64,7 +64,7 @@ mod tests {
         let log = &crate::log::SPEC;
         let (c, notes) =
             Condition::parse(log, "conn_state in {REJ, S0} and id.resp_p < 1024").unwrap();
-        assert!(notes.is_empty());
+        assert_eq!(notes, Vec::<String>::new());
         assert!(c.matches(&conn("REJ", "22", "-")));
         assert!(!c.matches(&conn("REJ", "8080", "-")));
         assert!(!c.matches(&conn("SF", "22", "-")));
