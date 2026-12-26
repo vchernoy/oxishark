@@ -38,6 +38,8 @@ RULES = [
     (r"README\.md", {"site", "oracle"}),
     # `make oracle` compares the counts on this page with the tshark it has.
     (r"docs/tshark-versions\.md", {"site", "oracle"}),
+    # `make oracle` runs the commands on this page (tools/agents/check.py).
+    (r"docs/agents\.md", {"site", "oracle"}),
     # The HTML documentation. docs.mjs escapes raw HTML, so a page can break links, not layout.
     (r"docs/.*\.md|docs/images/.*\.(png|svg)", {"site"}),
     # A directory here without a manifest breaks every cargo command, whatever file made it.
@@ -49,7 +51,7 @@ RULES = [
     (r"tools/wasm/.*\.(mjs|js|py)", {"python", "site", "browser"}),
     # tools/wasm/check.mjs takes filters and captures from the oracle's modules.
     (r"tools/oracle/.*\.py", {"python", "site", "browser", "oracle"}),
-    (r"tools/corpus/.*\.py", {"python", "oracle"}),
+    (r"tools/(agents|corpus)/.*\.(py|json)", {"python", "oracle"}),
     # Used by other workflows or by hand.
     (r"tools/(analytics|bench|names|release|zeek)/.*\.(py|json)", {"python"}),
 ]
