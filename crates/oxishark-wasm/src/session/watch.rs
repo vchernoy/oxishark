@@ -20,6 +20,10 @@ use wasm_bindgen::prelude::wasm_bindgen;
 /// The logs of a pass: being filled, then finished.
 pub(super) struct Watch {
     logs: RefCell<Logs>,
+    /// For each TCP row, its single numbered stream, or None if any counted packet has
+    /// a different or unidentified stream. The original capture index includes every frame,
+    /// but these rows are drawn from only the frames selected by the statistics filter.
+    tcp_streams: RefCell<HashMap<u64, Option<u32>>>,
     done: OnceCell<Finished>,
     /// The `#open`/`#close` stamp (the page's clock).
     stamp: String,
@@ -66,6 +70,7 @@ impl Watch {
         }
         Watch {
             logs: RefCell::new(logs),
+            tcp_streams: RefCell::new(HashMap::new()),
             done: OnceCell::new(),
             stamp,
             fingerprints,
@@ -73,8 +78,19 @@ impl Watch {
     }
 
     /// Adds one frame that passed the filter.
-    pub(super) fn frame_fields(&self, frame: &Frame<'_>, fields: &Fields) {
-        self.logs.borrow_mut().frame_fields(frame, fields);
+    pub(super) fn frame_fields(&self, frame: &Frame<'_>, fields: &Fields, stream: Option<u32>) {
+        let seen = self.logs.borrow_mut().frame_fields_seen(frame, fields);
+        if let Some(seen) = seen.filter(|s| s.proto == oxiwatch::Proto::Tcp) {
+            self.tcp_streams
+                .borrow_mut()
+                .entry(seen.index)
+                .and_modify(|previous| {
+                    if *previous != stream {
+                        *previous = None;
+                    }
+                })
+                .or_insert(stream);
+        }
     }
 
     /// Connections seen so far.
@@ -101,7 +117,7 @@ impl Watch {
         })
     }
 
-    /// `"kind":"conn","rows":[[22 conn.log cells],..],"selectors":[..],"log":"..","logs":[..]`:
+    /// `"kind":"conn","rows":[[22 conn.log cells],..],"selectors":[..],"tcp_targets":[..],"log":"..","logs":[..]`:
     /// `conn.log` as before, and in `logs` every protocol log `oxiwatch` knows, in its order:
     /// `{"name":"dns","fields":[..],"types":[..],"rows":[[cells],..],"selectors":[..],"log":".."}`
     /// (no rows and an empty `log` when the capture has none, as `oxiwatch --stdout --log dns`).
@@ -116,6 +132,23 @@ impl Watch {
                 out.push(',');
             }
             push_json_str(out, &log::selector(c));
+        }
+        // The stream number and inclusive frame bounds, in row order. Zeek timeouts can
+        // split rows within one stream, and a filter can hide a new SYN so that one row spans
+        // multiple streams. Only offer Follow for an unambiguous row.
+        let streams = self.tcp_streams.borrow();
+        out.push_str("],\"tcp_targets\":[");
+        for (k, c) in f.conns.iter().enumerate() {
+            if k > 0 {
+                out.push(',');
+            }
+            match streams.get(&c.index).copied().flatten() {
+                Some(n) => {
+                    let (first, last) = c.frames();
+                    let _ = write!(out, "[{n},{first},{last}]");
+                }
+                None => out.push_str("null"),
+            }
         }
         out.push_str("],\"log\":");
         push_json_str(
@@ -987,10 +1020,14 @@ mod tests {
 
     /// Finishes a Connections pass over a capture of the repository.
     fn connections(capture: &str) -> Session {
+        connections_filtered(capture, "")
+    }
+
+    fn connections_filtered(capture: &str, filter: &str) -> Session {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let bytes = std::fs::read(root.join(capture)).unwrap_or_default();
         let mut s = Session::from_bytes(&bytes).unwrap_or_else(|_| unreachable!());
-        assert!(s.stats_begin("conn,0", "").starts_with("{\"ok\":true"));
+        assert!(s.stats_begin("conn,0", filter).starts_with("{\"ok\":true"));
         while s.stats_progress()[2] == 0.0 {
             assert!(s.stats_step(5) > 0);
         }
@@ -1035,6 +1072,101 @@ mod tests {
             assert_eq!(rows.len() - ends.len(), repeats, "{capture}");
         }
         assert_eq!(reused, 7);
+    }
+
+    /// Packet inspector's stream (independent of the connection tap).
+    fn inspector_stream(s: &Session, frame: u32) -> Option<u32> {
+        s.details(frame - 1, &[])
+            .split_once("\"tcp.stream\",[\"")?
+            .1
+            .split_once('"')?
+            .0
+            .parse()
+            .ok()
+    }
+
+    #[test]
+    fn connection_rows_name_their_stream_and_own_frame_range() {
+        for (capture, port, same_stream) in [
+            ("crates/oxiwatch/tests/data/conn_timers.pcap", 40001, true),
+            (
+                "crates/oxiwatch/tests/data/conn_tcp_history.pcap",
+                40011,
+                false,
+            ),
+        ] {
+            let mut s = connections(capture);
+            let got = s.stats_result();
+            let rows = s
+                .stats
+                .as_ref()
+                .and_then(|r| r.watch())
+                .unwrap()
+                .finished()
+                .conns
+                .clone();
+            // Independently check all packets each unfiltered row's selector names.
+            let mut expected = String::from("\"tcp_targets\":[");
+            let mut pair = Vec::new();
+            for (i, c) in rows.iter().enumerate() {
+                if i != 0 {
+                    expected.push(',');
+                }
+                if c.proto != oxiwatch::Proto::Tcp {
+                    expected.push_str("null");
+                    continue;
+                }
+                let (first, last) = c.frames();
+                let ids: std::collections::HashSet<_> = frames(&mut s, &log::selector(c))
+                    .into_iter()
+                    .map(|n| inspector_stream(&s, n))
+                    .collect();
+                let stream = if ids.len() == 1 {
+                    ids.iter().next().copied().flatten()
+                } else {
+                    None
+                };
+                if let Some(stream) = stream {
+                    let _ = write!(expected, "[{stream},{first},{last}]");
+                } else {
+                    expected.push_str("null");
+                }
+                if c.orig.1 == port {
+                    pair.push(stream.unwrap());
+                }
+            }
+            expected.push(']');
+            assert!(got.contains(&expected), "{capture}: {got}");
+            assert_eq!(pair.len(), 2, "{capture}");
+            assert_eq!(pair[0] == pair[1], same_stream, "{capture}");
+        }
+    }
+
+    #[test]
+    fn filtered_row_with_hidden_new_syn_has_no_single_tcp_target() {
+        let capture = "crates/oxiwatch/tests/data/conn_tcp_history.pcap";
+        let merged = connections_filtered(capture, "frame.number == 197 || frame.number == 201");
+        let first = inspector_stream(&merged, 197).unwrap();
+        let last = inspector_stream(&merged, 201).unwrap();
+        assert_ne!(first, last);
+        let rows = &merged
+            .stats
+            .as_ref()
+            .and_then(|r| r.watch())
+            .unwrap()
+            .finished()
+            .conns;
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].frames(), (197, 201));
+        assert!(merged.stats_result().contains("\"tcp_targets\":[null]"));
+
+        // A narrower filter has a single identified stream and remains followable.
+        let single = connections_filtered(capture, "frame.number == 201");
+        assert!(
+            single
+                .stats_result()
+                .contains(&format!("\"tcp_targets\":[[{last},201,201]]"))
+        );
     }
 
     #[test]
