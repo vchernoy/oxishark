@@ -342,3 +342,20 @@ fn elastic_mapping_limits_layers_and_uses_the_profile() {
         assert_eq!(text.contains("dynamic"), version != "4.6");
     }
 }
+
+#[test]
+fn values_follow_the_release_inside_a_family() {
+    // The 16 GREASE signature algorithms are listed by 4.6.10 and newer only (and a bare `4.6`).
+    let row = "V\ttls.handshake.sig_hash_alg\t0x1a1a\tGREASE";
+    for (version, listed) in [
+        ("4.6.4", false),
+        ("4.6.9", false),
+        ("4.6.10", true),
+        ("4.6", true),
+        ("4.4.19", false),
+        ("4.2.6", false),
+    ] {
+        let values = report(version, &["-G", "values"]);
+        assert_eq!(values.lines().any(|l| l == row), listed, "{version}");
+    }
+}
