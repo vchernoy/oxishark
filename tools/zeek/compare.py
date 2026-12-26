@@ -376,7 +376,11 @@ def lowered(current: dict, base: dict, present: set[str]) -> list[str]:
 
 def markdown(totals: dict, failures: list[str]) -> str:
     def pct(v):
-        return "-" if v is None else f"{v:.2f}%"
+        if v is None:
+            return "-"
+        text = f"{v:.2f}%"
+        # Never print an unqualified 100% for a result below it.
+        return ">99.99%" if v < 100 and text == "100.00%" else text
 
     lines = ["| log | rows matched | cells equal |", "|---|---|---|"]
     for log, stats in totals.items():
