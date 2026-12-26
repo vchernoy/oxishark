@@ -6,12 +6,12 @@ on:
 permissions:
   contents: read
 jobs:
-  windows:
-    name: round 3 (MCP on Windows)
-    runs-on: windows-2022
-    timeout-minutes: 15
+  intel:
+    name: round 4 (macos-15-intel)
+    runs-on: macos-15-intel
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
-      - shell: powershell
-        run: .\.github\install-check\round3-windows.ps1
+      - run: bash .github/install-check/install-unix.sh
+      - run: bash .github/install-check/live-unix.sh tcpdump
