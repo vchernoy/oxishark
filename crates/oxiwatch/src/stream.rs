@@ -224,7 +224,7 @@ mod tests {
         stream.idle(SECOND);
         udp(&mut stream, 1000 * SECOND, 1, 9999, b"data");
         stream.idle(1119 * SECOND);
-        assert!(names(&mut stream).is_empty());
+        assert_eq!(names(&mut stream), [] as [&str; 0]);
         stream.idle(1130 * SECOND);
         assert_eq!(names(&mut stream), ["conn"]);
         // The clock of the logs is still that of the packets.
