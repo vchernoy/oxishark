@@ -55,7 +55,9 @@ strings of nanoseconds to avoid precision loss in JavaScript.
   Delay thresholds and TLS diagnostics are outside v1.
 - `truncated` indicates any list exceeded its budget. It says nothing
   about the capture snap length. `flow_evictions` separately reports
-  evictions from the existing bounded flow tracker. Evictions can split
+  evictions from the existing bounded flow tracker. `lost_state` breaks down what the bounded
+  memories dropped: `tcp_conversations` (the same number), `pending_pings`, `pending_dns` and
+  `udp_conversations`, each a count of dropped items. Evictions can split
   streams or affect analysis: [tcp-history.md](tcp-history.md) has an example,
   the fields concerned and how to give it more room. The summary keeps counting retained IDs
   and capture totals after reaching the list limits.

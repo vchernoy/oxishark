@@ -55,6 +55,7 @@ complete -c oxishark -l export-objects -x -a 'http,'
 complete -c oxishark -l ox-log -x -a 'all conn dns http ssl x509 ssh dhcp ntp ntp_control ntp_private ftp files'
 complete -c oxishark -l ox-rules -r -F
 complete -c oxishark -l ox-fingerprints
+complete -c oxishark -l ox-strict
 complete -c oxishark -l ox-log-dir -x -a '(__fish_complete_directories)'
 complete -c oxishark -l ox-log-format -x -a 'tsv json'
 complete -c oxishark -s d -x -a '(oxishark --complete-decode-as (commandline -ct))'
