@@ -1,6 +1,7 @@
 // Follow stream (web/follow.mjs) against the CLI's `-z follow`: from the packet inspector and from the
-// Connections and Conversations rows, the dialog's text (header, colored chunks, closing bar) must
-// equal `oxishark -q -z follow,<proto>,<mode>,<target>` in each mode, and so must the download; the
+// Connections and Conversations rows, the dialog's whole-stream text (header, colored chunks, closing bar)
+// and download must equal `oxishark -q -z follow,<proto>,<mode>,<target>`. TCP Connections rows limit
+// the numbered stream to their frame bounds, including rows split by a timeout. The
 // direction filter must keep only one node's chunks; "Filter on this stream" must show exactly the
 // packets `oxishark -Y <filter>` selects; and on a 390 px phone screen the dialog must fit.
 // Usage: node tools/wasm/follow.mjs [chromium|webkit]
@@ -56,9 +57,9 @@ async function downloaded(page) {
 }
 
 /** Every mode of the open dialog equals the CLI's text for `spec` (without the mode). */
-async function compareModes(page, file, proto, target, label) {
+async function compareModes(page, file, proto, target, label, frameScope = "") {
   for (const mode of MODES) {
-    const want = cli(file, `${proto},${mode},${target}`);
+    const want = cli(file, `${proto},${mode},${target}`).replace(`Filter: tcp.stream eq ${target}\n`, `Filter: tcp.stream eq ${target}${frameScope}\n`);
     assert.equal(await shown(page, mode), want, `${label}: ${mode} text differs from the CLI`);
     assert.equal(await downloaded(page), want, `${label}: ${mode} download differs from the CLI`);
   }
@@ -116,6 +117,18 @@ async function checkInspector(page) {
   await page.press("#filter", "Escape");
 }
 
+/** The first frame's stream and the connection's bounds, independently from the CLI/row selector. */
+function connectionScope(file, selector) {
+  const fields = execFileSync(oxishark, ["-r", file, "-T", "fields", "-e", "tcp.stream", "-Y", selector], { encoding: "utf8" });
+  const stream = fields.split("\n")[0];
+  assert.match(stream, /^\d+$/, selector);
+  const bounds = selector.match(/frame\.number (?:== (\d+)|in \{(\d+)\.\.(\d+)\})$/);
+  assert.ok(bounds, selector);
+  const first = bounds[1] ?? bounds[2];
+  const last = bounds[1] ?? bounds[3];
+  return { stream, suffix: ` && frame.number >= ${first} && frame.number <= ${last}`, title: `Follow TCP stream ${stream}, connection frames ${first}–${last}` };
+}
+
 async function checkRows(page) {
   const file = join(root, "web/examples/httppipe.pcap");
   await open(page, file);
@@ -125,16 +138,121 @@ async function checkRows(page) {
     await page.click(`#tab-${tab}`);
     if (tab === "conversations") await page.selectOption("#stats-type", "tcp");
     await page.waitForFunction((k) => (document.getElementById("stats-body").dataset.key ?? "").startsWith(k), key, { timeout: 60000 });
-    const label = await page.getAttribute("#stats-table tbody tr .follow-row", "aria-label");
-    const [, a, b] = label.match(/TCP stream (\S+) ⇄ (\S+)$/);
-    await page.click("#stats-table tbody tr .follow-row");
+    const row = page.locator("#stats-table tbody tr").first();
+    const label = await row.locator(".follow-row").getAttribute("aria-label");
+    const selector = await row.getAttribute("data-filter");
+    await row.locator(".follow-row").click();
     await page.waitForFunction(() => document.getElementById("follow").open);
     // The click opens the dialog and leaves the table where it is.
     assert.equal(await page.isVisible("#stats-table"), true, `${tab}: the row click went through to the table`);
-    await compareModes(page, file, "tcp", `${a},${b}`, `httppipe.pcap, ${tab} row`);
+    if (tab === "connections") {
+      const scope = connectionScope(file, selector);
+      assert.equal(label, scope.title);
+      await compareModes(page, file, "tcp", scope.stream, `httppipe.pcap, ${tab} row`, scope.suffix);
+    } else {
+      const [, a, b] = label.match(/TCP stream (\S+) ⇄ (\S+)$/);
+      await compareModes(page, file, "tcp", `${a},${b}`, `httppipe.pcap, ${tab} row`);
+    }
     await closeDialog(page);
   }
   await page.click("#tab-packets");
+}
+
+/** Two rows on the same ports: different numbered streams, and a timer split within one stream. */
+async function checkSamePorts(page) {
+  for (const [capture, port, sameStream] of [
+    ["conn_timers.pcap", 40001, true],
+    ["conn_tcp_history.pcap", 40011, false],
+  ]) {
+    const file = join(root, "crates/oxiwatch/tests/data", capture);
+    await open(page, file);
+    await page.fill("#filter", "");
+    await page.press("#filter", "Escape");
+    await page.click("#tab-connections");
+    await page.waitForFunction(() => (document.getElementById("stats-body").dataset.key ?? "").startsWith("conn|"), null, { timeout: 60000 });
+    // Change the sort order: a target must stay with the row it belongs to.
+    await page.click("#stats-table thead th:nth-child(7) button");
+    const rows = await page.$$eval("#stats-table tbody tr", (trs) => trs.map((r) => r.dataset.filter));
+    const targets = rows.filter((f) => f.includes(`tcp.port == ${port} &&`) || f.endsWith(`tcp.port == ${port}`));
+    assert.equal(targets.length, 2, capture);
+    const scopes = targets.map((selector) => connectionScope(file, selector));
+    assert.equal(scopes[0].stream === scopes[1].stream, sameStream, capture);
+    for (const [i, selector] of targets.entries()) {
+      const scope = scopes[i];
+      const row = page.locator("#stats-table tbody tr").nth(rows.indexOf(selector));
+      const button = row.locator(".follow-row");
+      assert.equal(await button.getAttribute("aria-label"), scope.title);
+      await button.click();
+      assert.equal(await page.textContent("#follow-title"), scope.title);
+      assert.equal(await page.textContent("#follow-filter"), "Filter on this connection");
+      if (sameStream) {
+        const text = await shown(page, "ascii");
+        if (selector.includes("1..8")) {
+          assert.ok(text.includes("\n10\naaaaaaaaaa\n"), text);
+          assert.ok(!text.includes("later"), text);
+        } else {
+          assert.match(selector, /frame\.number == 9$/);
+          assert.ok(text.includes("\n5\nlater\n"), text);
+          assert.ok(!text.includes("aaaaaaaaaa"), text);
+        }
+        assert.equal(await downloaded(page), text);
+      } else {
+        await compareModes(page, file, "tcp", scope.stream, `${capture} reused ports`, scope.suffix);
+      }
+      if (i === 1) {
+        await page.click("#follow-filter");
+        const filter = `tcp.stream == ${scope.stream}${scope.suffix}`;
+        assert.equal(await page.inputValue("#filter"), filter);
+        const n = count(file, filter);
+        assert.equal(n, count(file, selector), "only packets of the selected connection");
+        await page.waitForFunction((w) => document.querySelector("#displayed").textContent.startsWith(`${w} of`), n, { timeout: 30000 });
+      } else {
+        await closeDialog(page);
+      }
+    }
+    await page.fill("#filter", "");
+    await page.press("#filter", "Escape");
+    console.log(`[${browserName}] ${capture}: both connection rows follow their own frame range`);
+  }
+}
+
+/** A filter hiding the new SYN can create a row that is not a single TCP stream. */
+async function checkFilteredConnections(page) {
+  const file = join(root, "crates/oxiwatch/tests/data/conn_tcp_history.pcap");
+  await open(page, file);
+  const show = async (filter) => {
+    await page.fill("#filter", filter);
+    await page.press("#filter", "Escape");
+    await page.click("#tab-connections");
+    await page.waitForFunction((f) => document.getElementById("stats-body").dataset.key === `conn|${f}`, filter, { timeout: 60000 });
+    assert.equal(await page.locator("#stats-table tbody tr").count(), 1);
+    return page.locator("#stats-table tbody tr");
+  };
+  const ambiguous = await show("frame.number == 197 || frame.number == 201");
+  const unavailable = ambiguous.locator(".follow-row");
+  assert.ok(await unavailable.isDisabled(), "a filtered row crossing streams must not follow the first stream");
+  assert.match(await unavailable.getAttribute("aria-label"), /multiple or unidentified TCP streams/);
+  // Row packet navigation is still available.
+  const selector = await ambiguous.getAttribute("data-filter");
+  await ambiguous.click();
+  assert.equal(await page.inputValue("#filter"), selector);
+  assert.ok(!(await page.isVisible("#follow")), "row navigation is not a misleading Follow dialog");
+
+  const single = await show("frame.number == 201");
+  const scope = connectionScope(file, await single.getAttribute("data-filter"));
+  const available = single.locator(".follow-row");
+  assert.ok(await available.isEnabled(), "a row in only one stream remains followable");
+  assert.equal(await available.getAttribute("aria-label"), scope.title);
+  await available.click();
+  await shown(page, "ascii");
+  await page.click("#follow-filter");
+  const filter = `tcp.stream == ${scope.stream}${scope.suffix}`;
+  assert.equal(await page.inputValue("#filter"), filter);
+  assert.equal(count(file, filter), 1);
+  await page.waitForFunction(() => document.querySelector("#displayed").textContent.startsWith("1 of"), null, { timeout: 30000 });
+  await page.fill("#filter", "");
+  await page.press("#filter", "Escape");
+  console.log(`[${browserName}] filtered connection across two TCP streams is unavailable; a single-stream row still follows`);
 }
 
 async function checkPhone(browser) {
@@ -173,6 +291,8 @@ try {
   await page.goto(base);
   await checkInspector(page);
   await checkRows(page);
+  await checkSamePorts(page);
+  await checkFilteredConnections(page);
   await page.close();
   await checkPhone(browser);
 } finally {
