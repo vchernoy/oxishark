@@ -98,6 +98,7 @@ oracle:
 	python3 tools/oracle/packet_blocks.py
 	python3 tools/oracle/snoop.py
 	python3 tools/oracle/read_format.py
+	python3 tools/oracle/reader_faults.py
 	python3 tools/oracle/summary.py
 	python3 tools/oracle/eviction.py
 	python3 tools/oracle/run_all.py flags loopback --min 100

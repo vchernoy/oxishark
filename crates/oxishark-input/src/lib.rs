@@ -280,7 +280,7 @@ impl Reader {
         }?;
         Some(ReadReport {
             message,
-            opening: false,
+            opening: self.inner.metadata_opening_error(),
         })
     }
 }

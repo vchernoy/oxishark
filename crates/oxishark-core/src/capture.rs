@@ -317,13 +317,65 @@ fn red_hat_layout(
     Ok(plain > 0 && layout_faults(r, swap, body, 8, snaplen, eof)? < plain)
 }
 
+/// Blocks that tshark reads as records: packets and custom blocks.
+fn is_record_block(btype: u32) -> bool {
+    matches!(btype, 2 | 3 | 6 | 0x0000_0bad | 0x4000_0bad)
+}
+
+/// Whether the options in `opts` (a list of code, length and value padded to 32 bits) all fit,
+/// and the length of the first that does not. A code 0 with length 0 ends the list.
+fn option_overflow(r: Rd, mut opts: &[u8]) -> Option<usize> {
+    while let (Some(code), Some(len)) = (r.u16(opts, 0), r.u16(opts, 2)) {
+        if code == 0 && len == 0 {
+            return None;
+        }
+        let len = usize::from(len);
+        opts = match opts.get(4 + len.next_multiple_of(4)..) {
+            Some(rest) => rest,
+            None => return Some(len),
+        };
+    }
+    None
+}
+
+/// Where the options of a name resolution block start: after the record with type 0.
+fn name_records_end(r: Rd, body: &[u8]) -> Option<usize> {
+    let mut at = 0;
+    loop {
+        let (kind, len) = (r.u16(body, at)?, usize::from(r.u16(body, at + 2)?));
+        at += 4;
+        if kind == 0 {
+            return Some(at);
+        }
+        at += len.next_multiple_of(4);
+    }
+}
+
+/// The error for a block with an option that does not fit in it, and whether the block is
+/// metadata (tshark 4.2.2 and 4.6.10 stop at it, like at a length mismatch).
+fn option_error(r: Rd, btype: u32, body: &[u8]) -> Option<(String, bool)> {
+    let start = match btype {
+        0x0a0d_0d0a => 16,
+        1 => 8,
+        5 => 12,
+        4 => name_records_end(r, body)?,
+        2 | 6 => 20 + (r.u32(body, 12)? as usize).next_multiple_of(4),
+        _ => return None,
+    };
+    let len = option_overflow(r, body.get(start..)?)?;
+    Some((
+        format!("pcapng: Not enough data to handle option of length {len}"),
+        !is_record_block(btype),
+    ))
+}
+
 /// The error for a block whose trailing length differs from the leading one, and whether it is a
 /// metadata block (exit 3 before the first packet; 2 on 4.2 for a packet or custom block, which are
 /// records, and for any block after the first packet), as observed with tshark 4.2.2.
 fn trailer_mismatch(r: Rd, input: &[u8], btype: u32, blen: usize) -> Option<(String, bool)> {
     let trailer = r.u32(input, blen - 4).unwrap_or(0) as usize;
     (trailer != blen).then(|| {
-        let record = matches!(btype, 2 | 3 | 6 | 0x0000_0bad | 0x4000_0bad);
+        let record = is_record_block(btype);
         (
             format!("pcapng: total block lengths (first {blen} and second {trailer}) don't match"),
             !record,
@@ -344,6 +396,8 @@ struct Decoder {
     count: u64,
     /// Bytes consumed so far (file offset of the start of the next `input`).
     offset: u64,
+    /// The input ended inside a pcapng block before the first packet, and not inside a packet.
+    cut_opening: bool,
 }
 
 impl Decoder {
@@ -355,6 +409,7 @@ impl Decoder {
             state: State::Start,
             count: 0,
             offset: 0,
+            cut_opening: false,
         }
     }
 
@@ -439,6 +494,12 @@ impl Decoder {
             }
         };
         let r = Rd { le };
+        // tshark 4.2.2 and 4.6.10 refuse major versions 0 and 1 (exit 3, #919).
+        if let Some(major @ 0..=1) = r.u16(input, 4) {
+            return Err(CaptureError(format!(
+                "pcap: major version {major} unsupported"
+            )));
+        }
         let Some(linktype) = r.u32(input, 20) else {
             return if eof {
                 Err(CaptureError("truncated pcap header".into()))
@@ -605,8 +666,12 @@ impl Decoder {
         ))
     }
 
-    fn incomplete_block(&mut self, eof: bool, size: usize) -> Step {
+    fn incomplete_block(&mut self, r: Rd, input: &[u8], eof: bool, size: usize) -> Step {
         if eof {
+            // A capture cut before its first packet is a failed opening (exit 3 with tshark
+            // 4.2.2 and 4.6.10), unless the cut block is known to be a packet (#858).
+            let packet = input.len() >= 8 && is_record_block(r.u32(input, 0).unwrap_or(0));
+            self.cut_opening = self.count == 0 && !packet;
             self.bad_block()
         } else {
             Step::More(size)
@@ -656,7 +721,7 @@ impl Decoder {
                 self.state = State::Done;
                 return Step::End;
             }
-            return self.incomplete_block(eof, 12);
+            return self.incomplete_block(r, input, eof, 12);
         }
         let btype = r.u32(input, 0).unwrap_or(0);
         let section = btype == 0x0a0d_0d0a;
@@ -672,12 +737,14 @@ impl Decoder {
             return self.bad_block();
         }
         if input.len() < blen {
-            return self.incomplete_block(eof, blen);
+            return self.incomplete_block(r, input, eof, blen);
         }
         let Some(body) = input.get(8..blen - 4) else {
             return self.bad_block();
         };
-        if let Some((message, metadata)) = trailer_mismatch(r, input, btype, blen) {
+        if let Some((message, metadata)) =
+            trailer_mismatch(r, input, btype, blen).or_else(|| option_error(r, btype, body))
+        {
             let opening = metadata && self.count == 0;
             self.state = State::InvalidMetadata { opening };
             return Step::Warn(message);
@@ -1935,7 +2002,8 @@ impl<R: Read> CaptureReader<R> {
     /// Whether the input failed while reading initial metadata, before record processing.
     #[must_use]
     pub fn metadata_opening_error(&self) -> bool {
-        matches!(self.p.dec.state, State::InvalidMetadata { opening: true })
+        self.p.dec.cut_opening
+            || matches!(self.p.dec.state, State::InvalidMetadata { opening: true })
     }
 
     /// Reads once from the source into the parser (sets end of input on EOF).
@@ -2528,6 +2596,26 @@ mod extended_pcap_tests {
     }
 
     #[test]
+    fn major_versions_0_and_1_are_refused() {
+        for (magic, ext) in [(0xa1b2_c3d4, 0), (0xa1b2_3c4d, 0), (0xa1b2_cd34, 8)] {
+            for version in [(0u16, 0u16), (0, 4), (1, 0), (1, 4)] {
+                let mut bytes = build(magic, true, ext, &[(1, 0, &[0; 4], 4)]);
+                bytes[4..6].copy_from_slice(&version.0.to_le_bytes());
+                bytes[6..8].copy_from_slice(&version.1.to_le_bytes());
+                let error = read_capture(&bytes).err().map(|e| e.to_string());
+                let major = version.0;
+                assert_eq!(
+                    error
+                        .as_deref()
+                        .map(|e| e.contains(&format!("major version {major} unsupported"))),
+                    Some(true),
+                    "{magic:x} {version:?}: {error:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn old_versions_swap_the_lengths() {
         // Observed with tshark 4.2.2 (#859): 2.0 to 2.2 and 543.x swap them in every record, 2.3 when
         // the captured length is the larger one.
@@ -2608,6 +2696,59 @@ mod extended_pcap_tests {
             (1, message.clone())
         );
         assert_eq!(read(&[&section, &iface, &bad, &good]), (0, message));
+    }
+
+    #[test]
+    fn pcapng_options_that_do_not_fit_end_the_read() {
+        // tshark 4.2.2 and 4.6.10 (#858): "Not enough data to handle option of length N".
+        let mut section = Vec::from(0x1a2b_3c4du32.to_le_bytes());
+        section.extend([1, 0, 0, 0]);
+        section.extend((-1i64).to_le_bytes());
+        let section = pcapng_block(0x0a0d_0d0a, &section, None);
+        let iface = pcapng_block(1, &[1, 0, 0, 0, 0xff, 0xff, 0, 0], None);
+        let mut packet = vec![0u8; 20];
+        packet[12..16].copy_from_slice(&4u32.to_le_bytes());
+        packet[16..20].copy_from_slice(&4u32.to_le_bytes());
+        packet.extend([0; 4]);
+        let with = |option: &[u8]| pcapng_block(6, &[&packet[..], option].concat(), None);
+        let long = [1, 0, 100, 0, b'a', b'b', b'c', b'd'];
+        let fits = [1, 0, 4, 0, b'a', b'b', b'c', b'd'];
+        let padded_over = [1, 0, 5, 0, b'a', b'b', b'c', b'd'];
+        let after_end = [0, 0, 0, 0, 1, 0, 100, 0, 0, 0, 0, 0];
+        let read = |parts: &[&[u8]]| {
+            let bytes = parts.concat();
+            let cap = read_capture(&bytes).unwrap();
+            (cap.frames.len(), cap.warning)
+        };
+        let message = |n: u32| {
+            Some(format!(
+                "pcapng: Not enough data to handle option of length {n}"
+            ))
+        };
+        let (good, fit) = (with(&[]), with(&fits));
+        assert_eq!(read(&[&section, &iface, &fit, &good]), (2, None));
+        assert_eq!(
+            read(&[&section, &iface, &with(&after_end), &good]),
+            (2, None)
+        );
+        assert_eq!(
+            read(&[&section, &iface, &with(&long), &good]),
+            (0, message(100))
+        );
+        assert_eq!(
+            read(&[&section, &iface, &good, &with(&long)]),
+            (1, message(100))
+        );
+        assert_eq!(
+            read(&[&section, &iface, &with(&padded_over)]),
+            (0, message(5))
+        );
+        let bad_iface = pcapng_block(
+            1,
+            &[&[1, 0, 0, 0, 0xff, 0xff, 0, 0][..], &long].concat(),
+            None,
+        );
+        assert_eq!(read(&[&section, &bad_iface, &good]), (0, message(100)));
     }
 
     #[test]
