@@ -1,8 +1,7 @@
-//! Problems CLI results and real Web Session counts/filter rows.
+//! Problems CLI result and exact frame-selector contracts. WASM parity is checked in `tools/wasm/check.mjs`.
 
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::indexing_slicing)]
 
-use oxishark_wasm::Session;
 use serde_json::{Value, json};
 use std::{
     io::Write,
@@ -51,7 +50,7 @@ fn machine(path: &Path, scope: &str) -> Value {
 }
 
 #[test]
-fn web_cli_and_exact_selector_frames_agree() {
+fn cli_groups_and_exact_selector_frames_agree() {
     for name in [
         "nxdomain.pcap",
         "retransmission.pcap",
@@ -60,28 +59,24 @@ fn web_cli_and_exact_selector_frames_agree() {
         "reassembly.pcap",
     ] {
         let path = fixture(name);
-        let mut web = Session::new(&std::fs::read(&path).unwrap()).unwrap();
         for scope in ["", "tcp", "frame.number >= 8 && (dns || tcp)"] {
             let cli = machine(&path, scope);
             assert_eq!(cli["scope"], scope);
-            assert_eq!(cli["capture"]["frames"], web.frames());
             assert_eq!(cli["capture"]["read_status"], "complete");
-            assert!(
-                web.stats_begin("problems", scope)
-                    .starts_with("{\"ok\":true")
-            );
-            while web.stats_progress()[2] == 0.0 {
-                assert!(web.stats_step(50) > 0);
-            }
-            let web_result: Value = serde_json::from_str(&web.stats_result()).unwrap();
             let groups = cli["groups"].as_array().unwrap();
-            let web_groups = web_result["groups"].as_array().unwrap();
             assert_eq!(groups.len(), 19);
-            assert_eq!(groups.len(), web_groups.len());
-            for (group, web_group) in groups.iter().zip(web_groups) {
-                for key in ["id", "label", "severity", "summary", "filter", "count"] {
-                    assert_eq!(group[key], web_group[key], "{name} {scope} {key} {group}");
-                }
+            let expected_ids = oxishark_filter::problems::GROUPS
+                .iter()
+                .map(|g| g.id)
+                .collect::<Vec<_>>();
+            assert_eq!(
+                groups
+                    .iter()
+                    .map(|g| g["id"].as_str().unwrap())
+                    .collect::<Vec<_>>(),
+                expected_ids
+            );
+            for group in groups {
                 let selector = group["selector"].as_str().unwrap();
                 let result = command()
                     .args([
@@ -211,35 +206,55 @@ fn dropped_state_is_not_a_complete_result() {
 }
 
 #[test]
-fn pcapng_record_options_match_web_with_scoped_problems() {
-    let bytes = std::fs::read(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/samples/dns_basic.pcapng"),
-    )
-    .unwrap();
-    let mut web = Session::new(&bytes).unwrap();
+fn pcapng_record_options_match_the_exact_scoped_filter() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/samples/dns_basic.pcapng");
+    let bytes = std::fs::read(&path).unwrap();
     let scope = "frame.interface_id == 0";
     let out = pipe(&["problems", "-", "-Y", scope, "--json"], &bytes);
     assert!(out.status.success(), "{out:?}");
     let cli = value(&out);
-    assert!(
-        web.stats_begin("problems", scope)
-            .starts_with("{\"ok\":true")
-    );
-    while web.stats_progress()[2] == 0.0 {
-        assert!(web.stats_step(50) > 0);
-    }
-    let res: Value = serde_json::from_str(&web.stats_result()).unwrap();
-    for (g, w) in cli["groups"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .zip(res["groups"].as_array().unwrap())
-    {
-        assert_eq!(g["count"], w["count"]);
-    }
-    assert!(web.set_filter(scope).starts_with("{\"ok\":true"));
+    let direct = command()
+        .args([
+            "-n",
+            "-r",
+            path.to_str().unwrap(),
+            "-Y",
+            scope,
+            "-T",
+            "fields",
+            "-e",
+            "frame.number",
+        ])
+        .output()
+        .unwrap();
+    assert!(direct.status.success(), "{direct:?}");
     assert_eq!(
         cli["capture"]["scoped_frames"],
-        web.scan(0, web.frames()).len()
+        String::from_utf8(direct.stdout).unwrap().lines().count()
     );
+    for group in cli["groups"].as_array().unwrap() {
+        let selector = group["selector"].as_str().unwrap();
+        let direct = command()
+            .args([
+                "-n",
+                "-r",
+                path.to_str().unwrap(),
+                "-Y",
+                selector,
+                "-T",
+                "fields",
+                "-e",
+                "frame.number",
+            ])
+            .output()
+            .unwrap();
+        assert!(direct.status.success(), "{direct:?}");
+        let frames: Vec<u64> = String::from_utf8(direct.stdout)
+            .unwrap()
+            .lines()
+            .map(|s| s.parse().unwrap())
+            .collect();
+        assert_eq!(group["count"], frames.len());
+        assert_eq!(group["frames"], json!(frames));
+    }
 }

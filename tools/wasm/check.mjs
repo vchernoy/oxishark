@@ -26,6 +26,64 @@ function* files(p) {
 const args = process.argv.slice(2);
 const inputs = args.length ? args : [join(root, "corpus")];
 
+// Compare the actual generated browser Session and native Problems command on
+// the same revision, including exact composed selectors and packet-option scope.
+// Keep this in the WASM test job rather than give the published CLI a dependency
+// on our unpublished WASM crate.
+function checkProblems() {
+  const env = { ...process.env, OXISHARK_COMPAT: "4.6.10" };
+  delete env.OXISHARK_MAX_FLOWS;
+  const run = (args) => {
+    const r = spawnSync(cli, args, { env, encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout;
+  };
+  const cases = [
+    ...["nxdomain.pcap", "retransmission.pcap", "teardown.pcap", "bad.pcap", "reassembly.pcap"]
+      .map(name => [join(root, "web/examples", name), ["", "tcp", "frame.number >= 8 && (dns || tcp)"]]),
+    [join(root, "docs/samples/dns_basic.pcapng"), ["frame.interface_id == 0"]],
+  ];
+  const common = ["id", "label", "severity", "summary", "filter", "count"];
+  let comparisons = 0;
+  for (const [file, scopes] of cases) {
+    const session = Session.streaming();
+    try {
+      session.push(readFileSync(file));
+      session.finish();
+      for (const scope of scopes) {
+        const report = JSON.parse(run(["problems", file, "-Y", scope, "--json"]));
+        assert.equal(report.capture.frames, session.frames());
+        assert.equal(report.capture.read_status, "complete");
+        assert.equal(report.analysis_complete, true);
+        assert.equal(report.scope, scope);
+        if (scope) assert.equal(JSON.parse(session.set_filter(scope)).ok, true);
+        else assert.equal(JSON.parse(session.set_filter("")).ok, true);
+        assert.equal(report.capture.scoped_frames, session.scan(0, session.frames()).length);
+        assert.equal(JSON.parse(session.stats_begin("problems", scope)).ok, true);
+        while (session.stats_progress()[2] === 0) assert.ok(session.stats_step(50) > 0);
+        const web = JSON.parse(session.stats_result());
+        assert.equal(web.kind, "problems");
+        assert.equal(report.groups.length, 19);
+        assert.equal(web.groups.length, 19);
+        for (let i = 0; i < report.groups.length; i++) {
+          const g = report.groups[i], w = web.groups[i];
+          for (const field of common)
+            assert.deepEqual(g[field], w[field], `${file} [${scope}] ${g.id} ${field}`);
+          const frames = run(["-n", "-r", file, "-Y", g.selector, "-T", "fields", "-e", "frame.number"])
+            .split("\n").filter(Boolean).map(Number);
+          assert.equal(g.count, frames.length);
+          assert.deepEqual(g.frames, frames.slice(0, 100));
+          assert.equal(g.omitted_frames, Math.max(0, frames.length - 100));
+          comparisons++;
+        }
+      }
+    } finally { session.free(); }
+  }
+  assert.equal(comparisons, 304);
+  console.log(`Problems: ${comparisons} actual WASM/native CLI group comparisons; exact selector frames match`);
+}
+checkProblems();
+
 // Mixed pcapng precision, including an untimed Simple Packet Block. A restored
 // capture should reproduce the time column without the manifest's digit count.
 function checkTimePrecision() {

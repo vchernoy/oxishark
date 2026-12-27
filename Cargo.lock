@@ -171,7 +171,6 @@ dependencies = [
  "oxishark-core",
  "oxishark-filter",
  "oxishark-input",
- "oxishark-wasm",
  "oxiwatch",
  "rustix",
  "serde_json",

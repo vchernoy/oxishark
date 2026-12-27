@@ -281,7 +281,7 @@ fn run(
     }
     if let Some(e) = read_failure {
         eprintln!("oxishark: {e}");
-        return ExitCode::from(compat.truncated_exit_code());
+        return ExitCode::from(2);
     }
     super::capture_status(compat, report)
 }
