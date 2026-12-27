@@ -853,12 +853,24 @@ struct Wanted<'a> {
     out: Vec<(&'static str, String)>,
 }
 
+thread_local! {
+    /// The list of the frame before, empty, so that each frame needs no new one.
+    static SPARE: std::cell::RefCell<Vec<(&'static str, String)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
 impl<'a> Wanted<'a> {
     fn new(plan: &'a Fields) -> Self {
         Self {
             plan,
-            out: Vec::with_capacity(6),
+            out: SPARE.with(|s| std::mem::take(&mut *s.borrow_mut())),
         }
+    }
+
+    /// Gives the emptied list back for the next frame.
+    fn keep(out: Vec<(&'static str, String)>) {
+        debug_assert!(out.is_empty());
+        let _ = SPARE.try_with(|s| *s.borrow_mut() = out);
     }
 
     fn add(&mut self, name: &'static str, render: impl FnOnce() -> String) {
@@ -928,7 +940,7 @@ impl Annotation {
                 out.add(name, || value.clone());
             }
         }
-        let out = out.into_fields();
+        let mut out = out.into_fields();
         // Right after the TCP fields: where the dissector said they end.
         let at = f.segment().map_or(f.0.len(), |s| s.at).min(f.0.len());
         let chain_at = f
@@ -953,7 +965,8 @@ impl Annotation {
                 i <= at || !name.starts_with("http.")
             });
         }
-        f.0.splice(at..at, out);
+        f.0.splice(at..at, out.drain(..));
+        Wanted::keep(out);
         if let Some(t) = self
             .tls
             .as_ref()
