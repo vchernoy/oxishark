@@ -2,6 +2,7 @@
 // Only the rows in view are in the DOM; the worker holds the capture (its frame bytes in the
 // browser's private file storage when available) and answers row requests. Nothing leaves the page.
 import { clearBytes, showBytes } from "./bytes.js";
+import { buildPacketCommand } from "./packet-command.mjs";
 import { csvLine } from "./csv.mjs";
 import { filterString } from "./literal.mjs";
 import { headings, sizes, summary } from "./summary.mjs";
@@ -533,6 +534,9 @@ function resetView() {
   view.all = true;
   view.n = 0;
   scanId = 0;
+  commandFields = null;
+  customLayout = false;
+  refreshCommand();
   appliedFilter = "";
   filterTexts.clear();
   $("viewport").scrollTop = 0;
@@ -633,8 +637,49 @@ async function dropTemps(name = null) {
   }
 }
 
+// Use only the worker-confirmed packet view. The editor may contain an invalid
+// expression, and coloring can append fields beyond the visible prefix.
+let commandFields = null;
+let customLayout = false;
+function packetCommand() {
+  if (!worker || !commandFields) return { ok: false, reason: "A complete capture without analysis warnings is required." };
+  return buildPacketCommand({
+    scope: stats.active(), complete: $("scanbar").hidden && !filterTexts.has(filterSeq),
+    layout: customLayout ? "custom" : "default", columns: columns.slice(0, visible),
+    availableFields: commandFields, appliedFilter, time: timeMode,
+    output: "tsv", shell: "posix", cli: "oxishark",
+  });
+}
+
+function refreshCommand() {
+  const result = $("downloads").open && $("packet-cli").open ? packetCommand() : null;
+  const preview = $("packet-command");
+  preview.value = result?.command ?? "";
+  preview.hidden = !result?.ok;
+  $("command-note").textContent = result?.note ?? result?.reason ?? "";
+  $("copy-command").disabled = !result?.ok;
+  $("command-status").textContent = "";
+}
+$("packet-cli").addEventListener("toggle", refreshCommand);
+new MutationObserver(refreshCommand).observe($("tab-packets"), { attributes: true, attributeFilter: ["aria-selected"] });
+$("copy-command").addEventListener("click", async () => {
+  const preview = $("packet-command");
+  const result = packetCommand();
+  if (!result.ok || preview.value !== result.command) return refreshCommand();
+  try {
+    await navigator.clipboard.writeText(result.command);
+    if (preview.value === result.command) $("command-status").textContent = "Copied.";
+  } catch {
+    if (preview.value !== result.command) return;
+    preview.focus();
+    preview.select();
+    $("command-status").textContent = "Clipboard unavailable. Copy the selected command manually.";
+  }
+});
+
 /** Updates the Save button: enabled when a capture is open and no scan or save is running. */
 function updateScope() {
+  refreshCommand();
   const count = rowCount();
   const expression = appliedFilter.trim() || "All frames";
   const pending = !$("scanbar").hidden;
@@ -901,6 +946,7 @@ function onMessage({ data }) {
     legend.setEnabled(true);
     legend.setCounts(data.counts);
     rulesUi.attach();
+    commandFields = data.warning || lossMessage ? null : data.available;
     columnsUi.attach(data.available);
     $("filter").disabled = false;
     if (document.activeElement === document.body || $("welcome").contains(document.activeElement)) $("filter").focus({ preventScroll: true });
@@ -949,11 +995,11 @@ function onMessage({ data }) {
   } else if (data.type === "rule-counts") {
     rulesUi.counts(data);
   } else if (data.type === "filter-error") {
+    filterTexts.delete(data.id);
     if (data.id === filterSeq) {
       showFilterError(data);
       updateScope();
     }
-    filterTexts.delete(data.id);
   } else if (data.type.startsWith("names-")) {
     namesUi.message(data);
   } else if (data.type === "rows") {
@@ -993,6 +1039,8 @@ const columnsUi = setupColumns({
   changed({ names, visible: shown, time }) {
     layoutVer += 1;
     setColumns(names, shown, time);
+    customLayout = !columnsUi.isDefault();
+    refreshCommand();
     completion.reset(fieldEntries, names);
     cache.clear();
     inflight.clear();
@@ -1037,7 +1085,7 @@ function closeDownloads() {
 }
 $("dismiss-export").addEventListener("click", closeDownloads);
 $("downloads").addEventListener("toggle", () => {
-  if (!$("downloads").open) return;
+  if (!$("downloads").open) return refreshCommand();
   $("view").open = false;
   showHelp(false);
   completion.close();
@@ -1397,10 +1445,10 @@ $("apply-filter").addEventListener("click", () => {
 $("filter").addEventListener("input", () => {
   if (!worker || !total) return;
   showFilterError(null);
-  updateScope();
-  stats.filterChanged();
   filterSeq += 1;
   filterTexts.set(filterSeq, $("filter").value);
+  updateScope();
+  stats.filterChanged();
   worker.postMessage({ type: "filter", id: filterSeq, text: $("filter").value });
 });
 

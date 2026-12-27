@@ -190,6 +190,13 @@
       <button id="cancel-export" hidden>Cancel export</button>
     <span id="export-progress" role="status"></span>
     </fieldset>
+    <details id="packet-cli">
+      <summary>Packet command · oxishark TSV (POSIX shell)</summary>
+      <p id="command-note"></p>
+      <textarea id="packet-command" readonly hidden rows="4" aria-label="Packet command" aria-describedby="command-note" spellcheck="false"></textarea>
+      <button type="button" id="copy-command" disabled>Copy command</button>
+      <span id="command-status" role="status"></span>
+    </details>
     <fieldset id="save-bar">
       <legend>Packet capture</legend>
       <p>Original packet bytes may contain sensitive data.</p>

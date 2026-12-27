@@ -466,6 +466,7 @@ main { flex-direction:column; }
 #export-options p, #export-options details { margin:0 0 8px; overflow-wrap:anywhere; }
 #export-options select, #export-options button { padding:5px; max-width:100%; }
 #export-options summary, #export-options button { cursor:pointer; }
+#packet-command { box-sizing:border-box; width:100%; resize:vertical; }
 #export-list { display:block; max-height:110px; overflow:auto; font-size:12px; }
 #export-progress, #save-progress { display:block; font-size:12px; }
 #highlight-color { background:var(--tint); color:inherit; }

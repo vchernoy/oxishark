@@ -1,3 +1,5 @@
+import { buildPacketCommand } from "../../web/packet-command.mjs";
+import { fileURLToPath } from "node:url";
 import { csvLine } from "../../web/csv.mjs";
 import { clickDownload } from "./download.mjs";
 import assert from "node:assert/strict";
@@ -62,6 +64,10 @@ export async function checkScope(browser, base) {
     assert.equal(await page.textContent("#export-filter"), "dns");
     assert.match(await page.textContent("#export-list"), /dns.qry.name/);
     assert.deepEqual(await page.locator("#save-scope option").allTextContents(), ["Displayed frames (56)", "All frames (531)"]);
+    await page.click("#packet-cli > summary");
+    await page.waitForSelector("#command-note:text('Choose custom fields')");
+    assert.ok(await page.isDisabled("#copy-command"));
+    await page.click("#packet-cli > summary");
     await page.click("#dismiss-export");
     await page.fill("#filter", "frame.number == 0");
     await page.waitForSelector("#current-filter:text('No matches')");
@@ -86,8 +92,60 @@ export async function checkScope(browser, base) {
     const reopened = JSON.parse(await download(page, "json"));
     const values = records => records.map(r => [r["frame.time_epoch"], r["dns.id"], r["dns.qry.name"]]);
     assert.deepEqual(values(reopened), values(rows));
+    await checkPacketCommands(page);
     console.log("[scope] invalid expression, recovery, zero results and 56 DNS frames exported and reopened");
   } finally {
     await page.close();
+  }
+}
+
+// Compare the preview and clipboard to the model, then pass its argv directly
+// to the CLI for these synthetic fixtures. Never execute a preview in a shell.
+async function checkPacketCommands(page) {
+  const cli = fileURLToPath(new URL("../../target/release/oxishark", import.meta.url));
+  for (const [file, filter, columns, count] of [
+    ["nxdomain.pcap", "dns.flags.rcode == 3", ["dns.qry.name", "frame.number"], 3],
+    ["reassembly.pcap", "http.request.method", ["http.request.uri", "frame.number", "http.request.method"], 2],
+  ]) {
+    await page.evaluate(columns => localStorage.setItem("oxishark.columns", JSON.stringify({ columns, time: "raw" })), columns);
+    await page.reload();
+    await page.evaluate(() => {
+      window.copies = [];
+      Object.defineProperty(navigator, "clipboard", { value: { writeText: async s => window.copies.push(s) } });
+    });
+    const url = page.url();
+    await page.click(`[data-example="${file}"]`);
+    await page.waitForFunction(list => document.querySelector("#export-list").textContent === list, columns.join(", "));
+    await page.fill("#filter", filter);
+    await page.waitForFunction(n => document.querySelector("#progress").textContent.includes(`${n} found`) &&
+      document.querySelector("#scanbar").hidden, count);
+    await page.fill("#filter", filter + " &&");
+    await page.waitForSelector("#filter-msg");
+    await page.click("#downloads > summary");
+    await page.click("#packet-cli > summary");
+    await page.waitForSelector("#packet-command");
+    const expected = buildPacketCommand({
+      scope: "packets", complete: true, layout: "custom", columns, availableFields: columns,
+      appliedFilter: filter, time: "raw", output: "tsv", shell: "posix", cli: "oxishark",
+    });
+    assert.ok(expected.ok);
+    assert.equal(await page.inputValue("#packet-command"), expected.command);
+    assert.deepEqual(await page.evaluate(() => window.copies), []);
+    await page.click("#copy-command");
+    assert.deepEqual(await page.evaluate(() => window.copies), [expected.command]);
+    assert.equal(page.url(), url);
+
+    const rows = JSON.parse(await download(page, "json"));
+    assert.equal(rows.length, count);
+    const args = expected.argv.slice(1);
+    args[1] = fileURLToPath(new URL("../../web/examples/" + file, import.meta.url));
+    const tsv = execFileSync(cli, args, { encoding: "utf8" });
+    assert.equal(tsv, [columns, ...rows.map(row => columns.map(name => row[name]))].map(row => row.join("\t") + "\n").join(""));
+
+    await page.click("#tab-connections");
+    await page.click("#downloads > summary");
+    await page.waitForSelector("#command-note:text('Only the packet view')");
+    assert.ok(await page.isDisabled("#copy-command"));
+    assert.equal(await page.inputValue("#packet-command"), "");
   }
 }
