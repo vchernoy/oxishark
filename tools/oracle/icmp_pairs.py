@@ -8,6 +8,7 @@ significant digits, an exponent below 1e-4).
 
 import os
 import random
+import socket
 import struct
 import subprocess
 from pathlib import Path
@@ -21,6 +22,8 @@ from scapy.all import (
     ICMPv6EchoReply,
     ICMPv6EchoRequest,
     IPv6,
+    IPv6ExtHdrDestOpt,
+    IPv6ExtHdrHopByHop,
     fragment,
     fragment6,
     raw,
@@ -83,11 +86,11 @@ def fragments(v6):
             return kind(id=7, seq=seq, data=body)
         return ICMP(type=0 if reply else 8, id=7, seq=seq) / body
 
-    def pieces(reply, seq, whole, t):
+    def pieces(reply, seq, whole, t, ext=None):
         a, b = ("10.0.0.9", "10.0.0.5") if reply else ("10.0.0.5", "10.0.0.9")
         if v6:
             a, b = ("fe80::9", "fe80::5") if reply else ("fe80::5", "fe80::9")
-            packet = IPv6(src=a, dst=b) / message(reply, seq)
+            packet = IPv6(src=a, dst=b) / (ext or b"") / message(reply, seq)
             parts = [packet] if whole else fragment6(packet, 600)
         else:
             packet = IP(src=a, dst=b, id=seq + 10 * reply) / message(reply, seq)
@@ -110,12 +113,121 @@ def fragments(v6):
             [(False, 1, False, 0), (False, 2, True, 1), (True, 2, False, 5), (True, 1, False, 9)]
         ),
     )
+    if v6:
+        # An extension header at the start of the fragmentable part (#1006).
+        for label, ext in (("destination", IPv6ExtHdrDestOpt), ("hop-by-hop", IPv6ExtHdrHopByHop)):
+            yield (
+                f"{label} options",
+                b"".join(
+                    b"".join(pieces(*case, ext=ext()))
+                    for case in [(False, 1, False, 0), (True, 1, False, 1000)]
+                ),
+            )
     swapped = [pieces(True, 1, False, 1000), pieces(False, 1, False, 0)]
     yield "reply first", b"".join(b"".join(group) for group in swapped)
 
 
+def v6_cases():
+    """ICMPv6 echo pairs with extension headers in the fragmentable part (#1006): routing headers
+    (types 0, 2 and 4, with and without segments left), chained headers, and fragments that are
+    lost, repeated, overlapping or quoted in an error. Built from raw bytes."""
+    a, b, c = "fe80::5", "fe80::9", "fe80::77"
+
+    def pack(text):
+        return socket.inet_pton(socket.AF_INET6, text)
+
+    def echo(src, dst, reply, seq, final=None):
+        data = bytes((i * 7 + seq) & 0xFF for i in range(900))
+        msg = bytes([129 if reply else 128, 0, 0, 0]) + struct.pack(">HH", 7, seq) + data
+        pseudo = pack(src) + pack(final or dst) + struct.pack(">IxxxB", len(msg), 58) + msg
+        total = sum(struct.unpack(f">{len(pseudo) // 2}H", pseudo))
+        while total >> 16:
+            total = (total & 0xFFFF) + (total >> 16)
+        return msg[:2] + struct.pack(">H", ~total & 0xFFFF) + msg[4:]
+
+    def header(nxt, body):
+        body = bytes(body)
+        size = 8
+        while 2 + len(body) > size:
+            size += 8
+        pad = size - 2 - len(body)
+        body += (bytes([1, pad - 2]) + bytes(pad - 2)) if pad >= 2 else bytes(pad)
+        return bytes([nxt, size // 8 - 1]) + body
+
+    def routing(nxt, kind, left):
+        return header(nxt, bytes([kind, left]) + bytes(4) + pack(c))
+
+    def frame(src, dst, nxt, payload):
+        ip = struct.pack(">IHBB", 0x60000000, len(payload), nxt, 64) + pack(src) + pack(dst)
+        return bytes(12) + b"\x86\xdd" + ip + payload
+
+    def record(data, t):
+        return struct.pack("<IIII", 1, t, len(data), len(data)) + data
+
+    def fragments(src, dst, nxt, payload, ident, size=400, order=None, drop=(), dup=(), t=0):
+        parts = []
+        for off in range(0, len(payload), size):
+            more = off + size < len(payload)
+            head = struct.pack(">BBHI", nxt, 0, (off // 8) << 3 | more, ident)
+            parts.append(frame(src, dst, 44, head + payload[off : off + size]))
+        order = [i for i in order or range(len(parts)) if i not in drop]
+        for i in dup:
+            order.insert(order.index(i) + 1, i)
+        return [record(parts[i], t + n) for n, i in enumerate(order)]
+
+    for kind in (0, 2, 4):
+        for left in (1, 0):
+            for sender in (c, b):
+                final = c if left else b
+                request = fragments(
+                    a, b, 43, routing(58, kind, left) + echo(a, b, False, 1, final), 5
+                )
+                reply = fragments(
+                    sender, a, 60, header(58, b"") + echo(sender, a, True, 1), 6, t=100
+                )
+                yield f"routing {kind} left {left} reply from {sender}", b"".join(request + reply)
+    chain = header(43, b"") + routing(58, 0, 0)
+    request = fragments(a, b, 60, chain + echo(a, b, False, 1), 7)
+    reply = fragments(b, a, 0, header(60, b"") + echo(b, a, True, 1), 8, t=100)
+    yield "chained headers", b"".join(request + reply)
+    plain = header(58, b"") + echo(a, b, False, 1)
+    answer = fragments(b, a, 60, header(58, b"") + echo(b, a, True, 1), 9, t=100)
+    for name, kw in (
+        ("lost fragment", {"drop": (1,)}),
+        ("repeated fragment", {"dup": (1,)}),
+        ("reordered fragments", {"order": (2, 0, 1)}),
+    ):
+        yield name, b"".join(fragments(a, b, 60, plain, 10, **kw) + answer)
+    # A fragment that overlaps the next one, and an error that quotes the first fragment.
+    part = fragments(a, b, 60, plain, 11, size=400)
+    first = part[0][16:]
+    overlap = fragments(a, b, 60, plain, 12, size=400, t=50)
+    yield "overlapping fragments", b"".join(part + overlap[:1] + overlap[1:] + answer)
+    error = bytes([1, 3, 0, 0]) + bytes(4) + first[14:]
+    pseudo = pack(b) + pack(a) + struct.pack(">IxxxB", len(error), 58) + error
+    total = sum(struct.unpack(f">{len(pseudo) // 2}H", pseudo))
+    while total >> 16:
+        total = (total & 0xFFFF) + (total >> 16)
+    error = error[:2] + struct.pack(">H", ~total & 0xFFFF) + error[4:]
+    yield "quoted fragment", b"".join(part[:2] + [record(frame(b, a, 58, error), 200)])
+
+
 def check():
     count = 0
+    selected = [
+        arg
+        for name in (
+            "frame.number",
+            "icmpv6.type",
+            "icmpv6.checksum.status",
+            "icmpv6.resp_to",
+            "icmpv6.resptime",
+        )
+        for arg in ("-e", name)
+    ]
+    for name, packets in v6_cases():
+        expect(f"ipv6 {name}", ["-Tfields", *selected], HEADER + packets)
+        count += 1
     for v6 in (False, True):
         proto = "icmpv6" if v6 else "icmp"
         selected = [
