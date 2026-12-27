@@ -11,6 +11,7 @@
 
 import { MORE_STATS, drawMore, moreSpec } from "./more-stats.mjs";
 import { drawProblems } from "./problems.mjs";
+import { drawOverview } from "./overview.mjs";
 
 const SVG = "http://www.w3.org/2000/svg";
 const SHOW = 500; // rows drawn at first, and added by each "show more"
@@ -167,7 +168,7 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
   const scopes = { connections: "matching", alerts: "whole" };
   const scoped = () => tab === "connections" || tab === "alerts";
   /** The filter text the pass is given: the display filter, or nothing when the whole input is used. */
-  const passFilter = () => (scoped() && scopes[tab] === "whole" ? "" : filterText().trim());
+  const passFilter = () => (tab === "overview" || (scoped() && scopes[tab] === "whole") ? "" : filterText().trim());
   let fingerprints = false; // ssl.log and ssh.log with JA3, JA4 and HASSH (oxiwatch --fingerprints)
   // Alerts: built-in rules turned off (names) and the user's own rules, kept in the browser.
   const stored = (k) => { try { return localStorage.getItem(k) ?? ""; } catch { return ""; } };
@@ -188,6 +189,19 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
   let libraryOpen = false;
   let noticeSeq = 0; // id of the last notices request
   let timer = 0;
+  let captureFacts = {};
+  let overviewCache = null;
+  let overviewReturn = null;
+  // Snapshot the same active rules and list content as Alerts. A custom or example rule can need
+  // fingerprint columns; include them in its on-demand pass rather than a third scan.
+  const overviewProfile = () => ({
+    off: rulesOff.join("\n"), on: rulesOn.join("\n"), examples: rulesOn.length,
+    custom: customRules, lists: listFiles.filter((f) => customRules.includes(f.name)),
+    fingerprints: fingerprints || Boolean(customRules.trim() || rulesOn.length),
+  });
+  const sameProfile = (a, b) => Boolean(a && b && a.off === b.off && a.on === b.on &&
+    a.custom === b.custom && a.fingerprints === b.fingerprints &&
+    a.lists.length === b.lists.length && a.lists.every((f, i) => f === b.lists[i]));
 
   const panel = $("stats");
   const body = $("stats-body");
@@ -195,6 +209,33 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
   let range = null;
   resetRange.addEventListener("click", () => {
     if (range) select(range.original);
+  });
+
+
+  const overviewBack = $("overview-return");
+  function followOverview(action) {
+    overviewReturn ??= { filter: filterText(), connections: scopes.connections, alerts: scopes.alerts, logName };
+    overviewBack.hidden = false;
+    if (action.tab === "packets") {
+      // Overview uses whole-input counts. Temporarily select exactly the counted frames, rather
+      // than intersect with the old filter and misleadingly show fewer. Explicit return restores it.
+      select(action.filter);
+    } else {
+      scopes[action.tab] = "whole";
+      if (action.tab === "connections") logName = "conn";
+      show(action.tab);
+    }
+  }
+  overviewBack.addEventListener("click", () => {
+    if (!overviewReturn) return;
+    const original = overviewReturn;
+    overviewReturn = null;
+    overviewBack.hidden = true;
+    scopes.connections = original.connections;
+    scopes.alerts = original.alerts;
+    logName = original.logName;
+    if (filterText() !== original.filter) select(original.filter);
+    show("overview");
   });
 
   const note = $("stats-note");
@@ -210,6 +251,7 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
   const captureName = () => $("capture-name")?.textContent ?? "";
 
   const spec = () => {
+    if (tab === "overview") return "overview";
     if (tab === "connections" || tab === "alerts") return fingerprints ? "conn,fingerprints" : "conn";
     if (tab === "protocols") return "io,phs";
     if (tab === "more") return moreKind.value;
@@ -219,6 +261,8 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
   };
 
   function show(name) {
+    const previous = tab;
+    clearTimeout(timer);
     tab = name;
     for (const t of tabs) {
       const on = t.dataset.tab === name;
@@ -236,14 +280,33 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
     $("stats-scope-label").hidden = !scoped();
     if (scoped()) $("stats-scope-choice").value = scopes[tab];
     // The Connections and Alerts tabs say what they do next to their own buttons.
-    $("stats-hint").hidden = name === "connections" || name === "alerts" || name === "more" || name === "problems";
+    $("stats-hint").hidden = name === "connections" || name === "alerts" || name === "more" || name === "problems" || name === "overview";
     $("stats-metric-label").hidden = name !== "io";
-    if (stats) {
+    if (name === "overview") {
+      if (overviewCache && sameProfile(overviewCache.profile, overviewProfile())) {
+        seq++;
+        noticeSeq++;
+        send({ type: "stats-cancel" });
+        setBusy(false);
+        shown = overviewCache;
+        stale = false;
+        draw();
+      } else if (previous !== name || !shown?.pending) start();
+    } else if (stats) {
+      if (previous === "overview") {
+        shown = null;
+        body.replaceChildren();
+      }
       if (stale || shown?.key !== key()) start();
       else if (shown && !shown.pending) draw(); // Connections and Alerts share a pass
     } else {
+      // A queued final result must not resurrect a cancelled pass after the user opens Packets.
+      seq++;
+      noticeSeq++;
       send({ type: "stats-cancel" });
       setBusy(false);
+      if (shown?.pending) shown = null;
+      if (shown?.notices === null) delete shown.notices;
       stale = shown?.whole ? false : shown?.filter !== filterText();
     }
   }
@@ -262,15 +325,20 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
     clearTimeout(timer);
     if (!open || tab === "packets") return;
     const id = ++seq;
+    noticeSeq++;
     $("log-cli")?.remove();
-    shown = shown && { ...shown, pending: true };
+    const profile = tab === "overview" ? overviewProfile() : null;
+    shown = profile
+      ? { key: key(), filter: "", whole: true, data: { kind: "overview" }, pending: true, profile, ms: 0 }
+      : shown && { ...shown, pending: true };
     note.textContent = "counting...";
     note.className = "";
     setBusy(true);
     // The connection log carries the page's clock in its #open/#close lines, as Zeek's does.
     const sent = spec().startsWith("conn") ? spec().replace("conn", `conn,${Math.floor(Date.now() / 1000)}`) : tab === "more" ? moreSpec(spec(), captureName()) : spec();
-    send({ type: "stats", id, spec: sent, filter: passFilter() });
-    pendingKey = { id, key: key(), filter: passFilter(), whole: scoped() && scopes[tab] === "whole" };
+    pendingKey = { id, key: key(), filter: passFilter(), whole: tab === "overview" || (scoped() && scopes[tab] === "whole"), profile };
+    if (profile) draw();
+    send({ type: "stats", id, spec: sent, filter: passFilter(), ...(profile ? { profile } : {}) });
   }
   let pendingKey = null;
 
@@ -281,6 +349,7 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
       resetRange.hidden = true;
     }
     if (tab === "packets") { stale = !shown?.whole; return; }
+    if (tab === "overview") { draw_scope(); return; }
     // On the whole input the filter text does not change the pass: nothing to count again.
     if (scoped() && scopes[tab] === "whole") {
       stale = shown?.key !== key();
@@ -294,9 +363,14 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
     timer = setTimeout(start, 250);
   }
 
-  function reset(isOpen, partial = false) {
+  function reset(isOpen, partial = false, facts = {}) {
     open = isOpen;
     incomplete = partial;
+    captureFacts = facts;
+    overviewCache = null;
+    overviewReturn = null;
+    overviewBack.hidden = true;
+    clearTimeout(timer);
     libraryOpen = false;
     noticeSeq++;
     range = null;
@@ -309,6 +383,7 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
     shown = null;
     stale = true;
     seq += 1;
+    delete body.dataset.key;
     body.replaceChildren();
     note.textContent = "";
     setBusy(false);
@@ -319,7 +394,7 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
 
   function message(m) {
     if (m.type === "stats-notices") {
-      if (m.id !== noticeSeq || !shown) return;
+      if (m.id !== noticeSeq || shown?.data.kind !== "conn") return;
       const result = JSON.parse(m.json);
       // The worker dropped the pass (another tab ran, or the packet list was shown): count again.
       // Or a rule names a fingerprint column, which this pass does not have.
@@ -336,12 +411,23 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
       if (tab === "alerts") draw();
       return;
     }
-    if (m.id !== seq) return; // a cancelled pass's leftover
+    if (m.id !== seq || tab === "packets") return; // a cancelled pass's leftover
     if (m.type === "stats-progress") {
       setBusy(true, m.done, m.total);
-      note.textContent = `counting: ${m.done.toLocaleString("en-US")} / ${m.total.toLocaleString("en-US")} frames`;
+      note.textContent = `counting: ${m.done.toLocaleString("en-US")} / ${m.total.toLocaleString("en-US")} ${tab === "overview" ? "frame visits (two passes)" : "frames"}`;
+    } else if (m.type === "stats-overview-stage") {
+      if (tab !== "overview" || !shown?.pending) return;
+      shown.data = JSON.parse(m.json);
+      draw();
     } else if (m.type === "stats-error") {
       setBusy(false);
+      if (tab === "overview" && shown) {
+        shown.pending = false;
+        draw();
+        note.textContent = m.message;
+        note.className = "err";
+        return;
+      }
       // A filter that does not parse is already reported next to the filter box; keep the last result.
       note.textContent = m.kind ? "The filter is not valid; showing the last valid one." : m.message;
       note.className = m.kind ? "" : "err";
@@ -349,7 +435,8 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
     } else if (m.type === "stats-result") {
       setBusy(false);
       const data = JSON.parse(m.json);
-      shown = { key: pendingKey?.key, filter: pendingKey?.filter ?? "", whole: pendingKey?.whole ?? false, data, ms: m.ms };
+      shown = { key: pendingKey?.key, filter: pendingKey?.filter ?? "", whole: pendingKey?.whole ?? false, profile: pendingKey?.profile, data, ms: m.ms };
+      if (data.kind === "overview" && data.problems?.ok && data.connections?.ok && data.notices?.ok) overviewCache = shown;
       stale = false;
       sort = { col: -1, dir: 1 };
       limit = SHOW;
@@ -361,7 +448,10 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
   /** Says which frames the table on screen was made of (and what the display filter does meanwhile). */
   function draw_scope() {
     if (!shown) return;
-    if (scoped() && shown.whole) {
+    if (tab === "overview") {
+      const f = filterText().trim();
+      $("stats-scope").textContent = "Scope: whole input" + (f ? ' (the display filter "' + f + '" is unchanged; evidence can temporarily replace it)' : "");
+    } else if (scoped() && shown.whole) {
       const f = filterText().trim();
       $("stats-scope").textContent = "Scope: whole input" + (f ? ` (the display filter "${f}" only chooses the packets shown on a click)` : "");
     } else if (scoped()) {
@@ -403,6 +493,12 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
     body.dataset.key = shown.key ?? ""; // for tests: which pass the table on screen is for
     note.className = "";
     const time = `${ms.toFixed(0)} ms`;
+    if (data.kind === "overview") {
+      if (!shown.pending) note.textContent = "Whole-input diagnosis in " + time + (incomplete ? "; capture or analysis may be incomplete." : "");
+      body.append(...drawOverview(captureFacts, data, { el, busy: Boolean(shown.pending), incomplete,
+        profile: shown.profile, follow: followOverview }));
+      return;
+    }
     if (data.ok === false) {
       note.textContent = data.message;
       note.className = "err";
@@ -1072,8 +1168,11 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
     seq += 1;
     send({ type: "stats-cancel" });
     setBusy(false);
+    if (tab === "overview" && shown) {
+      shown.pending = false;
+      draw();
+    } else shown = null;
     note.textContent = "cancelled";
-    shown = null;
     stale = true;
   });
   let drawnWidth = 0;

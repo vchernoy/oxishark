@@ -233,7 +233,7 @@ function announce(t0, extra) {
     firstEpoch: total ? JSON.parse(rowsOf(Uint32Array.of(0)).json)[0]?.[info.columns.indexOf("frame.time_epoch")] : "",
     fields: JSON.parse(filter_fields()),
     lostState: JSON.parse(session.lost_state()),
-    type: "opened", columns: info.columns, available: info.available, digits: info.digits, total, counts: Array.from(session.filter_counts()), warning: info.warning, ms: performance.now() - t0,
+    type: "opened", columns: info.columns, available: info.available, digits: info.digits, total, overview: info.overview, counts: Array.from(session.filter_counts()), warning: info.warning, ms: performance.now() - t0,
     storage: { mode, indexBytes: session.index_bytes(), summaryBytes: session.summary_bytes(), ...extra },
   });
   return info;
@@ -707,7 +707,7 @@ self.onmessage = async ({ data }) => {
     else if (data.type === "save-size" && session) {
       self.postMessage({ type: "save-size", id: data.id, bytes: session.save_size(data.format, data.indices ?? new Uint32Array(0), Boolean(data.all)) });
     }
-    else if (data.type === "stats") await stats.run(data.id, data.spec, data.filter);
+    else if (data.type === "stats") await stats.run(data.id, data.spec, data.filter, data.profile);
     else if (data.type === "stats-cancel") stats.cancel();
     else if (data.type === "stats-notices") stats.notices(data.id, data.off, data.on, data.custom, data.lists, data.library);
     else if (data.type === "follow") await follow.run(data.id, data.spec, data.frames);

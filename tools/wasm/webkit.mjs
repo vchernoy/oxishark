@@ -21,6 +21,8 @@ import { checkSave } from "./save.mjs";
 import { checkContrast, checkLegend } from "./legend.mjs";
 import { checkScheme } from "./scheme.mjs";
 import { checkExercises } from "./exercise-ui.mjs";
+import "./overview-check.mjs";
+import { checkOverview } from "./overview-ui.mjs";
 import { checkColumns, checkSummary } from "./columns.mjs";
 import { checkRules } from "./rules.mjs";
 
@@ -195,6 +197,7 @@ const profile = mkdtempSync(join(tmpdir(), "oxishark-webkit-"));
 try {
   await checkSummary(browser, base);
   await checkExercises(browser, base, root);
+  await checkOverview(browser, base, root);
   await checkScope(browser, base);
   await checkMobile(browser, base);
   await standalone();
