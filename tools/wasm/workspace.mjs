@@ -26,7 +26,8 @@ function measure() {
   };
 }
 
-export async function checkWorkspace(browser, base, root, shotDir) {
+export async function checkWorkspace(browser, server, root, shotDir) {
+  const base = `http://127.0.0.1:${server.address().port}/`;
   const results = [];
   const standalone = pathToFileURL(join(root, "web/pkg/oxishark.html")).href;
   for (const [width, height] of [[1280, 720], [1366, 768], [390, 844]]) {
@@ -36,11 +37,21 @@ export async function checkWorkspace(browser, base, root, shotDir) {
       const page = await browser.newPage({
         viewport: { width, height }, deviceScaleFactor: 1, isMobile: mobile, hasTouch: mobile, offline,
       });
+      const requests = [];
+      const record = request => requests.push(request.url);
       try {
         await page.goto(offline ? standalone : base);
         await page.waitForFunction(() => !document.getElementById("offline").hidden);
-        const requests = [];
-        page.on("request", request => {
+        // Start after service worker installation. Page events alone omit
+        // worker-owned requests, and CSP can block a fetch before dispatch.
+        await page.evaluate(() => {
+          window.blockedDirectives = [];
+          document.addEventListener("securitypolicyviolation", event => {
+            window.blockedDirectives.push(event.effectiveDirective);
+          });
+        });
+        server.on("request", record);
+        page.context().on("request", request => {
           if (!request.url().startsWith("blob:")) requests.push(request.url());
         });
         assert.ok(await page.isHidden("#grid"));
@@ -89,8 +100,10 @@ export async function checkWorkspace(browser, base, root, shotDir) {
         await page.waitForSelector("#grid.summary #rows .r .c");
         assert.equal(await page.textContent("#capture-name"), name);
         assert.equal((await page.evaluate(measure)).pageOverflow, 0, name);
+        assert.deepEqual(await page.evaluate(() => window.blockedDirectives), []);
         assert.deepEqual(requests, []);
       } finally {
+        server.off("request", record);
         await page.close();
       }
     }

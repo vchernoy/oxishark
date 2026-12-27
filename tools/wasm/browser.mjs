@@ -909,7 +909,7 @@ async function checkSaveFallbacks(browser, base) {
 const server = await serve(0);
 const browser = await chromium.launch();
 try {
-  if (examples) await checkWorkspace(browser, `http://127.0.0.1:${server.address().port}/`, root, shotDir);
+  if (examples) await checkWorkspace(browser, server, root, shotDir);
   for (const c of cases) {
     const page = await browser.newPage({ viewport: { width: 1280, height: 700 }, deviceScaleFactor: 1 });
     await page.addInitScript(() => localStorage.setItem("oxishark.preset", "all"));
