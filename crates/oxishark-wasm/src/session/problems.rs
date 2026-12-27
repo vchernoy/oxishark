@@ -290,6 +290,24 @@ mod tests {
     }
 
     #[test]
+    fn ipv6_udp_length_errors_match_in_the_index_and_full_scan() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus/synthetic/edge_seed100.pcap");
+        let bytes = std::fs::read(path).unwrap();
+        let mut s = Session::from_bytes(&bytes).unwrap();
+        // Six invalid lengths and the zero-length IPv6 control in frame 91.
+        let scope = "frame.number in {79, 83, 85, 87, 89, 91, 99}";
+        let filter = format!("{scope} && _ws.malformed");
+        for indexed in [true, false] {
+            s.set_summary(indexed);
+            assert!(s.set_filter(&filter).contains("\"ok\":true"));
+            assert_eq!(s.scan(0, s.frames()), [78, 82, 84, 86, 88, 98]);
+        }
+        let result = problems(&mut s, scope);
+        assert!(result.contains("\"filter\":\"_ws.malformed\",\"count\":6}"));
+    }
+
+    #[test]
     fn radiotap_exceptions_match_in_the_index_and_full_scan() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../corpus/synthetic/radiotap.pcap");

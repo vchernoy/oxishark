@@ -1677,6 +1677,14 @@ With `-q -z expert`, frame 109 reports a length past the payload end (the VLAN l
 below the eight-byte header size and above the 37-byte IPv4 payload. The filter oracle checks
 each frame separately against the binary and both OxiShark evaluators.
 
+For the IPv6 UDP cases in `corpus/synthetic/edge_seed100.pcap`, compare
+`tshark -nr corpus/synthetic/edge_seed100.pcap -Y 'frame.number in {79, 83, 85, 87, 89, 91, 99}' -T fields -e frame.number -e ipv6.plen -e udp.length`
+and repeat with `&& _ws.malformed` inside the filter. Frames 83, 85 and 87 declare
+UDP lengths 5, 1 and 2. Frames 79, 89 and 99 declare 100, 65535 and 65535 bytes
+in IPv6 payloads of 41, 41 and 40 bytes. Frame 91 is a control for the IPv6
+zero-length rule described above. The filter oracle checks the six nonzero
+length errors separately, leaving other edge-corpus differences visible in #726.
+
 ## Display filters (`-Y`, tshark 4.2.2, found by `tools/oracle/filters.py`)
 
 Language and evaluator: `crates/oxishark-filter` (the reference evaluator walks the tree over a fully
