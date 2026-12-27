@@ -102,7 +102,10 @@ fn workspace_dependencies(manifest: &str) -> Vec<String> {
 fn checkout() -> Option<String> {
     // Not the commit of some other repository that these sources were copied into.
     let prefix = git(&["rev-parse", "--show-prefix"])?;
-    if prefix != "crates/oxishark-cli/" && prefix != "crates/oxiwatch/" {
+    if !matches!(
+        prefix.as_str(),
+        "crates/oxishark-cli/" | "crates/oxiwatch/" | "crates/oxishark-mcp/"
+    ) {
         return None;
     }
     let hash = git(&["rev-parse", "HEAD"])?;

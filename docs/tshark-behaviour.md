@@ -750,7 +750,11 @@ them and for the repository captures is recorded in `crates/oxishark-cli/tests/d
 reassembly), in that order; requests with a body (a POST) too. Not a file: an empty body (`Content-Length: 0`), a
 response to HEAD and a `1xx`, `204` or `304` response with no bytes after the headers, a message that never completes
 (a lost segment, the end of the capture, a body to the end of the connection that ends with a RST instead of a FIN).
-A chunked body is a file even when it holds no data (an empty file: `0\r\n\r\n`, or a size line with no hex digits).
+A chunked body is a file even when it holds no data (an empty file: `0\r\n\r\n`, or a size line with no hex digits), except one whose
+first size line is empty (`\r\n0\r\n\r\n`, a bare `\r\n`): that is no file at all, whatever follows, in every shape of segments tried (#957;
+4.2.2 and 4.6.4). The chunks that are all there are the body when the data of the last one is there but not the two bytes behind it
+(`+1\r\na` and `+3\r\nab\r\n`, which is `ab\r`; sizes that the reassembly does not wait for, as in "Chunk size lines": the packet is malformed and the
+file is written all the same); when the data itself is not all there (`+3\r\nab`) there is no file (#957).
 Data that starts no message (shown as `Continuation`) is a file of its own when, after one CRLF if it starts with one,
 its first byte is printable ASCII (`0x20` to `0x7e`): `JUNK\r\n`, `FOO /x HTTP/1.1` and ` x` are, `\tTAB`, `\x7f`,
 `\x01`, `\x80` and a bare LF in front are not. Data cut short in front of a complete line is held, as for the fields,
@@ -845,7 +849,7 @@ completes it. The next segment is read as usual.
 - Never: JSON, HTML, plain text, `multipart/form-data`, `application/x-www-form-urlencoded`, PDF, ZIP, gzip, ELF.
 
 **Known differences** (each its own issue): cut or broken JPEG, MP4, TIFF, MP3 and WAV files, a broken PNG whose body is not in the segment that ends its headers, and one with
-an `application/*` type unknown to tshark (#719); a size line that is no number at the start of a chunked body. On the repository captures and the cases
+an `application/*` type unknown to tshark (#719); a size line that is no number at the start of a chunked body. A header section with several start lines (`HTTP/1.1 304 NM`, `Transfer-Encoding: chunked`, `HTTP/1.1 200 OK`, a blank line) takes the length or coding of the lines in front of the last start line for the last message on tshark (with reassembly on, `Content-Length: 4` in front of the second start line ends the body at 4 bytes, `chunked` makes the body chunked and a cut chunk malformed); oxishark reads the last message on its own, which is the one object left of `tcp_cases.pcap` on 4.2.2 (`object604`) and shows in the fields with reassembly on (#1035). On 4.6.4 `tcp_cases.pcap` differs in more objects (a second message in the frame that completes a reassembly is also exported there, as `object2362(1)`, and the names `a(N)` shift behind it, #1036). On the repository captures and the cases
 above the files are identical, and on the seeded corpora of `gen_reasm.py` (one of 7,000 files differs), `gen_overlap.py`, `gen_detect.py`
 and `gen_http_header.py` too; the differences looked at on `gen_http.py` and `gen_http_zeek.py --random` are odd requests and cases of
 those issues.
@@ -4229,7 +4233,7 @@ Observed on tshark 4.2.2 and 4.6.10 with `tools/oracle/icmp.py`: every message o
   router flags and narrows `.rsv` to one bit, and adds `icmpv6.opt.prefix.flag.p` (0x10) with a four-bit `.reserved`. Booleans print
   1 and 0 on 4.0. 4.6.0 to 4.6.9 are assumed to behave like 4.6.10 (not verified).
 - Options (after the fixed part, from byte 8, 16, 24 or 40): every option shows `icmpv6.opt` (one per option, value 1), `icmpv6.opt.type`
-  and `icmpv6.opt.length`; an option of length zero stops the list and is shown as soon as its two bytes are captured (also with fewer than eight bytes left in the message; #834), except right behind a DNS server list option (25) with an even number of units, where a zero-length option that ends the message is not shown. The options of a neighbor discovery message quoted inside an ICMPv6 error are listed like those of a top-level message (`tools/oracle/icmp.py`, 4.0.17 to 4.6.10 alike).
+  and `icmpv6.opt.length`; an option of length zero stops the list and is shown as soon as its two bytes are captured (also with fewer than eight bytes left in the message; #834), except right behind a DNS server list option (25) with an even number of units, where a zero-length option that ends the message is not shown. The options of a neighbor discovery message quoted inside an ICMPv6 error are listed like those of a top-level message (`tools/oracle/icmp.py`, 4.0.17 to 4.6.10 alike). Prefix information (3) and PREF64 (38) read their fixed layout (32 bytes; 4 plus the prefix bytes of the length code) whatever length the option announces: when that runs past the end of the message the message is malformed there and no further option is listed (#1008; `tools/oracle/icmp.py` with the frames of `edge_options()`, 4.0.17 to 4.6.10 alike).
   Fields sit at fixed offsets from the start of the option and are shown when their bytes are captured, even past the length the option
   announces; `icmpv6.unknown_data.expert` appears when the option is longer than what the dissector reads and all of it is captured.
   Types 1 and 2: `icmpv6.opt.linkaddr` and `.src_linkaddr`/`.target_linkaddr` (colon-separated for one unit, plain hex of `8 * length - 2`

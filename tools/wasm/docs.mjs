@@ -83,7 +83,14 @@ ${csp}
 </head><body>
 <nav><a href="index.html">Documentation</a> · <a href="../index.html">Analyzer</a></nav>
 <main><h1>Documentation topic index</h1>
-<p>Use your browser's Find command (Ctrl+F on Windows/Linux, Command+F on macOS, or Find in page on a phone) to search guide titles, section headings, and selected flags and protocol field names. Follow a result to its section. This index is not a full-text search.</p>
+<div id="topic-search" hidden>
+<label for="topic-query">Find a guide, heading, flag or field</label>
+<input id="topic-query" type="search" maxlength="128" autocomplete="off" spellcheck="false" aria-describedby="topic-help">
+<span id="topic-help">Try tcp.stream or -Y. Tab to the results. Escape clears the search.</span>
+<p id="topic-status" role="status"></p>
+</div>
+<script defer src="../docs-search.js"></script>
+<noscript><p>Use your browser's Find command to search guide titles, headings, flags and fields.</p></noscript>
 <p>The index also works without JavaScript. Keep the built web directory and serve it locally to browse this page and its linked guides without Internet access. The hosted analyzer does not precache documentation.</p>
 ${topicIndex(indexed)}
 </main>

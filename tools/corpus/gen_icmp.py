@@ -356,6 +356,13 @@ def edge_options():
         v6_message(134, ra + bytes([1, 4]) + bytes(6)),
         v6_message(134, ra + bytes([1, 0]) + bytes(6)),
         v6_message(1, bytes(4) + quote),
+        # Options whose fixed layout is longer than the announced length (#1008).
+        v6_message(134, ra + bytes([3, 1]) + bytes(6) + bytes([1, 1]) + bytes(6)),
+        v6_message(134, ra + bytes([3, 2]) + bytes(14) + bytes([1, 0])),
+        v6_message(134, ra + bytes([3, 3]) + bytes(22) + bytes([1, 0])),
+        v6_message(134, ra + bytes([38, 1, 0, 0]) + bytes(4) + bytes([1, 0])),
+        v6_message(134, ra + bytes([38, 1, 0, 1]) + bytes(4) + bytes([1, 1]) + bytes(6)),
+        v6_message(134, ra + bytes([38, 2, 0, 2]) + bytes(12) + bytes([1, 0])),
     ]
 
 

@@ -62,15 +62,20 @@ impl Checkout {
             repo.write(&format!("crates/{krate}/src/lib.rs"), "");
         }
         repo.write("crates/oxishark-cli/completions/a.bash", "");
-        repo.write(
-            "crates/oxishark-cli/src/main.rs",
-            "fn main() { print!(\"{}\", env!(\"OXISHARK_COMMIT\")); }",
-        );
-        repo.write("crates/oxishark-cli/build.rs", include_str!("../build.rs"));
+        repo.add_program("oxishark-cli");
         repo.write(".gitignore", "target\n");
         Command::new("git").arg("--version").output().ok()?;
         repo.git(&["init", "-q"]);
         Some(repo)
+    }
+
+    fn add_program(&self, name: &str) {
+        self.write(
+            &format!("crates/{name}/src/main.rs"),
+            "fn main() { print!(\"{}\", env!(\"OXISHARK_COMMIT\")); }",
+        );
+        let script = include_str!("../build.rs");
+        self.write(&format!("crates/{name}/build.rs"), script);
     }
 
     fn write(&self, path: &str, text: &str) {
@@ -115,6 +120,29 @@ impl Checkout {
         let head = self.git(&["rev-parse", "HEAD"]);
         (printed, head.get(..12).unwrap().to_owned())
     }
+}
+
+/// All three programs recognize checkout builds. A copy in another crate still falls back.
+#[test]
+fn checkout_prefixes_identify_the_programs() {
+    let Some(repo) = Checkout::new("version-prefixes") else {
+        return;
+    };
+    for name in ["oxiwatch", "oxishark-mcp", "other"] {
+        repo.write(
+            &format!("crates/{name}/Cargo.toml"),
+            &format!("[package]\nname = \"{name}\"\nedition = \"2024\"\n"),
+        );
+        repo.add_program(name);
+    }
+    repo.run(env!("CARGO"), &["generate-lockfile", "--offline"]);
+    repo.commit();
+    let (printed, head) = repo.printed_and_head();
+    assert_eq!(printed, head);
+    let version = |name: &str| repo.run(env!("CARGO"), &["run", "-q", "--offline", "-p", name]);
+    assert_eq!(version("oxiwatch"), head);
+    assert_eq!(version("oxishark-mcp"), head);
+    assert_eq!(version("other"), "unknown commit");
 }
 
 /// Only what goes into the program makes it `-modified` (#808).

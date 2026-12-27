@@ -1263,15 +1263,15 @@ fn logs_of_a_live_capture() {
     let (code, _, err) = fake.run(&quiet);
     assert_eq!((code, err.as_str()), (Some(0), ""));
     assert_eq!(std::fs::read_to_string(&conn).unwrap(), "earlier");
-    // One that began and got no packets has an empty log.
+    // Once capture begins, zero connections leave the previous file intact with a warning.
     fake.script(
         "dumpcap",
         "#!/bin/sh\necho \"Capturing on 'lo'\" >&2; kill -INT $PPID; exec /bin/sleep 1000\n",
     );
     let (code, _, err) = fake.run(&quiet);
     assert_eq!(code, Some(0), "{err}");
-    let log = std::fs::read_to_string(&conn).unwrap();
-    assert!(log.lines().all(|line| line.starts_with('#')), "{log}");
+    assert!(err.contains("warning: conn.log has no rows"), "{err}");
+    assert_eq!(std::fs::read_to_string(&conn).unwrap(), "earlier");
 }
 
 #[test]

@@ -484,8 +484,8 @@ oxishark -r input.pcap -q --ox-rules my.rules --ox-log-dir -
 `dns.log`, `http.log`, ...) next to the packet output. tshark has no such
 option; without it nothing changes.
 
-- `--ox-log all`, or a list of names; a log without rows gives no file
-  (`conn.log` always does).
+- `--ox-log all`, or a list of names. A log without rows writes no file.
+  This includes `conn.log` for captures containing only ARP packets.
 - `--ox-rules <file>`: `notice.log`, the alerts of the
   [rules](oxiwatch.md#rules-and-noticelog) in the file (port scans, too
   many failed answers, names of a list, ...). It may be repeated, and needs no

@@ -292,7 +292,9 @@ impl<'a> Run<'a> {
         }
         let mut result = Ok(());
         let mut empty: Vec<&str> = names.clone();
-        for log in chosen {
+        // Logs::finish includes conn even for an ARP-only capture. Keep its empty
+        // stdout representation above, but never truncate a file for zero rows.
+        for log in chosen.filter(|log| !log.rows.is_empty()) {
             empty.retain(|n| *n != log.spec.path);
             if let Err(e) = log.save(self.spec.dir(), &self.opened, json) {
                 let kind = if self.alone { "" } else { "warning: " };

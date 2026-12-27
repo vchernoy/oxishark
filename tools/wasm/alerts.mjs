@@ -141,6 +141,18 @@ async function checkScope(page, file) {
   assert.equal(await page.inputValue("#stats-scope-choice"), "whole", "alerts start on the whole input");
   assert.match(await scope(), /^Scope: whole input$/);
   assert.deepEqual(await names(), ["DNS::NXDOMAIN_Storm"], "the full log has one storm");
+  assert.match(await page.textContent("#alert-library > summary"), /3 built-in, 0 example/);
+  assert.equal(await page.isVisible("#alert-rules"), false);
+  assert.ok(await page.$eval("#stats-table tbody tr", row => {
+    const rect = row.getBoundingClientRect();
+    return rect.height > 0 && rect.top >= 0 && rect.bottom <= innerHeight;
+  }), "the first notice fits before scrolling");
+  await showLibrary(page);
+  const dns = page.locator("#alert-rules .rule").filter({ has: page.locator("input[value='DNS::NXDOMAIN_Storm']") });
+  await dns.locator("summary").click();
+  assert.match(await dns.locator("pre").innerText(), /above\s+2\b/);
+  assert.match(await dns.locator("pre").innerText(), /window\s+60s/);
+  await page.click("#alert-library > summary");
   assert.equal(await page.textContent("#log-cli code"), command);
   // A filter does not change the whole-input pass (no new count), and the scope line says so.
   await page.fill("#filter", requests);
@@ -202,7 +214,14 @@ async function checkScope(page, file) {
   assert.match(await page.textContent("#status"), /warning:/);
   assert.equal(await page.$("#log-cli code"), null, "a partial read has no whole-input command");
   assert.match(await page.textContent("#log-cli"), /incomplete/);
+  assert.match(await page.textContent("#stats-note"), /incomplete/);
   console.log(`[${browserName}] scope: whole input keeps the storm under a request filter, matching frames drop it (as oxiwatch on the requests)`);
+}
+
+async function showLibrary(page) {
+  const summary = page.locator("#alert-library > summary");
+  if (!await page.$eval("#alert-library", el => el.open)) await summary.press("Enter");
+  assert.ok(await page.isVisible("#alert-rules"), "the rule library opens from the keyboard");
 }
 
 async function checkSwitches(page, file) {
@@ -210,6 +229,7 @@ async function checkSwitches(page, file) {
   await alerts(page);
   const before = (await rowsOf(page)).map(([n]) => n);
   assert.ok(before.includes("Scan::Port_Scan"), "the port scan fires");
+  await showLibrary(page);
   // Turning the rule off removes its alerts; the switch is remembered on the next visit.
   await redrawn(page, () => page.uncheck("#alert-rules input[value='Scan::Port_Scan']"));
   const after = (await rowsOf(page)).map(([n]) => n);
@@ -218,6 +238,8 @@ async function checkSwitches(page, file) {
   await page.reload();
   await open(page, file);
   await alerts(page);
+  assert.match(await page.textContent("#alert-library > summary"), /2 built-in/);
+  await showLibrary(page);
   assert.equal(await page.isChecked("#alert-rules input[value='Scan::Port_Scan']"), false, "the switch is remembered");
   await redrawn(page, () => page.check("#alert-rules input[value='Scan::Port_Scan']"));
   assert.deepEqual((await rowsOf(page)).map(([n]) => n), before, "rule on again");
@@ -250,6 +272,7 @@ async function checkLibrary(page, file) {
   await page.reload();
   await open(page, file);
   await alerts(page);
+  await showLibrary(page);
   const list = await page.$$eval("#alert-rules .rule", (rs) => rs.map((r) => ({
     label: r.querySelector("label").textContent.trim(),
     key: r.querySelector("input").value,
@@ -361,6 +384,7 @@ async function checkCombined(page, file) {
   const stepRows = await page.$$eval("#stats-table .alert-part", (rows) => rows.map((r) => [r.textContent, Boolean(r.dataset.filter)]));
   assert.deepEqual(stepRows, [["1 row of conn.log", true], ["1 row of conn.log", true]]);
   // The example that needs another example says so.
+  await showLibrary(page);
   const login = "#alert-rules input[value='Example::SSH::Login_By_Password_Guesser']";
   await redrawn(page, () => page.check(login));
   assert.match(await page.textContent(".alert-needs"), /Needs the example SSH::Password_Guessing/);
@@ -393,6 +417,8 @@ async function checkPhone(browser, file) {
     await page.goto(base);
     await open(page, file);
     await alerts(page);
+    assert.equal(await page.isVisible("#alert-rules"), false);
+    await page.tap("#alert-library > summary");
     const m = await page.evaluate(() => {
       const doc = document.documentElement;
       const right = (id) => document.getElementById(id).getBoundingClientRect().right;
@@ -400,6 +426,7 @@ async function checkPhone(browser, file) {
     });
     assert.equal(m.content, m.width, "the page scrolls sideways");
     assert.ok(m.download <= m.width && m.rules <= m.width + 1, "the Alerts controls are off screen");
+    await page.tap("#alert-library > summary");
     await page.tap("#stats-table tbody tr");
     await page.waitForFunction(() => !document.getElementById("grid").hidden, null, { timeout: 5000 });
     console.log(`[${browserName}] phone: 390 px fits, tap on an alert shows packets`);
@@ -414,7 +441,7 @@ const server = await serve(0);
 const base = `http://127.0.0.1:${server.address().port}/`;
 const browser = await playwright[browserName].launch();
 try {
-  const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, acceptDownloads: true });
+  const page = await browser.newPage({ viewport: { width: 1280, height: 720 }, acceptDownloads: true });
   page.on("pageerror", (e) => fail("page error", String(e)));
   await page.goto(base);
   for (const f of files) await checkFile(page, f);
