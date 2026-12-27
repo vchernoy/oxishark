@@ -2223,3 +2223,77 @@ fn a_filter_or_a_table_with_w_still_dissects() {
     assert_eq!(code, Some(2), "{err}");
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn help_goes_to_stdout_and_a_bare_call_fails_with_examples() {
+    let (code, out, err) = run(&[], &[]);
+    assert_eq!((code, out.as_str()), (Some(2), ""));
+    assert!(err.contains("  oxishark summary file.pcap\n"), "{err}");
+    assert!(err.contains("oxishark -h"), "{err}");
+    for args in [&["-h"][..], &["--help"], &["-r", "x", "-h"]] {
+        let (code, out, err) = run(args, &[]);
+        assert_eq!((code, err.as_str()), (Some(0), ""), "{args:?}");
+        assert!(out.contains("\n  -z conv,<type> "), "{out}");
+    }
+    // Only a call without any argument gets the examples.
+    let (code, _, err) = run(&["-r", "-"], &sample_pcap());
+    assert_eq!(code, Some(2));
+    assert_eq!(err.lines().count(), 1, "{err}");
+}
+
+#[test]
+fn subcommands_have_a_help_of_their_own() {
+    for cmd in ["summary", "table"] {
+        for flag in ["-h", "--help"] {
+            let (code, out, err) = run(&[cmd, flag], &[]);
+            assert_eq!((code, err.as_str()), (Some(0), ""));
+            assert!(out.starts_with(&format!("usage: oxishark {cmd} ")), "{out}");
+        }
+        let (code, out, err) = run(&[cmd], &[]);
+        assert_eq!((code, out.as_str()), (Some(2), ""));
+        assert!(err.contains(&format!("oxishark {cmd} -h")), "{err}");
+        assert_eq!(err.lines().count(), 1, "{err}");
+    }
+    assert_eq!(run(&["summary", "a", "b"], &[]).0, Some(2));
+    assert_eq!(run(&["table", "-", "-x"], &sample_pcap()).0, Some(2));
+}
+
+/// The commands that the help shows, run as they stand on a sample.
+#[cfg(unix)]
+#[test]
+fn examples_of_the_help_work() {
+    let dir = std::env::temp_dir().join(format!("oxishark-examples-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let sample = include_bytes!("../../../docs/samples/dns_basic.pcap");
+    std::fs::write(dir.join("file.pcap"), sample).unwrap();
+    let bin = std::path::Path::new(env!("CARGO_BIN_EXE_oxishark"));
+    let path = std::env::join_paths(
+        std::iter::once(bin.parent().unwrap().to_path_buf())
+            .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+    )
+    .unwrap();
+    let texts = [
+        run(&[], &[]).2,
+        run(&["-h"], &[]).1,
+        run(&["summary", "-h"], &[]).1,
+    ];
+    let mut commands = 0;
+    for line in texts.iter().flat_map(|t| t.lines()) {
+        // Not those of a live capture, nor those that need a second program.
+        if !line.starts_with("  oxishark ") || line.contains(" -i ") || line.contains(" | ") {
+            continue;
+        }
+        let out = Command::new("sh")
+            .args(["-c", line])
+            .current_dir(&dir)
+            .env("PATH", &path)
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success() && err.is_empty(), "{line}: {err}");
+        commands += 1;
+    }
+    assert!(commands >= 8, "found only {commands} examples");
+    assert!(dir.join("web.pcapng").exists() && dir.join("logs/dns.log").exists());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
