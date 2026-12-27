@@ -868,8 +868,8 @@ impl<'a> Wanted<'a> {
     }
 
     /// Gives the emptied list back for the next frame.
-    fn keep(out: Vec<(&'static str, String)>) {
-        debug_assert!(out.is_empty());
+    fn keep(mut out: Vec<(&'static str, String)>) {
+        out.clear();
         let _ = SPARE.try_with(|s| *s.borrow_mut() = out);
     }
 
