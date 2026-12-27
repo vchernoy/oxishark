@@ -665,6 +665,16 @@ pub(super) fn neighbor_options(d: &[u8], reported: usize, kind: u8, f: &mut Fiel
         }
         let end = at + usize::from(units) * 8;
         option_fields(ty, units, d.get(at..).unwrap_or_default(), f);
+        // The dissector of these options reads its fixed layout whatever the announced length is:
+        // past the end of the message that is an exception, and nothing after the option is listed.
+        let read = match ty {
+            3 => 32,
+            38 => 4 + byte(d, at + 3).map_or(0, |b| pref64_bytes(b & 7)),
+            _ => 0,
+        };
+        if read > 0 && !f.check(sizes, at + read) {
+            return;
+        }
         misfit = ty == 25 && units % 2 == 0;
         at = end;
         if !f.check(sizes, at) {
@@ -817,20 +827,29 @@ fn option_fields(ty: u8, units: u8, o: &[u8], f: &mut Fields) {
     }
 }
 
-/// RFC 8781: the scaled lifetime, the prefix length code and the prefix of a NAT64 option.
-fn pref64(o: &[u8], f: &mut Fields) {
-    let Some(word) = be16(o, 2) else { return };
-    f.set("icmpv6.opt.pref64.scaled_lifetime", word >> 3);
-    f.set_text("icmpv6.opt.pref64.plc", || format!("0x{:04x}", word & 7));
-    let bytes = match word & 7 {
+/// The bytes of the prefix that a PREF64 prefix length code (RFC 8781) announces; 0 for the codes
+/// that are not defined.
+fn pref64_bytes(plc: u8) -> usize {
+    match plc {
         0 => 12,
         1 => 8,
         2 => 7,
         3 => 6,
         4 => 5,
         5 => 4,
-        _ => return,
-    };
+        _ => 0,
+    }
+}
+
+/// RFC 8781: the scaled lifetime, the prefix length code and the prefix of a NAT64 option.
+fn pref64(o: &[u8], f: &mut Fields) {
+    let Some(word) = be16(o, 2) else { return };
+    f.set("icmpv6.opt.pref64.scaled_lifetime", word >> 3);
+    f.set_text("icmpv6.opt.pref64.plc", || format!("0x{:04x}", word & 7));
+    let bytes = pref64_bytes(u8::try_from(word & 7).unwrap_or(7));
+    if bytes == 0 {
+        return;
+    }
     if let Some(p) = slice(o, 4, bytes) {
         let mut full = [0u8; 16];
         if let Some(head) = full.get_mut(..bytes) {
@@ -890,5 +909,19 @@ mod tests {
         fits.extend_from_slice(&[0; 16]);
         fits.extend_from_slice(&[99, 0]);
         assert_eq!(listed(&fits), ["25", "99"]);
+    }
+
+    #[test]
+    fn the_list_stops_after_an_option_whose_layout_runs_past_the_message() {
+        // Prefix information reads 32 bytes: a one-unit option followed by 8 bytes is too short.
+        let mut short = vec![3, 1];
+        short.extend_from_slice(&[0; 6]);
+        short.extend_from_slice(&[1, 1, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(listed(&short), ["3"]);
+        // Three units followed by a whole option reach 32 bytes, so the list goes on.
+        let mut fits = vec![3, 3];
+        fits.extend_from_slice(&[0; 22]);
+        fits.extend_from_slice(&[1, 1, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(listed(&fits), ["3", "1"]);
     }
 }
