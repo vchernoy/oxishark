@@ -135,3 +135,93 @@ fn a_response_with_no_request_shows_nothing() {
     let segments = [(SERVER, OK), (CLIENT, GET_A), (SERVER, OK)];
     check(&segments, false, &["", "/a", "/a"], &["", "/a", ""]);
 }
+
+/// Sends one TCP segment of the conversation on `port` (client side or server side).
+fn send(flows: &mut Flows, n: u64, port: u16, seq: u32, from_client: bool, payload: &[u8]) {
+    let (src, dst) = if from_client { (port, 80) } else { (80, port) };
+    let mut tcp = Vec::new();
+    tcp.extend(u16::to_be_bytes(src));
+    tcp.extend(u16::to_be_bytes(dst));
+    tcp.extend(seq.to_be_bytes());
+    tcp.extend(1u32.to_be_bytes());
+    tcp.extend([0x50, 0x18, 0x20, 0, 0, 0, 0, 0]);
+    tcp.extend(payload);
+    let total = u16::try_from(20 + tcp.len()).unwrap().to_be_bytes();
+    let (from, to) = if from_client { (1, 2) } else { (2, 1) };
+    let mut packet = vec![2, 0, 0, 0, 0, 2, 2, 0, 0, 0, 0, 1, 8, 0];
+    packet.extend([0x45, 0, total[0], total[1], 0, 1, 0, 0, 64, 6, 0, 0]);
+    packet.extend([10, 0, 0, from, 10, 0, 0, to]);
+    packet.extend(tcp);
+    let fr = Frame {
+        number: n,
+        ts_sec: 1000,
+        ts_nsec: 0,
+        orig_len: u32::try_from(packet.len()).unwrap(),
+        linktype: 1,
+        data: &packet,
+    };
+    let _ = flows.dissect(&fr, Compat::V46Early);
+}
+
+fn get(path_len: usize) -> Vec<u8> {
+    let mut v = b"GET /".to_vec();
+    v.extend(std::iter::repeat_n(b'x', path_len));
+    v.extend(b" HTTP/1.1\r\nHost: h\r\n\r\n");
+    v
+}
+
+/// The URI held for a response counts against the limit of held bytes (#64): it is not cut, the
+/// oldest conversations are dropped instead, and the count returns to nothing with the slots.
+#[test]
+fn the_held_uri_counts_against_the_limit() {
+    let limits = Limits {
+        max_reasm_bytes: 100_000,
+        ..Limits::default()
+    };
+    let mut flows = Flows::new(Prefs::default(), limits);
+    let big = get(30_000);
+    for i in 0..50u16 {
+        send(&mut flows, u64::from(i) + 1, 40_000 + i, 1, CLIENT, &big);
+        assert!(
+            flows.reasm_bytes() <= 100_000,
+            "{} held",
+            flows.reasm_bytes()
+        );
+    }
+    assert!(flows.evicted() > 0);
+    assert!(
+        flows.reasm_bytes() >= 30_000,
+        "{} held",
+        flows.reasm_bytes()
+    );
+
+    // a response takes the slot; the count goes back to nothing (a fresh table, no eviction)
+    let mut flows = Flows::new(Prefs::default(), Limits::default());
+    let mut n = 0;
+    for i in 0..20u16 {
+        n += 1;
+        send(&mut flows, n, 40_000 + i, 1, CLIENT, &big);
+    }
+    assert!(flows.reasm_bytes() >= 20 * 30_000);
+    // a longer, then a shorter request replace the slot without drift
+    let (long, short) = (get(50_000), get(10));
+    n += 1;
+    send(&mut flows, n, 40_000, 1 + big.len() as u32, CLIENT, &long);
+    let after_long = flows.reasm_bytes();
+    assert!(after_long >= 19 * 30_000 + 50_000);
+    n += 1;
+    send(
+        &mut flows,
+        n,
+        40_000,
+        1 + (big.len() + long.len()) as u32,
+        CLIENT,
+        &short,
+    );
+    assert!(flows.reasm_bytes() < after_long - 49_000);
+    for i in 0..20u16 {
+        n += 1;
+        send(&mut flows, n, 40_000 + i, 1, SERVER, OK);
+    }
+    assert_eq!(flows.reasm_bytes(), 0);
+}

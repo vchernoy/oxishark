@@ -1461,9 +1461,18 @@ impl Flows {
             });
             note.pairs = pairs;
         }
-        if !seg.compat.is_40_or_42() {
+        // (no message to place in this segment: no table lookup)
+        let any = !f.5.http.is_empty() || ann.reasm.is_some() || ann.bound.is_some();
+        if any && !seg.compat.is_40_or_42() {
             if let Some(conv) = self.map.get_mut(&Key::of(seg).0) {
                 conv.show_uris(f, &mut ann);
+                // what the slot holds now counts against the limit like the rest of the reasm
+                let now = conv.reasm_size();
+                let before = std::mem::replace(&mut conv.held, now);
+                self.reasm_bytes = (self.reasm_bytes + now).saturating_sub(before);
+                if self.reasm_bytes > self.limits.max_reasm_bytes {
+                    self.enforce_limits();
+                }
             }
         }
         Some(Note::Segment(ann))
@@ -2591,17 +2600,27 @@ impl Conv {
     /// Bytes the reassembly holds for this conversation.
     fn reasm_size(&self) -> usize {
         let nothing = |d: &Dir| d.reasm.is_none() && d.tls.is_none() && d.dns.is_none();
+        // the URI of the request a response will show is held as well (#64)
+        let asked = self
+            .asked
+            .as_deref()
+            .and_then(Option::as_ref)
+            .map_or(0, |(uri, raw)| {
+                uri.len() + raw.as_ref().map_or(0, String::len)
+            });
         if self.web.is_none() && self.dirs.iter().all(nothing) {
-            return 0;
+            return asked;
         }
-        self.dirs
-            .iter()
-            .map(|d| {
-                d.reasm.as_deref().map_or(0, crate::reasm::Pending::size)
-                    + d.tls.as_deref().map_or(0, crate::tls_reasm::Held::size)
-                    + d.dns.as_deref().map_or(0, |dns| dns.held.size())
-            })
-            .sum::<usize>()
+        asked
+            + self
+                .dirs
+                .iter()
+                .map(|d| {
+                    d.reasm.as_deref().map_or(0, crate::reasm::Pending::size)
+                        + d.tls.as_deref().map_or(0, crate::tls_reasm::Held::size)
+                        + d.dns.as_deref().map_or(0, |dns| dns.held.size())
+                })
+                .sum::<usize>()
             + self.web.as_deref().map_or(0, |w| {
                 w.stash
                     .iter()

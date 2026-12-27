@@ -30,7 +30,7 @@ recorded in `docs/tshark-behaviour.md`). The agreement threshold in `make oracle
   `tcp.segments` and `http.*` on the frame that completes a message (Content-Length, chunked, to the FIN, HEAD,
   heuristic binding), `-o tcp.desegment_tcp_streams` TRUE/FALSE. 100% on the generated conversations of `corpus/reasm`
   (tshark 4.2.2 and 4.6.10) and on `corpus/reasm_edge` (4.2.2 and 4.6.4; pipelining, loss, reordering: [#86](../../issues/86),
-  [#87](../../issues/87), [#88](../../issues/88); apart from [#64](../../issues/64) on 4.6); held bytes bounded (64 MiB), see `docs/benchmarks.md`. Not done:
+  [#87](../../issues/87), [#88](../../issues/88)); held bytes bounded (64 MiB), see `docs/benchmarks.md`. Not done:
   `tcp.reassembled_in` ([#89](../../issues/89)), port 443 ([#90](../../issues/90)).
 
 - **Flag steps 1-4 and part of steps 5-11.** `oxishark -r file|- -T fields -e field... -E header|separator|occurrence|aggregator|quote|bom -c N -n -q`
