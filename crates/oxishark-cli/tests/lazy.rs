@@ -126,6 +126,26 @@ fn run(args: &[&str], file: &Path, filter: &str, reference: bool) -> (Option<i32
 }
 
 #[test]
+fn malformed_includes_wrong_versions_on_an_ipv6_link() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/synthetic");
+    let args = ["-T", "fields", "-e", "frame.number"];
+    for (name, frames) in [
+        ("rawip_229.pcap", 4..=7),
+        ("rawip_229_malformed.pcap", 1..=36),
+    ] {
+        let want: Vec<u32> = frames.collect();
+        for reference in [false, true] {
+            let file = root.join(name);
+            let (code, out) = run(&args, &file, "_ws.malformed", reference);
+            assert_eq!(code, Some(0));
+            let text = String::from_utf8(out).unwrap();
+            let got: Vec<u32> = text.lines().map(|line| line.parse().unwrap()).collect();
+            assert_eq!(got, want, "{name} reference={reference}");
+        }
+    }
+}
+
+#[test]
 fn lazy_dissection_equals_reference() {
     let files = captures();
     assert_ne!(files.len(), 0);
