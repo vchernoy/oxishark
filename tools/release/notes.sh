@@ -14,7 +14,8 @@ changes=$(dirname "$0")/../../docs/release-notes/${version%%-*}.md
 
 if [ -s "$changes" ]; then
   cat "$changes"
-  printf '\n---\n\n'
+  # The first \n is for a file without a final newline: `---` right under text makes it a heading.
+  printf '\n\n---\n\n'
 fi
 
 if [ "$prerelease" = true ]; then

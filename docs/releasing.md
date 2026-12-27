@@ -21,9 +21,11 @@ Pushing a version tag publishes ready-to-run binaries of both programs, `oxishar
 The text of the release page (`tools/release/notes.sh`) has three parts:
 
 1. **What changed**, copied from `docs/release-notes/X.Y.Z.md`. The file is written for users, and
-   the pull request that raises the version adds it, so it is reviewed before anything is
-   published. An official release does not start without it; a pre-release shows the file of the
-   version it leads to, or only a warning in the run when there is none.
+   the pull request that raises the version should add it, so that it is reviewed with it. An
+   official release does not start without it; a pre-release shows the file of the version it leads
+   to, or only a warning in the run when there is none. The text is shown on the release page, not
+   in this directory, so links must be absolute. No check reads the links in it. Keep each paragraph
+   and list item on one line, and start headings at `##`.
 2. An **Install** block: the same `install.sh`, `install.ps1` and Homebrew commands as the README
    for an official release, and for a pre-release commands pinned to that version.
 3. GitHub's list of the merged pull requests.
