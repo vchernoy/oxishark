@@ -1069,6 +1069,12 @@ for IPv4 under the `ipv6.` names, and the preference is `ipv6.defragment` (defau
   reassembled datagram. oxishark does this for tables without filters when no other kind of table, display filter or
   output format is asked for (`StatsFragments`, the same defragmentation table as the fields); `io,phs` and filtered
   tables of IPv6 fragments still differ (#800).
+  Known gaps (#100): a fragment with an empty payload (on its own or as the completing frame) is counted by tshark and
+  treated as plain data by oxishark; an IPv6-in-IPv6 tunnel counts the completing frame twice in tshark's IPv6 tables;
+  a fragment header inside a fragmented datagram gives no UDP row. With IPv4 and IPv6 fragments mixed in `conv,udp` and
+  `conv,ipv6` the IPv4 UDP fragments are still counted one by one, and with another kind of table (`-z conv,tcp`) or
+  a display filter (`-Y`) so are the IPv6 ones. Unfinished datagrams dropped to stay within the limits are reported
+  like the other lost state (stderr line, `--ox-strict` exits 20).
 - Datagrams are told apart by source, destination and the identification of the fragment header only, not by the
   next header. The protocol of the reassembled data is the next header of the fragment that completes the datagram
   (not the first fragment's). Overlap, conflict, multiple tails and too-long fragments are flagged like IPv4's.

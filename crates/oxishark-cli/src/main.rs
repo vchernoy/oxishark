@@ -1281,6 +1281,9 @@ fn stream_run(
                 let _ = out.flush();
                 eprintln!("oxishark: {}", read_error(path, &e));
                 lost.add(&flows.lost());
+                if let Some(v6) = &v6_fragments {
+                    lost.ip_datagrams += v6.dropped();
+                }
                 // As tshark does, keep what was read so far as a complete file.
                 if let Some(mut writer) = capture {
                     writer.end_early(&reader);
@@ -1293,6 +1296,9 @@ fn stream_run(
         }
     }
     lost.add(&flows.lost());
+    if let Some(v6) = &v6_fragments {
+        lost.ip_datagrams += v6.dropped();
+    }
     stats.finish();
     if let Some(export) = &mut export {
         export.finish();

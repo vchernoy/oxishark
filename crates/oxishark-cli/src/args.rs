@@ -2119,7 +2119,7 @@ fn check(o: &Options, compat: Compat) -> Result<(), CliError> {
     }
     if o.defrag.v6.is_some() && o.follow.is_none() && !o.stats.is_empty() && !o.v6_fragments() {
         return Err(unsupported(
-            "ipv6.defragment with statistics requires UDP follow",
+            "ipv6.defragment with statistics is supported for UDP follow and for unfiltered UDP and IPv6 tables",
         ));
     }
     if o.defrag.v4 == Some(true) && !o.stats.is_empty() && o.follow.is_none() && !o.udp_fragments()
@@ -2216,6 +2216,35 @@ mod tests {
             &a.iter().map(ToString::to_string).collect::<Vec<_>>(),
             Compat::V42,
         )
+    }
+
+    #[test]
+    fn v6_fragments_needs_only_unfiltered_udp_and_ipv6_tables() {
+        let on = |a: &[&str]| run(a).v6_fragments();
+        assert!(on(&["-r", "x", "-q", "-z", "conv,udp"]));
+        assert!(on(&[
+            "-r",
+            "x",
+            "-q",
+            "-z",
+            "endpoints,ipv6",
+            "-z",
+            "conv,udp"
+        ]));
+        assert!(on(&[
+            "-r",
+            "x",
+            "-q",
+            "-z",
+            "conv,udp",
+            "-o",
+            "ipv6.defragment:TRUE"
+        ]));
+        assert!(!on(&["-r", "x", "-q", "-z", "conv,udp", "-z", "conv,tcp"]));
+        assert!(!on(&["-r", "x", "-q", "-z", "conv,udp,ip.src==1.2.3.4"]));
+        assert!(!on(&["-r", "x", "-q", "-z", "conv,udp", "-Y", "udp"]));
+        assert!(!on(&["-r", "x", "-q", "-z", "io,phs"]));
+        assert!(!on(&["-r", "x", "-q"]));
     }
 
     fn run(a: &[&str]) -> Options {
