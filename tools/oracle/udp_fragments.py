@@ -97,6 +97,17 @@ def check():
             if actual != expected:
                 raise SystemExit(f"IPv4 UDP statistics differ for {name}, defragment={pref}")
             total += 1
+        # The protocol hierarchy shows a fragment as data and the datagram under the frame that
+        # completes it (#659).
+        for pref in (None, "TRUE", "FALSE"):
+            args = ["-n", "-q", "-r", "-", "-z", "io,phs", "-z", "io,phs,udp"]
+            if pref:
+                args.extend(["-o", f"ip.defragment:{pref}"])
+            expected = subprocess.check_output(["tshark", *args], input=data)
+            actual = subprocess.check_output([CLI, *args], input=data, env=env)
+            if actual != expected:
+                raise SystemExit(f"IPv4 protocol hierarchy differs for {name}, defragment={pref}")
+            total += 1
         # No UDP table in this request. The IP tap filter alone needs
         # the reconstructed header.
         args = ["-nqr-", "-z", "conv,ip,udp", "-z", "endpoints,ip,not udp.port"]

@@ -222,7 +222,7 @@ fn opened(path: &str, input: Result<Reader, (String, OpenFailure)>) -> Result<Re
 /// follow, which do their own.
 fn new_flows(o: &Options, limits: oxishark_core::Limits) -> oxishark_core::Flows {
     let mut flows = oxishark_core::Flows::new(o.prefs, limits);
-    let run_own = !o.stats.is_empty() || o.follow.is_some();
+    let run_own = (!o.stats.is_empty() && !o.phs_only()) || o.follow.is_some();
     // Statistics runs do not defragment here, but the hierarchy hides what defragmentation hides
     // (`first_fragments`) by the same preference, so a quoted whole first fragment agrees.
     flows.set_ip_defrag(o.defrag.v4 != Some(false) && !run_own);

@@ -87,6 +87,9 @@ PHS_MIN = {
     "generated": 51.0,
     "detect": 24.0,
 }
+# The same with the default `ip.defragment` (floors set when it was added, #659; only raised).
+PHS_DEFAULT_MIN = {"generated": 56.0, "synthetic": 90.0}
+PHS_DEFAULT_MIN_42 = {"generated": 77.0, "synthetic": 94.5}
 # What 4.2 reaches (#650, #658, #659).
 PHS_MIN_42 = {
     "synthetic": 93.0,
@@ -272,6 +275,8 @@ def main(subdir, minimum):
             for f in files
         )
 
+    DEFAULT_PHS = []
+
     def work(ix_job):
         ix, (path, args) = ix_job
         data = Path(path).read_bytes()
@@ -280,6 +285,12 @@ def main(subdir, minimum):
         base = ["-q", "-n", "-o", "ip.defragment:FALSE", *args]
         exp = run(["tshark", "-r", "-", *base], data)
         got = run([OURS, "-r", "-", *base], data) if ix % 2 else run([OURS, "-r", path, *base], b"")
+        if args in PHS_CASES:
+            # The hierarchy also with the default defragmentation (#659).
+            more = ["-q", "-n", *args]
+            expd = run(["tshark", "-r", "-", *more], data)
+            gotd = run([OURS, "-r", "-", *more], data)
+            DEFAULT_PHS.append((os.path.basename(path), args, expd, gotd))
         return os.path.basename(path), args, exp, got
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=os.cpu_count() or 4) as ex:
@@ -312,6 +323,16 @@ def main(subdir, minimum):
     print(f"io,phs: identical tables {phs_same}/{len(phs)}, matching lines {phs_pct:.2f}%")
     for name, args, e, g in [r for r in phs if r[2] != r[3]][:5]:
         print(f"   {name}: {' '.join(args)[:90]}\n    {first_diff(e[1], g[1])}")
+    dsame = sum(1 for _, _, e, g in DEFAULT_PHS if e == g)
+    dl = [line_score(e[1], g[1]) for _, _, e, g in DEFAULT_PHS]
+    dpct = 100 * sum(x for x, _ in dl) / max(sum(y for _, y in dl), 1)
+    print(
+        f"io,phs with default defragmentation: identical tables {dsame}/{len(DEFAULT_PHS)}, "
+        f"matching lines {dpct:.2f}%"
+    )
+    dmin = (PHS_DEFAULT_MIN_42 if ver.startswith("4.2.") else PHS_DEFAULT_MIN).get(subdir, 0.0)
+    if dpct < dmin:
+        sys.exit(f"FAIL: stats/{subdir} io,phs (default defragmentation) {dpct:.2f}% < {dmin}%")
     if pct < minimum:
         sys.exit(f"FAIL: stats/{subdir} {pct:.2f}% < threshold {minimum}%")
     floors = PHS_MIN_42 if ver.startswith("4.2.") else PHS_MIN

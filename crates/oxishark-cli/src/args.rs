@@ -2034,6 +2034,16 @@ impl Options {
             || self.display_filter.as_deref().is_some_and(named)
     }
 
+    /// Only protocol hierarchy statistics: they follow the IP defragmentation of the frames (#659).
+    pub(crate) fn phs_only(&self) -> bool {
+        !self.stats.is_empty()
+            && self.follow.is_none()
+            && self
+                .stats
+                .iter()
+                .all(|stat| matches!(stat, StatArg::Phs(_)))
+    }
+
     pub(crate) fn udp_fragments(&self) -> bool {
         use oxishark_core::stats::Proto;
         if self.defrag.v4 == Some(false)
@@ -2089,6 +2099,26 @@ fn check_session(o: &Options) -> Result<(), CliError> {
     Ok(())
 }
 
+/// `ip.defragment` and `ipv6.defragment` with statistics: only what the statistics follow.
+fn check_defrag_with_stats(o: &Options) -> Result<(), CliError> {
+    if o.defrag.v6.is_some() && o.follow.is_none() && !o.stats.is_empty() && !o.phs_only() {
+        return Err(unsupported(
+            "ipv6.defragment with statistics requires UDP follow",
+        ));
+    }
+    if o.defrag.v4 == Some(true)
+        && !o.stats.is_empty()
+        && o.follow.is_none()
+        && !o.udp_fragments()
+        && !o.phs_only()
+    {
+        return Err(unsupported(
+            "ip.defragment:TRUE with statistics requires UDP statistics with at most header filters",
+        ));
+    }
+    Ok(())
+}
+
 /// Cross-option validation, in the order tshark reports it.
 fn check(o: &Options, compat: Compat) -> Result<(), CliError> {
     check_session(o)?;
@@ -2101,17 +2131,7 @@ fn check(o: &Options, compat: Compat) -> Result<(), CliError> {
     {
         return Err(unsupported("follow requires standalone -q output"));
     }
-    if o.defrag.v6.is_some() && o.follow.is_none() && !o.stats.is_empty() {
-        return Err(unsupported(
-            "ipv6.defragment with statistics requires UDP follow",
-        ));
-    }
-    if o.defrag.v4 == Some(true) && !o.stats.is_empty() && o.follow.is_none() && !o.udp_fragments()
-    {
-        return Err(unsupported(
-            "ip.defragment:TRUE with statistics requires UDP statistics with at most header filters",
-        ));
-    }
+    check_defrag_with_stats(o)?;
     let fmt = o.format.as_deref();
     if o.index_offset.is_some() && !matches!(fmt, Some("json" | "ek" | "jsonraw")) {
         return Err(bad("--index-offset requires -T json, -T jsonraw or -T ek"));
