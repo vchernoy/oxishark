@@ -2889,14 +2889,37 @@ pub(crate) fn dissect_reassembled(
     f.3 = like.3;
     f.5.disabled = true;
     let next = if v6 {
-        ipv6_upper(
-            proto,
-            data,
-            Some(data.len()),
-            (false, false, false),
-            false,
-            &mut f,
-        )
+        // Extension headers at the start of the fragmentable part come before the upper layer.
+        let (mut nh, mut rest) = (proto, data);
+        let mut walked = true;
+        while matches!(nh, 0 | 43 | 60) {
+            ipv6_ext_head(nh, rest, &mut f);
+            let size = rest.get(1).map_or(0, |&units| (usize::from(units) + 1) * 8);
+            if size == 0 || size > rest.len() {
+                walked = false;
+                break;
+            }
+            ipv6_ext_fields(nh, rest, size, &mut f);
+            if matches!(nh, 0 | 60) && !check_ipv6_options(rest, rest.len(), size, &mut f) {
+                walked = false;
+                break;
+            }
+            nh = rest.first().copied().unwrap_or_default();
+            rest = rest.get(size..).unwrap_or_default();
+            f.unlisted_layer();
+        }
+        if walked {
+            ipv6_upper(
+                nh,
+                rest,
+                Some(rest.len()),
+                (false, false, false),
+                false,
+                &mut f,
+            )
+        } else {
+            None
+        }
     } else {
         ipv4_upper(
             proto,

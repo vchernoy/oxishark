@@ -4206,6 +4206,7 @@ Observed on tshark 4.2.2 and 4.6.10 with `tools/oracle/icmp.py`: every message o
   `resp_in` and `no_resp` (on the request) appear only with `-2`; they are not produced.
   A request or reply that arrives in IP fragments takes part as well (#775): the frame that completes the datagram is the one that is
   remembered and shown (`tools/oracle/icmp_pairs.py`: either side or both fragmented, reordered pairs, IPv4 and IPv6; 4.0.17 to 4.6.10 alike).
+  An IPv6 datagram whose fragmentable part starts with a hop-by-hop, routing or destination options header (the fragment header's next header 0, 43 or 60) shows that header's fields (`ipv6.dstopts.*`, `ipv6.opt.*`) and then the upper layer of the reassembled datagram, so an echo still pairs (#1006; `tools/oracle/icmp_pairs.py`, 4.0.17 to 4.6.10 alike).
 - Not done: `icmp.data_time*`, Mobile IP advertisements (`icmp.mip.*`), extended echo (types 42 and 43),
   unknown address families in interface objects, messages cut on the wire inside an interface object, and the ICMPv6 options
   other than those below.

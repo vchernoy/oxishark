@@ -21,6 +21,8 @@ from scapy.all import (
     ICMPv6EchoReply,
     ICMPv6EchoRequest,
     IPv6,
+    IPv6ExtHdrDestOpt,
+    IPv6ExtHdrHopByHop,
     fragment,
     fragment6,
     raw,
@@ -83,11 +85,11 @@ def fragments(v6):
             return kind(id=7, seq=seq, data=body)
         return ICMP(type=0 if reply else 8, id=7, seq=seq) / body
 
-    def pieces(reply, seq, whole, t):
+    def pieces(reply, seq, whole, t, ext=None):
         a, b = ("10.0.0.9", "10.0.0.5") if reply else ("10.0.0.5", "10.0.0.9")
         if v6:
             a, b = ("fe80::9", "fe80::5") if reply else ("fe80::5", "fe80::9")
-            packet = IPv6(src=a, dst=b) / message(reply, seq)
+            packet = IPv6(src=a, dst=b) / (ext or b"") / message(reply, seq)
             parts = [packet] if whole else fragment6(packet, 600)
         else:
             packet = IP(src=a, dst=b, id=seq + 10 * reply) / message(reply, seq)
@@ -110,6 +112,16 @@ def fragments(v6):
             [(False, 1, False, 0), (False, 2, True, 1), (True, 2, False, 5), (True, 1, False, 9)]
         ),
     )
+    if v6:
+        # An extension header at the start of the fragmentable part (#1006).
+        for label, ext in (("destination", IPv6ExtHdrDestOpt), ("hop-by-hop", IPv6ExtHdrHopByHop)):
+            yield (
+                f"{label} options",
+                b"".join(
+                    b"".join(pieces(*case, ext=ext()))
+                    for case in [(False, 1, False, 0), (True, 1, False, 1000)]
+                ),
+            )
     swapped = [pieces(True, 1, False, 1000), pieces(False, 1, False, 0)]
     yield "reply first", b"".join(b"".join(group) for group in swapped)
 
