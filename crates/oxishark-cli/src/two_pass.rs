@@ -14,7 +14,8 @@ fn remember(
     (frame, done): (u32, u32),
     most: usize,
 ) -> bool {
-    if table.len() >= most || table.try_reserve(1).is_err() {
+    // A frame that is already there only changes its value (a retransmitted segment).
+    if !table.contains_key(&frame) && (table.len() >= most || table.try_reserve(1).is_err()) {
         return false;
     }
     table.insert(frame, done);
@@ -252,5 +253,8 @@ mod tests {
         assert!(super::remember(&mut table, (2, 3), 2));
         assert!(!super::remember(&mut table, (4, 6), 2));
         assert_eq!(table.len(), 2);
+        // At the limit a frame that is known already still gets its new value.
+        assert!(super::remember(&mut table, (2, 9), 2));
+        assert_eq!(table.get(&2), Some(&9));
     }
 }
