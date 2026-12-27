@@ -1,4 +1,4 @@
-//! Capture readers and packet dissectors for OxiShark.
+//! Capture readers and packet dissectors for `OxiShark`.
 //!
 //! **API stability.** The Rust API is experimental and may change between 0.x minor releases.
 //!
