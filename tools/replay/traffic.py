@@ -168,12 +168,12 @@ def attacks(net: str = "10.0.0", tail: float = 8.0) -> Scene:
         s.session(5 + i * 0.1, crawler, web, 80, [http(f"/no/{i}", "404 Not Found")])
         for i in range(40)
     ]
-    s.alert("HTTP::Many_Not_Found", crawler, None, 31, http_row(missing[30], 0))
-    # All requests of one connection, whose rows come when it has ended.
+    s.alert("HTTP::Many_Not_Found", crawler, None, 31, http_row(missing[30], 0, 1), 0)
+    # The 51st reply crosses the threshold while four more requests are still to come.
     inject = [http(f"/item?id={i}'%20or%201=1", "200 OK") for i in range(55)]
     thief = s.host(70)
     requests = s.session(9, thief, web, 80, inject)
-    s.alert("HTTP::SQL_Injection_Attacker", thief, None, 51, http_row(requests, 50))
+    s.alert("HTTP::SQL_Injection_Attacker", thief, None, 51, http_row(requests, 50, len(inject)), 0)
     tunnel = s.host(71)
     long = [s.lookup(7 + i * 0.1, tunnel, f"{i:03}{'x' * 58}.t.example", True) for i in range(55)]
     s.alert("DNS::Many_Long_Names", tunnel, None, 51, long[50], 0)
@@ -187,11 +187,12 @@ def attacks(net: str = "10.0.0", tail: float = 8.0) -> Scene:
     return s
 
 
-def http_row(session: tuple[float, int], before: int) -> tuple[float, int]:
-    """The row of a request that has so many before it on its connection: its time is that of the
-    request, the fourth packet and then every second one."""
+def http_row(session: tuple[float, int], before: int, total: int) -> tuple[float, int]:
+    """The row is timestamped at the request but becomes available on its reply."""
     at, last = session
-    return at + (3 + 2 * before) * 0.0002, last
+    # Scene.session adds three closing packets after the final reply and two per exchange.
+    reply = last - 3 - 2 * (total - before - 1)
+    return at + (3 + 2 * before) * 0.0002, reply
 
 
 def decoys(s: Scene) -> None:

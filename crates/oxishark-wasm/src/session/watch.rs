@@ -20,6 +20,8 @@ use wasm_bindgen::prelude::wasm_bindgen;
 /// The logs of a pass: being filled, then finished.
 pub(super) struct Watch {
     logs: RefCell<Logs>,
+    /// Capture frame numbers counted for each connection index in this statistics pass.
+    counted: RefCell<HashMap<u64, Vec<u32>>>,
     /// For each TCP row, its single numbered stream, or None if any counted packet has
     /// a different or unidentified stream. The original capture index includes every frame,
     /// but these rows are drawn from only the frames selected by the statistics filter.
@@ -34,6 +36,7 @@ pub(super) struct Watch {
 /// The logs once the pass is over.
 pub(super) struct Finished {
     conns: Vec<Conn>,
+    counted: HashMap<u64, Vec<u32>>,
     /// `conn.log`, then each protocol log that has rows (the order of `oxiwatch`'s files).
     outputs: Vec<Output>,
     /// The place in `conns` of each connection, by uid, and for each certificate that of the first
@@ -58,7 +61,7 @@ impl Finished {
         let uids = cells.iter().flat_map(|cell| cell.split(','));
         let places = uids.filter_map(|u| self.places.get(u));
         let conns: Vec<&Conn> = places.filter_map(|&i| self.conns.get(i)).collect();
-        log::selector_of(&conns)
+        log::selector_with_frames(&conns, &self.counted)
     }
 }
 
@@ -70,6 +73,7 @@ impl Watch {
         }
         Watch {
             logs: RefCell::new(logs),
+            counted: RefCell::default(),
             tcp_streams: RefCell::new(HashMap::new()),
             done: OnceCell::new(),
             stamp,
@@ -80,7 +84,14 @@ impl Watch {
     /// Adds one frame that passed the filter.
     pub(super) fn frame_fields(&self, frame: &Frame<'_>, fields: &Fields, stream: Option<u32>) {
         let seen = self.logs.borrow_mut().frame_fields_seen(frame, fields);
-        if let Some(seen) = seen.filter(|s| s.proto == oxiwatch::Proto::Tcp) {
+        let Some(seen) = seen else { return };
+        // Session frame numbers are one-based and fit in u32, even for a spooled capture.
+        self.counted
+            .borrow_mut()
+            .entry(seen.index)
+            .or_default()
+            .push(frame.number as u32);
+        if seen.proto == oxiwatch::Proto::Tcp {
             self.tcp_streams
                 .borrow_mut()
                 .entry(seen.index)
@@ -111,6 +122,7 @@ impl Watch {
             by_certificate(&outputs, &mut places);
             Finished {
                 conns,
+                counted: self.counted.take(),
                 outputs,
                 places,
             }
@@ -1183,6 +1195,80 @@ mod tests {
             "{got}"
         );
         assert_eq!(frames(&mut s, filter), [21, 22, 23, 24, 25, 26]);
+    }
+
+    fn many_selector(s: &Session) -> String {
+        let rule = "rule My::Many { where id.resp_p >= 20000; group id.orig_h; above 1299 }";
+        let off = "Conn::Repeated_Failures\nScan::Port_Scan\nDNS::NXDOMAIN_Storm";
+        let got = s.stats_notices(off, "", rule, vec![], vec![]);
+        got.split("\"selectors\":[\"")
+            .nth(1)
+            .and_then(|s| s.split('"').next())
+            .unwrap()
+            .to_owned()
+    }
+
+    #[test]
+    fn large_alert_selects_just_its_connections() {
+        // The second packet of capture() is Ethernet/IPv4/UDP to port 9.
+        let sample = super::super::tests::capture();
+        let mut bytes = sample[..24].to_vec();
+        let mut packet = sample[24 + 16 + 42..].to_vec();
+        let mut append = |port: u16| {
+            let dst = 16 + 14 + 20 + 2;
+            packet[dst..dst + 2].copy_from_slice(&port.to_be_bytes());
+            bytes.extend(&packet);
+        };
+        for port in 20_000..21_300 {
+            append(port);
+        }
+        append(9); // unrelated, even though it falls inside the first connection's span
+        append(20_000);
+        append(20_001); // excluded by the statistics filter
+        append(20_002);
+
+        let mut s = Session::from_bytes(&bytes).unwrap();
+        assert!(
+            s.stats_begin("conn,0", "frame.number != 1303")
+                .contains("\"ok\":true")
+        );
+        while s.stats_progress()[2] == 0.0 {
+            assert!(s.stats_step(128) > 0);
+        }
+        let selector = many_selector(&s);
+        let filter = selector.as_str();
+        assert_eq!(
+            frames(&mut s, filter),
+            (1..=1300).chain([1302, 1304]).collect::<Vec<_>>()
+        );
+        assert_eq!(filter, "frame.number in {1..1300, 1302, 1304}");
+    }
+
+    #[test]
+    fn sparse_alert_selects_points_and_ranges_in_both_scans() {
+        let sample = super::super::tests::capture();
+        let mut bytes = sample[..24].to_vec();
+        let mut packet = sample[24 + 16 + 42..].to_vec();
+        let dst = 16 + 14 + 20 + 2;
+        // Each selected connection contributes one isolated frame and a pair.
+        for port in 20_000u16..21_300 {
+            for p in [port, 9, port, port, 9] {
+                packet[dst..dst + 2].copy_from_slice(&p.to_be_bytes());
+                bytes.extend(&packet);
+            }
+        }
+        let mut s = Session::from_bytes(&bytes).unwrap();
+        assert!(s.stats_begin("conn,0", "").starts_with("{\"ok\":true"));
+        while s.stats_progress()[2] == 0.0 {
+            assert!(s.stats_step(128) > 0);
+        }
+        let selector = many_selector(&s);
+        let filter = selector.as_str();
+        assert!(filter.starts_with("frame.number in {1, 3..4, 6, 8..9, "));
+        let want: Vec<_> = (1..=6500).filter(|n| matches!(n % 5, 1 | 3 | 4)).collect();
+        assert_eq!(frames(&mut s, filter), want);
+        s.set_summary(false);
+        assert_eq!(frames(&mut s, filter), want);
     }
 
     #[test]

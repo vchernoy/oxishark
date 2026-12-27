@@ -829,6 +829,10 @@ let opening = false;
 
 // These are discarded analysis records, not counts of lost packets or incorrect rows.
 function lostStateMessage(lost) {
+  const counters = ["tcp_conversations", "pending_pings", "pending_dns", "udp_conversations", "ip_datagrams"];
+  if (!lost || counters.some((key) => !Number.isInteger(lost[key]) || lost[key] < 0)) {
+    return "Analysis may be incomplete. The worker did not report all analysis-state counters.";
+  }
   const items = [];
   const add = (n, singular, plural = singular + "s") => {
     if (n > 0) items.push(`${n.toLocaleString()} ${n === 1 ? singular : plural}`);
@@ -843,10 +847,10 @@ function lostStateMessage(lost) {
     : "";
 }
 
-function workspace(active, lostState) {
+function workspace(active, lossMessage = "") {
   // Keep this visible across filters, tab changes and transient status messages.
   const warning = $("lost-state");
-  warning.textContent = active ? lostStateMessage(lostState) : "";
+  warning.textContent = lossMessage;
   warning.hidden = !warning.textContent;
   document.body.classList.toggle("viewer", active);
   document.body.classList.remove("choosing");
@@ -880,7 +884,8 @@ function onMessage({ data }) {
   } else if (data.type === "opened") {
     opening = false;
     namesUi.opened(true);
-    workspace(true, data.lostState);
+    const lossMessage = lostStateMessage(data.lostState);
+    workspace(true, lossMessage);
     showStorage(data.storage);
     refreshStored();
     total = data.total;
@@ -907,7 +912,7 @@ function onMessage({ data }) {
     $("scanbar").hidden = true;
     $("save-scope").value = "filtered";
     finishSave("");
-    stats.reset(true);
+    stats.reset(true, Boolean(data.warning || lossMessage));
     objects.reset(true);
     const note = data.storage.keepNote;
     $("elapsed").textContent = `${data.storage.restored ? "Restored" : "Parsed"} in ${data.ms.toFixed(0)} ms`;

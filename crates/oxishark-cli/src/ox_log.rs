@@ -206,9 +206,19 @@ impl<'a> Run<'a> {
         }
         if !spec.to_stdout() {
             let dir = spec.dir();
+            // A directory that is not there is made, as `oxiwatch -d` does; a file is no directory.
             if !dir.is_dir() {
-                eprintln!("oxishark: --ox-log-dir: {} is no directory", dir.display());
-                return Err(ExitCode::from(1));
+                if dir.symlink_metadata().is_ok() {
+                    eprintln!("oxishark: --ox-log-dir: {} is no directory", dir.display());
+                    return Err(ExitCode::from(1));
+                }
+                if let Err(e) = std::fs::create_dir_all(dir) {
+                    eprintln!(
+                        "oxishark: --ox-log-dir: cannot create the directory {}: {e}",
+                        dir.display()
+                    );
+                    return Err(ExitCode::from(1));
+                }
             }
             let used: Vec<PathBuf> = [&o.input, &o.destination, &o.log_file]
                 .into_iter()
