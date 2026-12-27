@@ -192,17 +192,79 @@ fn sample_cap_stdin_gzip_partial_and_invalid_scope() {
 #[test]
 fn dropped_state_is_not_a_complete_result() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/samples/tcp_eviction.pcap");
-    let out = command()
-        .env("OXISHARK_MAX_FLOWS", "1")
-        .args(["problems", path.to_str().unwrap(), "--json"])
-        .output()
-        .unwrap();
-    assert!(out.status.success(), "{out:?}");
+    let run = |strict: bool, room: &str| {
+        let mut cmd = command();
+        cmd.env("OXISHARK_MAX_FLOWS", room)
+            .args(["problems", path.to_str().unwrap(), "--json"]);
+        if strict {
+            cmd.arg("--ox-strict");
+        }
+        cmd.output().unwrap()
+    };
+    let out = run(false, "1");
+    let strict = run(true, "1");
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(strict.status.code(), Some(20), "{strict:?}");
+    assert_eq!(out.stdout, strict.stdout);
+    assert_eq!(out.stderr, strict.stderr);
     let report = value(&out);
     assert_eq!(report["capture"]["read_status"], "complete");
     assert_eq!(report["analysis_complete"], false);
     assert!(report["lost_state"]["tcp_conversations"].as_u64().unwrap() > 0);
     assert!(String::from_utf8_lossy(&out.stderr).contains("forgot"));
+
+    let healthy = run(true, "2");
+    assert_eq!(healthy.status.code(), Some(0), "{healthy:?}");
+    assert_eq!(value(&healthy)["analysis_complete"], true);
+
+    let duplicate = command()
+        .args([
+            "problems",
+            "not-a-capture",
+            "--ox-strict",
+            "--ox-strict",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(duplicate.status.code(), Some(2), "{duplicate:?}");
+    assert!(duplicate.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&duplicate.stderr).contains("repeated"));
+}
+
+#[test]
+fn strict_state_keeps_capture_failure_status() {
+    let bytes = std::fs::read(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/samples/tcp_eviction.pcap"),
+    )
+    .unwrap();
+    let cut = &bytes[..bytes.len() - 5];
+    let run = |strict: bool| {
+        let mut cmd = command();
+        cmd.env("OXISHARK_MAX_FLOWS", "1")
+            .args(["problems", "-", "--json"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        if strict {
+            cmd.arg("--ox-strict");
+        }
+        let mut child = cmd.spawn().unwrap();
+        child.stdin.take().unwrap().write_all(cut).unwrap();
+        child.wait_with_output().unwrap()
+    };
+    let plain = run(false);
+    let strict = run(true);
+    assert_eq!(plain.status.code(), Some(14), "{plain:?}");
+    assert_eq!(strict.status.code(), Some(14), "{strict:?}");
+    assert_eq!(plain.stdout, strict.stdout);
+    let v = value(&strict);
+    assert_eq!(v["capture"]["read_status"], "partial");
+    assert_eq!(v["analysis_complete"], false);
+    assert!(v["lost_state"]["tcp_conversations"].as_u64().unwrap() > 0);
+    let message = String::from_utf8_lossy(&strict.stderr);
+    assert!(message.contains("cut short"), "{message}");
+    assert!(message.contains("forgot"), "{message}");
 }
 
 #[test]

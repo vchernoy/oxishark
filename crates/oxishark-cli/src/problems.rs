@@ -15,6 +15,7 @@ struct Request<'a> {
     scope: &'a str,
     group: Option<&'a str>,
     json: bool,
+    strict: bool,
 }
 
 impl<'a> Request<'a> {
@@ -29,6 +30,7 @@ impl<'a> Request<'a> {
         let mut scope = None;
         let mut group = None;
         let mut json = false;
+        let mut strict = false;
         let mut rest = rest.iter();
         while let Some(arg) = rest.next() {
             match arg.as_str() {
@@ -39,6 +41,7 @@ impl<'a> Request<'a> {
                     group = Some(rest.next().ok_or("--group requires a group ID")?.as_str());
                 }
                 "--json" if !json => json = true,
+                "--ox-strict" if !strict => strict = true,
                 _ => return Err(format!("unexpected or repeated argument {arg}")),
             }
         }
@@ -47,6 +50,7 @@ impl<'a> Request<'a> {
             scope: scope.unwrap_or_default(),
             group,
             json,
+            strict,
         })
     }
 }
@@ -283,5 +287,10 @@ fn run(
         eprintln!("oxishark: {e}");
         return ExitCode::from(2);
     }
-    super::capture_status(compat, report)
+    let code = super::capture_status(compat, report);
+    if request.strict && !data.lost.is_empty() && code == ExitCode::SUCCESS {
+        ExitCode::from(super::STATE_LOST_EXIT)
+    } else {
+        code
+    }
 }

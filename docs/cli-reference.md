@@ -1006,8 +1006,11 @@ Diagnostics go to standard error. A capture read that stops early emits a
 partial report and uses the same nonzero exit status as `-T fields`; an
 input that cannot be opened or an invalid group/scope emits no report.
 Dropped state alone produces a warning and an incomplete report (status 0
-if the capture read succeeded); a script must inspect `analysis_complete`
-in addition to the process exit code. `summary` v1 is unchanged.
+if the capture read succeeded). With `--ox-strict`, dropped state after a
+successful read exits 20; capture read failures retain their own nonzero
+status. An early closed output pipe remains successful. A script must inspect
+`analysis_complete` in addition to the process exit code. `summary` v1 is
+unchanged.
 
 ## Live capture
 
