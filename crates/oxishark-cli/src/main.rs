@@ -55,7 +55,7 @@ const USAGE: &str = "usage: oxishark -i <interface> [-f <capture filter>] [-s <l
        oxishark -r <file|-> [-Y <filter>] -x [--color] [--hexdump frames|ascii|delimit|noascii|time] [-t e|r|d|dd|a|ad|adoy|u|ud|udoy] [-u s|hms] [-S <separator>]\n\
        oxishark -G dissector-tables|dissectors|decodes|heuristic-decodes|values\n\
        oxishark -r <file|-> --export-objects http,<dir> [-q]   (HTTP bodies to files, named as tshark names them)\n\
-       oxishark -r <file|-> [--ox-log all|<log>,...] [--ox-rules <file>]... [--ox-fingerprints] [--ox-log-dir <dir>|-] [--ox-log-format tsv|json] [-q | -T ...]   (Zeek-style logs: conn.log, dns.log, ...; notice.log from alert rules)\n\
+       oxishark -r <file|-> [--ox-log all|<log>,...] [--ox-rules <file>]... [--ox-fingerprints] [--ox-log-dir <dir>|-] [--ox-log-format tsv|json] [--ox-log-strict] [-q | -T ...]   (Zeek-style logs: conn.log, dns.log, ...; notice.log from alert rules)\n\
        oxishark -r <file|-> --ox-strict [-T ...]   (exit status 20 when analysis state was dropped to stay within memory limits)\n\
        oxishark --completions bash|zsh|fish\n\
        oxishark -nr <capture> -T psml [-Y <filter>]   (ARP, echo packets, UDP data and simple DNS queries)\n\
@@ -1317,7 +1317,7 @@ fn stream_run(
             let code = capture_status(compat, reader.report());
             return match logs.map_or(Ok(()), ox_log::Run::finish) {
                 Ok(()) => failure.unwrap_or(code),
-                Err(failed) => failed,
+                Err(failed) => failed.apply(failure.unwrap_or(code)),
             };
         }
         Sink::Ok => {}
@@ -1334,7 +1334,7 @@ fn stream_run(
     );
     match logs.map_or(Ok(()), ox_log::Run::finish) {
         Ok(()) => failure.unwrap_or(code),
-        Err(failed) => failed,
+        Err(failed) => failed.apply(failure.unwrap_or(code)),
     }
 }
 

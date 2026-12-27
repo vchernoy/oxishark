@@ -274,8 +274,7 @@ pub const PROTOCOLS: &[&str] = &[
     "x509sat",
     "pkix1explicit",
     "pkix1implicit",
-    // The exceptions tshark adds to the tree: the frame ended before a dissector's data
-    // (`_ws.malformed`) or the capture did (`_ws.short`).
+    // Malformed expert items and exceptions, or data cut by the capture length.
     "_ws.malformed",
     "_ws.short",
 ];
@@ -354,7 +353,8 @@ pub fn protocol_present(name: &str, fields: &Fields) -> bool {
         "tls" => fields.chain().contains(&"tls") || has_prefix(fields, "tls"),
         "x509af" | "x509ce" | "x509if" | "x509sat" | "pkix1explicit" | "pkix1implicit"
         | "pkcs-1" => false,
-        "_ws.malformed" | "_ws.short" => fields.chain().contains(&name),
+        "_ws.malformed" => fields.fieldless_protocol(name) || fields.chain().contains(&name),
+        "_ws.short" => fields.chain().contains(&name),
         _ => fields.fieldless_protocol(name) || has_prefix(fields, name),
     }
 }
@@ -5828,6 +5828,30 @@ mod presence_tests {
             assert_eq!(protocol_present(proto, &fields), expected);
             // ARP shows its hardware type as soon as two bytes are there.
             assert!(proto == "arp" || !super::has_prefix(&fields, proto));
+        }
+    }
+
+    #[test]
+    fn bogus_ipv6_version_is_malformed_without_a_hierarchy_exception() {
+        let mut fields = Fields::default();
+        for compat in [Compat::V42, Compat::V46] {
+            for first in [0x45, 0x60] {
+                let mut data = [0u8; 40];
+                data[0] = first;
+                data[6] = 59; // No Next Header
+                let frame = Frame {
+                    number: 1,
+                    ts_sec: 0,
+                    ts_nsec: 0,
+                    orig_len: 40,
+                    linktype: 229,
+                    data: &data,
+                };
+                dissect_into(&frame, compat, &mut fields, false);
+                assert_eq!(protocol_present("_ws.malformed", &fields), first == 0x45);
+                assert!(!protocol_present("_ws.short", &fields));
+                assert!(!fields.chain().contains(&"_ws.malformed"));
+            }
         }
     }
 

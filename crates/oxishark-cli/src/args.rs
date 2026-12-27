@@ -1074,6 +1074,10 @@ fn ox_log<'a>(
         opts.ox_log.add_fingerprints();
         return Ok(());
     }
+    if name == "ox-log-strict" && inline.is_none() {
+        opts.ox_log.add_strict();
+        return Ok(());
+    }
     if name == "ox-strict" && inline.is_none() {
         opts.strict_state = true;
         return Ok(());

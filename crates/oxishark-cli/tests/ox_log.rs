@@ -529,3 +529,183 @@ fn fingerprints_only_on_request() {
         assert!(stderr.contains(message), "{stderr}");
     }
 }
+
+/// A requested log without rows leaves the file of an earlier run alone, says so, and fails the run in
+/// strict mode; the logs with rows are replaced.
+#[test]
+fn a_requested_log_without_rows_next_to_an_older_file() {
+    let root = Path::new(ROOT);
+    let first = root.join("web/examples/nxdomain.pcap");
+    let second = root.join("web/examples/small.pcap");
+    for (format, json) in [("tsv", false), ("json", true)] {
+        let dir = scratch(&format!("stale-{format}"));
+        let to = dir.to_str().unwrap();
+        let args = [
+            "-q",
+            "--ox-log",
+            "conn,dns",
+            "--ox-log-format",
+            format,
+            "--ox-log-dir",
+            to,
+        ];
+        // A fresh directory: the empty log has no file and nothing to say.
+        let out = oxishark(&second, &args);
+        assert!(out.status.success());
+        assert!(
+            out.stderr.is_empty(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(!dir.join("dns.log").exists());
+        fs::remove_file(dir.join("conn.log")).unwrap();
+        // Two runs: the older dns.log stays as it was, with a warning.
+        assert!(oxishark(&first, &args).status.success());
+        let old = fs::read_to_string(dir.join("dns.log")).unwrap();
+        // The older file is a real log of the first capture.
+        assert!(
+            old.contains(if json { "\"query\"" } else { "#path\tdns" }),
+            "{old}"
+        );
+        fs::write(dir.join("unrelated.txt"), "keep").unwrap();
+        let out = oxishark(&second, &args);
+        assert!(out.status.success());
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            err.contains("warning: dns.log has no rows in this run"),
+            "{err}"
+        );
+        assert!(!err.contains("conn.log"), "{err}");
+        assert_eq!(fs::read_to_string(dir.join("dns.log")).unwrap(), old);
+        assert_eq!(
+            fs::read_to_string(dir.join("unrelated.txt")).unwrap(),
+            "keep"
+        );
+        let conn = fs::read_to_string(dir.join("conn.log")).unwrap();
+        assert!(conn.contains(if json { "\"id.orig_h\"" } else { "#path\tconn" }));
+        // Strict: the same files, exit code 2 and an error.
+        let strict = [&args[..], &["--ox-log-strict"]].concat();
+        let out = oxishark(&second, &strict);
+        assert_eq!(out.status.code(), Some(2));
+        assert!(String::from_utf8_lossy(&out.stderr).contains("error: dns.log has no rows"));
+        assert_eq!(fs::read_to_string(dir.join("dns.log")).unwrap(), old);
+        // Strict with nothing stale, and a log that has rows, succeeds.
+        assert!(oxishark(&first, &strict).status.success());
+        // Strict does not hide another failure: a cut capture keeps its own status.
+        let whole = fs::read(&second).unwrap();
+        let cut = dir.join("cut.pcap");
+        fs::write(&cut, &whole[..whole.len() - 10]).unwrap();
+        let plain = oxishark(&cut, &["-q"]);
+        assert!(!plain.status.success());
+        let out = oxishark(&cut, &strict);
+        assert_eq!(out.status, plain.status);
+        // A directory in the place of the log has its own wording.
+        fs::remove_file(dir.join("dns.log")).unwrap();
+        fs::create_dir(dir.join("dns.log")).unwrap();
+        let out = oxishark(&second, &args);
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            err.contains("dns.log is a directory") && !err.contains("earlier run"),
+            "{err}"
+        );
+        // The standard output is unchanged and checks no files.
+        let out = oxishark(
+            &second,
+            &[
+                "-q",
+                "--ox-log=dns,conn",
+                "--ox-log-dir=-",
+                "--ox-log-strict",
+            ],
+        );
+        assert!(out.status.success() && out.stderr.is_empty());
+        fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn a_notice_log_without_alerts_next_to_an_older_one_and_failed_writes() {
+    let root = Path::new(ROOT);
+    let capture = root.join("crates/oxiwatch/tests/data/rules_events.pcap");
+    let examples = root.join("crates/oxiwatch/rules/examples.rules");
+    let mine = scratch("stale-rules");
+    let list = mine.join("nets.txt");
+    fs::write(&list, "192.0.2.0/24\n").unwrap();
+    let quiet = mine.join("quiet.rules");
+    let text = "set nets addr from \"nets.txt\"
+                rule A::None { where id.orig_h in $nets; above 0 }";
+    fs::write(&quiet, text).unwrap();
+    let dir = scratch("stale-notice");
+    let to = dir.to_str().unwrap();
+    let rules = |file: &Path| {
+        [
+            "-q",
+            "--ox-rules",
+            file.to_str().unwrap(),
+            "--ox-log-dir",
+            to,
+        ]
+        .map(str::to_owned)
+    };
+    let args = rules(&examples);
+    assert!(
+        oxishark(&capture, &args.each_ref().map(String::as_str))
+            .status
+            .success()
+    );
+    let old = fs::read_to_string(dir.join("notice.log")).unwrap();
+    assert!(old.lines().any(|l| !l.starts_with('#')));
+    // Without matches the older notice.log stays, with a warning; strict fails.
+    let args = rules(&quiet);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let out = oxishark(&capture, &args);
+    assert!(out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("warning: notice.log has no rows"));
+    assert_eq!(fs::read_to_string(dir.join("notice.log")).unwrap(), old);
+    let out = oxishark(&capture, &[&args[..], &["--ox-log-strict"]].concat());
+    assert_eq!(out.status.code(), Some(2));
+    // A fresh directory has no notice.log and no complaint.
+    let fresh = scratch("stale-fresh");
+    let out = oxishark(
+        &capture,
+        &[
+            "-q",
+            "--ox-rules",
+            quiet.to_str().unwrap(),
+            "--ox-log-dir",
+            fresh.to_str().unwrap(),
+            "--ox-log-strict",
+        ],
+    );
+    assert!(out.status.success() && out.stderr.is_empty());
+    assert!(!fresh.join("notice.log").exists());
+    // A failed write is its own message, not the one of an empty log.
+    let blocked = scratch("stale-blocked");
+    fs::create_dir(blocked.join("conn.log")).unwrap();
+    let out = oxishark(
+        &capture,
+        &[
+            "-q",
+            "--ox-log=conn",
+            "--ox-log-dir",
+            blocked.to_str().unwrap(),
+        ],
+    );
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(
+        err.contains("cannot write a log") && !err.contains("no rows"),
+        "{err}"
+    );
+    // The option needs logs.
+    let out = oxishark(&capture, &["-q", "--ox-log-strict"]);
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    for d in [dir, mine, fresh, blocked] {
+        fs::remove_dir_all(d).unwrap();
+    }
+}

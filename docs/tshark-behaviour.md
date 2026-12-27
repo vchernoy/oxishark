@@ -1623,6 +1623,16 @@ dissects them). 4.4.19 is a mix (issue #68): in flags it behaves like 4.6 (`fiel
 `-T fields`), but it dissects like 4.2 and exits with 2 on a truncated file. This is the `V44` profile; before it,
 `OXISHARK_COMPAT=4.4` selected the 4.2 profile and about 9% of the flag runs differed from 4.4.19.
 
+## Malformed expert items in display filters (#726)
+
+The [4.2.2 observations in #726](https://github.com/vchernoy/oxishark/issues/726) include
+`web/examples/bad.pcap` frame 108. Its Ethernet type selects IPv6, but its version nibble is 4.
+It matches `-Y _ws.malformed` and appears as “Bogus IPv6 version” in `-q -z expert` without
+a corresponding exception in the protocol hierarchy. On the dedicated IPv6 link type, the
+[same check](https://github.com/vchernoy/oxishark/issues/726#issuecomment-8100085011)
+with `-Y _ws.malformed` found four matches in `rawip_229.pcap`
+and 36 in `rawip_229_malformed.pcap` under `corpus/synthetic/`.
+
 ## Display filters (`-Y`, tshark 4.2.2, found by `tools/oracle/filters.py`)
 
 Language and evaluator: `crates/oxishark-filter` (the reference evaluator walks the tree over a fully
@@ -4225,7 +4235,7 @@ Observed on tshark 4.2.2 and 4.6.10 with `tools/oracle/icmp.py`: every message o
   router flags and narrows `.rsv` to one bit, and adds `icmpv6.opt.prefix.flag.p` (0x10) with a four-bit `.reserved`. Booleans print
   1 and 0 on 4.0. 4.6.0 to 4.6.9 are assumed to behave like 4.6.10 (not verified).
 - Options (after the fixed part, from byte 8, 16, 24 or 40): every option shows `icmpv6.opt` (one per option, value 1), `icmpv6.opt.type`
-  and `icmpv6.opt.length`; an option of length zero stops the list and is only shown when all of its eight bytes are captured.
+  and `icmpv6.opt.length`; an option of length zero stops the list and is shown as soon as its two bytes are captured (also with fewer than eight bytes left in the message; #834), except right behind a DNS server list option (25) with an even number of units, where a zero-length option that ends the message is not shown. The options of a neighbor discovery message quoted inside an ICMPv6 error are listed like those of a top-level message (`tools/oracle/icmp.py`, 4.0.17 to 4.6.10 alike).
   Fields sit at fixed offsets from the start of the option and are shown when their bytes are captured, even past the length the option
   announces; `icmpv6.unknown_data.expert` appears when the option is longer than what the dissector reads and all of it is captured.
   Types 1 and 2: `icmpv6.opt.linkaddr` and `.src_linkaddr`/`.target_linkaddr` (colon-separated for one unit, plain hex of `8 * length - 2`

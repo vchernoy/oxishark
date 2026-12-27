@@ -5,6 +5,8 @@
 //! The `oxishark` CLI and other front ends built on `oxishark-core` share this code, so every tool
 //! reads captures the same way and reports a damaged or cut-short capture the same way.
 
+#[cfg(windows)]
+mod console;
 mod live;
 mod lz4_input;
 #[cfg(unix)]
@@ -87,13 +89,21 @@ enum End {
     Stopped,
 }
 
+/// The read error that only means that a signal ended the reading.
+#[derive(Debug)]
+struct Stopped;
+
+impl std::fmt::Display for Stopped {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("input stopped by signal")
+    }
+}
+
+impl std::error::Error for Stopped {}
+
 /// Whether a read error only means that a signal ended the reading.
-#[cfg_attr(not(unix), allow(unused_variables, clippy::missing_const_for_fn))]
 fn is_stopped(e: &std::io::Error) -> bool {
-    #[cfg(unix)]
-    return matches!(e.get_ref(), Some(cause) if cause.is::<pipe::Stopped>());
-    #[cfg(not(unix))]
-    false
+    matches!(e.get_ref(), Some(cause) if cause.is::<Stopped>())
 }
 
 impl End {

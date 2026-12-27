@@ -7,17 +7,6 @@ use std::os::fd::AsFd;
 use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
 
-#[derive(Debug)]
-pub(super) struct Stopped;
-
-impl std::fmt::Display for Stopped {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("pipe input stopped by signal")
-    }
-}
-
-impl std::error::Error for Stopped {}
-
 /// Whether this process was started with SIGHUP ignored.
 #[cfg(any(target_os = "linux", target_os = "android"))]
 fn hangup_is_ignored() -> bool {
@@ -223,7 +212,7 @@ impl<R: AsFd> Read for Pipe<R> {
         let [wake, _] = fds;
         if !wake.revents().is_empty() {
             // EOF here would diagnose a partially received record as corrupt.
-            return Err(io::Error::other(Stopped));
+            return Err(io::Error::other(super::Stopped));
         }
         // Bypass StdinLock buffering: poll only sees bytes still in the kernel.
         rustix::io::read(&self.source, buf).map_err(Into::into)
