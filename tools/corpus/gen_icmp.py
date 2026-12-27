@@ -343,6 +343,41 @@ def multicast_listener():
     ]
 
 
+def labels(name):
+    """A domain name as length-prefixed labels."""
+    return b"".join(bytes([len(x)]) + x.encode() for x in name.split(".") if x) + b"\0"
+
+
+def dnssl(units, *names, tail=b""):
+    """A DNS search list option (RFC 8106) of `units` units: the names cut or padded to fit."""
+    body = bytes([31, units, 0, 0]) + struct.pack(">I", 3600) + b"".join(labels(n) for n in names)
+    return body.ljust(units * 8, b"\0")[: units * 8] + tail
+
+
+def dnssl_options():
+    """Type 31 options (#1008): padded, cut inside a name, run on into the next bytes."""
+    lla = option(1, bytes.fromhex("020000000001"))
+    ra = bytes([64, 0x88]) + struct.pack(">HII", 1800, 30000, 1000)
+    one = [
+        dnssl(3, "example.com"),
+        dnssl(4, "a.b", "example.org"),
+        dnssl(1),
+        dnssl(2),
+        dnssl(2, "example.com", tail=lla),
+        dnssl(3, "a.b", "example.org", tail=lla),
+        dnssl(2, "a.b", "example.org"),
+        dnssl(2, "a.b") + bytes([0, 5, 1, 2, 3]),
+        dnssl(6, "x" * 30 + ".com", "y.net", tail=lla),
+        dnssl(3, "\x01ab.c", tail=lla),
+    ]
+    out = [v6_message(134, ra + o) for o in one]
+    # Cut by the end of the message: inside the fixed part, the names, or the option.
+    whole = dnssl(3, "example.com", "a.b")
+    out += [v6_message(134, ra + whole[:n]) for n in (2, 3, 4, 7, 8, 9, 14, 20)]
+    out.append(v6_message(134, ra + dnssl(2, "a.b")[:12]))
+    return out
+
+
 def edge_options():
     """Options that end a message badly, or sit inside the quote of an error (#834)."""
     lla = bytes.fromhex("020000000001")
@@ -368,7 +403,7 @@ def edge_options():
 
 def v6_options():
     """Frames of `icmpv6_mld.pcap`: later router options and multicast listener discovery."""
-    return router_options() + multicast_listener() + edge_options()
+    return router_options() + multicast_listener() + edge_options() + dnssl_options()
 
 
 def v6():

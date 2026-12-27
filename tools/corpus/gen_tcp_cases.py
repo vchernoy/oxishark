@@ -1256,22 +1256,41 @@ URI_CASES = [
 # next response follows in a segment of its own.
 CARRY_NEXT = b"HTTP/1.1 201 C\r\nContent-Length: 0\r\n\r\n"
 CHUNKED = b"Transfer-Encoding: chunked\r\n"
+CARRY_SHAPES = [
+    (OK + b"Content-Length: 4\r\n" + OK + END, b"abcd"),
+    (OK + b"Content-Length: 4\r\n" + OK + b"Content-Length: 2\r\n" + END, b"ab"),
+    # (a bad value cancels a good one, as within one message)
+    (OK + b"Content-Length: 4\r\n" + OK + b"Content-Length: x\r\n" + END, b"abcd"),
+    (OK + b"Content-Length: 4\r\n" + b"HTTP/1.1 304 NM\r\n" + END, b"abcd"),
+    (OK + b"Content-Length: 4\r\n" + b"HTTP/1.1 100 C\r\n" + END, b"abcd"),
+    (b"HTTP/1.1 304 NM\r\n" + b"Content-Length: 4\r\n" + OK + END, b"abcd"),
+    (OK + CHUNKED + OK + END, b"2\r\nab\r\n0\r\n\r\n"),
+    (b"HTTP/1.1 304 NM\r\n" + CHUNKED + OK + END, b"3\r\nab"),
+    (b"HTTP/1.1 304 NM\r\n" + CHUNKED + OK + END, b"2\r\nab\r\n0\r\n\r\n"),
+    (OK + CHUNKED + b"HTTP/1.1 304 NM\r\n" + END, b""),
+    (OK + CHUNKED + OK + b"Content-Length: 2\r\n" + END, b"ab"),
+    (OK + b"Content-Length: 4\r\n" + OK + CHUNKED + END, b"2\r\nab\r\n0\r\n\r\n"),
+    (OK + b"Transfer-Encoding: gzip\r\n" + OK + END, b"abcd"),
+]
+
+
+def _carry_splits(first, body):
+    """The body in one segment with the headers, in one of its own, and in pieces (cut at the end
+    of the header section, inside the first chunk header, and in two or more later segments)."""
+    yield (first + body,)
+    if body:
+        yield (first,), (body,)
+        yield (first,), (body[:1],), (body[1:],)
+        yield (first,), (body[:3],), (body[3:],)
+        yield (first,), (body[:1],), (body[1:3],), (body[3:],)
+
+
 CARRY_CASES = [
-    _sent((first + body,), (CARRY_NEXT,))
-    for first, body in [
-        (OK + b"Content-Length: 4\r\n" + OK + END, b"abcd"),
-        (OK + b"Content-Length: 4\r\n" + OK + b"Content-Length: 2\r\n" + END, b"ab"),
-        (OK + b"Content-Length: 4\r\n" + b"HTTP/1.1 304 NM\r\n" + END, b"abcd"),
-        (OK + b"Content-Length: 4\r\n" + b"HTTP/1.1 100 C\r\n" + END, b"abcd"),
-        (b"HTTP/1.1 304 NM\r\n" + b"Content-Length: 4\r\n" + OK + END, b"abcd"),
-        (OK + CHUNKED + OK + END, b"2\r\nab\r\n0\r\n\r\n"),
-        (b"HTTP/1.1 304 NM\r\n" + CHUNKED + OK + END, b"3\r\nab"),
-        (OK + CHUNKED + b"HTTP/1.1 304 NM\r\n" + END, b""),
-        (OK + CHUNKED + OK + b"Content-Length: 2\r\n" + END, b"ab"),
-        (OK + b"Content-Length: 4\r\n" + OK + CHUNKED + END, b"2\r\nab\r\n0\r\n\r\n"),
-        (OK + b"Transfer-Encoding: gzip\r\n" + OK + END, b"abcd"),
-    ]
+    _sent(*pieces, (CARRY_NEXT,))
+    for first, body in CARRY_SHAPES
+    for pieces in _carry_splits(first, body)
 ] + [
+    _sent((OK + CHUNKED + OK + END,), (CARRY_NEXT,)),
     _sent(LINE_A + b"Content-Length: 4\r\n" + LINE_B + END + b"abcd", (OK + NO_BODY,)),
     _sent(
         b"POST /a HTTP/1.1\r\n" + CHUNKED + b"POST /b HTTP/1.1\r\n" + END + b"2\r\nab\r\n0\r\n\r\n"

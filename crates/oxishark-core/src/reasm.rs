@@ -182,6 +182,7 @@ impl Pending {
             + self.frames.capacity() * size_of::<(usize, u32)>()
             + self.fields.capacity() * size_of::<(&str, String)>()
             + self.fields.iter().map(|(_, v)| v.capacity()).sum::<usize>()
+            + http::msgs_size(&self.events)
     }
 
     fn keeps_bytes(&self) -> bool {

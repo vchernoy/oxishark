@@ -790,7 +790,12 @@ The `Content-Length` and `Transfer-Encoding` lines in front of the last start li
   with `304` in front and a chunk that is cut the frame is malformed and has no object; with `304` as the last line there is no
   body to read.
 - A `Content-Length` of the last message itself replaces one in front of it (a bad value cancels a good one, as within one
-  message), and a coding is chunked once any line said it.
+  message; observed on 4.2.2, 4.2.6, 4.4.19, 4.6.4 and 4.6.10, case `Content-Length: x` in `CARRY_SHAPES`), and a coding is
+  chunked once any line said it.
+- The same cases with the body delivered in later segments (split at the end of the header section, inside the first chunk
+  header, and in two or more pieces) are in the corpus too. A first start line that has no body (`304`) does not make the
+  reassembly wait for chunks, so a headers-only segment ending in `304`, `Transfer-Encoding: chunked`, `200`, blank line
+  exports no (empty) object, and the data that follows is read on its own.
 
 ### Object names after a response cut inside a line (#1036)
 
@@ -1084,6 +1089,20 @@ for IPv4 under the `ipv6.` names, and the preference is `ipv6.defragment` (defau
   `ipv6.fragment.count`, `ipv6.reassembled.length`, `ipv6.reassembled.data` and the upper layers dissected from the
   reassembled bytes. `-T fields` prints `ipv6.fragments` (a field without a value) as `1`, where `ip.fragments`
   prints the bytes.
+- **Statistics (#100, #800).** The IPv6 taps see a datagram only once it is whole (observed on 4.0.17, 4.2.2, 4.2.6,
+  4.4.19, 4.6.4 and 4.6.10, `tools/oracle/udp_fragments.py`: four fragments in ten orders, repeated, cut and mixed with
+  another identification, `-q -z conv,udp -z endpoints,udp -z conv,ipv6 -z endpoints,ipv6`). A fragment that does not
+  complete one is in none of these tables (IPv4 counts every fragment in the IP tables and only the datagram in the UDP
+  ones); the completing frame is counted once, with its own length and time, and its UDP table row uses the ports of the
+  reassembled datagram. oxishark does this for tables without filters when no other kind of table, display filter or
+  output format is asked for (`StatsFragments`, the same defragmentation table as the fields); `io,phs` and filtered
+  tables of IPv6 fragments still differ (#800).
+  Known gaps (#100): a fragment with an empty payload (on its own or as the completing frame) is counted by tshark and
+  treated as plain data by oxishark; an IPv6-in-IPv6 tunnel counts the completing frame twice in tshark's IPv6 tables;
+  a fragment header inside a fragmented datagram gives no UDP row. With IPv4 and IPv6 fragments mixed in `conv,udp` and
+  `conv,ipv6` the IPv4 UDP fragments are still counted one by one, and with another kind of table (`-z conv,tcp`) or
+  a display filter (`-Y`) so are the IPv6 ones. Unfinished datagrams dropped to stay within the limits are reported
+  like the other lost state (stderr line, `--ox-strict` exits 20).
 - Datagrams are told apart by source, destination and the identification of the fragment header only, not by the
   next header. The protocol of the reassembled data is the next header of the fragment that completes the datagram
   (not the first fragment's). Overlap, conflict, multiple tails and too-long fragments are flagged like IPv4's.
@@ -4346,7 +4365,7 @@ Observed on tshark 4.2.2 and 4.6.10 with `tools/oracle/icmp.py`: every message o
   router flags and narrows `.rsv` to one bit, and adds `icmpv6.opt.prefix.flag.p` (0x10) with a four-bit `.reserved`. Booleans print
   1 and 0 on 4.0. 4.6.0 to 4.6.9 are assumed to behave like 4.6.10 (not verified).
 - Options (after the fixed part, from byte 8, 16, 24 or 40): every option shows `icmpv6.opt` (one per option, value 1), `icmpv6.opt.type`
-  and `icmpv6.opt.length`; an option of length zero stops the list and is shown as soon as its two bytes are captured (also with fewer than eight bytes left in the message; #834), except right behind a DNS server list option (25) with an even number of units, where a zero-length option that ends the message is not shown. The options of a neighbor discovery message quoted inside an ICMPv6 error are listed like those of a top-level message (`tools/oracle/icmp.py`, 4.0.17 to 4.6.10 alike). Prefix information (3) and PREF64 (38) read their fixed layout (32 bytes; 4 plus the prefix bytes of the length code) whatever length the option announces: when that runs past the end of the message the message is malformed there and no further option is listed (#1008; `tools/oracle/icmp.py` with the frames of `edge_options()`, 4.0.17 to 4.6.10 alike).
+  and `icmpv6.opt.length`; an option of length zero stops the list and is shown as soon as its two bytes are captured (also with fewer than eight bytes left in the message; #834), except right behind a DNS server list option (25) with an even number of units, where a zero-length option that ends the message is not shown. The options of a neighbor discovery message quoted inside an ICMPv6 error are listed like those of a top-level message (`tools/oracle/icmp.py`, 4.0.17 to 4.6.10 alike). Prefix information (3) and PREF64 (38) read their fixed layout (32 bytes; 4 plus the prefix bytes of the length code) whatever length the option announces: when that runs past the end of the message the message is malformed there and no further option is listed (#1008; `tools/oracle/icmp.py` with the frames of `edge_options()`, 4.0.17 to 4.6.10 alike). DNS search list options (31, RFC 8106) show `icmpv6.opt.reserved` and `icmpv6.opt.dnssl.lifetime` (read whole: an option cut inside its first eight bytes is malformed there), then `icmpv6.opt.dnssl` once per name, in the text form of a DNS name (controls escaped, labels joined by dots). The names start at byte 8 and are read until the announced end of the option; a name is not cut at that end and may run on into the bytes after the option, and the next option still starts at the announced end. A zero byte where a name should start ends the list (the padding is not shown), a name that leaves the message makes it malformed, and an option that runs past the end of the message is not malformed by itself. Observed on tshark 4.2.2 over 3,000 random frames (`tools/oracle/icmp.py`, frames of `dnssl_options()`). Compression pointers inside a search list are not decoded (#1008): tshark reads a pointer relative to a point inside the option and shows odd text, so that stays a known difference.
   Fields sit at fixed offsets from the start of the option and are shown when their bytes are captured, even past the length the option
   announces; `icmpv6.unknown_data.expert` appears when the option is longer than what the dissector reads and all of it is captured.
   Types 1 and 2: `icmpv6.opt.linkaddr` and `.src_linkaddr`/`.target_linkaddr` (colon-separated for one unit, plain hex of `8 * length - 2`

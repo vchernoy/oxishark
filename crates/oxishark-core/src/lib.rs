@@ -1,4 +1,9 @@
-//! Stage 0 of the protocol analyzer.
+//! Capture readers and packet dissectors for `OxiShark`.
+//!
+//! **API stability.** The Rust API is experimental and may change between 0.x minor releases.
+//!
+//! Use [`read_capture`] for a small in-memory capture or [`CaptureReader`] for streaming.
+//! Check [`Capture::warning`] or [`CaptureReader::warning`] after reading for an early stop.
 //!
 //! Safe Rust only. Every read is bounds-checked and returns `Option`; a short or malformed
 //! packet yields the fields that could be read before the data ran out, never a panic.
@@ -48,4 +53,5 @@ pub use capture::{
 pub use dissect::{Compat, Fields, dissect, dissect_as};
 pub use dns::dns_addresses;
 pub use flow::{Annotation, Flows, Limits, LostState, Prefs, depends_on_flows};
+pub use ipdefrag::StatsFragments;
 pub use note::{DnsNote, Fragment, LightNote, Note};
