@@ -2,7 +2,7 @@
 
 use crate::{Conn, Proto};
 
-/// Totals from completed OxiWatch connection rows, not packet counts.
+/// Totals from completed `OxiWatch` connection rows, not packet counts.
 #[derive(Default)]
 pub struct ConnectionCounts {
     /// Number of connection rows, including non-TCP protocols.

@@ -15,7 +15,7 @@ const LOG_CONNECTIONS: usize = 20_000;
 pub(crate) fn command(args: &[String]) -> ExitCode {
     if crate::help::wanted(args) {
         return crate::print_help(
-            "usage: oxishark analyze <file|-> [--json]\n\nWhole-capture overview: capture facts, protocol counts, bounded connections,\nProblems groups and representative packets. Notices are not evaluated.\n",
+            "usage: oxishark analyze <file|-> [--json] [--ox-strict]\n\nWhole-capture overview: capture facts, protocol counts, bounded connections,\nProblems groups and representative packets. Notices are not evaluated.\n--ox-strict exits 20 on otherwise successful lost-state analysis.\n",
         );
     }
     let request = match Request::parse(args) {
@@ -27,7 +27,7 @@ pub(crate) fn command(args: &[String]) -> ExitCode {
             request
         }
         _ => {
-            eprintln!("oxishark: analyze needs one capture file and optional --json");
+            eprintln!("oxishark: analyze needs one capture file and optional --json / --ox-strict");
             return ExitCode::from(2);
         }
     };
@@ -213,6 +213,7 @@ impl Overview {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::{LOG_FRAMES, Overview};
     use oxishark_core::{Compat, Fields, capture::CaptureReader};

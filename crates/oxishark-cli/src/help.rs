@@ -27,7 +27,7 @@ All keys: https://github.com/vchernoy/oxishark/blob/main/docs/summary.md
 
 /// oxishark problems -h.
 pub(crate) const PROBLEMS: &str = "\
-usage: oxishark problems <file|-> [-Y <filter>] [--group <ID>] [--json]
+usage: oxishark problems <file|-> [-Y <filter>] [--group <ID>] [--json] [--ox-strict]
 
 Counts distinct frames in each Problems group (malformed, TCP analysis, DNS
 and HTTP errors, etc.) during one sequential capture pass. The optional -Y
@@ -36,6 +36,7 @@ Select one group by its ID or report all groups. The first 100 frame numbers
 per group are kept, independently of the total. Groups may overlap.
 --json prints the versioned machine-readable report. Partial reads or dropped
 analysis state are marked incomplete; separate OxiWatch notices are not run.
+--ox-strict exits 20 on otherwise successful lost-state analysis.
 
 Examples:
   oxishark problems file.pcap

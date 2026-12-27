@@ -54,6 +54,9 @@ fn exact_example_overview_and_problems() {
     assert_eq!(v["capture"]["duration_status"], "complete");
     assert_eq!(v["protocols"]["dns"], 16);
     assert_eq!(v["connections"]["status"], "complete");
+    assert_eq!(v["connections"]["connections"], 8);
+    assert_eq!(v["connections"]["tcp_connections"], 0);
+    assert_eq!(v["connections"]["failed_attempts"], 0);
     assert_eq!(v["notices"]["count"], Value::Null);
     assert_eq!(group(&v, "nxdomain")["frames"], json!([4, 8, 16]));
     assert_eq!(group(&v, "servfail")["frames"], json!([10]));
@@ -101,4 +104,69 @@ fn partial_empty_gzip_and_representative_cap() {
     assert_eq!(e["capture"]["frames"], 0);
     assert_eq!(e["capture"]["span_ns"], Value::Null);
     assert_eq!(e["connections"]["connections"], 0);
+}
+
+#[test]
+fn incomplete_state_and_invalid_arguments_are_explicit() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/samples/tcp_eviction.pcap");
+    let out = Command::new(env!("CARGO_BIN_EXE_oxishark"))
+        .env("OXISHARK_COMPAT", "4.6.10")
+        .env("OXISHARK_MAX_FLOWS", "1")
+        .args(["analyze", path.to_str().unwrap(), "--json"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let v = report(&out);
+    assert_eq!(v["capture"]["read_status"], "complete");
+    assert_eq!(v["analysis_complete"], false);
+    assert_eq!(v["connections"]["connections"], Value::Null);
+    assert_eq!(v["connections"]["failed_attempts"], Value::Null);
+    assert!(
+        v["problems"]["lost_state"]["tcp_conversations"]
+            .as_u64()
+            .unwrap()
+            > 0
+    );
+    for sub in ["analyze", "problems"] {
+        let strict = Command::new(env!("CARGO_BIN_EXE_oxishark"))
+            .env("OXISHARK_COMPAT", "4.6.10")
+            .env("OXISHARK_MAX_FLOWS", "1")
+            .args([sub, path.to_str().unwrap(), "--json", "--ox-strict"])
+            .output()
+            .unwrap();
+        assert_eq!(strict.status.code(), Some(20), "{strict:?}");
+        assert_eq!(report(&strict)["analysis_complete"], false);
+        assert!(String::from_utf8_lossy(&strict.stderr).contains("--ox-strict"));
+        let mut partial = std::fs::read(&path).unwrap();
+        partial.truncate(partial.len() - 3);
+        let mut child = Command::new(env!("CARGO_BIN_EXE_oxishark"))
+            .env("OXISHARK_COMPAT", "4.6.10")
+            .env("OXISHARK_MAX_FLOWS", "1")
+            .args([sub, "-", "--json", "--ox-strict"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(&partial).unwrap();
+        let cut = child.wait_with_output().unwrap();
+        assert_eq!(cut.status.code(), Some(14), "{cut:?}");
+        assert_eq!(report(&cut)["analysis_complete"], false);
+    }
+    for flags in [
+        &["-Y", "tcp"][..],
+        &["-Y", ""][..],
+        &["--group", "nxdomain"][..],
+        &["--json", "--json"][..],
+        &["extra.pcap"][..],
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_oxishark"))
+            .args(["analyze", "missing.pcap"])
+            .args(flags)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        assert_eq!(out.stdout, [] as [u8; 0]);
+        assert!(String::from_utf8_lossy(&out.stderr).contains("analyze needs one capture file"));
+    }
 }

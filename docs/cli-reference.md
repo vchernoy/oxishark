@@ -1007,7 +1007,9 @@ partial report and uses the same nonzero exit status as `-T fields`; an
 input that cannot be opened or an invalid group/scope emits no report.
 Dropped state alone produces a warning and an incomplete report (status 0
 if the capture read succeeded); a script must inspect `analysis_complete`
-in addition to the process exit code. `summary` v1 is unchanged.
+in addition to the process exit code. Use `--ox-strict` to return status 20 for an
+otherwise successful lost-state run. Read failures/truncation retain their own
+status. `summary` v1 is unchanged.
 
 ## Live capture
 
@@ -1180,7 +1182,7 @@ helper, against 300 to 930 MiB), because it reads the capture as a stream. The r
 
 ### Analyze
 
-`oxishark analyze FILE [--json]` gives a human-readable first pass on the whole
+`oxishark analyze FILE [--json] [--ox-strict]` gives a human-readable first pass on the whole
 capture (no display filter). The same command accepts standard input (`-`) and
 the compressed inputs supported by the ordinary reader. Use `--json` for the
 versioned object. It does not change `summary` v1 or TShark-compatible options.
@@ -1208,4 +1210,6 @@ Partial reads report the observed subset; lost conversation or reassembly
 state is disclosed and the analysis is marked incomplete. Connection counts are
 unavailable if the capture or analysis is incomplete. Diagnostics remain on
 stderr, and exit statuses follow the existing reader/Problems conventions.
+`--ox-strict` returns status 20 only when analysis state was lost and the read
+otherwise succeeded; the input/row budget is separately reported, not state loss.
 
