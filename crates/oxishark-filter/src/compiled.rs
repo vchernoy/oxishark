@@ -49,7 +49,7 @@ pub(crate) enum Node {
     Leaf(Leaf),
 }
 
-/// A set of unsigned integers: sorted points and inclusive ranges.
+/// A set of unsigned integers: sorted points and sorted, disjoint inclusive ranges.
 #[derive(Debug, Clone)]
 pub(crate) struct UintSet {
     points: Vec<u64>,
@@ -58,8 +58,8 @@ pub(crate) struct UintSet {
 
 impl UintSet {
     pub(crate) fn contains(&self, x: u64) -> bool {
-        self.points.binary_search(&x).is_ok()
-            || self.ranges.iter().any(|&(lo, hi)| lo <= x && x <= hi)
+        let i = self.ranges.partition_point(|&(_, hi)| hi < x);
+        self.ranges.get(i).is_some_and(|&(lo, _)| lo <= x) || self.points.binary_search(&x).is_ok()
     }
 }
 
@@ -254,6 +254,16 @@ fn uint_set(d: &FieldDef, items: &[SetItem]) -> Option<UintSet> {
     }
     set.points.sort_unstable();
     set.points.dedup();
+    // Reversed ranges never match. Coalesce overlaps so that both ends are monotone.
+    set.ranges.retain(|&(lo, hi)| lo <= hi);
+    set.ranges.sort_unstable();
+    set.ranges.dedup_by(|next, prev| {
+        if next.0 > prev.1 {
+            return false;
+        }
+        prev.1 = prev.1.max(next.1);
+        true
+    });
     Some(set)
 }
 

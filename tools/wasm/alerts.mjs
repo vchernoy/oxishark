@@ -131,6 +131,7 @@ async function checkClick(page, file, note, expected) {
  */
 async function checkScope(page, file) {
   const requests = "dns.flags.response == 0";
+  const command = "oxiwatch -r CAPTURE.pcap --rules crates/oxiwatch/rules/builtin.rules --stdout --log notice";
   const settled = (key) => page.waitForFunction((k) => document.getElementById("stats").getAttribute("aria-busy") !== "true"
     && document.getElementById("stats-body").dataset.key === k && document.getElementById("alert-rules"), key, { timeout: 60000 });
   const scope = () => page.textContent("#stats-scope");
@@ -140,6 +141,7 @@ async function checkScope(page, file) {
   assert.equal(await page.inputValue("#stats-scope-choice"), "whole", "alerts start on the whole input");
   assert.match(await scope(), /^Scope: whole input$/);
   assert.deepEqual(await names(), ["DNS::NXDOMAIN_Storm"], "the full log has one storm");
+  assert.equal(await page.textContent("#log-cli code"), command);
   // A filter does not change the whole-input pass (no new count), and the scope line says so.
   await page.fill("#filter", requests);
   await page.press("#filter", "Escape");
@@ -148,11 +150,14 @@ async function checkScope(page, file) {
   assert.equal(await page.getAttribute("#stats-body", "data-key"), "conn|", "the whole-input pass is kept");
   assert.match(await scope(), /^Scope: whole input \(the display filter "dns\.flags\.response == 0" only chooses/);
   assert.deepEqual(await names(), ["DNS::NXDOMAIN_Storm"]);
+  assert.equal(await page.textContent("#log-cli code"), command, "the display filter alone does not change the command");
   // Matching frames: the replies are gone, so is the storm; the download is the (empty) oxiwatch result.
   await redrawn(page, () => page.selectOption("#stats-scope-choice", "matching"));
   await settled(`conn|${requests}`);
   assert.match(await scope(), /^Scope: frames matching "dns\.flags\.response == 0"$/);
   assert.deepEqual(await names(), [], "no storm among the requests");
+  assert.equal(await page.$("#log-cli code"), null, "no whole-input command on the requests");
+  assert.match(await page.textContent("#log-cli"), /save the filtered capture first/);
   const only = join(root, "target/alerts-requests.pcap");
   rmSync(only, { force: true });
   execFileSync(oxishark, ["-r", file, "-Y", requests, "-w", only]);
@@ -171,6 +176,7 @@ async function checkScope(page, file) {
   await settled("conn|");
   assert.match(await scope(), /^Scope: whole input \(no display filter\)$/);
   assert.deepEqual(await names(), ["DNS::NXDOMAIN_Storm"]);
+  assert.equal(await page.textContent("#log-cli code"), command, "clearing the filter restores the command");
   // Tabs keep their own choice: Connections filters its table by default.
   await page.fill("#filter", requests);
   await page.press("#filter", "Escape");
@@ -189,6 +195,13 @@ async function checkScope(page, file) {
   assert.deepEqual(await names(), body(notices(join(root, "web/examples/portscan.pcap"))).filter((l) => !l.startsWith("#")).map((l) => l.split("\t")[10]));
   assert.equal(await page.inputValue("#stats-scope-choice"), "whole", "a new capture starts with the default scope");
   assert.match(await scope(), /^Scope: whole input$/);
+  assert.equal(await page.textContent("#log-cli code"), command, "a new capture uses the default rules and scope");
+  // The reader keeps the complete records before the cut. That cannot stand for the full file.
+  await open(page, { name: "partial.pcap", mimeType: "application/octet-stream", buffer: readFileSync(file).subarray(0, -1) });
+  await alerts(page);
+  assert.match(await page.textContent("#status"), /warning:/);
+  assert.equal(await page.$("#log-cli code"), null, "a partial read has no whole-input command");
+  assert.match(await page.textContent("#log-cli"), /incomplete/);
   console.log(`[${browserName}] scope: whole input keeps the storm under a request filter, matching frames drop it (as oxiwatch on the requests)`);
 }
 
@@ -201,6 +214,7 @@ async function checkSwitches(page, file) {
   await redrawn(page, () => page.uncheck("#alert-rules input[value='Scan::Port_Scan']"));
   const after = (await rowsOf(page)).map(([n]) => n);
   assert.deepEqual(after, before.filter((n) => n !== "Scan::Port_Scan"), "rule off");
+  assert.equal(await page.$("#log-cli code"), null, "a built-in rule was disabled");
   await page.reload();
   await open(page, file);
   await alerts(page);
@@ -213,6 +227,7 @@ async function checkSwitches(page, file) {
   await page.click("#alert-own summary");
   await page.fill("#alert-custom", mine);
   await redrawn(page, () => page.click("#alert-apply"));
+  assert.equal(await page.$("#log-cli code"), null, "custom rules need a separate file");
   const own = join(root, "target/alerts-mine.rules");
   writeFileSync(own, mine);
   assert.deepEqual(body(await downloaded(page)), body(notices(file, [builtin, own])), "own rules differ from oxiwatch");
@@ -261,6 +276,7 @@ async function checkLibrary(page, file) {
   // Turning an example on runs it under its own name, next to the built-in rule of that name.
   await redrawn(page, () => page.check("#alert-rules input[value='Example::Scan::Port_Scan']"));
   assert.match(await page.$eval("#stats-note", (n) => n.textContent), /alerts|No alerts/, "an example rule runs");
+  assert.equal(await page.$("#log-cli code"), null, "an example rule was enabled");
   await redrawn(page, () => page.uncheck("#alert-rules input[value='Example::Scan::Port_Scan']"));
   // Edit copies the example to My rules; the threshold is a field, the whole text is in the box.
   await page.click("#alert-rules button[data-key='Example::Scan::Port_Scan']");

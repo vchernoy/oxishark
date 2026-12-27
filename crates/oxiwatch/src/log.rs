@@ -348,6 +348,43 @@ pub fn selector_of(conns: &[&Conn]) -> String {
     }
 }
 
+/// Like [`selector_of`], with the capture frame numbers counted for each [`Conn::index`].
+/// For large selections, use those numbers instead of exceeding the filter's operator limit.
+/// Supply one list per connection index. A missing list leaves a large selection empty.
+#[must_use]
+pub fn selector_with_frames<S: std::hash::BuildHasher>(
+    conns: &[&Conn],
+    counted: &HashMap<u64, Vec<u32>, S>,
+) -> String {
+    if conns.len() <= MAX_BOUNDED {
+        return selector_of(conns);
+    }
+    // A trigger may mention the same connection many times. Read its packets only once.
+    let indices: std::collections::HashSet<_> = conns.iter().map(|c| c.index).collect();
+    if indices.len() <= MAX_BOUNDED {
+        return selector_of(conns);
+    }
+    let mut frames = Vec::new();
+    for index in indices {
+        let Some(ids) = counted.get(&index) else {
+            return String::new();
+        };
+        frames.extend_from_slice(ids);
+    }
+    if frames.is_empty() {
+        return String::new();
+    }
+    frames.sort_unstable();
+    let mut ranges: Vec<(u64, u64)> = Vec::new();
+    for n in frames.into_iter().map(u64::from) {
+        match ranges.last_mut() {
+            Some((_, last)) if n == *last + 1 => *last = n,
+            _ => ranges.push((n, n)),
+        }
+    }
+    numbers(&ranges)
+}
+
 /// The filter for a frame number in one of the `ranges`.
 fn numbers(ranges: &[(u64, u64)]) -> String {
     if let [(first, last)] = ranges {
