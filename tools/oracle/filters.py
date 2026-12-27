@@ -870,6 +870,8 @@ def capture_exceptions():
             if name == "edge_seed100.pcap":
                 print(f"Open comparison {detail}")
                 controls = {79, 83, 85, 87, 89, 91, 99}
+                if any(676 <= frame <= 682 for frame in missing + extra):
+                    FAILURES.append(f"{label}: TCP SACK truncation boundary differs")
                 if expr == "_ws.malformed" and controls.intersection(missing + extra):
                     FAILURES.append(f"{label}: IPv6 UDP controls differ")
             else:
