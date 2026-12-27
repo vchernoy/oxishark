@@ -1061,6 +1061,14 @@ for IPv4 under the `ipv6.` names, and the preference is `ipv6.defragment` (defau
   `ipv6.fragment.count`, `ipv6.reassembled.length`, `ipv6.reassembled.data` and the upper layers dissected from the
   reassembled bytes. `-T fields` prints `ipv6.fragments` (a field without a value) as `1`, where `ip.fragments`
   prints the bytes.
+- **Statistics (#100, #800).** The IPv6 taps see a datagram only once it is whole (observed on 4.0.17, 4.2.2, 4.2.6,
+  4.4.19, 4.6.4 and 4.6.10, `tools/oracle/udp_fragments.py`: four fragments in ten orders, repeated, cut and mixed with
+  another identification, `-q -z conv,udp -z endpoints,udp -z conv,ipv6 -z endpoints,ipv6`). A fragment that does not
+  complete one is in none of these tables (IPv4 counts every fragment in the IP tables and only the datagram in the UDP
+  ones); the completing frame is counted once, with its own length and time, and its UDP table row uses the ports of the
+  reassembled datagram. oxishark does this for tables without filters when no other kind of table, display filter or
+  output format is asked for (`StatsFragments`, the same defragmentation table as the fields); `io,phs` and filtered
+  tables of IPv6 fragments still differ (#800).
 - Datagrams are told apart by source, destination and the identification of the fragment header only, not by the
   next header. The protocol of the reassembled data is the next header of the fragment that completes the datagram
   (not the first fragment's). Overlap, conflict, multiple tails and too-long fragments are flagged like IPv4's.

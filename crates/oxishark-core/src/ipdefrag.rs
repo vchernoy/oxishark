@@ -582,6 +582,49 @@ impl Note {
     }
 }
 
+/// IPv6 fragments for the statistics taps (#100). tshark queues an IPv6 packet for its taps only
+/// once the datagram is whole: a fragment that does not complete one is not counted, and the frame
+/// that completes it is, with the UDP header of the reassembled datagram.
+#[derive(Debug, Default)]
+pub struct StatsFragments {
+    table: IpDefrag,
+}
+
+impl StatsFragments {
+    /// Takes the next frame (in file order), dissected into `f`, and sets its IPv6 and UDP taps.
+    pub fn observe(&mut self, fr: &crate::Frame<'_>, f: &mut Fields) {
+        let on = [false, true];
+        let Some(h) = outermost(f, on).filter(|h| h.v6) else {
+            return;
+        };
+        let number = u32::try_from(fr.number).unwrap_or(u32::MAX);
+        let note = self.table.observe(number, fr.data, &h, f, f.compat(), on);
+        if !note.is_done() {
+            return;
+        }
+        let taps = &mut f.5;
+        if let Some((src, dst)) = f.3 {
+            taps.ip.push(crate::dissect::TapIp {
+                ttl: 0,
+                src,
+                dst,
+                error: false,
+            });
+        }
+        if let Some(u) = note.udp {
+            taps.udp.push(crate::dissect::TapUdp {
+                payload_at: 0,
+                payload_len: 0,
+                src: u.src.0,
+                dst: u.dst.0,
+                sport: u.src.1,
+                dport: u.dst.1,
+                error: false,
+            });
+        }
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::indexing_slicing)]
 mod tests {

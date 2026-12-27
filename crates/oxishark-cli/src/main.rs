@@ -999,6 +999,9 @@ fn stream_run(
     flows.set_plan(dissection.flow_plan.clone());
     let track_udp = o.udp_fragments();
     let mut fragments = oxishark_core::stats::UdpFragments::default();
+    let mut v6_fragments = o
+        .v6_fragments()
+        .then(oxishark_core::StatsFragments::default);
     let limit = o.count.map_or(u64::MAX, u64::from);
     // The second pass ends with the last packet that the first one kept.
     let limit = selection.map_or(limit, |keep| keep.kept);
@@ -1141,6 +1144,9 @@ fn stream_run(
                         eprintln!("oxishark: too many addresses for pcapng name resolution");
                         return ExitCode::from(2);
                     }
+                }
+                if let Some(v6) = &mut v6_fragments {
+                    v6.observe(&fr, &mut dissected);
                 }
                 if track_udp && !fragments.observe(&mut dissected) {
                     eprintln!("oxishark: too many pending IPv4 UDP datagrams");

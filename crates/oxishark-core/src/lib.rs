@@ -48,4 +48,5 @@ pub use capture::{
 pub use dissect::{Compat, Fields, dissect, dissect_as};
 pub use dns::dns_addresses;
 pub use flow::{Annotation, Flows, Limits, LostState, Prefs, depends_on_flows};
+pub use ipdefrag::StatsFragments;
 pub use note::{DnsNote, Fragment, LightNote, Note};
