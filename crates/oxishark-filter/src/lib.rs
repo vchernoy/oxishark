@@ -1,5 +1,45 @@
 //! Wireshark-style display filters for oxishark.
 //!
+//! **API stability.** The Rust API is experimental and may change between 0.x minor releases.
+//!
+//! ## Select frames from a capture
+//!
+//! For a small capture in memory, parse the filter once and return the frame numbers
+//! whose Ethernet type is IPv4. This example uses only packet-local fields. It rejects
+//! incomplete input so a partial list cannot be mistaken for a complete result.
+//!
+//! ```
+//! use oxishark_core::{dissect, read_capture};
+//! use oxishark_filter::Filter;
+//!
+//! fn ipv4_frames(bytes: &[u8]) -> Result<Vec<u64>, Box<dyn std::error::Error>> {
+//!     let capture = read_capture(bytes)?;
+//!     if let Some(warning) = capture.warning {
+//!         return Err(warning.into());
+//!     }
+//!     let filter = Filter::parse("eth.type == 0x0800")?;
+//!     let mut selected = Vec::new();
+//!     for frame in &capture.frames {
+//!         if filter.matches(frame.number, &dissect(frame)) {
+//!             selected.push(frame.number);
+//!         }
+//!     }
+//!     Ok(selected)
+//! }
+//! # // Classic pcap with just the Ethernet headers of three packets.
+//! # let mut bytes = vec![212, 195, 178, 161, 2, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+//! #                      14, 0, 0, 0, 1, 0, 0, 0];
+//! # for kind in [0x0800_u16, 0x0806, 0x0800] {
+//! #     bytes.extend([0, 0, 0, 0, 0, 0, 0, 0, 14, 0, 0, 0, 60, 0, 0, 0]);
+//! #     bytes.extend([0; 12]);
+//! #     bytes.extend(kind.to_be_bytes());
+//! # }
+//! # assert_eq!(ipv4_frames(&bytes).unwrap(), [1, 3]);
+//! # assert!(ipv4_frames(&bytes[..bytes.len() - 1]).is_err());
+//! ```
+//!
+//! ## Filter syntax and implementation
+//!
 //! ```
 //! use oxishark_filter::Filter;
 //! let f = Filter::parse("tcp.port in {80, 443} and not ip.src == 10.0.0.0/8").unwrap();

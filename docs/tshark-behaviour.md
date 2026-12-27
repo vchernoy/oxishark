@@ -1080,6 +1080,20 @@ for IPv4 under the `ipv6.` names, and the preference is `ipv6.defragment` (defau
   `ipv6.fragment.count`, `ipv6.reassembled.length`, `ipv6.reassembled.data` and the upper layers dissected from the
   reassembled bytes. `-T fields` prints `ipv6.fragments` (a field without a value) as `1`, where `ip.fragments`
   prints the bytes.
+- **Statistics (#100, #800).** The IPv6 taps see a datagram only once it is whole (observed on 4.0.17, 4.2.2, 4.2.6,
+  4.4.19, 4.6.4 and 4.6.10, `tools/oracle/udp_fragments.py`: four fragments in ten orders, repeated, cut and mixed with
+  another identification, `-q -z conv,udp -z endpoints,udp -z conv,ipv6 -z endpoints,ipv6`). A fragment that does not
+  complete one is in none of these tables (IPv4 counts every fragment in the IP tables and only the datagram in the UDP
+  ones); the completing frame is counted once, with its own length and time, and its UDP table row uses the ports of the
+  reassembled datagram. oxishark does this for tables without filters when no other kind of table, display filter or
+  output format is asked for (`StatsFragments`, the same defragmentation table as the fields); `io,phs` and filtered
+  tables of IPv6 fragments still differ (#800).
+  Known gaps (#100): a fragment with an empty payload (on its own or as the completing frame) is counted by tshark and
+  treated as plain data by oxishark; an IPv6-in-IPv6 tunnel counts the completing frame twice in tshark's IPv6 tables;
+  a fragment header inside a fragmented datagram gives no UDP row. With IPv4 and IPv6 fragments mixed in `conv,udp` and
+  `conv,ipv6` the IPv4 UDP fragments are still counted one by one, and with another kind of table (`-z conv,tcp`) or
+  a display filter (`-Y`) so are the IPv6 ones. Unfinished datagrams dropped to stay within the limits are reported
+  like the other lost state (stderr line, `--ox-strict` exits 20).
 - Datagrams are told apart by source, destination and the identification of the fragment header only, not by the
   next header. The protocol of the reassembled data is the next header of the fragment that completes the datagram
   (not the first fragment's). Overlap, conflict, multiple tails and too-long fragments are flagged like IPv4's.
