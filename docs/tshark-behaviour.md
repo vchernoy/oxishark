@@ -1883,6 +1883,15 @@ five also print the address length. The MAC appears at 18 bytes. On the older
 
 A four-byte address is `sll.src.ipv4`, a six-byte address is `sll.src.eth`.
 Protocol 0x0600 still appears as `sll.ltype`, 0x0601 as `sll.etype`.
+
+The [4.2.2 observations for #726](https://github.com/vchernoy/oxishark/issues/726#issuecomment-8100085011)
+report frame 10 as the only `_ws.malformed` match in both cooked fixtures. Its protocol is
+0x0004 (802.2), but the frame ends at the cooked header, before any LLC bytes.
+The [reported short counts](https://github.com/vchernoy/oxishark/issues/726) are 17 and 21.
+To check the selections, run `tshark -n -r corpus/synthetic/sll.pcap -Y _ws.malformed -T fields -e frame.number`
+and repeat with `_ws.short` and `sll2.pcap`. The filter oracle checks both complete frame lists.
+The cooked LLC check covers the minimum three-byte header only.
+
 These tests cover IP and ARP payloads. Other address bytes, padding, trailers
 and special hardware encapsulations are outside the supported field set.
 

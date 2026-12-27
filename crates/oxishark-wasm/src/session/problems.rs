@@ -273,6 +273,28 @@ mod tests {
     }
 
     #[test]
+    fn cooked_llc_exceptions_match_in_the_index_and_full_scan() {
+        use std::path::Path;
+
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/synthetic");
+        for (name, frames) in [("sll.pcap", 29), ("sll2.pcap", 33)] {
+            let bytes = std::fs::read(root.join(name)).unwrap();
+            let mut s = Session::from_bytes(&bytes).unwrap();
+            assert_eq!(s.frames(), frames);
+            // Frame 10 lacks LLC on the wire. From frame 13 the snapshot cuts an IP packet.
+            let cuts: Vec<u32> = (12..frames).collect();
+            for indexed in [true, false] {
+                s.set_summary(indexed);
+                assert!(s.set_filter("_ws.malformed").contains("\"ok\":true"));
+                assert_eq!(s.scan(0, frames), [9], "{name}");
+                assert!(s.set_filter("_ws.short").contains("\"ok\":true"));
+                assert_eq!(s.scan(0, frames), cuts, "{name}");
+            }
+            assert!(problems(&mut s, "").contains("\"filter\":\"_ws.malformed\",\"count\":1}"));
+        }
+    }
+
+    #[test]
     fn bogus_ipv6_versions_match_in_the_index_and_full_scan() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../corpus/synthetic/rawip_229.pcap");

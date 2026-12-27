@@ -5832,6 +5832,35 @@ mod presence_tests {
     }
 
     #[test]
+    fn cooked_llc_distinguishes_missing_bytes_from_capture_cuts() {
+        let mut fields = Fields::default();
+        for (linktype, header, protocol) in [(113, 16, 14), (276, 20, 0)] {
+            let mut data = vec![0u8; header];
+            data[protocol + 1] = 4;
+            data.extend([0, 0, 3]); // Null SAPs and an unnumbered information control.
+            for compat in [Compat::V42, Compat::V46] {
+                for wire in 0..=3 {
+                    for cap in 0..=wire {
+                        let frame = Frame {
+                            number: 1,
+                            ts_sec: 0,
+                            ts_nsec: 0,
+                            orig_len: (header + wire) as u32,
+                            linktype,
+                            data: &data[..header + cap],
+                        };
+                        dissect_into(&frame, compat, &mut fields, false);
+                        let malformed = protocol_present("_ws.malformed", &fields);
+                        let short = protocol_present("_ws.short", &fields);
+                        assert_eq!(malformed, wire < 3);
+                        assert_eq!(short, wire == 3 && cap < 3);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn vlan_length_uses_the_wire_payload_after_the_tag() {
         let mut fields = Fields::default();
         let mut data = [0u8; 54];
