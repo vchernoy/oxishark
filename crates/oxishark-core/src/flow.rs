@@ -2646,12 +2646,14 @@ impl Conv {
     fn reasm_size(&self) -> usize {
         let nothing = |d: &Dir| d.reasm.is_none() && d.tls.is_none() && d.dns.is_none();
         // the URI of the request a response will show is held as well (#64)
+        // (the capacities of the strings the slot keeps; the slot itself is part of the
+        // conversation, like its other state)
         let asked = self
             .asked
             .as_deref()
             .and_then(Option::as_ref)
             .map_or(0, |(uri, raw)| {
-                uri.len() + raw.as_ref().map_or(0, String::len)
+                uri.capacity() + raw.as_ref().map_or(0, String::capacity)
             });
         if self.web.is_none() && self.dirs.iter().all(nothing) {
             return asked;
