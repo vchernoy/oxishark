@@ -307,7 +307,7 @@ function draw() {
       if (previous) previous.push(i ? frameAt(i - 1) + 1 : 0);
     }
   }
-  if (need.length) request(need, previous && Uint32Array.from(previous));
+  if (worker && need.length) request(need, previous && Uint32Array.from(previous));
 
   $("displayed").textContent = `${g.count} of ${total} displayed`;
   $("range").textContent = g.count
@@ -1272,6 +1272,18 @@ function retire(w, forget = false) {
   });
 }
 
+// A second choice can arrive while the previous worker is still closing.
+// Share its cleanup so only the latest request can start a replacement (#1072).
+let captureRequest = 0;
+let retiring = Promise.resolve();
+function retireCurrent(forget = false) {
+  if (worker) {
+    retiring = retire(worker, forget);
+    worker = null;
+  }
+  return retiring;
+}
+
 let purged = Promise.resolve(); // the page-load purge: an open waits for it
 
 /** Removes what a closed tab or a crash left unfinished (finished stored captures and files held by another tab stay). */
@@ -1287,6 +1299,7 @@ async function purgeOnLoad() {
 
 /** Starts a fresh Worker and resets the page for a capture; `message` is the first thing the worker is told. */
 async function begin(message, what) {
+  const id = ++captureRequest;
   opening = true;
   workspace(false);
   status(what);
@@ -1294,14 +1307,12 @@ async function begin(message, what) {
   $("export").disabled = true;
   completion.reset();
   $("filter").disabled = true;
-  const old = worker;
-  worker = null;
-  if (old) await retire(old);
+  showStorage(null);
+  await Promise.all([retireCurrent(), purged]);
+  if (id !== captureRequest) return;
   stats.reset(false);
   objects.reset(false);
-  await purged;
   $("reopen").hidden = true;
-  showStorage(null);
   worker = new Worker(workerURL);
   worker.onmessage = onMessage;
   worker.onerror = (e) => {
@@ -1354,11 +1365,12 @@ function openStored(id, backend, name) {
 }
 
 async function closeCapture(forget) {
+  if (!worker) return;
+  const id = ++captureRequest;
   finishExport("");
   $("export").disabled = true;
-  const old = worker;
-  worker = null;
-  if (old) await retire(old, forget);
+  await retireCurrent(forget);
+  if (id !== captureRequest) return;
   stats.reset(false);
   objects.reset(false);
   total = 0;

@@ -42,6 +42,42 @@ function compareWorkspace(width, state, metrics) {
   };
 }
 
+// Start both choices in one task, before the previous worker can acknowledge close.
+// The last choice must own the name, packets and filter, with no orphan worker.
+async function checkReplacement(page, closeFirst) {
+  await page.locator("#open-more").press("Enter");
+  const started = [];
+  const record = worker => started.push(worker.url());
+  page.on("worker", record);
+  try {
+    const loading = await page.evaluate(async close => {
+      const first = close ? "#close" : '[data-example="retransmission.pcap"]';
+      document.querySelector(first).click();
+      document.querySelector('[data-example="nxdomain.pcap"]').click();
+      await Promise.resolve();
+      return {
+        name: document.getElementById("capture-name").textContent,
+        status: document.getElementById("status").textContent,
+        gridHidden: !document.getElementById("grid").getClientRects().length,
+      };
+    }, closeFirst);
+    assert.equal(loading.name, "nxdomain.pcap");
+    assert.match(loading.status, /reading nxdomain\.pcap/);
+    assert.ok(loading.gridHidden);
+    await page.waitForFunction(() => document.getElementById("displayed").textContent === "16 of 16 displayed"
+      && document.querySelector("#rows .r .c")?.textContent === "1");
+    assert.equal(await page.textContent("#capture-name"), "nxdomain.pcap");
+    assert.equal(await page.inputValue("#filter"), "");
+    await page.fill("#filter", "dns.flags.rcode == 3");
+    await page.press("#filter", "Enter");
+    await page.waitForFunction(() => document.getElementById("displayed").textContent === "3 of 16 displayed"
+      && [...document.querySelectorAll("#rows .r")].map(row => row.firstChild.textContent).join(",") === "4,8,16");
+    assert.equal(started.length, 1, "only the last choice should start a worker");
+  } finally {
+    page.off("worker", record);
+  }
+}
+
 export async function checkWorkspace(browser, server, root, shotDir) {
   const base = `http://127.0.0.1:${server.address().port}/`;
   const results = [];
@@ -120,6 +156,9 @@ export async function checkWorkspace(browser, server, root, shotDir) {
         await page.keyboard.press("Escape");
         assert.equal(await page.inputValue("#filter"), "frame.number <= 2");
         assert.equal(await page.textContent("#displayed"), "2 of 531 displayed");
+
+        await checkReplacement(page, false);
+        await checkReplacement(page, true);
 
         // A picked file can have a much longer name than a built-in example.
         await page.locator("#close").press("Enter");
