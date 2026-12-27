@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { exerciseFromSearch, getExercise } from "../../web/exercises.mjs";
 
-for (const id of ["nxdomain", "retransmission", "reassembly"]) {
+for (const id of ["nxdomain", "retransmission", "reassembly", "tls"]) {
   const exercise = getExercise(id);
   assert.ok(exercise);
   assert.equal(exercise.id, id);

@@ -6,8 +6,9 @@
 // Nothing may leave the page: only GETs to the local server.
 // Usage: node tools/wasm/browser.mjs [file.pcap] [screenshot.png]   one picked file (default: corpus tcp_http)
 //        node tools/wasm/browser.mjs --examples [screenshot-dir]    click each "example" button
-// Needs `playwright` (NODE_PATH is honoured) and target/release/oxishark.
+// Needs `playwright` (NODE_PATH is honoured), target/release/oxishark and, for --examples, target/release/oxiwatch.
 import "./exercise-check.mjs";
+import { checkTaskGuides } from "./task-guides.mjs";
 import { getExercise } from "../../web/exercises.mjs";
 import { lz4 } from "./lz4.mjs";
 import { gzipSync } from "node:zlib";
@@ -1063,6 +1064,7 @@ try {
   }
   if (!examples) await checkPrivacy(browser, server);
   if (!examples) checkLegendFilters();
+  if (examples) await checkTaskGuides(browser, `http://127.0.0.1:${server.address().port}/`, root);
   if (examples) await checkSummary(browser, `http://127.0.0.1:${server.address().port}/`);
   if (examples) await checkScope(browser, `http://127.0.0.1:${server.address().port}/`);
   if (examples) await checkMobile(browser, `http://127.0.0.1:${server.address().port}/`);

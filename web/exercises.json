@@ -54,5 +54,21 @@
         ]
       }
     ]
+  },
+  "tls": {
+    "title": "TLS handshake",
+    "question": "Which server names are visible in the ClientHello messages?",
+    "hint": "Filter on ClientHello and inspect the server name extension.",
+    "explanation": "Frame 4 shows example.com and frame 21 shows www.example.org. Neither name reveals an encrypted request path.",
+    "selections": [
+      {
+        "label": "ClientHello messages",
+        "filter": "tls.handshake.type == 1",
+        "frames": [
+          4,
+          21
+        ]
+      }
+    ]
   }
 }
