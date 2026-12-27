@@ -22,14 +22,16 @@ use std::time::{Duration, Instant};
 /// How long a stopped program may stay silent before it is killed.
 const STOP_IDLE: Duration = Duration::from_secs(3);
 /// How long a stopped program may take in total.
-#[cfg(unix)]
 const STOP_TOTAL: Duration = Duration::from_secs(10);
 /// A second signal this long after the first one stops at once. Sooner, both have one cause:
 /// `timeout` signals the process and then its group.
-#[cfg(unix)]
 pub(super) const STOP_AGAIN: Duration = Duration::from_millis(500);
+/// How long a program that Ctrl+C has stopped may still run after the end of its output.
+#[cfg(windows)]
+const STAY: Duration = Duration::from_secs(1);
 /// How often a program that still runs is asked to stop. dumpcap forgets a SIGTERM that arrives
 /// while it starts (observed), and would capture for ever.
+#[cfg(unix)]
 const STOP_REPEAT: Duration = Duration::from_millis(500);
 /// How often to look whether the reader of the output has gone, where a wait may miss it.
 #[cfg(unix)]
@@ -510,9 +512,9 @@ pub struct CaptureEnd {
 /// The request to stop.
 #[derive(Clone, Copy)]
 struct Stop {
-    #[cfg(unix)]
     since: Instant,
     /// When it was last repeated.
+    #[cfg(unix)]
     asked: Instant,
     /// When the program last wrote something.
     #[cfg(unix)]
@@ -540,6 +542,12 @@ struct Process {
     /// Our standard output, if the capture ends with its reader.
     #[cfg(unix)]
     follow_output: bool,
+    /// When the present wait for output of the program began.
+    #[cfg(windows)]
+    waiting: Mutex<Option<Instant>>,
+    /// A second Ctrl+C: what has not been read is given up.
+    #[cfg(windows)]
+    given_up: AtomicBool,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -553,8 +561,8 @@ impl Process {
         let mut stopped = lock(&self.stopped);
         if stopped.is_none() {
             *stopped = Some(Stop {
-                #[cfg(unix)]
                 since: now,
+                #[cfg(unix)]
                 asked: now,
                 #[cfg(unix)]
                 heard: now,
@@ -564,6 +572,7 @@ impl Process {
     }
 
     /// Asks a program that has been asked to stop, and still runs, again from time to time.
+    #[cfg(unix)]
     fn repeat_stop(&self) {
         if let Some(stop) = lock(&self.stopped).as_mut() {
             if stop.asked.elapsed() >= STOP_REPEAT {
@@ -584,7 +593,7 @@ impl Process {
                 rustix::process::Signal::TERM,
             );
             // Windows has no signal to send without unsafe code. What the program has written to
-            // the pipe is still read.
+            // the pipe is still read. Ctrl+C comes from the console, not from here.
             #[cfg(not(unix))]
             let _ = child.kill();
         }
@@ -618,7 +627,12 @@ impl Process {
     /// Whether the program was ended by us or by a signal that this process got as well: Ctrl+C
     /// while the program starts and does not handle it yet.
     fn was_interrupted(&self, status: ExitStatus) -> bool {
-        if status.code().is_some() {
+        #[cfg(windows)]
+        if status.code() == Some(crate::console::ENDED_BY_CTRL_C) {
+            return true;
+        }
+        // On Windows a program that we have ended has an exit code, too.
+        if status.code().is_some() && (cfg!(unix) || status.success()) {
             return false;
         }
         #[cfg(unix)]
@@ -684,7 +698,7 @@ impl Process {
             self.kill();
             self.ended.store(true, Ordering::Relaxed);
             // The end of input here would diagnose a partly received record as corrupt.
-            Err(io::Error::other(crate::pipe::Stopped))
+            Err(io::Error::other(crate::Stopped))
         };
         let stdout = io::stdout();
         if lock(&self.small_read)
@@ -745,7 +759,7 @@ impl Process {
             // One that a signal ended, as Ctrl+C does before the program can handle it, may have
             // left a record unfinished. That is no damage to report.
             if n == 0 && self.wait().is_ok_and(|status| self.was_interrupted(status)) {
-                return Err(io::Error::other(crate::pipe::Stopped));
+                return Err(io::Error::other(crate::Stopped));
             }
             if let Some(stop) = lock(&self.stopped).as_mut() {
                 stop.heard = Instant::now();
@@ -755,16 +769,47 @@ impl Process {
         }
     }
 
-    /// Reads from the program. Ctrl+C reaches it directly: both belong to the same console.
-    #[cfg(not(unix))]
+    /// Reads from the program. Ctrl+C reaches it directly: both belong to the same console. It then
+    /// writes out what it holds and ends, and [`watch_console`] sees to it that it does.
+    #[cfg(windows)]
     fn read(&self, buf: &mut [u8]) -> io::Result<usize> {
         let mut out = lock(&self.out);
         let Some(source) = out.as_mut().filter(|_| !buf.is_empty()) else {
             return Ok(0);
         };
-        let n = source.read(buf)?;
-        self.ended.store(n == 0, Ordering::Relaxed);
+        *lock(&self.waiting) = Some(Instant::now());
+        let n = source.read(buf);
+        *lock(&self.waiting) = None;
+        let n = n?;
+        let given_up = self.given_up.load(Ordering::Relaxed);
+        self.ended.store(n == 0 || given_up, Ordering::Relaxed);
+        // As on Unix: a record that the end of the program has cut is no damage to report.
+        if given_up || (n == 0 && self.wait().is_ok_and(|status| self.was_interrupted(status))) {
+            return Err(io::Error::other(crate::Stopped));
+        }
         Ok(n)
+    }
+
+    /// Ctrl+C was pressed. The program has got it too, so that nothing is sent to it here.
+    #[cfg(windows)]
+    fn stop_by_console(&self) {
+        lock(&self.stopped).get_or_insert(Stop {
+            since: Instant::now(),
+        });
+    }
+
+    /// Ends a program that got Ctrl+C and still runs, if it is silent or takes too long, as
+    /// [`Self::patience`] does on Unix. What it has written can still be read.
+    #[cfg(windows)]
+    fn limit_stop(&self) {
+        let Some(stop) = *lock(&self.stopped) else {
+            return;
+        };
+        let silent =
+            (*lock(&self.waiting)).is_some_and(|since| since.max(stop.since).elapsed() > STOP_IDLE);
+        if silent || stop.since.elapsed() > STOP_TOTAL {
+            self.terminate();
+        }
     }
 
     /// Waits for the program, which has closed its output. One that stays is stopped, then killed.
@@ -781,9 +826,49 @@ impl Process {
             if start.elapsed() > STOP_IDLE {
                 self.stop();
             }
+            // After Ctrl+C dumpcap can stay when it has written everything (observed with a named pipe
+            // that stays open).
+            #[cfg(windows)]
+            if start.elapsed() > STAY && self.is_stopped() {
+                self.terminate();
+            }
+            #[cfg(unix)]
             self.repeat_stop();
             std::thread::sleep(Duration::from_millis(2));
         }
+    }
+}
+
+/// Looks for Ctrl+C as long as the capture is being read. The first one ends it, and what the program
+/// had captured is read and reported. A second one, at least [`STOP_AGAIN`] later, gives up the rest
+/// of the packets. The next one after that, or after the capture, ends this process, but not one that
+/// follows the last within [`STOP_AGAIN`]: rows and statistics are being written, and a key
+/// that is held down repeats itself.
+#[cfg(windows)]
+fn watch_console(process: &std::sync::Weak<Process>, keys: &crate::console::Keys) {
+    let mut first: Option<Instant> = None;
+    let mut last = None;
+    loop {
+        let pressed = keys.take();
+        if pressed {
+            last = Some(Instant::now());
+        }
+        let process = process.upgrade();
+        if let Some(process) = &process {
+            if pressed && first.is_none() {
+                first = last;
+                process.stop_by_console();
+            } else if pressed && first.is_some_and(|first| first.elapsed() >= STOP_AGAIN) {
+                process.given_up.store(true, Ordering::Relaxed);
+                process.terminate();
+            }
+            process.limit_stop();
+        }
+        let over = process.is_none_or(|process| process.given_up.load(Ordering::Relaxed));
+        if over && last.is_none_or(|last: Instant| last.elapsed() >= STOP_AGAIN) {
+            return keys.release();
+        }
+        std::thread::sleep(crate::console::LOOK);
     }
 }
 
@@ -852,6 +937,9 @@ impl Capturer {
         #[cfg(unix)]
         let signals =
             crate::pipe::Signals::new().map_err(|e| format!("cannot watch for signals: {e}"))?;
+        #[cfg(windows)]
+        let keys =
+            crate::console::Keys::new().map_err(|e| format!("cannot watch for Ctrl+C: {e}"))?;
         let mut command = Command::new(&program.path);
         command
             .args(args)
@@ -896,6 +984,10 @@ impl Capturer {
                 signals,
                 #[cfg(unix)]
                 follow_output: options.follow_output && crate::pipe::is_pipe(io::stdout()),
+                #[cfg(windows)]
+                waiting: Mutex::new(None),
+                #[cfg(windows)]
+                given_up: AtomicBool::new(false),
             }),
             report: Arc::clone(&report),
             reported,
@@ -913,6 +1005,14 @@ impl Capturer {
                     forward(kind, stderr, tool, silent, &report);
                     let _ = sender.send(());
                 })
+                .map_err(|e| format!("cannot start a thread: {e}"))?;
+        }
+        #[cfg(windows)]
+        {
+            let process = Arc::downgrade(&capturer.process);
+            std::thread::Builder::new()
+                .name("capture-console".into())
+                .spawn(move || watch_console(&process, &keys))
                 .map_err(|e| format!("cannot start a thread: {e}"))?;
         }
         Ok(capturer)
@@ -968,13 +1068,19 @@ impl Capturer {
         }
         lock(&process.out).take();
         let status = process.wait();
+        // The key that ended the program may not have been looked for yet.
+        #[cfg(windows)]
+        if status.as_ref().is_ok_and(|status| !status.success()) {
+            std::thread::sleep(crate::console::LOOK * 2);
+        }
         // Everything has been written by now. The thread needs no time to speak of, unless a process
         // that the program started keeps writing messages.
         #[cfg(unix)]
         drop(self.messages.take());
         let _ = self.reported.recv_timeout(Duration::from_secs(1));
         let report = std::mem::take(&mut *lock(&self.report));
-        let interrupted = process.interrupted.load(Ordering::Relaxed);
+        let interrupted =
+            process.interrupted.load(Ordering::Relaxed) || (cfg!(windows) && process.is_stopped());
         let name = process.program.kind.name();
         let path = process.program.path.display();
         let mut stderr = io::stderr();
@@ -996,9 +1102,10 @@ impl Capturer {
                 if report.rights && process.program.kind == Kind::Tcpdump {
                     let _ = writeln!(
                         stderr,
-                        "Run {tool} with sudo, or give {name} the rights:\n  \
+                        "Run {tool} with sudo:\n  {}\nor give {name} the rights:\n  \
                          Linux: sudo setcap cap_net_raw,cap_net_admin=eip {path}\n  \
-                         macOS: read access to /dev/bpf* (the Wireshark installer's ChmodBPF sets it up)"
+                         macOS: read access to /dev/bpf* (the Wireshark installer's ChmodBPF sets it up)",
+                        with_sudo()
                     );
                 }
                 1
@@ -1017,13 +1124,36 @@ impl Capturer {
     }
 }
 
+/// The command of this run with `sudo` in front, for a shell. It has the whole path of the program:
+/// on Linux `sudo` looks in directories of its own, and `~/.local/bin` is not one of them.
+fn with_sudo() -> String {
+    let mut args = std::env::args_os();
+    let name = args.next().unwrap_or_default();
+    let program = std::env::current_exe().map_or(name, PathBuf::into_os_string);
+    std::iter::once(program)
+        .chain(args)
+        .fold("sudo".to_owned(), |command, word| {
+            command + " " + &shell_word(&word.to_string_lossy())
+        })
+}
+
+/// `text` as one word of a POSIX shell.
+fn shell_word(text: &str) -> String {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "-_./:=,@%+".contains(c);
+    if !text.is_empty() && text.chars().all(plain) {
+        return text.to_owned();
+    }
+    format!("'{}'", text.replace('\'', r"'\''"))
+}
+
 fn cannot_run(program: &Program, e: &io::Error) -> String {
     let path = program.path.display();
     if program.kind == Kind::Dumpcap && e.kind() == io::ErrorKind::PermissionDenied {
         return format!(
             "cannot run {path}: {e}\nOn Debian and Ubuntu only members of the wireshark group may \
              run it. Add yourself with\n  sudo usermod -a -G wireshark $USER\nand log in again, or \
-             use sudo."
+             use sudo:\n  {}",
+            with_sudo()
         );
     }
     format!("cannot run {path}: {e}")
@@ -1205,6 +1335,23 @@ mod tests {
         Interface {
             name: name.into(),
             ..Interface::default()
+        }
+    }
+
+    #[test]
+    fn words_for_a_shell() {
+        for (text, word) in [
+            (
+                "/home/me/.local/bin/oxishark",
+                "/home/me/.local/bin/oxishark",
+            ),
+            ("-Tfields", "-Tfields"),
+            ("", "''"),
+            ("tcp port 80", "'tcp port 80'"),
+            ("$(id)", "'$(id)'"),
+            ("it's", r"'it'\''s'"),
+        ] {
+            assert_eq!(shell_word(text), word);
         }
     }
 

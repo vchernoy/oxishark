@@ -343,9 +343,25 @@ def multicast_listener():
     ]
 
 
+def edge_options():
+    """Options that end a message badly, or sit inside the quote of an error (#834)."""
+    lla = bytes.fromhex("020000000001")
+    ra = bytes([64, 0x88]) + struct.pack(">HII", 1800, 30000, 1000)
+    quote = bytes(
+        IPv6(src="fe80::2", dst="fe80::1", hlim=255, nh=58, plen=32)
+        / Raw(bytes([135, 0, 0, 0]) + bytes(4) + addr("2001:db8::1") + option(1, lla))
+    )
+    return [
+        v6_message(134, ra + option(1, lla) + bytes([1, 0])),
+        v6_message(134, ra + bytes([1, 4]) + bytes(6)),
+        v6_message(134, ra + bytes([1, 0]) + bytes(6)),
+        v6_message(1, bytes(4) + quote),
+    ]
+
+
 def v6_options():
     """Frames of `icmpv6_mld.pcap`: later router options and multicast listener discovery."""
-    return router_options() + multicast_listener()
+    return router_options() + multicast_listener() + edge_options()
 
 
 def v6():

@@ -493,10 +493,19 @@ option; without it nothing changes.
 - `--ox-fingerprints`: the columns `ja3`, `ja3s` and `ja4` in `ssl.log`, `hassh`
   and `hasshServer` in `ssh.log`. A rule that names one switches them on.
 - `--ox-log-dir <dir>`: an existing directory, by default the current one.
-  Log files that are there are replaced (one from an earlier run stays
-  when this run has no rows for it). With `-q` alone, `--ox-log-dir -`
-  prints the logs, after any `-z` statistics.
+  Log files that are there are replaced. A requested log with no rows writes
+  no file and deletes none: a file of that name stays as it was, and oxishark
+  warns on stderr that it is from an earlier run (also for `notice.log`;
+  nothing is said when no such file is there). A failed write is a different
+  message (`cannot write a log`). Unrelated files are never touched. With `-q`
+  alone, `--ox-log-dir -` prints the logs, after any `-z` statistics.
 - `--ox-log-format tsv|json`: Zeek's text format (default) or JSON lines.
+- `--ox-log-strict`: the stale-file case above fails the run with exit code 2
+  (the logs with rows are still written and the older file is left as it is).
+  Any other non-zero status of the run, a read error, a cut capture or exit 20
+  of `--ox-strict`, wins over it, so the two options compose by "the first
+  real failure keeps its status". Using a fresh directory per run avoids the
+  case.
 - The logs cover every frame that is read, up to `-c` and after `-R`. They
   follow Zeek, so `-Y`, `-d`, `-o` and `-n` do not change them: a
   connection's state needs all of its packets.
@@ -940,6 +949,22 @@ none, `tcpdump`, and reads the packets from a pipe, so only that small program n
 looked up on `PATH` and in the usual directories for such programs, never in the current directory, and started
 without a shell. If neither is installed, or the right is missing, the message says what to do.
 
+An ordinary user usually has no right to capture:
+
+- **Linux:** run oxishark with `sudo`, and give the whole path. `sudo` does not look in `~/.local/bin`, where the install script
+  puts the programs, or in Homebrew's directory:
+
+  ```sh
+  sudo "$(command -v oxishark)" -i eth0 -f "tcp port 80" -T fields -e ip.src -e http.host
+  ```
+
+  Or give only the capture program the right, once, and do without `sudo` from then on. Every user of the computer can capture then:
+  `sudo setcap cap_net_raw,cap_net_admin=eip /usr/bin/tcpdump` (the message of oxishark has the path on your system). For `dumpcap` on Debian and Ubuntu, `sudo dpkg-reconfigure
+  wireshark-common` offers that to the members of the `wireshark` group (`sudo usermod -a -G wireshark $USER`, then log in again).
+- **macOS:** `sudo oxishark -i en0 ...` works, or install ChmodBPF, which comes with the Wireshark package from wireshark.org.
+- **Windows:** install Wireshark together with Npcap, which its installer offers. An ordinary user can capture then, unless
+  the option that restricts Npcap to administrators was chosen; if it was, start the terminal as administrator.
+
 | Option | Meaning | With `tcpdump` only |
 | --- | --- | --- |
 | `-i <interface>` | a name, a number from `-D`, or `-` for a capture on standard input; several `-i` are possible | one interface, not `-` |
@@ -966,7 +991,7 @@ without a shell. If neither is installed, or the right is missing, the message s
 - Next to `-r`, `-a packets:<n>` works as `-c`, and `-a filesize:<n>` ends the reading at the first packet that begins at byte `<n>` or
   later, as in tshark (bytes, not kB). `-s`, `-B` and `-y` go unused there, but a wrong value is
   still an error.
-- When the reader of the output has stalled, another Ctrl+C at least half a second later ends the run without the rest of the
+- On Linux and macOS, when the reader of the output has stalled, another Ctrl+C at least half a second later ends the run without the rest of the
   output, with exit code 2: the second one for rows and `-w -`, the third one for what is printed at the end (`-z` tables with `-q`,
   `--ox-log-dir -`), where the first one ends the capture. Log files of `--ox-log` are written all the
   same, with the packets read so far.
@@ -974,8 +999,12 @@ without a shell. If neither is installed, or the right is missing, the message s
 - `-a duration:` and `-b duration:` take plain numbers such as `10`, `0.5` or `1e3`. tshark also accepts `duration: 0.1` (a space), `1:2`,
   `5x`, `0x1`, `inf` and `nan`, which oxishark refuses.
 - Not supported: `-i` without a value for the first interface, tshark's extcap interfaces (`sshdump`, `randpkt` and
-  so on), `-Y` together with `-w` (tshark refuses it as well), `--time-stamp-type`. Live capture has not been
-  tried on Windows and macOS yet; on Windows Ctrl+C ends oxishark without its closing statistics.
+  so on), `-Y` together with `-w` (tshark refuses it as well), `--time-stamp-type`.
+- On Windows, Ctrl+C ends a capture as elsewhere. A second one, at least half a second later, gives up packets that have not been read yet, and
+  a third one, again half a second later, ends the whole process, also when nobody reads the output, and then without the log files
+  of `--ox-log`. Ctrl+Break and closing
+  the console window end oxishark at once, without its closing statistics.
+  Live capture on Windows was tested with `dumpcap` reading a named pipe, not yet on a real interface.
 
 ## Live input and flush policy
 
