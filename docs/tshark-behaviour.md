@@ -448,7 +448,7 @@ second pass adds the field to the earlier segments, where `-Y` sees it too. With
 numbers the frames differently there). Observed with tshark 4.0.17, 4.2.2, 4.2.6, 4.4.19, 4.6.4 and 4.6.10 on the corpus and
 on generated TLS conversations (`tools/oracle/tcp_reassembled_in.py`): the same rows on every capture in order and on all but
 about 1 frame in 3,000 of damaged ones. What differs: tshark names the last segment of a message that the capture ends before
-it is whole (`tcp_back_fast.pcap`, a TLS record header cut in two segments at the end), a frame that belongs to two messages
+it is whole (`tcp_back_fast.pcap`, `tcp_back_fast_fwd.pcap`, a TLS record header cut in two segments at the end; with `-c N` the same happens at the cut: `-2 -c 5` on `http_reassembly.pcap` shows frame 4 as `4 5`, the last frame read, 4.2.2, while oxishark shows nothing). `tcp_retransmission.pcap` is no unfinished message but a retransmission: tshark names a frame on the retransmitted copy (`19 17`) and the oracle skips it, as it skips `dns_tcp_retrans.pcap` and `edge_seed100.pcap` on 4.0.x, a frame that belongs to two messages
 shows both frames in tshark (`120,119`) and one here, and the messages with lost, late or repeated segments differ as
 `tcp.segment` does. On 4.0.17 tshark shows no segments for some damaged TLS messages that the other releases do. A message in
 one segment is not reassembly: no field.

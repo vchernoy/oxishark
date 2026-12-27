@@ -61,10 +61,12 @@ def main():
             data, owner = tls_segments.capture(a.seed, mode)
             path = Path(folder) / "case.pcap"
             path.write_bytes(data)
-            (_, want, _), (code, got, _) = (
+            (tcode, want, terror), (code, got, _) = (
                 run(TSHARK, path, options, None),
                 run(CLI, path, options, env),
             )
+            if tcode != 0:
+                raise SystemExit(f"tshark failed on {mode} (exit {tcode}): {terror.strip()[-300:]}")
             if code != 0 or not len(want) == len(got) == len(owner):
                 raise SystemExit(f"{len(want)} and {len(got)} rows for {len(owner)} frames")
             differ = [k for k in range(len(want)) if want[k] != got[k]]
@@ -97,6 +99,7 @@ def main():
         same = 0
         for path in corpus:
             if path.name in known:
+                print(f"tcp.reassembled_in: skipped {path.name} (known difference, see the docs)")
                 continue
             # Ubuntu's AppArmor profile for tshark denies files outside a few locations (see
             # tshark_table.run, which pipes them); `-2` cannot read a pipe, so, as ip_defrag.py
@@ -107,7 +110,13 @@ def main():
                 run(TSHARK, copy, [], None),
                 run(CLI, copy, [], env),
             )
-            if want == got:
+            if tcode != 0:
+                failed = True
+                print(
+                    f"tcp.reassembled_in: tshark failed on {path.name} (exit {tcode}): "
+                    f"{terror.strip()[-300:]}"
+                )
+            elif want == got:
                 same += 1
             else:
                 failed = True
