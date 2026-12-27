@@ -4445,9 +4445,28 @@ fn option_throws(kind: u8, len: usize, opt: &[u8], compat: Compat) -> bool {
     }
 }
 
-/// The options of a TCP header of `hl` bytes. `false`: an option dissector threw, which ends the
-/// dissection of the segment.
-fn tcp_options(d: &[u8], hl: usize, f: &mut Fields) -> bool {
+/// Keep the SACK blocks read before an exception for the bytes-in-flight calculation.
+fn sack_option(opt: &[u8], olen: usize, ack: u32, sack: &mut Sack, f: &mut Fields) -> bool {
+    let first = sack.0.len();
+    let threw = sack_throws(opt, olen, ack, sack);
+    // 4.2 keeps three blocks, 4.6 four.
+    let keep = if f.compat().is_40_or_42() { 3 } else { 4 };
+    if let Some(sg) = f.2.as_deref_mut() {
+        sg.sack_option = true;
+        sg.sack = sack
+            .0
+            .get(first..)
+            .unwrap_or(&[])
+            .iter()
+            .copied()
+            .take(keep)
+            .collect();
+    }
+    threw
+}
+
+/// A malformed option can end dissection even when the snapshot cuts a later option.
+fn tcp_options(d: &[u8], hl: usize, f: &mut Fields) -> OptionWalk {
     let opts = d.get(20..hl.min(d.len())).unwrap_or(&[]);
     let mut pos = 0usize;
     let mut sack = Sack::default();
@@ -4456,12 +4475,15 @@ fn tcp_options(d: &[u8], hl: usize, f: &mut Fields) -> bool {
     // Reading a byte that the header declares but the capture does not hold throws.
     while pos < declared {
         let Some(&kind) = opts.get(pos) else {
-            return false;
+            return OptionWalk::Cut;
         };
         if eol && kind != 0 {
             // "Non-zero header padding" is noted over the whole rest of the options: a capture
             // that ends before them throws.
-            return opts.len() >= declared;
+            if opts.len() < declared {
+                return OptionWalk::Cut;
+            }
+            break;
         }
         match kind {
             0 => {
@@ -4474,7 +4496,7 @@ fn tcp_options(d: &[u8], hl: usize, f: &mut Fields) -> bool {
                     break; // the length byte lies past the end of the options
                 }
                 let Some(&olen) = opts.get(pos + 1) else {
-                    return false;
+                    return OptionWalk::Cut;
                 };
                 let olen = usize::from(olen);
                 // Too short, or reaching past the end of the header's option area: tshark notes
@@ -4485,7 +4507,10 @@ fn tcp_options(d: &[u8], hl: usize, f: &mut Fields) -> bool {
                 if pos + olen > declared {
                     // Noted over the rest of the options except the two bytes read: a capture
                     // that ends before that throws.
-                    return opts.len() + 2 >= declared;
+                    if opts.len() + 2 < declared {
+                        return OptionWalk::Cut;
+                    }
+                    break;
                 }
                 // The option's own bytes are cut off: its fields are read as far as they go, then
                 // the dissector throws.
@@ -4501,32 +4526,19 @@ fn tcp_options(d: &[u8], hl: usize, f: &mut Fields) -> bool {
                 };
                 let cut = pos + olen > opts.len() && fixed.is_none_or(|n| n == olen);
                 let opt = opts.get(pos..).unwrap_or(&[]);
-                if kind == 5 {
-                    if let Some(sg) = f.2.as_deref_mut() {
-                        sg.sack_option = true;
-                    }
-                    let first = sack.0.len();
-                    let threw = sack_throws(opt, olen, be32(d, 8).unwrap_or(0), &mut sack);
-                    // The blocks are kept for the bytes-in-flight count (three at most), also when
-                    // the option then throws.
-                    // 4.2 keeps three blocks, 4.6 four.
-                    let keep = if f.compat().is_40_or_42() { 3 } else { 4 };
-                    if let Some(sg) = f.2.as_deref_mut() {
-                        sg.sack = sack
-                            .0
-                            .get(first..)
-                            .unwrap_or(&[])
-                            .iter()
-                            .copied()
-                            .take(keep)
-                            .collect();
-                    }
-                    if threw {
-                        return false;
-                    }
-                } else if option_throws(kind, olen, opt, f.compat()) {
-                    return false;
-                } else if kind == 78 && olen == 16 {
+                let threw = if kind == 5 {
+                    sack_option(opt, olen, be32(d, 8).unwrap_or(0), &mut sack, f)
+                } else {
+                    option_throws(kind, olen, opt, f.compat())
+                };
+                if threw {
+                    return if cut {
+                        OptionWalk::Cut
+                    } else {
+                        OptionWalk::Malformed
+                    };
+                }
+                if kind == 78 && olen == 16 {
                     // Riverbed's option throws, but only in the check that follows the options:
                     // the sequence analysis is still shown, the payload is only `data`.
                     if let Some(sg) = f.2.as_deref_mut() {
@@ -4555,13 +4567,13 @@ fn tcp_options(d: &[u8], hl: usize, f: &mut Fields) -> bool {
                     _ => {}
                 }
                 if cut {
-                    return false;
+                    return OptionWalk::Cut;
                 }
                 pos += olen;
             }
         }
     }
-    true
+    OptionWalk::Done
 }
 
 /// Records where the conversation fields go: right after the TCP ones.
@@ -4689,10 +4701,15 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
     }
     // An exception in the options (also one from the end of the capture) means the sequence
     // analysis, which is shown after them, and the payload dissectors are not reached.
-    if d.len() < 20 || !tcp_options(d, hl, f) {
-        if quote == Quote::No && d.len() >= 20 {
+    if d.len() < 20 {
+        mark_end(f);
+        return;
+    }
+    let options = tcp_options(d, hl, f);
+    if options != OptionWalk::Done {
+        if quote == Quote::No {
             let rep = reported.unwrap_or(d.len());
-            f.exception(d.len() < hl && rep > d.len());
+            f.exception(options == OptionWalk::Cut && d.len() < hl && rep > d.len());
         }
         mark_end(f);
         return;

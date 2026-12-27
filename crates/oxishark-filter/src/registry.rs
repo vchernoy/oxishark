@@ -5886,6 +5886,35 @@ mod presence_tests {
     }
 
     #[test]
+    fn malformed_sack_precedes_a_cut_in_the_rest_of_the_tcp_header() {
+        let mut data = [0u8; 52];
+        data[0] = 0x45;
+        data[3] = 52;
+        data[9] = 6;
+        data[31] = 6; // ACK number
+        data[32] = 0x80; // 32-byte TCP header
+        data[33] = 0x18;
+        data[40..].copy_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+        let mut fields = Fields::default();
+        for compat in [Compat::V42, Compat::V46Early, Compat::V46] {
+            for cap in 46..=52 {
+                let frame = Frame {
+                    number: 1,
+                    ts_sec: 0,
+                    ts_nsec: 0,
+                    orig_len: 52,
+                    linktype: 228,
+                    data: &data[..cap],
+                };
+                // The six-byte SACK is complete at byte 50, two bytes before the header ends.
+                dissect_into(&frame, compat, &mut fields, false);
+                assert_eq!(protocol_present("_ws.malformed", &fields), cap >= 50);
+                assert_eq!(protocol_present("_ws.short", &fields), cap < 50);
+            }
+        }
+    }
+
+    #[test]
     fn short_icmp_quote_requires_a_capture_cut() {
         let mut fields = Fields::default();
         let mut data = [0u8; 56];

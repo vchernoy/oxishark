@@ -308,6 +308,27 @@ mod tests {
     }
 
     #[test]
+    fn sack_option_boundary_matches_in_the_index_and_full_scan() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus/synthetic/edge_seed100.pcap");
+        let bytes = std::fs::read(path).unwrap();
+        let mut s = Session::from_bytes(&bytes).unwrap();
+        let scope = "frame.number >= 676 && frame.number <= 682";
+        for indexed in [true, false] {
+            s.set_summary(indexed);
+            let filter = format!("{scope} && _ws.short");
+            assert!(s.set_filter(&filter).contains("\"ok\":true"));
+            assert_eq!(s.scan(0, s.frames()), [675, 676, 677, 678]);
+            let filter = format!("{scope} && _ws.malformed");
+            assert!(s.set_filter(&filter).contains("\"ok\":true"));
+            assert_eq!(s.scan(0, s.frames()), [679, 680, 681]);
+        }
+        let result = problems(&mut s, scope);
+        assert!(result.contains("\"filter\":\"_ws.short\",\"count\":4}"));
+        assert!(result.contains("\"filter\":\"_ws.malformed\",\"count\":3}"));
+    }
+
+    #[test]
     fn short_icmp_quotes_match_in_the_index_and_full_scan() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../corpus/synthetic/edge_seed100.pcap");
