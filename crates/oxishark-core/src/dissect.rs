@@ -1901,20 +1901,17 @@ fn ppp(data: &[u8], rem: usize, f: &mut Fields) {
 /// Linux cooked capture. tshark reads packet type and hardware type before
 /// emitting either. SLL2 also reads the protocol and interface index up front.
 fn cooked(data: &[u8], rem: usize, v2: bool, f: &mut Fields) {
+    let header = if v2 { 20 } else { 16 };
     let v2_enter = if f.compat() == Compat::V46 { 11 } else { 12 };
-    let _ = f.layer(
-        "sll",
-        (data.len(), rem),
-        if v2 { v2_enter } else { 4 },
-        if v2 { 20 } else { 16 },
-    );
+    let enter = if v2 { v2_enter } else { 4 };
+    let _ = f.layer("sll", (data.len(), rem), enter, header);
     let (addr, len, protocol) = if v2 {
         let (Some(kind), Some(index), Some(hardware), Some(packet)) =
             (be16(data, 0), be32(data, 4), be16(data, 8), byte(data, 10))
         else {
             return;
         };
-        if data.len() < v2_enter {
+        if data.len() < enter {
             return;
         }
         cooked_protocol(kind, f);
@@ -1949,8 +1946,12 @@ fn cooked(data: &[u8], rem: usize, v2: bool, f: &mut Fields) {
     if !v2 {
         cooked_protocol(kind, f);
     }
-    if kind > 0x0600 {
-        eth_payload(data, rem, kind, if v2 { 20 } else { 16 }, f);
+    if kind == 0x0004 {
+        // ETH_P_802_2 promises at least DSAP, SSAP and a control octet (#726).
+        // Check the wire and snapshot lengths separately, even for an empty payload.
+        f.check((data.len(), rem), header + 3);
+    } else if kind > 0x0600 {
+        eth_payload(data, rem, kind, header, f);
     }
 }
 
