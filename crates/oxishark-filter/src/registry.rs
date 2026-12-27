@@ -4661,6 +4661,11 @@ static FIELDS: &[FieldDef] = &[
         source: Source::Present("tcp.analysis.ambiguous_ack"),
     },
     FieldDef {
+        name: "tcp.reassembled_in",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("tcp.reassembled_in"),
+    },
+    FieldDef {
         name: "tcp.reassembled.length",
         ty: FieldType::Uint(32),
         source: Source::Direct("tcp.reassembled.length"),

@@ -308,6 +308,7 @@ pub const COLUMNS: &[&str] = &[
     "tcp.analysis.push_bytes_sent",
     "tcp.analysis.partial_ack",
     "tcp.analysis.ambiguous_ack",
+    "tcp.reassembled_in",
     "tcp.reassembled.length",
     "tcp.segment.count",
     "tcp.segment",

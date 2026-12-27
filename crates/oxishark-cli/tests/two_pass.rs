@@ -302,3 +302,32 @@ fn the_link_header_counts_as_deep_as_in_tshark() {
     std::fs::write(&path, file).expect("write");
     assert_eq!(rows(&path, &filter, &fields), ["1", "2 1,2"]);
 }
+
+#[test]
+fn earlier_tcp_segments_show_the_frame_that_ends_their_message() {
+    let file = corpus("http_reassembly.pcap");
+    let fields = ["frame.number", "tcp.reassembled_in"];
+    let got = rows(&file, &[], &fields);
+    assert_eq!(
+        got[..16],
+        [
+            "1", "2", "3", "4 7", "5 7", "6", "7", "8", "9 16", "10 16", "11", "12 16", "13 16",
+            "14", "15 16", "16"
+        ]
+    );
+    // The display filter of the second pass sees it, too.
+    let got = rows(&file, &["-Y", "tcp.reassembled_in == 7"], &fields);
+    assert_eq!(got, ["4 7", "5 7"]);
+}
+
+#[test]
+fn a_read_filter_and_tcp_reassembled_in_are_refused_together() {
+    let out = Command::new(env!("CARGO_BIN_EXE_oxishark"))
+        .env("OXISHARK_COMPAT", "4.2")
+        .args(["-n", "-2", "-R", "tcp", "-r"])
+        .arg(corpus("http_reassembly.pcap"))
+        .args(["-T", "fields", "-e", "tcp.reassembled_in"])
+        .output()
+        .expect("run");
+    assert_eq!(out.status.code(), Some(2));
+}

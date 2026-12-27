@@ -127,6 +127,8 @@ oracle:
 	python3 tools/oracle/tls_protocols.py
 	@# Lost, late, repeated and tiny segments inside TLS records (#819, #820, #823), generated.
 	python3 tools/oracle/tls_segments.py
+	@# tcp.reassembled_in on earlier segments with -2 (#89).
+	python3 tools/oracle/tcp_reassembled_in.py
 	@# Protocol detection (#32): HTTP and DNS where tshark picks them by heuristics and conversation, on
 	@# ports of other dissectors and free ones, with and without reassembly (the two seeds of the corpus).
 	@if [ -d corpus/detect ]; then python3 tools/oracle/run_all.py compare detect --mode flows --min 100; fi
