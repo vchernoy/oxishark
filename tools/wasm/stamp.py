@@ -58,6 +58,7 @@ def main() -> None:
         for doc in (root / "docs").glob("*.html"):
             text = doc.read_text(encoding="utf-8")
             text = text.replace('"../docs.css"', f'"../docs.css{query}"')
+            text = text.replace('"../docs-search.js"', f'"../docs-search.js{query}"')
             doc.write_text(text, encoding="utf-8")
 
     def sums(paths: list[str]) -> str:

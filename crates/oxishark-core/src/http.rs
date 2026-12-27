@@ -121,7 +121,7 @@ pub(crate) struct Switch {
     /// The packet is malformed from here on: nothing after it is read, and when it was put
     /// together from several segments the `tcp.reassembled` fields are not shown (observed).
     pub(crate) broken: bool,
-    /// See [`Walk::lost`].
+    /// See [`Walk::short`].
     pub(crate) lost: bool,
     /// The messages read.
     pub(crate) read: Read,
@@ -1024,8 +1024,12 @@ pub(crate) struct Walk {
     pub(crate) end: usize,
     /// The packet is malformed (see [`Walk::is_malformed`]): nothing more is read.
     pub(crate) broken: bool,
-    /// It is so because the data of a chunk is not all there: there is no body.
+    /// It is so because a chunk is not all there: the data, or the two bytes behind it.
     pub(crate) lost: bool,
+    /// The data of a chunk is not all there, so the message has no body for the export; with
+    /// the data there and the two bytes behind it cut, the chunks so far are the body (observed
+    /// with sizes that the reassembly does not wait for: `+1\r\na`).
+    pub(crate) short: bool,
 }
 
 impl Walk {
@@ -1040,6 +1044,7 @@ impl Walk {
             end,
             broken: false,
             lost: false,
+            short: false,
         }
     }
 }
@@ -1180,13 +1185,14 @@ fn chunk_walk(d: &[u8], start: usize, more: bool) -> Walk {
                 ..Walk::at(trailers(d, next))
             };
         }
-        match size.and_then(|n| next.checked_add(n)?.checked_add(2)) {
-            Some(end) if end <= d.len() => pos = end,
-            _ => {
+        match size.and_then(|n| next.checked_add(n)) {
+            Some(data_end) if data_end.saturating_add(2) <= d.len() => pos = data_end + 2,
+            data_end => {
                 return Walk {
                     end: d.len(),
                     broken: true,
                     lost: true,
+                    short: data_end.is_none_or(|end| end > d.len()),
                 };
             }
         }
@@ -1500,7 +1506,7 @@ fn body_step(
 ) -> Step {
     let walked = |walk: Walk, f: &mut Fields| {
         f.7.broken |= walk.is_malformed(f.compat());
-        f.7.lost |= walk.lost;
+        f.7.lost |= walk.short;
         Step::Done(walk.end)
     };
     let chunked = coding == Coding::Chunked;
