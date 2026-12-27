@@ -335,6 +335,15 @@ body:not(.viewer) #files, .choosing #welcome { max-width:820px; margin:auto; }
 .keep { gap:8px; margin:6px auto 0; justify-content:center; min-height:38px; cursor:pointer; width:fit-content; }
 .keep[hidden] { display:none; }
 .keep input { margin:0; accent-color:var(--sea); width:17px; height:17px; }
+#exercise-links { display:flex; flex-wrap:wrap; gap:8px 16px; margin-bottom:16px; }
+#exercise-links a, #exercise summary { color:var(--sea); cursor:pointer; }
+#exercise { background:var(--wash); color:var(--ink); padding:8px 12px; border-radius:8px; margin:6px auto; max-width:820px; }
+#exercise-title { font-weight:600; }
+#exercise :focus-visible { outline:3px solid var(--sea); outline-offset:2px; }
+#exercise summary, #exercise-links a { padding-block:4px; }
+#exercise button { min-height:var(--ctl); margin:4px 6px 4px 0; }
+#exercise-cli { overflow-wrap:anywhere; }
+.viewer #exercise { grid-column:1 / -1; grid-row:2; margin:0; max-width:none; max-height:32vh; overflow:auto; }
 #samples { text-align:left; margin:24px 0; }
 #samples h3 { margin:0 0 10px; font-size:16px; }
 #samples h4 { margin:16px 0 8px; font-size:12px; font-weight:600; letter-spacing:.06em; text-transform:uppercase; color:var(--muted); }
