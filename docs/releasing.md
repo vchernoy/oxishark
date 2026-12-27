@@ -18,9 +18,19 @@ Pushing a version tag publishes ready-to-run binaries of both programs, `oxishar
 | `install.sh`, `install.ps1` | the installers from [`packaging/`](../packaging/) |
 | `oxishark.rb` | the Homebrew formula, filled in for this release |
 
-The release notes open with an **Install** block (`tools/release/notes.sh`): the same
-`install.sh`, `install.ps1` and Homebrew commands as the README for an official release, and for a
-pre-release commands pinned to that version. GitHub's list of changes follows it.
+The text of the release page (`tools/release/notes.sh`) has three parts:
+
+1. **What changed**, copied from `docs/release-notes/X.Y.Z.md`. The file is written for users, and
+   the pull request that raises the version should add it, so that it is reviewed with it. An
+   official release does not start without it; a pre-release shows the file of the version it leads
+   to, or only a warning in the run when there is none. The text is shown on the release page, not
+   in this directory, so links must be absolute. No check reads the links in it. Keep each paragraph
+   and list item on one line, and start headings at `##`.
+2. An **Install** block: the same `install.sh`, `install.ps1` and Homebrew commands as the README
+   for an official release, and for a pre-release commands pinned to that version.
+3. GitHub's list of the merged pull requests.
+
+A change of the file after the release does not change the page.
 
 Each archive holds both executables, `oxishark` and `oxiwatch` (same version, one archive per
 platform), both licence files and the README. The installers and the Homebrew formula install
@@ -55,7 +65,8 @@ If that version has no tag yet (neither `vX.Y.Z` nor any `vX.Y.Z-rc.N`), the run
 tests all six targets, creates `vX.Y.Z-rc.1` on that commit and publishes it as a GitHub
 pre-release. If a tag exists, the run stops after reading the version. So:
 
-- raising the version in `Cargo.toml` and merging produces `vX.Y.Z-rc.1` for the new version;
+- raising the version in `Cargo.toml` (with `docs/release-notes/X.Y.Z.md`, see above) and merging
+  produces `vX.Y.Z-rc.1` for the new version;
 - later pre-releases of the same version are made by hand: Actions → Release → Run workflow on
   `main` with kind **prerelease**, which publishes the next free number (`rc.2`, `rc.3`, ...).
 
