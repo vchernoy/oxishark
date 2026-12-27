@@ -1251,6 +1251,33 @@ URI_CASES = [
 ]
 
 
+# The length and the coding in front of a later start line of one header section are the last
+# message's (#1035): a status line, a header, another status line, a blank line and the body; the
+# next response follows in a segment of its own.
+CARRY_NEXT = b"HTTP/1.1 201 C\r\nContent-Length: 0\r\n\r\n"
+CHUNKED = b"Transfer-Encoding: chunked\r\n"
+CARRY_CASES = [
+    _sent((first + body,), (CARRY_NEXT,))
+    for first, body in [
+        (OK + b"Content-Length: 4\r\n" + OK + END, b"abcd"),
+        (OK + b"Content-Length: 4\r\n" + OK + b"Content-Length: 2\r\n" + END, b"ab"),
+        (OK + b"Content-Length: 4\r\n" + b"HTTP/1.1 304 NM\r\n" + END, b"abcd"),
+        (OK + b"Content-Length: 4\r\n" + b"HTTP/1.1 100 C\r\n" + END, b"abcd"),
+        (b"HTTP/1.1 304 NM\r\n" + b"Content-Length: 4\r\n" + OK + END, b"abcd"),
+        (OK + CHUNKED + OK + END, b"2\r\nab\r\n0\r\n\r\n"),
+        (b"HTTP/1.1 304 NM\r\n" + CHUNKED + OK + END, b"3\r\nab"),
+        (OK + CHUNKED + b"HTTP/1.1 304 NM\r\n" + END, b""),
+        (OK + CHUNKED + OK + b"Content-Length: 2\r\n" + END, b"ab"),
+        (OK + b"Content-Length: 4\r\n" + OK + CHUNKED + END, b"2\r\nab\r\n0\r\n\r\n"),
+        (OK + b"Transfer-Encoding: gzip\r\n" + OK + END, b"abcd"),
+    ]
+] + [
+    _sent(LINE_A + b"Content-Length: 4\r\n" + LINE_B + END + b"abcd", (OK + NO_BODY,)),
+    _sent(
+        b"POST /a HTTP/1.1\r\n" + CHUNKED + b"POST /b HTTP/1.1\r\n" + END + b"2\r\nab\r\n0\r\n\r\n"
+    ),
+]
+
 CASES = [
     spurious_one_segment,
     retransmitted_then_spurious,
@@ -1313,6 +1340,7 @@ CASES = [
     *GAP_CASES,
     *BODY_CASES,
     *URI_CASES,
+    *CARRY_CASES,
 ]
 
 
