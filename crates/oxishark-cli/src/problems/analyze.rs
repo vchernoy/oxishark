@@ -74,8 +74,8 @@ impl Overview {
         self.facts.observe(frame, info.precision);
         let chain = fields.chain();
         // A protocol can occur several times within an encapsulated packet.
-        for (i, name) in chain.iter().enumerate() {
-            if !chain.iter().take(i).any(|previous| previous == name) {
+        for (i, &name) in chain.iter().enumerate() {
+            if !chain.iter().take(i).any(|previous| *previous == name) {
                 *self.protocols.entry(name).or_default() += 1;
             }
         }
@@ -183,5 +183,25 @@ impl Overview {
             out.extend(data.render_text("", compat));
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{LOG_FRAMES, Overview};
+    use oxishark_core::{Compat, Fields, capture::CaptureReader};
+    use std::io::Cursor;
+
+    #[test]
+    fn connection_budget_does_not_stop_capture_facts() {
+        let bytes = include_bytes!("../../../../web/examples/nxdomain.pcap");
+        let mut reader = CaptureReader::new(Cursor::new(bytes)).unwrap();
+        let (frame, info) = reader.next_record().unwrap().unwrap();
+        let mut overview = Overview { frames: LOG_FRAMES, ..Overview::default() };
+        overview.observe(&frame, &info, &Fields::default(), None, Compat::default());
+        assert!(overview.logs.is_none());
+        assert_eq!(overview.unavailable, "connection input budget exceeded");
+        assert_eq!(overview.facts.bytes(), frame.data.len() as u128);
+        assert_eq!(overview.frames, LOG_FRAMES + 1);
     }
 }
