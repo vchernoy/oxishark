@@ -78,7 +78,7 @@ One log goes to standard output with `oxiwatch -r FILE --stdout --log NAME --jso
    ["127.0.0.1",42246,"127.0.0.1",8080,"SF"]
    frame.number	tcp.srcport	http.request.uri	http.response.code
    34	42246	/nope	
-   38	8080		404
+   38	8080	/nope	404
    ```
 
    When the same ports were used more than once, print `-e tcp.stream -e frame.time_epoch` too, find the stream that starts at the row's `ts`,
