@@ -52,4 +52,4 @@ If the branch conflicts with `main`, merge `main` into it and resolve the confli
 
 ## Releases (mandatory)
 
-Pre-releases are automatic: merging a change to the `version` in `Cargo.toml` into `main` publishes `vX.Y.Z-rc.1` (see [docs/releasing.md](docs/releasing.md)). Do not push release tags yourself. Start an **official** release (Actions → Release → Run workflow, kind `official`) only when the maintainer asks for an official release in their own words; change the version in `Cargo.toml` only on the maintainer's request too.
+Pre-releases are automatic: merging a change to the `version` in `Cargo.toml` into `main` publishes `vX.Y.Z-rc.1` (see [docs/releasing.md](docs/releasing.md)). Do not push release tags yourself. Start an **official** release (Actions → Release → Run workflow, kind `official`) only when the maintainer asks for an official release in their own words; change the version in `Cargo.toml` only on the maintainer's request too. The pull request that changes it also adds `docs/release-notes/X.Y.Z.md`, the text users see on the release page; an official release does not start without it.

@@ -11,6 +11,8 @@
 #   workflow_dispatch on main dry-run: build and test only
 #                             prerelease: publish the next free vX.Y.Z-rc.N
 #                             official: publish vX.Y.Z; REQUESTED must equal Cargo.toml
+#
+# An official release needs docs/release-notes/X.Y.Z.md; a pre-release without it gets a warning.
 set -euo pipefail
 
 crate=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
@@ -72,6 +74,12 @@ case "$EVENT" in
     ;;
   *) stop "Unexpected event $EVENT." ;;
 esac
+
+notes=docs/release-notes/$crate.md
+if [ "$publish" = true ] && [ ! -s "$notes" ]; then
+  [ "$official" = false ] || stop "$notes is missing: an official release needs its release notes."
+  echo "::warning::$notes is missing; the official release will not start without it."
+fi
 
 {
   echo "version=$crate"
