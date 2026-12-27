@@ -22,6 +22,7 @@ import { patchWorker } from "./patch-worker.mjs";
 import { serve } from "./serve.mjs";
 import { checkExampleGroups, checkMobile } from "./mobile.mjs";
 import { cliHierarchy, cliIo, cliTable, pageTable, words } from "./stats-helpers.mjs";
+import { checkTopicSearch } from "./docs-search.mjs";
 import { checkExports, checkScope, download } from "./export.mjs";
 import { checkCompletion } from "./completion.mjs";
 import { checkDetails } from "./details.mjs";
@@ -726,6 +727,7 @@ async function checkStorage(browser, base, file) {
       fail("invalid deployed documentation", file);
     }
   }
+  await checkTopicSearch(browser, guide, docsBase);
   await guide.close();
   const stampedMode = (await storageInfo(p)).mode;
   // sw.js must keep its stable registration URL to discover new versions.
