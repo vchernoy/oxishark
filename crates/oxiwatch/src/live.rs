@@ -86,6 +86,16 @@ impl Logs<'_> {
         Ok(Some(self.open.len() - 1))
     }
 
+    /// Create a fresh conn.log early for tail -f. An existing log must wait for
+    /// the first real row, like the protocol logs, even on an interrupted capture.
+    fn start_conn(&mut self, previous: &[&str]) -> io::Result<()> {
+        if !previous.contains(&log::SPEC.path) {
+            self.begin(&log::SPEC)?;
+            self.flush()?;
+        }
+        Ok(())
+    }
+
     /// Every finished row passes here once. The alerts that it raises are written with it.
     fn row(&mut self, finished: &Finished) -> io::Result<()> {
         self.write(finished.spec, &finished.row)?;
@@ -305,16 +315,14 @@ pub(super) fn run(o: &Options, rules: &Rules) -> ExitCode {
         rules: (!rules.is_empty()).then(|| rules::Live::new(rules)),
         now: 0,
     };
+    let previous = o.previous_logs();
     // A capture that did not begin leaves the logs of an earlier run alone.
     let mut begun = !(matches!(o.input, Input::Live(_)) && reader.is_empty());
     let mut result = Ok(());
     if begun {
-        // conn.log is there from the start, so that `tail -f` finds it.
         result = logs
-            .begin(&log::SPEC)
+            .start_conn(&previous)
             .map_err(Failure::Write)
-            // Even if the first packet takes long to come.
-            .and_then(|_| logs.flush().map_err(Failure::Write))
             .and_then(|()| read(&mut reader, name, &mut stream, &mut logs));
     }
     let end = reader.end_capture();
@@ -326,7 +334,7 @@ pub(super) fn run(o: &Options, rules: &Rules) -> ExitCode {
     {
         // Interrupted before the first byte: a capture without packets.
         if !begun {
-            result = logs.begin(&log::SPEC).map(|_| ()).map_err(Failure::Write);
+            result = logs.start_conn(&previous).map_err(Failure::Write);
         }
         begun = true;
     }
@@ -347,7 +355,10 @@ pub(super) fn run(o: &Options, rules: &Rules) -> ExitCode {
     match result {
         // The program that captures has said why.
         _ if code != 0 => ExitCode::from(code),
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(()) => {
+            let written = |name: &str| logs.open.iter().any(|l| l.lines.spec().path == name);
+            o.completed(&previous, written)
+        }
         // Whoever read the output has had enough.
         Err(Failure::Write(e)) if e.kind() == ErrorKind::BrokenPipe => ExitCode::SUCCESS,
         Err(Failure::Write(e)) => failed(&format!("write error: {e}")),

@@ -23,11 +23,11 @@ const VERSION: &str = concat!(
 
 const USAGE: &str =
     "usage: oxiwatch -r <capture|-> [-d <directory>] [--stdout [--log <name>]] [--json] [--checksums]
-                [--fingerprints] [--rules <file>] [-l]
+                [--fingerprints] [--rules <file>] [--ox-log-strict] [-l]
        oxiwatch -i <interface> [-f <filter>] [-s <bytes>] [-p] [-c <n>] [-a <condition>]
                 [the options of -r]
        oxiwatch -D
-       oxiwatch --logs <directory> --rules <file> [-d <directory>] [--stdout] [--json]
+       oxiwatch --logs <directory> --rules <file> [-d <directory>] [--stdout] [--json] [--ox-log-strict]
 
 Reads a pcap or pcapng capture (also gzip, LZ4 or zstd compressed; '-' is the standard input)
 and writes Zeek-style logs in Zeek's tab-separated format: conn.log, and each protocol log
@@ -49,6 +49,8 @@ remove it, about 6 s after it was closed, or once it has been quiet for long (UD
   -l                 with -r: write each row once it is finished, too, not all of them sorted by
                      time at the end. The memory then follows the open connections
   -d <directory>     where to write the logs, created if missing (default: the current directory)
+  --ox-log-strict    exit 2 instead of just warning if a log has no rows and its old file
+                     remains in the output directory (ignored with --stdout)
   --stdout           write one log to the standard output instead of files
   --log <name>       the log --stdout writes (default: conn)
   --json             write each log as JSON lines, one object per row, like Zeek with
@@ -90,6 +92,7 @@ struct Options {
     input: Input,
     dir: PathBuf,
     stdout: bool,
+    strict: bool,
     log: String,
     checksums: bool,
     fingerprints: bool,
@@ -97,6 +100,46 @@ struct Options {
     rules: Vec<PathBuf>,
     /// Write each row once it is finished.
     live: bool,
+}
+
+impl Options {
+    /// Only logs this invocation can produce. Never inspect the directory for stdout.
+    fn previous_logs(&self) -> Vec<&'static str> {
+        if self.stdout {
+            return Vec::new();
+        }
+        let mut names = if matches!(self.input, Input::Logs(_)) {
+            Vec::new()
+        } else {
+            save::names()
+        };
+        if !self.rules.is_empty() {
+            names.push(rules::SPEC.path);
+        }
+        names.retain(|name| {
+            let path = self.dir.join(format!("{name}.log"));
+            path.symlink_metadata().is_ok()
+        });
+        names
+    }
+
+    /// Called only after successful writes. Read and write errors keep their own diagnostics.
+    fn completed(&self, previous: &[&str], written: impl Fn(&str) -> bool) -> ExitCode {
+        let mut status = ExitCode::SUCCESS;
+        for &name in previous {
+            if written(name) {
+                continue;
+            }
+            let path = self.dir.join(format!("{name}.log"));
+            let kind = if self.strict { "error" } else { "warning" };
+            let path = path.display();
+            eprintln!("oxiwatch: {kind}: {name}.log has no rows. Left {path} unchanged");
+            if self.strict {
+                status = ExitCode::from(2);
+            }
+        }
+        status
+    }
 }
 
 /// The options of a live capture.
@@ -161,6 +204,7 @@ fn parse(args: &[String]) -> Result<Command, String> {
     let mut input = None;
     let mut dir = PathBuf::from(".");
     let mut stdout = false;
+    let mut strict = false;
     let mut checksums = false;
     let mut fingerprints = false;
     let mut json = false;
@@ -186,6 +230,7 @@ fn parse(args: &[String]) -> Result<Command, String> {
             "-i" if interface.is_some() => return Err("only one -i is possible".into()),
             "-i" => interface = Some(it.next().ok_or("-i needs an interface")?.clone()),
             "--stdout" => stdout = true,
+            "--ox-log-strict" => strict = true,
             "--checksums" => checksums = true,
             "--fingerprints" => fingerprints = true,
             "--json" => json = true,
@@ -222,6 +267,7 @@ fn parse(args: &[String]) -> Result<Command, String> {
             input,
             dir,
             stdout,
+            strict,
             log,
             checksums,
             fingerprints,
@@ -253,6 +299,7 @@ fn parse(args: &[String]) -> Result<Command, String> {
         input,
         dir,
         stdout,
+        strict,
         log: log.unwrap_or_else(|| "conn".into()),
         checksums,
         fingerprints,
@@ -421,6 +468,10 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     }
+    let previous = o.previous_logs();
+    // finish() always includes conn, even for an ARP-only capture. Keep the fresh
+    // header on a first run, but never replace an old log with an empty one.
+    outputs.retain(|out| !out.rows.is_empty() || !previous.contains(&out.spec.path));
     let result = if o.stdout {
         match outputs.iter().find(|out| out.spec.path == o.log) {
             Some(out) => out.write(
@@ -442,7 +493,10 @@ fn main() -> ExitCode {
             .try_for_each(|out| out.save(&o.dir, &opened, o.json))
     };
     match result {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(()) => {
+            let written = |name: &str| outputs.iter().any(|out| out.spec.path == name);
+            o.completed(&previous, written)
+        }
         Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("oxiwatch: write error: {e}");

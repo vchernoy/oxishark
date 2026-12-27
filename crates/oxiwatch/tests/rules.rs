@@ -183,6 +183,99 @@ fn a_missing_output_directory_is_created() {
     std::fs::remove_dir_all(top).unwrap();
 }
 
+#[test]
+fn empty_logs_leave_previous_data_intact() {
+    let root = common::root();
+    let samples = root.join("web/examples");
+    let builtin = root.join("crates/oxiwatch/rules/builtin.rules");
+    let top = std::env::temp_dir().join(format!("oxiwatch-reuse-{}", std::process::id()));
+    for mode in [vec![], vec!["-l"], vec!["--json"], vec!["-l", "--json"]] {
+        let dir = top.join(format!("run{}", mode.join("")));
+        let run = |file: &str, extra: &[&str]| {
+            let capture = samples.join(file);
+            let file = capture.to_str().unwrap();
+            let mut args = vec!["-r", file, "-d", dir.to_str().unwrap()];
+            args.extend_from_slice(&mode);
+            args.extend_from_slice(extra);
+            oxiwatch(&args)
+        };
+        let rules = ["--rules", builtin.to_str().unwrap()];
+        let strict = ["--ox-log-strict", "--rules", builtin.to_str().unwrap()];
+        let (code, _, err) = run("nxdomain.pcap", &strict);
+        assert_eq!(code, Some(0), "{err}");
+        assert!(!err.contains("no rows"), "{err}");
+        let read = |name: &str| std::fs::read(dir.join(name)).unwrap();
+        let dns = read("dns.log");
+        let notice = read("notice.log");
+        let conn = read("conn.log");
+        assert!(notice.windows(8).any(|s| s == b"NXDOMAIN"));
+        std::fs::write(dir.join("other.log"), "keep").unwrap();
+
+        let (code, _, err) = run("small.pcap", &rules);
+        assert_eq!(code, Some(0), "{err}");
+        assert!(err.contains("warning: dns.log has no rows"), "{err}");
+        assert!(err.contains("warning: notice.log has no rows"), "{err}");
+        assert!(!err.contains("conn.log"), "{err}");
+        assert_ne!(read("conn.log"), conn);
+        let (code, _, err) = run("small.pcap", &["--ox-log-strict"]);
+        assert_eq!(code, Some(2), "{err}");
+        assert!(err.contains("error: dns.log has no rows"), "{err}");
+        assert!(!err.contains("notice.log"), "{err}");
+        assert_eq!(read("dns.log"), dns);
+        assert_eq!(read("notice.log"), notice);
+
+        let prior = read("conn.log");
+        let (code, _, err) = run("arp.pcap", &strict);
+        assert_eq!(code, Some(2), "{err}");
+        assert!(err.contains("error: conn.log has no rows"), "{err}");
+        assert_eq!(read("conn.log"), prior);
+        assert_eq!(read("other.log").as_slice(), b"keep");
+
+        let (code, text, err) = run("small.pcap", &["--ox-log-strict", "--stdout"]);
+        assert_eq!(code, Some(0), "{err}");
+        assert!(!text.is_empty());
+        assert!(!err.contains("no rows"), "{err}");
+        std::fs::remove_file(dir.join("dns.log")).unwrap();
+        std::fs::create_dir(dir.join("dns.log")).unwrap();
+        let (code, _, err) = run("nxdomain.pcap", &strict);
+        assert_eq!(code, Some(2), "{err}");
+        assert!(err.contains("write error"), "{err}");
+        assert!(err.contains("dns.log"), "{err}");
+        assert!(!err.contains("no rows"), "{err}");
+    }
+    std::fs::remove_dir_all(top).unwrap();
+}
+
+#[test]
+fn evaluating_saved_logs_only_checks_the_notice_output() {
+    let top = std::env::temp_dir().join(format!("oxiwatch-old-notice-{}", std::process::id()));
+    let input = top.join("in");
+    let out = top.join("out");
+    let capture = common::root().join("web/examples/small.pcap");
+    let rules = common::root().join("crates/oxiwatch/rules/builtin.rules");
+    let src = input.to_str().unwrap();
+    let (code, _, err) = oxiwatch(&["-r", capture.to_str().unwrap(), "-d", src]);
+    assert_eq!(code, Some(0), "{err}");
+    std::fs::create_dir(&out).unwrap();
+    let notice = out.join("notice.log");
+    std::fs::write(&notice, "old").unwrap();
+    std::fs::write(out.join("conn.log"), "unrelated").unwrap();
+    let (code, _, err) = oxiwatch(&[
+        "--logs",
+        src,
+        "--rules",
+        rules.to_str().unwrap(),
+        "-d",
+        out.to_str().unwrap(),
+        "--ox-log-strict",
+    ]);
+    assert_eq!(code, Some(2), "{err}");
+    assert!(err.contains("error: notice.log has no rows"), "{err}");
+    assert!(!err.contains("conn.log"), "{err}");
+    assert_eq!(std::fs::read_to_string(notice).unwrap(), "old");
+    std::fs::remove_dir_all(top).unwrap();
+}
+
 /// `--logs`: the rules on logs in files, written by oxiwatch and by Zeek.
 #[test]
 fn rules_on_a_directory_of_logs() {

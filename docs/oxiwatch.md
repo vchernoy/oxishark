@@ -16,6 +16,19 @@ cat capture.pcap | oxiwatch -r - --stdout
 oxiwatch -i eth0 -d logs              # live, see "Live capture" below
 ```
 
+### Reusing an output directory
+
+Prefer a fresh directory per run. With `oxiwatch -d out` (or the current directory by default),
+logs with rows replace their namesakes. If a log has no rows and its path already exists,
+OxiWatch leaves it untouched and warns on stderr. Use `--ox-log-strict` to exit with code 2
+in that case. Other logs with rows are still written. An actual write failure reports a write
+error. This applies to TSV and JSON. With `--stdout` no files are checked or written.
+
+Capture input checks connection and protocol logs, plus `notice.log` when rules are supplied.
+With `--logs` only the output `notice.log` is checked. For `-l` and `-i` the check is reported at
+successful completion. Do not treat old files as current while the capture is running.
+The packet CLI has the same flag for requested logs (see [CLI reference](cli-reference.md)).
+
 ## Why a separate binary
 
 `oxishark` imitates tshark flag for flag; Zeek's command line and output have nothing in common
@@ -212,7 +225,8 @@ possible. Without either program the message says what to install. A capture nee
 | everything else | when the capture ends |
 
 Then up to 1 s passes until the time goes on (see below) and up to 200 ms until the row is in the file,
-together with others. `conn.log` is there from the start, any other log from its first row. `#close` comes at the end. `--json` works as
+together with others. A new `conn.log` is there from the start. An existing `conn.log` and all other logs are written
+from their first row. `#close` comes at the end. `--json` works as
 for a file. `-l` does the same for `-r`, where the times are those of the packets alone. When a pipe pauses in the
 middle of a packet (a writer that fills blocks, like `tcpdump` without `-U`), the rows of the last 200 ms wait for the rest of it.
 
