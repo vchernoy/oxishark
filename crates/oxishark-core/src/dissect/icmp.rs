@@ -973,13 +973,13 @@ mod tests {
         assert_eq!(search(&two), ["a.b", "com"]);
         // A zero byte where a name starts ends the list, whatever follows.
         let padded = [31, 2, 0, 0, 0, 0, 0, 60, 0, 1, b'x', 0, 0, 0, 0, 0];
-        assert!(search(&padded).is_empty());
+        assert_eq!(search(&padded), Vec::<String>::new());
         // A name may run on past the end of the option into the next bytes.
         let mut over = vec![31, 1, 0, 0, 0, 0, 0, 60];
         over.extend_from_slice(&[
             1, b'a', 1, b'b', 3, b'c', b'd', b'e', 0, 0, 0, 0, 0, 0, 0, 0,
         ]);
-        assert!(search(&over).is_empty());
+        assert_eq!(search(&over), Vec::<String>::new());
         over[1] = 2;
         over.truncate(16);
         over.extend_from_slice(&[0; 2]);
