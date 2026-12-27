@@ -1670,6 +1670,13 @@ a corresponding exception in the protocol hierarchy. On the dedicated IPv6 link 
 with `-Y _ws.malformed` found four matches in `rawip_229.pcap`
 and 36 in `rawip_229_malformed.pcap` under `corpus/synthetic/`.
 
+The same [4.2.2 report](https://github.com/vchernoy/oxishark/issues/726) records three more
+`-Y _ws.malformed` matches on `web/examples/bad.pcap` without hierarchy exceptions.
+With `-q -z expert`, frame 109 reports a length past the payload end (the VLAN length is
+40 with 36 bytes remaining). Frames 110 and 111 report UDP lengths 3 and 65535, respectively
+below the eight-byte header size and above the 37-byte IPv4 payload. The filter oracle checks
+each frame separately against the binary and both OxiShark evaluators.
+
 ## Display filters (`-Y`, tshark 4.2.2, found by `tools/oracle/filters.py`)
 
 Language and evaluator: `crates/oxishark-filter` (the reference evaluator walks the tree over a fully

@@ -5832,6 +5832,61 @@ mod presence_tests {
     }
 
     #[test]
+    fn vlan_length_uses_the_wire_payload_after_the_tag() {
+        let mut fields = Fields::default();
+        let mut data = [0u8; 54];
+        data[12..14].copy_from_slice(&0x8100u16.to_be_bytes());
+        data[16..18].copy_from_slice(&40u16.to_be_bytes());
+        for (orig_len, malformed) in [(54, true), (58, false), (60, false)] {
+            let frame = Frame {
+                number: 1,
+                ts_sec: 0,
+                ts_nsec: 0,
+                orig_len,
+                linktype: 1,
+                data: &data,
+            };
+            dissect_into(&frame, Compat::V42, &mut fields, false);
+            assert_eq!(protocol_present("_ws.malformed", &fields), malformed);
+            assert!(!fields.chain().contains(&"_ws.malformed"));
+        }
+    }
+
+    #[test]
+    fn udp_length_uses_the_ipv4_payload_not_the_snapshot_or_fragment() {
+        let mut fields = Fields::default();
+        let mut data = [0u8; 36];
+        data[0] = 0x45;
+        data[3] = 36;
+        data[9] = 17;
+        data[20..24].copy_from_slice(&[0xc0, 1, 0xc0, 2]);
+        for (len, cap, orig_len, flags, malformed) in [
+            (7u16, 36, 36, 0, true),
+            (8, 36, 36, 0, false),
+            (16, 36, 36, 0, false),
+            (17, 36, 36, 0, true),
+            (16, 30, 36, 0, false),
+            // The IP and UDP lengths agree even on a short wire frame.
+            (16, 34, 34, 0, false),
+            (24, 36, 36, 0x20, false), // More fragments.
+        ] {
+            data[6] = flags;
+            data[24..26].copy_from_slice(&len.to_be_bytes());
+            let frame = Frame {
+                number: 1,
+                ts_sec: 0,
+                ts_nsec: 0,
+                orig_len,
+                linktype: 228,
+                data: &data[..cap],
+            };
+            dissect_into(&frame, Compat::V42, &mut fields, false);
+            assert_eq!(protocol_present("_ws.malformed", &fields), malformed);
+            assert!(!fields.chain().contains(&"_ws.malformed"));
+        }
+    }
+
+    #[test]
     fn bogus_ipv6_version_is_malformed_without_a_hierarchy_exception() {
         let mut fields = Fields::default();
         for compat in [Compat::V42, Compat::V46] {
