@@ -98,8 +98,9 @@ def main():
         for path in corpus:
             if path.name in known:
                 continue
-            # tshark 4.6.4 of the CI image cannot read a corpus file with `-2` ("You don't
-            # have permission to read the file"; plain reads work), so both read a copy.
+            # Ubuntu's AppArmor profile for tshark denies files outside a few locations (see
+            # tshark_table.run, which pipes them); `-2` cannot read a pipe, so, as ip_defrag.py
+            # does, both programs read a copy in a temporary directory.
             copy = Path(folder) / path.name
             shutil.copyfile(path, copy)
             (tcode, want, terror), (code, got, error) = (
