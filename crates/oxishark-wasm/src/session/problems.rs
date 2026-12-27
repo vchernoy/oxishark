@@ -273,6 +273,23 @@ mod tests {
     }
 
     #[test]
+    fn malformed_idp_matches_in_the_index_and_full_scan() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus/synthetic/link_fields.pcap");
+        let bytes = std::fs::read(path).unwrap();
+        let mut s = Session::from_bytes(&bytes).unwrap();
+        // Limit the scope to IDP so other LLC exceptions can be fixed independently.
+        for indexed in [true, false] {
+            s.set_summary(indexed);
+            let filter = "eth.type == 0x0600 && _ws.malformed";
+            assert!(s.set_filter(filter).contains("\"ok\":true"));
+            assert_eq!(s.scan(0, s.frames()), [13]);
+        }
+        let result = problems(&mut s, "eth.type == 0x0600");
+        assert!(result.contains("\"filter\":\"_ws.malformed\",\"count\":1}"));
+    }
+
+    #[test]
     fn cooked_llc_exceptions_match_in_the_index_and_full_scan() {
         use std::path::Path;
 

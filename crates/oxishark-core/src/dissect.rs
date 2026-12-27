@@ -2047,7 +2047,14 @@ fn eth_payload(d: &[u8], rem: usize, mut t: u16, mut off: usize, f: &mut Fields)
         0x8847 | 0x8848 => mpls(rest, f),
         // Nothing captured of an unknown payload is no exception here.
         _ if rest.is_empty() && t > 1500 => {}
-        _ => f.unclaimed(rest.len(), rem),
+        _ => {
+            // XNS IDP counts its 30-byte header in the datagram length (#726).
+            // Only diagnose a length we actually captured. Keep the opaque payload.
+            if t == 0x0600 && be16(rest, 2).is_some_and(|len| len < 30) {
+                f.9.mark(HeaderPresence::MALFORMED);
+            }
+            f.unclaimed(rest.len(), rem);
+        }
     }
 }
 
