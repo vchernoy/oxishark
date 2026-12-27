@@ -1472,6 +1472,7 @@ fn main() -> ExitCode {
         }
         [cmd, rest @ ..] if cmd == "summary" => return summary_command(rest),
         [cmd, rest @ ..] if cmd == "problems" => return problems::command(rest),
+        [cmd, rest @ ..] if cmd == "analyze" => return problems::analyze_command(rest),
         [cmd, rest @ ..] if cmd == "table" => return table_command(rest),
         _ => {}
     }
