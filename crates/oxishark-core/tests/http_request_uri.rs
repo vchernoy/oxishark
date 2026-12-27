@@ -225,3 +225,69 @@ fn the_held_uri_counts_against_the_limit() {
     }
     assert_eq!(flows.reasm_bytes(), 0);
 }
+
+fn post(path_len: usize, body: usize) -> Vec<u8> {
+    let mut v = b"POST /".to_vec();
+    v.extend(std::iter::repeat_n(b'y', path_len));
+    v.extend(format!(" HTTP/1.1\r\nHost: h\r\nContent-Length: {body}\r\n\r\n").bytes());
+    v
+}
+
+/// A request that waits for its body holds its URI twice (the bytes and the event that will show
+/// it on the response): both count, the table stays within the limit, and the count returns to
+/// nothing when the messages end (#1066).
+#[test]
+fn the_events_of_a_waiting_message_count_too() {
+    let uri = 20_000;
+    let head = post(uri, 1000);
+    let mut flows = Flows::new(Prefs::default(), Limits::default());
+    send(&mut flows, 1, 40_000, 1, CLIENT, &head);
+    let one = flows.reasm_bytes();
+    assert!(
+        one >= head.len() + uri,
+        "{one} held for a {} byte head",
+        head.len()
+    );
+
+    let limits = Limits {
+        max_reasm_bytes: 200_000,
+        ..Limits::default()
+    };
+    let mut flows = Flows::new(Prefs::default(), limits);
+    for i in 0..60u16 {
+        send(&mut flows, u64::from(i) + 1, 40_000 + i, 1, CLIENT, &head);
+        assert!(
+            flows.reasm_bytes() <= 200_000,
+            "{} held",
+            flows.reasm_bytes()
+        );
+    }
+    assert!(flows.evicted() > 0);
+
+    // the bodies end the messages: nothing is held, and the responses find the URIs gone
+    let mut flows = Flows::new(Prefs::default(), Limits::default());
+    for i in 0..10u16 {
+        send(&mut flows, u64::from(i) + 1, 40_000 + i, 1, CLIENT, &head);
+    }
+    let body = vec![b'b'; 1000];
+    for i in 0..10u16 {
+        let seq = 1 + u32::try_from(head.len()).unwrap();
+        send(
+            &mut flows,
+            u64::from(i) + 11,
+            40_000 + i,
+            seq,
+            CLIENT,
+            &body,
+        );
+    }
+    let held_uris = 10 * uri;
+    assert!(
+        flows.reasm_bytes() >= held_uris,
+        "the slots still hold the URIs"
+    );
+    for i in 0..10u16 {
+        send(&mut flows, u64::from(i) + 21, 40_000 + i, 1, SERVER, OK);
+    }
+    assert_eq!(flows.reasm_bytes(), 0);
+}
