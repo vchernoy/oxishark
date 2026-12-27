@@ -105,7 +105,8 @@ mod tests {
     }
 
     /// Whether the parser knows this short option. `x` and `n` are values that it takes with every
-    /// option that is not refused as a whole.
+    /// option that is not refused as a whole. An option that takes only certain other values needs one
+    /// of them here.
     fn known(c: char) -> bool {
         // `reports::handle` reads -G before the parser.
         c == 'G'

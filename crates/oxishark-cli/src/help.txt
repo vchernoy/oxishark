@@ -8,7 +8,7 @@ usage: oxishark -r <file|-> [options]                 read a capture
 
 Files are pcap, pcapng or snoop, also compressed (gzip, LZ4, zstd); - is the
 standard input. There is no default text output yet: choose the output with -T,
--z, -x, -w, --export-objects or --ox-log.
+-x or -w, or with -q and one or more of -z, --export-objects and --ox-log.
 
 Examples:
   oxishark -r file.pcap -Y dns -T fields -e frame.number -e dns.qry.name
@@ -20,8 +20,10 @@ Examples:
 Reading:
   -r <file|->              read this capture
   -c <n>                   stop after reading n packets
-  -2                       read the file twice, as -R needs it
-  -M <n>                   forget all connections after every n packets
+  -2                       read the file twice, as -R needs it; only with
+                           -T fields, json or ek
+  -M <n>                   forget all connections after every n packets; only
+                           with -T fields, json or ek
   -X read_format:<name>    read only this file format, by its name in tshark,
                            such as 'Wireshark/... - pcapng'
 
@@ -46,9 +48,9 @@ Live capture, through an installed dumpcap or tcpdump:
                            filesize:<kB> or files:<n>
   -b, --ring-buffer <condition>
                            with -w: go on to the next file after
-                           duration:<seconds>, interval:<seconds>,
-                           packets:<n> or filesize:<kB>; files:<n> keeps only
-                           the last n files
+                           duration:<seconds>, packets:<n>, filesize:<kB> or
+                           interval:<seconds> (at multiples of this time);
+                           files:<n> keeps only the last n files
   -g                       let the group read the files that are written
 
 Filters:
@@ -58,10 +60,12 @@ Filters:
 
 Output of packets:
   -T <format>              fields, json, ek or pdml: the fields of -e
-                           text, tabs or psml: one line per packet (only ARP,
-                           ping, UDP data and simple DNS queries so far)
+                           text, tabs or psml: one line per packet. So far only
+                           for ARP, ping, UDP data and simple DNS queries; any
+                           other packet ends the run with an error
                            jsonraw: raw bytes and offsets, with -j frame
   -e <field>               print this field; may be repeated. All names:
+                           oxishark --list-output-fields; with descriptions:
                            oxishark -G fields
   -E <name>=<value>        for -T fields: header=y|n, separator=/t|/s|<char>,
                            occurrence=f|l|a (first, last, all values),
@@ -70,7 +74,8 @@ Output of packets:
   --hexdump <option>       the same with options: frames, ascii, delimit,
                            noascii, time; --hexdump help explains them
   -S <text>                with -x: print this line between packets
-  -P                       print packets also when -w writes them
+  -P                       with -T text -x: print also the line of each packet.
+                           Next to -w, -T fields prints its rows without it
   -t <type>                time in -T text, tabs, psml and --hexdump time:
                            r        since the first packet (default)
                            d, dd    since the previous packet, the previous one
@@ -88,12 +93,13 @@ Output of packets:
   -V, -O <protocols>       details of all or of these protocols: accepted with
                            -T pdml -e, where they change nothing
   --no-duplicate-keys      for json and jsonraw: repeated keys become an array
-  --color                  accepted; the output stays plain
+  --color                  accepted with -x and with -T fields, json and ek,
+                           where it changes nothing
   --index-offset <+HH:MM|-HH:MM>
                          + for -T json, jsonraw and ek: time zone of the date in
                            the index name (default: UTC)
-  -q                       for statistics, logs or objects alone; the rows of -T
-                           are still printed if it is given
+  -q                       needed for statistics, logs or objects without -T;
+                           with -T its rows are still printed
   -Q                       as -q, and no messages about a live capture
   -l                       write out each packet at once
   --flush-lines <n>      + write out after n lines
@@ -124,14 +130,16 @@ Writing:
                            file name, .gz or .lz4)
   --capture-comment <text>
                            add this comment to a pcapng file; may be repeated
-  -W n                     write the names of addresses to a pcapng file
+  -W n                     write the names of addresses to the pcapng file too:
+                           -T fields -e ip.host -N nd -W n -w <file>, or -N n
+                           and -H <file> in place of -N nd
   --export-objects http,<directory>
                            save the content of HTTP messages as files
 
 Zeek-style logs and alerts, as the program oxiwatch writes them:
   --ox-log <logs>        + write these logs, all or a list such as conn,dns,http
   --ox-rules <file>      + write the alerts of these rules to notice.log; may be
-                           repeated (rules: docs/oxiwatch.md)
+                           repeated. For how to write rules see below
   --ox-fingerprints      + add the JA3, JA4 and HASSH columns to the logs
   --ox-log-dir <directory|->
                          + where the logs go (default: the current directory)
@@ -156,9 +164,14 @@ Decoding:
 
 Names:
   -n                       show no names, only numbers
-  -N <letters>             show names only for: m (MAC addresses, the default),
-                           t (ports), n (addresses, from -H or the capture),
-                           d (addresses, from DNS answers in the capture)
+  -N <letters>             show names only for these:
+                           m   MAC addresses (the default)
+                           t   ports, in -z conv and endpoints and in the
+                               fields tcp, udp and sctp
+                           n   IP addresses, in fields such as ip.host: from -H
+                               or from names stored in the capture
+                           nd  IP addresses, also from DNS answers in the
+                               capture; d alone is for -z hosts
   -H <file>                names of addresses, in the format of /etc/hosts
 
 Reports and other options:
@@ -187,5 +200,6 @@ Environment:
   OXISHARK_MAX_FLOWS, OXISHARK_MAX_SEGMENTS, OXISHARK_MAX_REASM_BYTES
                            memory limits for connections; 0 is no limit
 
-More about each option:
+More about the options, and how to write rules:
 https://github.com/vchernoy/oxishark/blob/main/docs/cli-reference.md
+https://github.com/vchernoy/oxishark/blob/main/docs/oxiwatch.md

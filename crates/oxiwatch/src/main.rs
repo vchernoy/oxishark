@@ -428,7 +428,7 @@ fn main() -> ExitCode {
             if args.is_empty() {
                 eprintln!("oxiwatch: {e}\n{USAGE}");
             } else {
-                eprintln!("oxiwatch: {e} (see oxiwatch -h)");
+                eprintln!("oxiwatch: {e}; see oxiwatch -h");
             }
             return ExitCode::from(1);
         }

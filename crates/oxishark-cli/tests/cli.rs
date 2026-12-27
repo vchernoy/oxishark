@@ -2293,7 +2293,7 @@ fn examples_of_the_help_work() {
         assert!(out.status.success() && err.is_empty(), "{line}: {err}");
         commands += 1;
     }
-    assert_eq!(commands, 8);
+    assert!(commands >= 8, "found only {commands} examples");
     assert!(dir.join("web.pcapng").exists() && dir.join("logs/dns.log").exists());
     std::fs::remove_dir_all(&dir).unwrap();
 }

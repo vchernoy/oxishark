@@ -13,7 +13,7 @@
    is sent to the Wireshark tracker.
 4a. A field becomes filterable once it is in the registry `crates/oxishark-filter/src/registry.rs` (name, type, where the value comes from); a test there checks that the name is in `COLUMNS`. Also add expressions using it to `tools/oracle/filters.py`.
 4b. A new option of `oxishark` needs a line in `crates/oxishark-cli/src/help.txt` (`oxishark -h`), and a long one also its name in `LONG` in
-   `args.rs`; a test compares the help with the parser. Commands under "Examples" are run by a test.
+   `args.rs`; a test compares the help with the parser, but not the values of an option (a new `-z` name, say). Commands under "Examples" are run by a test.
 5. Panics are not allowed: access bytes only through `get`, and the robustness test must pass.
 
 ## Test a CLI package

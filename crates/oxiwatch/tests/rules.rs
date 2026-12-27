@@ -167,7 +167,7 @@ fn a_mistake_in_the_options_gets_one_line() {
             "no capture given (use -r <capture|-> or -i <interface>)",
         ),
     ] {
-        let expected = format!("oxiwatch: {message} (see oxiwatch -h)\n");
+        let expected = format!("oxiwatch: {message}; see oxiwatch -h\n");
         assert_eq!(oxiwatch(args), (Some(1), String::new(), expected));
     }
     let (code, out, err) = oxiwatch(&[]);
