@@ -492,7 +492,9 @@ option; without it nothing changes.
   `--ox-log`; rules read their logs also when these are not written.
 - `--ox-fingerprints`: the columns `ja3`, `ja3s` and `ja4` in `ssl.log`, `hassh`
   and `hasshServer` in `ssh.log`. A rule that names one switches them on.
-- `--ox-log-dir <dir>`: an existing directory, by default the current one.
+- `--ox-log-dir <dir>`: the directory, by default the current one. A missing
+  one is made with its parents, as `oxiwatch -d` does (a file of that name is
+  an error).
   Log files that are there are replaced. A requested log with no rows writes
   no file and deletes none: a file of that name stays as it was, and oxishark
   warns on stderr that it is from an earlier run (also for `notice.log`;

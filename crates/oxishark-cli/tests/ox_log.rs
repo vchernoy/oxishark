@@ -315,7 +315,7 @@ fn wrong_options() {
         (&["-q", "--ox-rules", "no.rules"], 1, "no.rules: "),
         (&["-q", "--ox-rule", "x"], 1, "unrecognized"),
         (
-            &["-q", "--ox-log=all", "--ox-log-dir", "no/dir"],
+            &["-q", "--ox-log=all", "--ox-log-dir", "Cargo.toml"],
             1,
             "no directory",
         ),
@@ -708,4 +708,53 @@ fn a_notice_log_without_alerts_next_to_an_older_one_and_failed_writes() {
     for d in [dir, mine, fresh, blocked] {
         fs::remove_dir_all(d).unwrap();
     }
+}
+
+/// A missing `--ox-log-dir` is made, with its parents, as `oxiwatch -d` does; a file is no directory.
+#[test]
+fn a_missing_log_directory_is_made() {
+    let base = scratch("mkdir");
+    let dir = base.join("a/b/logs");
+    let out = oxishark(
+        &varied(),
+        &["-q", "--ox-log=conn", "--ox-log-dir", dir.to_str().unwrap()],
+    );
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(dir.join("conn.log").is_file());
+    // Again, with the directory there.
+    let out = oxishark(
+        &varied(),
+        &["-q", "--ox-log=conn", "--ox-log-dir", dir.to_str().unwrap()],
+    );
+    assert!(out.status.success());
+    // A file, and a path below a file: no directory is made.
+    let file = base.join("file");
+    fs::write(&file, "x").unwrap();
+    for path in [file.clone(), file.join("sub")] {
+        let out = oxishark(
+            &varied(),
+            &[
+                "-q",
+                "--ox-log=conn",
+                "--ox-log-dir",
+                path.to_str().unwrap(),
+            ],
+        );
+        assert_eq!(out.status.code(), Some(1));
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            err.contains("--ox-log-dir")
+                && (err.contains("no directory") || err.contains("cannot create")),
+            "{err}"
+        );
+    }
+    assert_eq!(fs::read_to_string(&file).unwrap(), "x");
+    // The standard output makes no directory.
+    let out = oxishark(&varied(), &["-q", "--ox-log=conn", "--ox-log-dir=-"]);
+    assert!(out.status.success());
+    fs::remove_dir_all(base).unwrap();
 }
