@@ -4895,8 +4895,8 @@ includes frame 14 of `corpus/synthetic/link_fields.pcap`. Reproduce with
 `tshark -nr corpus/synthetic/link_fields.pcap -Y 'frame.number == 14 and _ws.malformed' -T fields -e frame.number`
 (expected `14`). The 100 payload bytes are all zero, including the IDP length.
 [Xerox Internet Transport Protocols, section 3](https://bitsavers.org/pdf/xerox/xns/standards/XSIS_028112-Internet_Transport_Protocols_198112.pdf#page=31)
-requires at least 30 bytes for the header. The lower bound comes from the specification;
-the observed example covers zero. This filter check does not change trailer extraction.
+defines a 30-byte header. The reported TShark result covers a zero length. The filter uses the
+specification for the lower bound and leaves trailer extraction unchanged.
 
 ## An ICMP error that quotes a whole first IPv4 fragment (#888, #693)
 
