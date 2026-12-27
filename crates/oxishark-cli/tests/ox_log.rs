@@ -574,7 +574,7 @@ fn an_empty_connection_log_preserves_previous_rows() {
         let out = oxishark(&arp, &stdout);
         assert!(out.status.success() && out.stderr.is_empty());
         if format == "json" {
-            assert!(out.stdout.is_empty());
+            assert_eq!(out.stdout, Vec::<u8>::new());
         } else {
             assert!(String::from_utf8_lossy(&out.stdout).contains("#path\tconn"));
         }
