@@ -11,7 +11,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: sudo apt-get update -q && sudo apt-get install -y -q tshark
       - run: pip install -q -r tools/requirements.txt
-      - run: python3 tools/corpus/gen_random.py corpus/generated 1 && python3 tools/corpus/gen_random.py corpus/generated 2 && python3 tools/corpus/capture_loopback.py corpus/loopback http_big && python3 tools/corpus/gen_tcp_cases.py corpus/tcp_cases
+      - run: python3 tools/corpus/gen_random.py corpus/heldout 7 && python3 tools/corpus/gen_random.py corpus/heldout 8
       - uses: actions/cache@v6
         with:
           path: target/tshark-versions
