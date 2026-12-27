@@ -44,7 +44,7 @@ pub(super) const GROUPS: &[Group] = &[
         "malformed",
         "Malformed frames",
         "Error",
-        "Malformed Packet (Exception occurred)",
+        "The packet triggered a malformed-data error or exception",
         "_ws.malformed",
     ),
     group(
@@ -261,8 +261,24 @@ mod tests {
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web/examples/bad.pcap");
         let bytes = std::fs::read(path).unwrap_or_default();
         let mut s = Session::from_bytes(&bytes).unwrap_or_else(|_| unreachable!());
-        assert!(problems(&mut s, "").contains("\"filter\":\"_ws.malformed\",\"count\":70}"));
+        assert!(problems(&mut s, "").contains("\"filter\":\"_ws.malformed\",\"count\":71}"));
+        assert_eq!(shown(&mut s, "_ws.malformed && frame.number == 108"), 1);
         assert_eq!(shown(&mut s, "_ws.malformed && tcp"), 11);
+    }
+
+    #[test]
+    fn bogus_ipv6_versions_match_in_the_index_and_full_scan() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus/synthetic/rawip_229.pcap");
+        let bytes = std::fs::read(path).unwrap();
+        let mut s = Session::from_bytes(&bytes).unwrap();
+        for indexed in [true, false] {
+            s.set_summary(indexed);
+            assert!(s.set_filter("_ws.malformed").contains("\"ok\":true"));
+            assert_eq!(s.scan(0, s.frames()), [3, 4, 5, 6]);
+            assert_eq!(shown(&mut s, "_ws.short"), 0);
+        }
+        assert!(problems(&mut s, "").contains("\"filter\":\"_ws.malformed\",\"count\":4}"));
     }
 
     #[test]

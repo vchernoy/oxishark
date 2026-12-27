@@ -1615,6 +1615,16 @@ dissects them). 4.4.19 is a mix (issue #68): in flags it behaves like 4.6 (`fiel
 `-T fields`), but it dissects like 4.2 and exits with 2 on a truncated file. This is the `V44` profile; before it,
 `OXISHARK_COMPAT=4.4` selected the 4.2 profile and about 9% of the flag runs differed from 4.4.19.
 
+## Malformed expert items in display filters (#726)
+
+The [4.2.2 observations in #726](https://github.com/vchernoy/oxishark/issues/726) include
+`web/examples/bad.pcap` frame 108. Its Ethernet type selects IPv6, but its version nibble is 4.
+It matches `-Y _ws.malformed` and appears as “Bogus IPv6 version” in `-q -z expert` without
+a corresponding exception in the protocol hierarchy. On the dedicated IPv6 link type, the
+[same check](https://github.com/vchernoy/oxishark/issues/726#issuecomment-8100085011)
+with `-Y _ws.malformed` found four matches in `rawip_229.pcap`
+and 36 in `rawip_229_malformed.pcap` under `corpus/synthetic/`.
+
 ## Display filters (`-Y`, tshark 4.2.2, found by `tools/oracle/filters.py`)
 
 Language and evaluator: `crates/oxishark-filter` (the reference evaluator walks the tree over a fully
@@ -4196,6 +4206,7 @@ Observed on tshark 4.2.2 and 4.6.10 with `tools/oracle/icmp.py`: every message o
   `.res` 2, and `.checksum`, `.checksum.status` the whole structure (status 3 when the checksum is zero). Objects: length, class and
   type (an unknown type of class 0 or 1 shows the type twice), MPLS label stack entries (class 1, type 1), interface information
   (class 2) and identification (class 3).
+- Booleans of the ICMP extension objects (`icmp.mpls.s`, `icmp.int_info.ifindex`, `ipaddr`, `name_present`, `mtu_present`) print as `True`/`False` in `-T fields` output on 4.2 and later and as `1`/`0` on 4.0.17, like every other boolean field (#1000; `tools/oracle/icmp.py`).
 - Echo pairing (#626; `tools/oracle/icmp_pairs.py`, 4.0.17 to 4.6.10 alike): an echo reply (`icmp` types 8 and 0, `icmpv6` 128 and 129)
   shows `resp_to` (the number of its request) and `resptime` (milliseconds) right after the sequence number, for both families
   (`icmpv6.resp_to`, `icmpv6.resptime`). The pairing is the one of `-z icmp,srt`: the endpoints (either direction), identifier, sequence

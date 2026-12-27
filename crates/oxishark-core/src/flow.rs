@@ -805,6 +805,32 @@ fn add_wanted(f: &mut Fields, pairs: &[(&'static str, String)]) {
     }
 }
 
+/// The fields of a conversation's annotation that the frame's plan keeps. A value is only
+/// rendered when its field is kept: most runs ask for a few of them (#767).
+struct Wanted<'a> {
+    plan: &'a Fields,
+    out: Vec<(&'static str, String)>,
+}
+
+impl<'a> Wanted<'a> {
+    fn new(plan: &'a Fields) -> Self {
+        Self {
+            plan,
+            out: Vec::with_capacity(6),
+        }
+    }
+
+    fn add(&mut self, name: &'static str, render: impl FnOnce() -> String) {
+        if self.plan.wants(name) {
+            self.out.push((name, render()));
+        }
+    }
+
+    fn into_fields(self) -> Vec<(&'static str, String)> {
+        self.out
+    }
+}
+
 impl Annotation {
     /// The analysis flags of the segment (`flag::*`), 0 when the analysis is off.
     fn findings(&self) -> u16 {
@@ -834,24 +860,26 @@ impl Annotation {
         let pairs: &[crate::dns_match::Match] = self.reasm.as_ref().map_or(&[], |r| &r.pairs);
         // A note that only carries the matching fields is not a reassembly.
         let reasm = self.reasm.as_deref().filter(|r| !r.only_pairs);
-        let mut out: Vec<(&'static str, String)> = Vec::with_capacity(6);
-        out.push(("tcp.stream", self.stream.text()));
+        let mut out = Wanted::new(f);
+        out.add("tcp.stream", || self.stream.text());
         if self.show_seq {
-            out.push(("tcp.seq", self.seq.text()));
+            out.add("tcp.seq", || self.seq.text());
         }
         if let Some(n) = self.nxtseq {
-            out.push(("tcp.nxtseq", n.text()));
+            out.add("tcp.nxtseq", || n.text());
         }
         if self.show_ack {
-            out.push(("tcp.ack", self.ack.text()));
+            out.add("tcp.ack", || self.ack.text());
         }
         if self.analyze && self.show_analysis && self.ta.exists {
             self.analysis_fields(&mut out);
         }
         if let Some(r) = reasm {
-            out.extend(r.tcp.iter().cloned());
+            for (name, value) in &r.tcp {
+                out.add(name, || value.clone());
+            }
         }
-        out.retain(|(name, _)| f.wants(name));
+        let out = out.into_fields();
         // Right after the TCP fields: where the dissector said they end.
         let at = f.segment().map_or(f.0.len(), |s| s.at).min(f.0.len());
         let chain_at = f
@@ -936,7 +964,7 @@ impl Annotation {
         }
     }
 
-    fn analysis_fields(&self, out: &mut Vec<(&'static str, String)>) {
+    fn analysis_fields(&self, out: &mut Wanted<'_>) {
         use flag::{
             ACK_LOST_PACKET, DUPLICATE_ACK, FAST_RETRANSMISSION, KEEP_ALIVE, KEEP_ALIVE_ACK,
             LOST_PACKET, OUT_OF_ORDER, RETRANSMISSION, REUSED_PORTS, SPURIOUS_RETRANSMISSION,
@@ -945,83 +973,85 @@ impl Annotation {
         let ta = &self.ta;
         let one = || "1".to_string();
         if ta.frame_acked != 0 {
-            out.push(("tcp.analysis.acks_frame", ta.frame_acked.text()));
+            out.add("tcp.analysis.acks_frame", || ta.frame_acked.text());
             if ta.partial {
-                out.push(("tcp.analysis.partial_ack", one()));
+                out.add("tcp.analysis.partial_ack", one);
             }
             if ta.karn {
-                out.push(("tcp.analysis.ambiguous_ack", one()));
+                out.add("tcp.analysis.ambiguous_ack", one);
             }
             if ta.rtt != 0 {
-                out.push(("tcp.analysis.ack_rtt", rel_time(ta.rtt)));
+                out.add("tcp.analysis.ack_rtt", || rel_time(ta.rtt));
             }
         }
         if self.initial_rtt != 0 {
-            out.push(("tcp.analysis.initial_rtt", rel_time(self.initial_rtt)));
+            out.add("tcp.analysis.initial_rtt", || rel_time(self.initial_rtt));
         }
         if ta.bytes_in_flight != 0 {
-            out.push(("tcp.analysis.bytes_in_flight", ta.bytes_in_flight.text()));
-            out.push(("tcp.analysis.push_bytes_sent", ta.push_bytes_sent.text()));
+            out.add("tcp.analysis.bytes_in_flight", || ta.bytes_in_flight.text());
+            out.add("tcp.analysis.push_bytes_sent", || ta.push_bytes_sent.text());
         }
         if ta.flags == 0 {
             return;
         }
-        out.push(("tcp.analysis.flags", one()));
+        out.add("tcp.analysis.flags", one);
         if ta.flags & REUSED_PORTS != 0 {
-            out.push(("tcp.analysis.reused_ports", one()));
+            out.add("tcp.analysis.reused_ports", one);
         }
         if ta.flags & RETRANSMISSION != 0 {
-            out.push(("tcp.analysis.retransmission", one()));
+            out.add("tcp.analysis.retransmission", one);
             if ta.rto != 0 {
-                out.push(("tcp.analysis.rto", rel_time(ta.rto)));
-                out.push(("tcp.analysis.rto_frame", ta.rto_frame.text()));
+                out.add("tcp.analysis.rto", || rel_time(ta.rto));
+                out.add("tcp.analysis.rto_frame", || ta.rto_frame.text());
             }
         }
         if ta.flags & FAST_RETRANSMISSION != 0 {
-            out.push(("tcp.analysis.fast_retransmission", one()));
-            out.push(("tcp.analysis.retransmission", one()));
+            out.add("tcp.analysis.fast_retransmission", one);
+            out.add("tcp.analysis.retransmission", one);
         }
         if ta.flags & SPURIOUS_RETRANSMISSION != 0 {
-            out.push(("tcp.analysis.spurious_retransmission", one()));
-            out.push(("tcp.analysis.retransmission", one()));
+            out.add("tcp.analysis.spurious_retransmission", one);
+            out.add("tcp.analysis.retransmission", one);
         }
         if ta.flags & OUT_OF_ORDER != 0 {
-            out.push(("tcp.analysis.out_of_order", one()));
+            out.add("tcp.analysis.out_of_order", one);
         }
         if ta.flags & LOST_PACKET != 0 {
-            out.push(("tcp.analysis.lost_segment", one()));
+            out.add("tcp.analysis.lost_segment", one);
         }
         if ta.flags & ACK_LOST_PACKET != 0 {
-            out.push(("tcp.analysis.ack_lost_segment", one()));
+            out.add("tcp.analysis.ack_lost_segment", one);
         }
         if ta.flags & WINDOW_UPDATE != 0 {
-            out.push(("tcp.analysis.window_update", one()));
+            out.add("tcp.analysis.window_update", one);
         }
         if ta.flags & WINDOW_FULL != 0 {
-            out.push(("tcp.analysis.window_full", one()));
+            out.add("tcp.analysis.window_full", one);
         }
         if ta.flags & KEEP_ALIVE != 0 {
-            out.push(("tcp.analysis.keep_alive", one()));
+            out.add("tcp.analysis.keep_alive", one);
         }
         if ta.flags & KEEP_ALIVE_ACK != 0 {
-            out.push(("tcp.analysis.keep_alive_ack", one()));
+            out.add("tcp.analysis.keep_alive_ack", one);
         }
         if ta.dupack_num != 0 {
             if ta.flags & DUPLICATE_ACK != 0 {
-                out.push(("tcp.analysis.duplicate_ack", one()));
+                out.add("tcp.analysis.duplicate_ack", one);
             }
-            out.push(("tcp.analysis.duplicate_ack_num", ta.dupack_num.text()));
-            out.push(("tcp.analysis.duplicate_ack_frame", ta.dupack_frame.text()));
-            out.push(("tcp.analysis.duplicate_ack", one()));
+            out.add("tcp.analysis.duplicate_ack_num", || ta.dupack_num.text());
+            out.add("tcp.analysis.duplicate_ack_frame", || {
+                ta.dupack_frame.text()
+            });
+            out.add("tcp.analysis.duplicate_ack", one);
         }
         if ta.flags & ZERO_WINDOW_PROBE != 0 {
-            out.push(("tcp.analysis.zero_window_probe", one()));
+            out.add("tcp.analysis.zero_window_probe", one);
         }
         if ta.flags & ZERO_WINDOW != 0 {
-            out.push(("tcp.analysis.zero_window", one()));
+            out.add("tcp.analysis.zero_window", one);
         }
         if ta.flags & ZERO_WINDOW_PROBE_ACK != 0 {
-            out.push(("tcp.analysis.zero_window_probe_ack", one()));
+            out.add("tcp.analysis.zero_window_probe_ack", one);
         }
     }
 }
