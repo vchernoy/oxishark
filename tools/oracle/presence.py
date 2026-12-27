@@ -258,25 +258,40 @@ EXPECTED = {
 }
 
 
+def run(exe, path, args, env):
+    """Runs `exe -nr - args` with the capture on stdin: the Ubuntu tshark has an AppArmor profile
+    that denies reading a checkout by path (see tshark_table.run)."""
+    with open(path, "rb") as capture:
+        return subprocess.run(
+            [exe, "-nr", "-", *args],
+            stdin=capture,
+            capture_output=True,
+            text=True,
+            check=False,
+            env=env,
+        )
+
+
+def fail(what, r):
+    sys.exit(f"{what} failed ({r.returncode}):\n{r.stderr[-600:]}")
+
+
 def frames(exe, path, name, env):
-    r = subprocess.run(
-        [exe, "-nr", path, "-Y", name, "-Tfields", "-e", "frame.number"],
-        capture_output=True,
-        text=True,
-        check=False,
-        env=env,
-    )
-    return None if r.returncode else set(map(int, r.stdout.split()))
+    """The frames `-Y name` selects; None when the filter is not accepted (a tshark that cannot
+    run at all is an error)."""
+    r = run(exe, path, ["-Y", name, "-Tfields", "-e", "frame.number"], env)
+    if r.returncode:
+        if exe == "tshark" and "isn't a valid display filter" not in r.stderr:
+            fail(f"tshark -Y {name} on {path}", r)
+        return None
+    return set(map(int, r.stdout.split()))
 
 
 def listed(path):
-    out = subprocess.run(
-        ["tshark", "-nr", path, "-Tfields", "-e", "frame.protocols"],
-        capture_output=True,
-        text=True,
-        check=False,
-    ).stdout
-    return {n for line in out.splitlines() for n in line.split(":") if n}
+    r = run("tshark", path, ["-Tfields", "-e", "frame.protocols"], os.environ)
+    if r.returncode:
+        fail(f"tshark on {path}", r)
+    return {n for line in r.stdout.splitlines() for n in line.split(":") if n}
 
 
 def compare(args):
@@ -323,6 +338,8 @@ def main():
         ]
         results = list(pool.map(compare, jobs))
     compared, differing = 0, {}
+    if not results:
+        sys.exit("no protocol to compare: the corpus or tshark is missing")
     for path, name, result in results:
         if result is None or result is False:
             continue
@@ -344,6 +361,8 @@ def main():
     for key, entry in sorted(EXPECTED.items()):
         if expected(version, entry) is not None and key not in differing:
             bad.append(f"STALE {key[0]} {key[1]} (#{entry[0]}) no longer differs: remove it")
+    if compared == 0:
+        sys.exit("presence: no protocol/file pair could be compared")
     print(*bad, sep="\n")
     print(
         f"Presence: {compared} protocol/file pairs, {known} known differences, "
