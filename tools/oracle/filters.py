@@ -794,6 +794,7 @@ def fieldless_headers():
         (root.parent / "web/examples/bad.pcap", 109, "_ws.malformed"),
         (root.parent / "web/examples/bad.pcap", 110, "_ws.malformed"),
         (root.parent / "web/examples/bad.pcap", 111, "_ws.malformed"),
+        (root / "synthetic/link_fields.pcap", 14, "_ws.malformed"),
     ]
     for name, number, proto in (
         ("dns", 37, "ipv6"),

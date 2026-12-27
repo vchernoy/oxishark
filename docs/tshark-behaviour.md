@@ -4890,6 +4890,14 @@ last four bytes of a frame of 64 bytes or more are `eth.fcs`. A length of 0 or o
 no padding, trailer or FCS. The 4.2.2 rule that a non-zero byte inside the padding window turns the whole tail
 into a trailer applies as well.
 
+For the malformed filter, the [4.2.2 observation in #726](https://github.com/vchernoy/oxishark/issues/726#issuecomment-8100085011)
+includes frame 14 of `corpus/synthetic/link_fields.pcap`. Reproduce with
+`tshark -nr corpus/synthetic/link_fields.pcap -Y 'frame.number == 14 and _ws.malformed' -T fields -e frame.number`
+(expected `14`). The 100 payload bytes are all zero, including the IDP length.
+[Xerox Internet Transport Protocols, section 3](https://bitsavers.org/pdf/xerox/xns/standards/XSIS_028112-Internet_Transport_Protocols_198112.pdf#page=31)
+requires at least 30 bytes for the header. The lower bound comes from the specification;
+the observed example covers zero. This filter check does not change trailer extraction.
+
 ## An ICMP error that quotes a whole first IPv4 fragment (#888, #693)
 
 Observed on tshark 4.0.17, 4.2.2, 4.4.19, 4.6.4 and 4.6.10 with `tools/oracle/icmp.py` (every version alike). When the copy

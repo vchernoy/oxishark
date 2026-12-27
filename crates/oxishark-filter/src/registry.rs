@@ -5861,6 +5861,35 @@ mod presence_tests {
     }
 
     #[test]
+    fn idp_length_includes_the_fixed_header() {
+        let mut fields = Fields::default();
+        let mut data = [0u8; 114];
+        for (kind, len, cap, malformed) in [
+            (0x0600u16, 0u16, 114, true),
+            (0x0600, 29, 114, true),
+            (0x0600, 30, 114, false),
+            (0x0600, 100, 114, false),
+            (0x0600, 0, 17, false), // Only one length byte captured.
+            (0x0600, 30, 18, false),
+            (0x0601, 0, 114, false),
+        ] {
+            data[12..14].copy_from_slice(&kind.to_be_bytes());
+            data[16..18].copy_from_slice(&len.to_be_bytes());
+            let frame = Frame {
+                number: 1,
+                ts_sec: 0,
+                ts_nsec: 0,
+                orig_len: 114,
+                linktype: 1,
+                data: &data[..cap],
+            };
+            dissect_into(&frame, Compat::V42, &mut fields, false);
+            assert_eq!(protocol_present("_ws.malformed", &fields), malformed);
+            assert!(!fields.chain().contains(&"_ws.malformed"));
+        }
+    }
+
+    #[test]
     fn vlan_length_uses_the_wire_payload_after_the_tag() {
         let mut fields = Fields::default();
         let mut data = [0u8; 54];
