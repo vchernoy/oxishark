@@ -4,7 +4,11 @@
 
 use oxishark_wasm::Session;
 use serde_json::{Value, json};
-use std::{io::Write, path::Path, process::{Command, Output, Stdio}};
+use std::{
+    io::Write,
+    path::Path,
+    process::{Command, Output, Stdio},
+};
 
 fn command() -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_oxishark"));
@@ -14,7 +18,9 @@ fn command() -> Command {
 }
 
 fn fixture(name: &str) -> std::path::PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web/examples").join(name)
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../web/examples")
+        .join(name)
 }
 
 fn value(out: &Output) -> Value {
@@ -34,7 +40,10 @@ fn pipe(args: &[&str], bytes: &[u8]) -> Output {
 }
 
 fn machine(path: &Path, scope: &str) -> Value {
-    let result = command().args(["problems", path.to_str().unwrap(), "-Y", scope, "--json"]).output().unwrap();
+    let result = command()
+        .args(["problems", path.to_str().unwrap(), "-Y", scope, "--json"])
+        .output()
+        .unwrap();
     assert!(result.status.success(), "{result:?}");
     let v = value(&result);
     assert_eq!(v["analysis_complete"], true);
@@ -43,7 +52,13 @@ fn machine(path: &Path, scope: &str) -> Value {
 
 #[test]
 fn web_cli_and_exact_selector_frames_agree() {
-    for name in ["nxdomain.pcap", "retransmission.pcap", "teardown.pcap", "bad.pcap", "reassembly.pcap"] {
+    for name in [
+        "nxdomain.pcap",
+        "retransmission.pcap",
+        "teardown.pcap",
+        "bad.pcap",
+        "reassembly.pcap",
+    ] {
         let path = fixture(name);
         let mut web = Session::new(&std::fs::read(&path).unwrap()).unwrap();
         for scope in ["", "tcp", "frame.number >= 8 && (dns || tcp)"] {
@@ -51,7 +66,10 @@ fn web_cli_and_exact_selector_frames_agree() {
             assert_eq!(cli["scope"], scope);
             assert_eq!(cli["capture"]["frames"], web.frames());
             assert_eq!(cli["capture"]["read_status"], "complete");
-            assert!(web.stats_begin("problems", scope).starts_with("{\"ok\":true"));
+            assert!(
+                web.stats_begin("problems", scope)
+                    .starts_with("{\"ok\":true")
+            );
             while web.stats_progress()[2] == 0.0 {
                 assert!(web.stats_step(50) > 0);
             }
@@ -65,11 +83,35 @@ fn web_cli_and_exact_selector_frames_agree() {
                     assert_eq!(group[key], web_group[key], "{name} {scope} {key} {group}");
                 }
                 let selector = group["selector"].as_str().unwrap();
-                let result = command().args(["-n", "-r", path.to_str().unwrap(), "-Y", selector, "-T", "fields", "-e", "frame.number"]).output().unwrap();
-                assert!(result.status.success(), "{name} {scope} {selector} {result:?}");
-                let all: Vec<u64> = String::from_utf8(result.stdout).unwrap().lines().map(|s| s.parse().unwrap()).collect();
+                let result = command()
+                    .args([
+                        "-n",
+                        "-r",
+                        path.to_str().unwrap(),
+                        "-Y",
+                        selector,
+                        "-T",
+                        "fields",
+                        "-e",
+                        "frame.number",
+                    ])
+                    .output()
+                    .unwrap();
+                assert!(
+                    result.status.success(),
+                    "{name} {scope} {selector} {result:?}"
+                );
+                let all: Vec<u64> = String::from_utf8(result.stdout)
+                    .unwrap()
+                    .lines()
+                    .map(|s| s.parse().unwrap())
+                    .collect();
                 assert_eq!(group["count"], all.len(), "{name} {scope} {selector}");
-                assert_eq!(group["frames"], json!(all.iter().take(100).collect::<Vec<_>>()), "{name} {scope} {selector}");
+                assert_eq!(
+                    group["frames"],
+                    json!(all.iter().take(100).collect::<Vec<_>>()),
+                    "{name} {scope} {selector}"
+                );
                 assert_eq!(group["omitted_frames"], all.len().saturating_sub(100));
             }
         }
@@ -82,7 +124,10 @@ fn web_cli_and_exact_selector_frames_agree() {
     assert_eq!(*frames("dns-error"), json!([12]));
     let report = machine(&fixture("retransmission.pcap"), "frame.number >= 14");
     let groups = report["groups"].as_array().unwrap();
-    assert_eq!(groups.iter().find(|g| g["id"] == "retransmission").unwrap()["frames"], json!([14,19]));
+    assert_eq!(
+        groups.iter().find(|g| g["id"] == "retransmission").unwrap()["frames"],
+        json!([14, 19])
+    );
 }
 
 #[test]
@@ -112,19 +157,37 @@ fn sample_cap_stdin_gzip_partial_and_invalid_scope() {
     assert_eq!(report["capture"]["read_status"], "partial");
     assert_eq!(report["analysis_complete"], false);
     assert_eq!(report["capture"]["frames"], 15);
-    assert_eq!(report["groups"][0]["frames"], json!([4,8]));
+    assert_eq!(report["groups"][0]["frames"], json!([4, 8]));
     assert!(String::from_utf8_lossy(&cut.stderr).contains("cut short"));
-    let zero = pipe(&["problems", "-", "-Y", "frame.number > 99", "--json"], &bytes);
+    let zero = pipe(
+        &["problems", "-", "-Y", "frame.number > 99", "--json"],
+        &bytes,
+    );
     assert!(zero.status.success(), "{zero:?}");
     let v = value(&zero);
     assert_eq!(v["capture"]["scoped_frames"], 0);
     assert_eq!(v["analysis_complete"], true);
-    assert!(v["groups"].as_array().unwrap().iter().all(|g| g["count"] == 0));
+    assert!(
+        v["groups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|g| g["count"] == 0)
+    );
     for (flag, text) in [("--group", "no-such-group"), ("-Y", "no.such.field >")] {
-        let out = command().args(["problems", "no-such-file.pcap", flag, text, "--json"]).output().unwrap();
+        let out = command()
+            .args(["problems", "no-such-file.pcap", flag, text, "--json"])
+            .output()
+            .unwrap();
         assert!(!out.status.success());
         assert!(out.stdout.is_empty());
-        assert!(String::from_utf8_lossy(&out.stderr).contains(if flag == "-Y" { "invalid scope" } else { "unknown Problems group" }));
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains(if flag == "-Y" {
+                "invalid scope"
+            } else {
+                "unknown Problems group"
+            })
+        );
     }
     let text = pipe(&["problems", "-", "--group", "nxdomain"], &bytes);
     assert!(text.status.success());
@@ -134,8 +197,11 @@ fn sample_cap_stdin_gzip_partial_and_invalid_scope() {
 #[test]
 fn dropped_state_is_not_a_complete_result() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/samples/tcp_eviction.pcap");
-    let out = command().env("OXISHARK_MAX_FLOWS", "1")
-        .args(["problems", path.to_str().unwrap(), "--json"]).output().unwrap();
+    let out = command()
+        .env("OXISHARK_MAX_FLOWS", "1")
+        .args(["problems", path.to_str().unwrap(), "--json"])
+        .output()
+        .unwrap();
     assert!(out.status.success(), "{out:?}");
     let report = value(&out);
     assert_eq!(report["capture"]["read_status"], "complete");
@@ -146,20 +212,34 @@ fn dropped_state_is_not_a_complete_result() {
 
 #[test]
 fn pcapng_record_options_match_web_with_scoped_problems() {
-    let bytes = std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/samples/dns_basic.pcapng")).unwrap();
+    let bytes = std::fs::read(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/samples/dns_basic.pcapng"),
+    )
+    .unwrap();
     let mut web = Session::new(&bytes).unwrap();
     let scope = "frame.interface_id == 0";
     let out = pipe(&["problems", "-", "-Y", scope, "--json"], &bytes);
     assert!(out.status.success(), "{out:?}");
     let cli = value(&out);
-    assert!(web.stats_begin("problems", scope).starts_with("{\"ok\":true"));
+    assert!(
+        web.stats_begin("problems", scope)
+            .starts_with("{\"ok\":true")
+    );
     while web.stats_progress()[2] == 0.0 {
         assert!(web.stats_step(50) > 0);
     }
     let res: Value = serde_json::from_str(&web.stats_result()).unwrap();
-    for (g, w) in cli["groups"].as_array().unwrap().iter().zip(res["groups"].as_array().unwrap()) {
+    for (g, w) in cli["groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip(res["groups"].as_array().unwrap())
+    {
         assert_eq!(g["count"], w["count"]);
     }
     assert!(web.set_filter(scope).starts_with("{\"ok\":true"));
-    assert_eq!(cli["capture"]["scoped_frames"], web.scan(0, web.frames()).len());
+    assert_eq!(
+        cli["capture"]["scoped_frames"],
+        web.scan(0, web.frames()).len()
+    );
 }

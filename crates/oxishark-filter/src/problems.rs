@@ -206,7 +206,10 @@ impl Problems {
             .filter(|g| group.is_none_or(|id| id == g.id))
             .collect();
         if groups.is_empty() {
-            return Err(format!("unknown Problems group: {}", group.unwrap_or_default()));
+            return Err(format!(
+                "unknown Problems group: {}",
+                group.unwrap_or_default()
+            ));
         }
         let filters = groups
             .iter()
@@ -216,7 +219,12 @@ impl Problems {
             })
             .collect::<Result<Vec<_>, _>>()?;
         let counts = groups.iter().map(|_| Count::default()).collect();
-        Ok(Self { groups, filters, counts, example_limit })
+        Ok(Self {
+            groups,
+            filters,
+            counts,
+            example_limit,
+        })
     }
 
     /// The filters whose field requirements must be covered by the dissection plan.
@@ -277,7 +285,10 @@ mod tests {
         assert_eq!(count.examples.first(), Some(&1));
         assert_eq!(count.examples.last(), Some(&101));
         assert!(results.next().is_none());
-        assert_eq!(selector(group, " frame.number > 2 "), "(frame.number > 2) && (tcp.flags.reset == 1)");
+        assert_eq!(
+            selector(group, " frame.number > 2 "),
+            "(frame.number > 2) && (tcp.flags.reset == 1)"
+        );
         assert!(Problems::new(Compat::default(), Some("unknown"), 100).is_err());
     }
 }

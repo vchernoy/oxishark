@@ -42,7 +42,12 @@ impl<'a> Request<'a> {
                 _ => return Err(format!("unexpected or repeated argument {arg}")),
             }
         }
-        Ok(Self { path, scope: scope.unwrap_or_default(), group, json })
+        Ok(Self {
+            path,
+            scope: scope.unwrap_or_default(),
+            group,
+            json,
+        })
     }
 }
 
@@ -70,9 +75,15 @@ impl ResultData {
         let _ = write!(
             out,
             r#","capture":{{"frames":{},"scoped_frames":{},"read_status":"{}"}},"analysis_complete":{},"lost_state":{{"tcp_conversations":{},"pending_pings":{},"pending_dns":{},"udp_conversations":{},"ip_datagrams":{}}},"groups":["#,
-            self.frames, self.scoped, self.read_status, self.complete(),
-            self.lost.tcp_conversations, self.lost.pending_pings, self.lost.pending_dns,
-            self.lost.udp_conversations, self.lost.ip_datagrams
+            self.frames,
+            self.scoped,
+            self.read_status,
+            self.complete(),
+            self.lost.tcp_conversations,
+            self.lost.pending_pings,
+            self.lost.pending_dns,
+            self.lost.udp_conversations,
+            self.lost.ip_datagrams
         );
         for (i, (group, count)) in self.problems.results().enumerate() {
             if i != 0 {
@@ -96,7 +107,11 @@ impl ResultData {
                 }
                 let _ = write!(out, "{number}");
             }
-            let _ = write!(out, r#"],"omitted_frames":{}}}"#, count.frames - count.examples.len() as u64);
+            let _ = write!(
+                out,
+                r#"],"omitted_frames":{}}}"#,
+                count.frames - count.examples.len() as u64
+            );
         }
         out.extend(b"]}\n");
         out
@@ -110,20 +125,38 @@ impl ResultData {
             profile(compat),
             self.scoped,
             self.frames,
-            if scope.is_empty() { "all frames" } else { scope },
+            if scope.is_empty() {
+                "all frames"
+            } else {
+                scope
+            },
             self.read_status,
-            if self.complete() { "complete" } else { "incomplete" }
+            if self.complete() {
+                "complete"
+            } else {
+                "incomplete"
+            }
         );
         if self.scoped == 0 {
             let _ = writeln!(&mut out, "No frames in scope.");
         }
         for (group, count) in self.problems.results() {
             let _ = writeln!(
-                out, "{} {}: {} frames ({})\n  Selector: {}",
-                group.severity, group.id, count.frames, group.label, selector(group, scope)
+                out,
+                "{} {}: {} frames ({})\n  Selector: {}",
+                group.severity,
+                group.id,
+                count.frames,
+                group.label,
+                selector(group, scope)
             );
             if !count.examples.is_empty() {
-                let _ = writeln!(out, "  First frames: {:?} ({} omitted)", count.examples, count.frames - count.examples.len() as u64);
+                let _ = writeln!(
+                    out,
+                    "  First frames: {:?} ({} omitted)",
+                    count.examples,
+                    count.frames - count.examples.len() as u64
+                );
             }
         }
         out.extend(b"Groups can overlap; these are frame counts, not a total of distinct problem frames.\n");
@@ -173,12 +206,22 @@ pub(crate) fn command(args: &[String]) -> ExitCode {
     run(&request, problems, scope.as_ref(), compat)
 }
 
-fn run(request: &Request<'_>, problems: Problems, scope: Option<&Filter>, compat: Compat) -> ExitCode {
+fn run(
+    request: &Request<'_>,
+    problems: Problems,
+    scope: Option<&Filter>,
+    compat: Compat,
+) -> ExitCode {
     let mut reader = match super::cli_reader(request.path, false) {
         Ok(r) => r,
         Err(code) => return code,
     };
-    let plan = FieldPlan::all_but_unread(scope.into_iter().chain(problems.filters()).map(super::filter::plan));
+    let plan = FieldPlan::all_but_unread(
+        scope
+            .into_iter()
+            .chain(problems.filters())
+            .map(super::filter::plan),
+    );
     let mut flows = Flows::new(Prefs::default(), super::limits());
     flows.set_ip_defrag(true);
     flows.set_plan(plan.clone());
