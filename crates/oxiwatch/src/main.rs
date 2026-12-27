@@ -424,7 +424,12 @@ fn main() -> ExitCode {
         }
         Ok(Command::Interfaces) => return interfaces(),
         Err(e) => {
-            eprintln!("oxiwatch: {e}\n{USAGE}");
+            // The whole help only for a bare `oxiwatch`; after a mistake it would hide this line.
+            if args.is_empty() {
+                eprintln!("oxiwatch: {e}\n{USAGE}");
+            } else {
+                eprintln!("oxiwatch: {e}; see oxiwatch -h");
+            }
             return ExitCode::from(1);
         }
     };
