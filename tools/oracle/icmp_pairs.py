@@ -11,6 +11,7 @@ import random
 import socket
 import struct
 import subprocess
+import tempfile
 from pathlib import Path
 
 import tshark_table
@@ -212,8 +213,58 @@ def v6_cases():
     yield "quoted fragment", b"".join(part[:2] + [record(frame(b, a, 58, error), 200)])
 
 
-def check():
+def run_file(exe, args, path):
+    """Rows of a run over a file (`-2` cannot read the standard input)."""
+    return subprocess.run(
+        [exe, "-n", "-r", path, *args],
+        check=False,
+        capture_output=True,
+        env=tshark_table.our_env(),
+    ).stdout
+
+
+def two_pass():
+    """`icmp.resp_in` and `icmp.no_resp` need `-2`: the first pass pairs requests and replies."""
     count = 0
+    with tempfile.TemporaryDirectory() as folder:
+        path = os.path.join(folder, "case.pcap")
+        for v6 in (False, True):
+            proto = "icmpv6" if v6 else "icmp"
+            fields = [
+                "frame.number",
+                f"{proto}.resp_in",
+                f"{proto}.no_resp",
+                f"{proto}.resp_to",
+                f"{proto}.resptime",
+            ]
+            selected = [arg for name in fields for arg in ("-e", name)]
+            cases = [(f"sample {name}", HEADER + b"".join(p)) for name, p in sample(v6)]
+            cases += [(f"fragments {name}", HEADER + p) for name, p in fragments(v6)]
+            if v6:
+                cases += [(f"ipv6 {name}", HEADER + p) for name, p in v6_cases()]
+            for name, data in cases:
+                with open(path, "wb") as handle:
+                    handle.write(data)
+                modes = [
+                    ["-2", "-Tfields", *selected],
+                    ["-2", "-Tfields", *selected, "-Y", f"{proto}.resp_in"],
+                    ["-2", "-Tfields", *selected, "-Y", f"{proto}.no_resp"],
+                    ["-2", "-Tfields", *selected, "-Y", f"{proto}.resp_in == 2"],
+                    ["-2", "-T", "json", *selected],
+                    ["-2", "-T", "ek", *selected],
+                ]
+                for mode in modes:
+                    want, got = run_file("tshark", mode, path), run_file(CLI, mode, path)
+                    if want != got:
+                        raise SystemExit(
+                            f"two passes {name} {mode}: expected {want[:300]!r}, got {got[:300]!r}"
+                        )
+                count += 1
+    return count
+
+
+def check():
+    count = two_pass()
     selected = [
         arg
         for name in (
@@ -254,7 +305,7 @@ def check():
             count += 1
         expect("sweep", ["-Tfields", *selected], sweep(v6))
     version = tshark_table.our_env()["OXISHARK_COMPAT"]
-    print(f"ICMP pairs: {count} captures and 2 delay sweeps on {version}")
+    print(f"ICMP pairs: {count} captures (two passes included) and 2 delay sweeps on {version}")
 
 
 if __name__ == "__main__":

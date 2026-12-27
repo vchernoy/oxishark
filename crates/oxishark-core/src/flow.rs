@@ -1151,6 +1151,9 @@ pub struct Flows {
     map: HashMap<Key, Box<Conv>, BuildHasherDefault<Fx>>,
     /// Echo requests waiting for their replies.
     echoes: crate::stats::icmp::Pairs,
+    /// Second pass of `-2`: the frame of the reply to each echo request, as the first pass found
+    /// out (`icmp.resp_in`); `None` outside a two-pass run.
+    echo_answers: Option<std::sync::Arc<HashMap<u32, u32>>>,
     /// DNS requests waiting for their responses.
     dns: crate::dns_match::Pairs,
     /// Streams numbered so far (also those since dropped).
@@ -1200,6 +1203,7 @@ impl Flows {
             plan: FieldPlan::default(),
             limits,
             echoes: crate::stats::icmp::Pairs::new(limits.max_flows),
+            echo_answers: None,
             dns: crate::dns_match::Pairs::new(limits.max_flows),
             map: HashMap::default(),
             streams: 0,
@@ -1272,11 +1276,31 @@ impl Flows {
             .udp
             .filter(|_| note.is_done())
             .map(|h| self.udp.observe(&h, Self::nanos(fr)));
-        let echo = note
-            .echo
-            .filter(|_| note.is_done())
-            .and_then(|e| self.echoes.observe(fr, &e, f.compat().is_46()));
+        let echo = note.echo.filter(|_| note.is_done()).and_then(|e| {
+            let reply = self.echoes.observe(fr, &e, f.compat().is_46());
+            reply.or_else(|| self.answer_of(&e, number))
+        });
         Some(Note::fragment(note, udp, echo))
+    }
+
+    /// Second pass of `-2`: for the frame numbers of echo requests, the frame of the reply
+    /// (`icmp.resp_in`), as the first pass found out.
+    pub fn set_echo_answers(&mut self, frames: std::sync::Arc<HashMap<u32, u32>>) {
+        self.echo_answers = Some(frames);
+    }
+
+    /// What the first pass knew about the echo request `echo` in frame `number`.
+    fn answer_of(
+        &self,
+        echo: &crate::stats::icmp::Echo,
+        number: u32,
+    ) -> Option<crate::stats::icmp::Reply> {
+        let answers = self.echo_answers.as_ref()?;
+        let v6 = echo.request_of()?;
+        Some(crate::stats::icmp::Reply::request_side(
+            v6,
+            answers.get(&number).copied(),
+        ))
     }
 
     /// Second pass: for the frame numbers of fragments, the frame that completes their datagram
@@ -1407,9 +1431,10 @@ impl Flows {
             return Some(note);
         }
         if let Some(echo) = &f.5.echo {
-            return self
-                .echoes
-                .observe(fr, echo, f.compat().is_46())
+            let number = u32::try_from(fr.number).unwrap_or(u32::MAX);
+            let reply = self.echoes.observe(fr, echo, f.compat().is_46());
+            return reply
+                .or_else(|| self.answer_of(echo, number))
                 .map(Note::echo);
         }
         let dns_ends = f.dns_ends();

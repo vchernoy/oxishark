@@ -2090,6 +2090,23 @@ impl Options {
             || self.display_filter.as_deref().is_some_and(named)
     }
 
+    /// The run shows or filters on the reply to an echo request (`icmp.resp_in`, `icmp.no_resp`
+    /// and the `icmpv6` pair), which only a first pass can know.
+    pub(crate) fn wants_echo_answers(&self) -> bool {
+        let named = |text: &str| {
+            [
+                "icmp.resp_in",
+                "icmp.no_resp",
+                "icmpv6.resp_in",
+                "icmpv6.no_resp",
+            ]
+            .iter()
+            .any(|name| text.contains(name))
+        };
+        self.fields.iter().any(|name| named(name))
+            || self.display_filter.as_deref().is_some_and(named)
+    }
+
     pub(crate) fn udp_fragments(&self) -> bool {
         use oxishark_core::stats::Proto;
         if self.defrag.v4 == Some(false)

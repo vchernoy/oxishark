@@ -144,6 +144,17 @@ impl Note {
         }
     }
 
+    /// For an echo reply that found its request: the frame of the request (the first pass of
+    /// `-2` remembers it for `icmp.resp_in`).
+    #[must_use]
+    pub fn answered_request(&self) -> Option<u32> {
+        match self {
+            Self::Light(LightNote(Light::Echo(reply))) => reply.answered_request(),
+            Self::Fragment(note) => note.echo.as_ref().and_then(icmp::Reply::answered_request),
+            _ => None,
+        }
+    }
+
     /// The note only hides the upper layers of a whole first fragment quoted in an ICMP error; the
     /// frame itself is no fragment.
     #[must_use]
