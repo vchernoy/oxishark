@@ -116,6 +116,13 @@ impl Selection {
 fn validate(o: &Options, read: Option<&Filter>, display: Option<&Filter>) -> Result<(), ExitCode> {
     // The conversation table may run in the second pass for `tcp.reassembled_in`, when no read
     // filter makes the numbers differ from a single pass (#89).
+    if read.is_some() && (o.wants_tcp_reassembled_in() || o.wants_echo_answers()) {
+        eprintln!(
+            "oxishark: -2 cannot combine a read filter (-R) with tcp.reassembled_in, icmp.resp_in, \
+             icmp.no_resp or their icmpv6 forms; use -Y, or drop -R"
+        );
+        return Err(ExitCode::from(2));
+    }
     let tracked = read.is_none() && (o.wants_tcp_reassembled_in() || o.wants_echo_answers());
     if !matches!(o.format.as_deref(), Some("fields" | "json" | "ek"))
         || o.destination.is_some()

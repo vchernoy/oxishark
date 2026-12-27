@@ -30,6 +30,7 @@ from scapy.all import (
     raw,
 )
 
+M1, M2 = "02:00:00:00:00:01", "02:00:00:00:00:02"
 ROOT = Path(__file__).resolve().parents[2]
 CLI = os.getenv("OXISHARK", ROOT / "target/release/oxishark")
 
@@ -213,6 +214,49 @@ def v6_cases():
     yield "quoted fragment", b"".join(part[:2] + [record(frame(b, a, 58, error), 200)])
 
 
+GROUPS4 = [
+    "224.0.0.1",
+    "224.0.0.251",
+    "225.1.1.1",
+    "239.255.255.250",
+    "239.255.255.255",
+    "223.255.255.255",
+    "240.0.0.0",
+    "240.0.0.1",
+    "255.255.255.255",
+    "10.0.0.255",
+    "10.255.255.255",
+    "169.254.255.255",
+    "0.0.0.0",
+    "127.0.0.1",
+]
+GROUPS6 = ["ff02::1", "ff05::2", "ff0e::1", "ff02::1:ff00:1", "ff00::1", "fe80::1", "::1", "::"]
+
+
+def group_cases(v6):
+    """Echo requests to multicast, broadcast and other special destinations, alone and answered.
+
+    Multicast (IPv4 224.0.0.0/4, IPv6 ff00::/8) and the limited broadcast address never get
+    `no_resp` from tshark; the neighbours of those ranges do."""
+    src, other = ("fe80::5", "fe80::9") if v6 else ("10.0.0.5", "10.0.0.9")
+    for dst in GROUPS6 if v6 else GROUPS4:
+        for answered in (False, True):
+            frames = []
+            for seq in (1, 2):
+                ip = (IPv6 if v6 else IP)(src=src, dst=dst)
+                msg = (ICMPv6EchoRequest if v6 else ICMP)(id=7, seq=seq)
+                frames.append(bytes(Ether(src=M1, dst=M2) / ip / msg))
+                if answered and seq == 1:
+                    ip = (IPv6 if v6 else IP)(src=other, dst=src)
+                    msg = ICMPv6EchoReply(id=7, seq=seq) if v6 else ICMP(type=0, id=7, seq=seq)
+                    frames.append(bytes(Ether(src=M2, dst=M1) / ip / msg))
+            data = b"".join(
+                struct.pack("<IIII", 1, n * 1000, len(f), len(f)) + f
+                for n, f in enumerate(frames, 1)
+            )
+            yield f"to {dst}{' answered' if answered else ''}", data
+
+
 def run_file(exe, args, path):
     """Rows of a run over a file (`-2` cannot read the standard input)."""
     return subprocess.run(
@@ -240,6 +284,7 @@ def two_pass():
             selected = [arg for name in fields for arg in ("-e", name)]
             cases = [(f"sample {name}", HEADER + b"".join(p)) for name, p in sample(v6)]
             cases += [(f"fragments {name}", HEADER + p) for name, p in fragments(v6)]
+            cases += [(name, HEADER + p) for name, p in group_cases(v6)]
             if v6:
                 cases += [(f"ipv6 {name}", HEADER + p) for name, p in v6_cases()]
             for name, data in cases:

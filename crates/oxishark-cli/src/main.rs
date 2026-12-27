@@ -847,7 +847,7 @@ fn state_message(lost: &oxishark_core::LostState) -> String {
     add(
         lost.pending_pings,
         ("ping waiting for a reply", "pings waiting for a reply"),
-        "icmp.resp_to and icmp.resptime",
+        "icmp.resp_to, icmp.resptime, icmp.resp_in and icmp.no_resp",
         "OXISHARK_MAX_FLOWS",
     );
     add(
