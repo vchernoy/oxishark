@@ -693,6 +693,7 @@ impl HeaderPresence {
     const DHCP: u16 = 1 << 6;
     const AD: u16 = 1 << 7;
     const MALFORMED: u16 = 1 << 8;
+    const SHORT: u16 = 1 << 9;
 
     fn mark(&mut self, flag: u16) {
         self.0 |= flag;
@@ -709,6 +710,7 @@ impl HeaderPresence {
             "dhcp" => Self::DHCP,
             "ieee8021ad" => Self::AD,
             "_ws.malformed" => Self::MALFORMED,
+            "_ws.short" => Self::SHORT,
             _ => return false,
         };
         self.0 & flag != 0
@@ -3687,14 +3689,22 @@ fn icmp(d: &[u8], reported: Option<usize>, context: (bool, bool), f: &mut Fields
     });
     // tshark before 4.6.10 also unpacks an error quoted inside an error (`4|4|3`, to any depth); later
     // releases stop after one level and shows the rest as data.
-    if carries_packet && !quoted && !f.5.disabled && d.len() >= 8 {
-        f.5.io_skipped = quote_cut_short(
+    if carries_packet && !quoted && d.len() >= 8 {
+        let misses_tap = quote_cut_short(
             d.get(8..).unwrap_or_default(),
             reported.map(|r| r.saturating_sub(8)),
             v6,
             kind,
             f.compat(),
         );
+        if !f.5.disabled {
+            f.5.io_skipped = misses_tap;
+        }
+        // The snapshot can end inside the quote without a hierarchy exception (#726).
+        // An empty on-wire redirect or ICMPv6 error also skips the tap but is not a cut.
+        if misses_tap && reported.is_some_and(|n| n > d.len()) {
+            f.9.mark(HeaderPresence::SHORT);
+        }
     }
     if carries_packet && (!quoted || f.compat().follows_nested_errors()) {
         if let Some(inner) = d.get(8..).filter(|i| !i.is_empty()) {

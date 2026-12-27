@@ -236,7 +236,25 @@ def check(label, frames, v6, fields, options=()):
     print(f"{label}: {len(frames)} messages, {len(FILTERS) + 1} selections, identical rows")
 
 
+def check_short_quotes():
+    """The snapshot cuts the quoted IPv4 or IPv6 packet at every byte (#726)."""
+    data = (ROOT / "corpus/synthetic/edge_seed100.pcap").read_bytes()
+    expected = [*range(918, 946), *range(994, 1042)]
+    scope = (
+        "(frame.number >= 918 && frame.number <= 945) || "
+        "(frame.number >= 994 && frame.number <= 1041)"
+    )
+    args = ["-nr-", "-Y", f"({scope}) && _ws.short", "-Tfields", "-eframe.number"]
+    env = tshark_table.our_env()
+    for cmd in (["tshark"], [CLI], [CLI, "--reference"]):
+        result = subprocess.check_output([*cmd, *args], input=data, env=env)
+        if list(map(int, result.split())) != expected:
+            sys.exit(f"short ICMP quotes: {cmd} selected {result!r}")
+    print(f"ICMP quotes: {len(expected)} short frames match tshark with both evaluators")
+
+
 if __name__ == "__main__":
+    check_short_quotes()
     check("ICMP", gen_icmp.v4(), False, V4)
     # A quoted whole first fragment is dissected like any other quote without defragmentation.
     check("ICMP, no defragmentation", gen_icmp.v4(), False, V4, ["-o", "ip.defragment:FALSE"])
