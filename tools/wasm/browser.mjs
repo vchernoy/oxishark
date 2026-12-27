@@ -31,6 +31,7 @@ import { checkComposition, checkContrast, checkLegend, chipFiltersMatchColors } 
 import { checkScheme } from "./scheme.mjs";
 import { checkColumns, checkSummary } from "./columns.mjs";
 import { checkRules, checkRulesBig } from "./rules.mjs";
+import { checkWorkspace } from "./workspace.mjs";
 
 const root = resolve(fileURLToPath(import.meta.url), "../../..");
 const require = createRequire(import.meta.url);
@@ -908,6 +909,7 @@ async function checkSaveFallbacks(browser, base) {
 const server = await serve(0);
 const browser = await chromium.launch();
 try {
+  if (examples) await checkWorkspace(browser, `http://127.0.0.1:${server.address().port}/`, root, shotDir);
   for (const c of cases) {
     const page = await browser.newPage({ viewport: { width: 1280, height: 700 }, deviceScaleFactor: 1 });
     await page.addInitScript(() => localStorage.setItem("oxishark.preset", "all"));
