@@ -185,6 +185,7 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
   let draft = null;
   /** The combined alerts that are open, by their cells. */
   const openParts = new Set();
+  let libraryOpen = false;
   let noticeSeq = 0; // id of the last notices request
   let timer = 0;
 
@@ -296,6 +297,8 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
   function reset(isOpen, partial = false) {
     open = isOpen;
     incomplete = partial;
+    libraryOpen = false;
+    noticeSeq++;
     range = null;
     resetRange.hidden = true;
     $("stats-scope").textContent = "";
@@ -394,6 +397,7 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
 
   function draw() {
     const { data, ms } = shown;
+    libraryOpen = $("alert-library")?.open ?? libraryOpen;
     body.replaceChildren();
     draw_scope();
     body.dataset.key = shown.key ?? ""; // for tests: which pass the table on screen is for
@@ -657,6 +661,11 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
   /** Asks the worker for the notices of the rules that are on (the pass is finished). */
   function askNotices() {
     $("log-cli")?.remove();
+    // Keep the editors available while the worker runs, but retire old results immediately.
+    if (tab === "alerts") {
+      $("alert-results")?.remove();
+      note.textContent = "Evaluating rules…";
+    }
     shown.notices = null;
     send({ type: "stats-notices", id: ++noticeSeq, off: rulesOff.join("\n"), on: rulesOn.join("\n"), custom: customRules, lists: listFiles.filter((f) => customRules.includes(f.name)), library: !shown.library });
   }
@@ -673,10 +682,14 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
       note.textContent = "evaluating the rules...";
       return;
     }
+    let builtins = 0;
+    let examples = 0;
     const rules = el("fieldset", { className: "metric rules", id: "alert-rules" }, el("legend", { textContent: "Rules" }));
     for (const r of shown.library ?? []) {
       const builtin = r.source === "built-in";
       const on = builtin ? !rulesOff.includes(r.key) : rulesOn.includes(r.key);
+      if (on && builtin) builtins++;
+      if (on && !builtin) examples++;
       const box = el("input", { type: "checkbox", checked: on, value: r.key });
       box.addEventListener("change", () => {
         if (builtin) {
@@ -702,7 +715,8 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
         el("label", { title: r.about }, box, ` ${r.source} / ${r.name}`), " ",
         el("span", { className: "hint alert-count", textContent: hint }), " ", edit,
         on && missing.length ? el("div", { className: "err alert-needs", textContent: `Needs the example ${missing.join(", ")}, which is off.` }) : "",
-        el("div", { className: "hint alert-about", textContent: r.about })));
+        el("div", { className: "hint alert-about", textContent: r.about }),
+        el("details", {}, el("summary", { textContent: "Rule definition" }), el("pre", { textContent: r.text }))));
     }
     const text = el("textarea", { id: "alert-custom", rows: 6, spellcheck: false, value: draft ?? customRules, placeholder: "rule My::Many_Rejected {\n    where conn_state == REJ\n    group id.orig_h\n    above 3\n}", "aria-label": "Your rules" });
     const apply = el("button", { type: "button", id: "alert-apply", textContent: "Apply" });
@@ -714,16 +728,20 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
     });
     const own = el("details", { id: "alert-own", open: Boolean((draft ?? customRules).trim()) || listFiles.length > 0 || listErrors.length > 0 || !result.ok },
       el("summary", { textContent: "My rules (the oxiwatch --rules format, docs/oxiwatch.md)" }), mineCards(), text, el("p", { className: "bar" }, apply, " ", listPicker()));
-    const head = el("div", {}, rules, own);
+    const profile = shown.library ? `${builtins} built-in, ${examples} example${builtins ? " (built-ins use low thresholds)" : ""}` : "Library unavailable";
+    const summary = el("summary", { textContent: `Rules · ${profile}${customRules.trim() ? " + My rules" : ""}` });
+    const library = el("details", { id: "alert-library", open: libraryOpen }, summary,
+      el("p", { className: "hint", textContent: "Built-in rules use low thresholds for short captures. For busy networks, review the example thresholds before enabling them." }), rules);
     if (!result.ok) {
       note.textContent = result.message;
       note.className = "err";
-      body.replaceChildren(head);
+      body.replaceChildren(library, own);
       return;
     }
     const view = noticeView(result);
     const noteAt = NOTICE_COLUMNS.findIndex(([, name]) => name === "note");
     note.textContent = result.rows.length ? `${result.rows.length.toLocaleString("en-US")} alerts from ${shown.data.rows.length.toLocaleString("en-US")} connections in ${time}` : "No alerts.";
+    if (incomplete) note.textContent += " Capture or analysis may be incomplete.";
     if (result.remark) note.textContent += ` Note: ${result.remark}.`;
     const idx = order(view);
     const tbody = el("tbody");
@@ -759,9 +777,10 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     });
-    const bar = el("p", { className: "bar" }, download, " ", el("span", { className: "hint", textContent: "Rules use the logs for the selected scope. Click an alert to show the packets it counted." }), logCliHint("notice"));
+    const bar = el("p", { className: "bar" }, download, " ", el("span", { className: "hint", textContent: "Click an alert to inspect the packets it counted. A rule match alone does not establish an incident." }), logCliHint("notice"));
     const wrap = el("div", { className: "scroll", tabIndex: 0, role: "region", "aria-label": title }, table);
-    body.replaceChildren(head, bar, wrap, more(idx.length, upto, draw) ?? "");
+    const results = el("div", { id: "alert-results" }, wrap, more(idx.length, upto, draw) ?? "", bar);
+    body.replaceChildren(library, results, own);
   }
 
   /** The "combined" button of an alert over others or of a sequence: shows what is behind it, under it. */

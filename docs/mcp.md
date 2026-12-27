@@ -14,21 +14,27 @@ It is not in the release archives yet. Build it with Rust:
 cargo install --locked --git https://github.com/vchernoy/oxishark oxishark-mcp
 ```
 
+The `--root` folder must exist before the server starts. It can be empty. Choose a folder whose captures, including those in subfolders, you want the client to read.
+
 **Claude Code:**
 
 ```bash
+mkdir -p ~/captures
 claude mcp add captures -- oxishark-mcp --root ~/captures
 ```
 
 In PowerShell on Windows, put the `--` in quotes and write `$HOME` instead of `~`:
 
 ```powershell
+New-Item -ItemType Directory -Force -Path "$HOME\captures" | Out-Null
 claude mcp add captures '--' oxishark-mcp --root $HOME\captures
 ```
 
 Without the quotes PowerShell takes the `--` away when `claude` is the script that npm installs, and the answer is `error: unknown option '--root'`.
 Windows PowerShell 5.1 passes `~` on as it is, and the server then finds no such folder. In `cmd` it is
 `claude mcp add captures -- oxishark-mcp --root "%USERPROFILE%\captures"`. `claude mcp list` tells whether the server connects.
+
+If Claude Code reports `CONNECTION_CLOSED`, run `oxishark-mcp --root ~/captures call` in a terminal with the same folder path (use `$HOME\captures` in PowerShell). This checks the root and lists the tools. If the folder is missing, the terminal shows the path error. Create the folder and reconnect.
 
 **Claude Desktop** (`claude_desktop_config.json`) and other clients with a configuration of this form; paths have to be written out in full:
 
@@ -50,7 +56,7 @@ Then ask, for example: "What happened in scan.pcap? Which ports are open, and wh
 
 | Option | |
 |---|---|
-| `--root <folder>` | the folder with the captures (needed); the folders below it count too |
+| `--root <folder>` | an existing folder with the captures (required); the folders below it count too |
 | `--timeout <seconds>` | the time for reading a capture in one call, 60 unless given; the answer then has what was read until there |
 | `--max-mib <MiB>` | the same as a size, after decompression, 65536 unless given |
 | `call <tool> <json>` | answers one call and exits: `oxishark-mcp --root web/examples call summary '{"capture": "portscan.pcap"}'` |

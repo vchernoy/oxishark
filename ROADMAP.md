@@ -1,8 +1,44 @@
 # Roadmap
 
-The principle for everything below: **every feature is verified the same way**. Take the same file and
-the same flags, run `tshark` and `oxishark`, compare the output. A divergence is a bug (or a deliberate difference
-recorded in `docs/tshark-behaviour.md`). The agreement threshold in `make oracle` only goes up.
+Start with [#961](../../issues/961) for current priorities, linked tasks and acceptance checks.
+[Milestones 1–3](../../issues/339) are complete. The release baseline is
+[0.1.0](https://github.com/vchernoy/oxishark/releases/tag/v0.1.0).
+The repository describes `main`. Check the release and hosted build separately before
+relying on a feature. The order below reflects dependencies, with no release dates implied.
+
+## After 0.1.0
+
+A useful first investigation starts with a question, identifies the packets behind the answer
+and gives another analyst a way to reproduce it without receiving the original capture.
+
+1. **Make results trustworthy (P1).** Keep stale logs distinguishable from new output
+   ([#963](../../issues/963)). Show which frames and rules contributed to an alert
+   ([#964](../../issues/964), [#932](../../issues/932)). Emit completed live HTTP
+   transactions promptly ([#941](../../issues/941)). Keep malformed and truncated
+   input visible across clients ([#726](../../issues/726)).
+2. **Reproduce one investigation (P2).** Open the DNS errors exercise
+   ([#970](../../issues/970)), find NXDOMAIN replies 4, 8 and 16, and reproduce the
+   packet selection from the terminal ([#969](../../issues/969)). Explain how the
+   [OxiWatch](docs/oxiwatch.md) rule and its input scope affect the alert
+   ([#1028](../../issues/1028)). Publish tested DNS, TLS and JSON guides through the
+   [task index](../../issues/974) using the same examples ([#1045](../../issues/1045)).
+3. **Verify privacy and sharing (P2).** Check the [standalone analyzer](docs/wasm.md#verify-local-processing)
+   against a published checksum for the same build and test it offline ([#62](../../issues/62)).
+   Review sensitive data in the exact packet selection before saving original bytes
+   ([#1044](../../issues/1044)). For a report, agree on [metadata redaction](../../issues/989)
+   before shipping browser and CLI exports ([#882](../../issues/882), [#983](../../issues/983)).
+4. **Measure the same workflow (P2).** Compare shipped binaries with matching source
+   ([#975](../../issues/975)), exercise large captures ([#976](../../issues/976))
+   and repeat the investigation on independent inputs ([#1029](../../issues/1029)).
+   The [read-only MCP server](docs/mcp.md) runs from source. Verify its frame citations
+   against the CLI ([#984](../../issues/984)) and track distribution in [#782](../../issues/782).
+
+For protocol work, see [parsing coverage](#next-parsing-coverage) and the
+[compatibility matrix](docs/compatibility.md). Compare supported TShark behavior on
+the same input with the same flags. Record deliberate differences in
+[the behavior notes](docs/tshark-behaviour.md). The agreement threshold in
+`make oracle` only goes up. Test browser workflows against known frames, including
+offline use and incomplete input.
 
 ## Done
 
@@ -51,7 +87,7 @@ recorded in `docs/tshark-behaviour.md`). The agreement threshold in `make oracle
 ## Next: parsing coverage
 
 1. **Stage 1: HTTP/1.1**, the rest of reassembly (`tcp.reassembled_in`, #89, and port 443, #90). The conversation table, TCP reassembly of HTTP and `-z conv,tcp` exist now (#31, #27).
-2. TLS over UDP ([#902](../../issues/902)), and decryption with a key log file ([#49](../../issues/49)).
+2. DTLS ([#902](../../issues/902)), cleartext HTTP/2 ([#985](../../issues/985)) and observable QUIC headers ([#986](../../issues/986)) can progress independently. Track the separate key log work in [#49](../../issues/49).
 
 ## tshark-compatible flags and output formats
 
@@ -64,7 +100,7 @@ to complex. For every step the check is a comparison with `tshark` on the whole 
 | 1 (done) | `-r file` | reading pcap/pcapng, exit codes and error messages on corrupt files | tshark prints a warning about root to stderr |
 | 2 (done) | `-T fields -e field ...` | byte-for-byte comparison of stdout | the simplest format: values as strings, an empty cell for absent fields |
 | 3 (done) | `-E header=y`, `separator=`, `occurrence=f\|l\|a`, `aggregator=`, `quote=` | same, across the option matrix | we already use `header=y`, `occurrence=a`, `aggregator=\|`; check the rest |
-| 4 (done) | `-c N`, `-n`, `-q` | same | `-n` disables name resolution, and we have none |
+| 4 (done) | `-c N`, `-n`, `-q` | same | `-n` disables name resolution |
 | 5 (partly done) | `-o key:value` (first `tcp.desegment_tcp_streams`, `ip.defragment`, `tcp.relative_sequence_numbers`) | same, with each value | the oracle currently calls tshark with a set of such options; we must do the same |
 | 6 (reference and optimized evaluator done) | `-Y expr` (display filter), `--reference` | the set of frame numbers that pass (`tools/oracle/filters.py`) | own engine, crate `oxishark-filter` ([#35](../../issues/35)): the reference evaluator first, then the optimized one (closures, benchmarked against an `enum`, `docs/benchmarks.md`); lazy dissection done (`docs/benchmarks.md`), adaptive ordering measured and not needed |
 | 7 (selected fields done; full trees open, [#77](../../issues/77)) | `-T json` | comparison after normalization (see below) | values as strings; **duplicate keys** (`ip.addr`, `tcp.port`); keys with free text (`"Queries"`, `"GET / HTTP/1.1\r\n"`) |
@@ -82,13 +118,11 @@ text and compare nested fields named like `protocol.field`.
   grows along with the implementation. A format with no implemented fields counts as "uncovered", not "wrong".
 - Each step adds a line to `make oracle` with a threshold and a test on garbage arguments (the CLI must
   not panic).
-- The tshark version is pinned (currently 4.2.2, as in Ubuntu 24.04). When the version changes, revisit
-  `docs/tshark-behaviour.md`.
+- Record the reference version with each comparison. See the [version profiles](docs/tshark-versions.md).
 
 ## Later
 
 - A differential fuzzing mode against tshark (the `cargo-fuzz` targets for the dissectors and file readers exist, see `CONTRIBUTING.md`).
-- An MCP server for agents (open a file, summary, list of streams, search by filter, show a packet).
 - WebAssembly plugins shared by the CLI and the browser ([#613](../../issues/613), design stage).
 
 ## Out of scope
@@ -98,7 +132,7 @@ A capture engine of its own, editing packets and Lua plugins; the reasons are in
 
 ## Work plan (GitHub issues)
 
-The order and completion criteria are in the issues. Closed issues are marked.
+This table records the original implementation sequence. For current work, use [#961](../../issues/961).
 
 | # | Track | Order |
 |---|---|---|
@@ -109,6 +143,6 @@ The order and completion criteria are in the issues. Closed issues are marked.
 | [#9](../../issues/9) | Memory profiling against tshark | after #8 (closed) |
 | [#10](../../issues/10) | Fuzzing (cargo-fuzz) | independent (closed) |
 | [#11](../../issues/11) | Release on crates.io, English README | after #6, #7 (closed) |
-| [#12](../../issues/12) | Research: parallel parsing by connection | separate, when nobody is changing the code: after #6, #7, #8 |
+| [#12](../../issues/12) | Research: parallel parsing by connection | separate, when nobody is changing the code: after #6, #7, #8 (closed) |
 | [#13](../../issues/13) | Research: plugin system | after the main tracks (closed) |
 | [#18](../../issues/18) | Research: what beats tshark in the AI era, see [`docs/research/ai-era.md`](docs/research/ai-era.md) | owner's decision (closed) |

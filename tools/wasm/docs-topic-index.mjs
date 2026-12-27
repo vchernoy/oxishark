@@ -48,7 +48,7 @@ export function topicIndex(pages) {
       const terms = keywords(plain(rendered.slice(heading.index, end)));
       return `<li><a href="${escape(output + "#" + heading[2])}">${escape(plain(heading[3]))}</a>${terms.length ? ` — ${terms.map(term => `<code>${escape(term)}</code>`).join(", ")}` : ""}</li>`;
     });
-    return `<h2>${pageLink}</h2>${alias ? `<p>${escape(alias)}</p>` : ""}\n<ul>\n${entries.join("\n")}\n</ul>`;
+    return `<section><h2>${pageLink}</h2>${alias ? `<p>${escape(alias)}</p>` : ""}\n<ul>\n${entries.join("\n")}\n</ul></section>`;
   });
   const html = blocks.join("\n");
   if (Buffer.byteLength(html, "utf8") > MAX_BYTES) throw Error("documentation topic index exceeds 512 KiB");

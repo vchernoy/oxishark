@@ -663,6 +663,8 @@ main { flex-direction:column; }
   #names input[type=checkbox] { width: 24px; height: 24px; }
 }
 /* Alerts tab: the rule library and My rules. */
+#alert-rules, #alert-rules details { min-width: 0; max-width: 100%; }
+#alert-rules pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 #alert-rules .rule { flex: 1 1 100%; margin: 2px 0; }
 #alert-rules .rule.idle > label { opacity: .7; }
 #alert-rules .alert-about { margin: 0 0 4px 22px; }
