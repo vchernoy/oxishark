@@ -90,6 +90,20 @@ node tools/wasm/browser.mjs corpus/synthetic/tcp_http.pcap shot.png   # needs pl
 node tools/wasm/browser.mjs --examples shots/   # clicks every example button, saves a screenshot of each in shots/
 ```
 
+To compare workspace layouts, run the same `--examples` command on each
+revision with separate screenshot directories. In CI, look in
+`web-examples-shots/` in the `web` artifact. Match entries in `workspace.json`
+and the corresponding PNGs by mode, viewport and state. Each starts from
+a fresh Summary view of `varied.pcap` with no display filter, first with the
+packet list alone and then with frame 1 open. The served page and offline
+standalone HTML are measured separately at 1280×720, 1366×768 and 390×844.
+
+`firstRowTop` is the distance from the top of the screen to the first fully
+visible packet. `fullRows` excludes clipped rows and extra rows rendered
+outside the scroll area. Compare `listHeight`, `rowHeight` and
+`inspectorHeight` (the details and bytes panes) alongside the row count
+to see where space was gained. All dimensions are in CSS pixels.
+
 `check.mjs` runs Wasm in Node on every `corpus/**/*.pcap[ng]` and compares the table with the output of
 `oxishark table` row by row, cell by cell, through `parse_capture` and through `Session.streaming()` with chunks of
 1, 7, 64 and 4096 bytes and 1 MiB (plus every truncation point of the small files, rows and warning) (32 files, 1619 frames in the repository; with `corpus/generated`

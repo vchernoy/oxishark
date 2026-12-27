@@ -1,0 +1,112 @@
+// #1052: measure the same fresh Summary view before and after toolbar changes.
+import assert from "node:assert/strict";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+
+// Runs in the page. The list renders overscan rows and a partial last row.
+// Count only populated packets that fit vertically inside both clipping boxes.
+function measure() {
+  const viewport = document.getElementById("viewport");
+  const start = viewport.getBoundingClientRect().top + viewport.clientTop;
+  const top = Math.max(0, start);
+  const bottom = Math.min(innerHeight, start + viewport.clientHeight);
+  const rows = Array.from(viewport.querySelectorAll("#rows .r"), row => ({
+    frame: row.firstElementChild.textContent,
+    box: row.getBoundingClientRect(),
+  })).filter(({ frame, box }) => frame && box.height > 0 && box.top >= top && box.bottom <= bottom);
+  return {
+    firstFrame: rows[0]?.frame,
+    firstRowTop: rows[0]?.box.top,
+    rowHeight: rows[0]?.box.height,
+    fullRows: rows.length,
+    listHeight: Math.max(0, bottom - top),
+    inspectorHeight: document.getElementById("panes").getBoundingClientRect().height,
+    pageOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  };
+}
+
+export async function checkWorkspace(browser, server, root, shotDir) {
+  const base = `http://127.0.0.1:${server.address().port}/`;
+  const results = [];
+  const standalone = pathToFileURL(join(root, "web/pkg/oxishark.html")).href;
+  for (const [width, height] of [[1280, 720], [1366, 768], [390, 844]]) {
+    for (const offline of [false, true]) {
+      const mode = offline ? "standalone" : "served";
+      const mobile = width === 390;
+      const page = await browser.newPage({
+        viewport: { width, height }, deviceScaleFactor: 1, isMobile: mobile, hasTouch: mobile, offline,
+      });
+      const requests = [];
+      const record = request => requests.push(request.url);
+      try {
+        await page.goto(offline ? standalone : base);
+        await page.waitForFunction(() => !document.getElementById("offline").hidden);
+        // Start after service worker installation. Page events alone omit
+        // worker-owned requests, and CSP can block a fetch before dispatch.
+        await page.evaluate(() => {
+          window.blockedDirectives = [];
+          document.addEventListener("securitypolicyviolation", event => {
+            window.blockedDirectives.push(event.effectiveDirective);
+          });
+        });
+        server.on("request", record);
+        page.context().on("request", request => {
+          if (!request.url().startsWith("blob:")) requests.push(request.url());
+        });
+        assert.ok(await page.isHidden("#grid"));
+        await page.locator('[data-example="varied.pcap"]').press("Enter");
+        await page.waitForFunction(() => document.getElementById("displayed").textContent === "531 of 531 displayed"
+          && document.querySelector("#grid.summary #rows .r .c")?.textContent === "1");
+        assert.ok(await page.isHidden("#welcome"));
+        assert.equal(await page.inputValue("#filter"), "");
+
+        for (const state of ["packets", "inspector"]) {
+          if (state === "inspector") {
+            await page.locator("#viewport").press("Enter");
+            await page.waitForSelector("#fields button", { state: "attached" });
+            assert.equal(await page.textContent("#details-title"), "Frame 1");
+          }
+          // Let the inspector resize and the virtual list redraw before the snapshot.
+          await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+          const metrics = await page.evaluate(measure);
+          const name = `workspace-${mode}-${width}x${height}-${state}`;
+          console.log(`[${name}] ${JSON.stringify(metrics)}`);
+          results.push({ mode, width, height, state, ...metrics });
+          if (shotDir) await page.screenshot({ path: join(shotDir, name + ".png") });
+          assert.equal(metrics.pageOverflow, 0, name);
+          assert.equal(metrics.firstFrame, "1", name);
+          assert.equal(metrics.inspectorHeight > 0, state === "inspector", name);
+        }
+
+        // Browsing samples and backing out must preserve the open inspection.
+        await page.locator("#open-more").press("Enter");
+        assert.ok(await page.isVisible("#pick"));
+        await page.keyboard.press("Escape");
+        assert.equal(await page.evaluate(() => document.activeElement.id), "open-more");
+        assert.ok(await page.isHidden("#welcome"));
+        assert.ok(await page.isVisible("#details"));
+        assert.equal(await page.textContent("#details-title"), "Frame 1");
+        await page.locator("#viewport").press("Escape");
+        assert.ok(await page.isHidden("#details"));
+
+        // A picked file can have a much longer name than a built-in example.
+        await page.locator("#close").press("Enter");
+        await page.waitForSelector("#pick");
+        const name = "long-capture-name-".repeat(8) + ".pcap";
+        await page.setInputFiles("#file", {
+          name, mimeType: "application/octet-stream", buffer: readFileSync(join(root, "web/examples/varied.pcap")),
+        });
+        await page.waitForSelector("#grid.summary #rows .r .c");
+        assert.equal(await page.textContent("#capture-name"), name);
+        assert.equal((await page.evaluate(measure)).pageOverflow, 0, name);
+        assert.deepEqual(await page.evaluate(() => window.blockedDirectives), []);
+        assert.deepEqual(requests, []);
+      } finally {
+        server.off("request", record);
+        await page.close();
+      }
+    }
+  }
+  if (shotDir) writeFileSync(join(shotDir, "workspace.json"), JSON.stringify(results, null, 2) + "\n");
+}
