@@ -328,6 +328,19 @@ impl Store {
     }
 
     fn dissect_record(&self, plan: &FieldPlan, i: usize, fr: &Frame<'_>, taps: bool) -> Fields {
+        self.dissect_taps(plan, i, fr, taps, false)
+    }
+
+    /// Like [`Store::dissect_record`]; `datagrams` keeps the defragmentation of the index for the
+    /// taps too (the protocol hierarchy shows the datagram under the frame that completes it).
+    fn dissect_taps(
+        &self,
+        plan: &FieldPlan,
+        i: usize,
+        fr: &Frame<'_>,
+        taps: bool,
+        datagrams: bool,
+    ) -> Fields {
         let packet = self.packets.get(i).unwrap_or_default();
         let mut f = Fields::default();
         plan.extract_with_flags(
@@ -342,7 +355,7 @@ impl Store {
             .metas
             .get(i)
             .and_then(|m| self.notes.get(m.note))
-            .filter(|a| !(taps && a.is_datagram()))
+            .filter(|a| !(taps && !datagrams && a.is_datagram()))
         {
             a.apply(&mut f);
         }
