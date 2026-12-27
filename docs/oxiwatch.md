@@ -297,8 +297,11 @@ On the captures in this repository 2699 of 2731 rows select exactly the frames t
   header, for example).
 
 An alert or a `dhcp.log` row of several connections selects the packets of all of them. The ranges of
-connections on the same endpoints are in one list: `frame.number in {21..25, 26}`. For more than 1000
-connections the filter has only the addresses and ports, as it would become too long.
+connections on the same endpoints are in one list, for example `frame.number in {21..25, 26}`.
+For more than 1,000 distinct connections the browser uses a single set of frame numbers to stay
+within the display filter's operator limit. It combines consecutive frames into ranges and leaves
+gaps for unrelated packets and packets excluded from the statistics pass. Each reassembled datagram
+contributes the frame that completed it. This selection is specific to the current capture.
 
 ## dns.log
 
