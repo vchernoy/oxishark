@@ -3589,7 +3589,7 @@ fn icmp(d: &[u8], reported: Option<usize>, context: (bool, bool), f: &mut Fields
             f.5.echo = Some(crate::stats::icmp::Echo::new(pair, ty, sum, id, seq));
         }
     }
-    if let (true, false, Some(kind @ 133..=137), false) = (v6, quoted, kind, f.thrown()) {
+    if let (true, Some(kind @ 133..=137), false) = (v6, kind, f.thrown()) {
         icmp::neighbor_options(d, reported.unwrap_or(d.len()), kind, f);
     }
     let carries_packet = kind.is_some_and(|t| {
