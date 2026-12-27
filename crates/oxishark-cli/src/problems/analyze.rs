@@ -19,8 +19,13 @@ pub(crate) fn command(args: &[String]) -> ExitCode {
         );
     }
     let request = match Request::parse(args) {
-        Ok(request) if request.scope.is_empty() && request.group.is_none()
-            && !args.iter().any(|arg| arg == "-Y") => request,
+        Ok(request)
+            if request.scope.is_empty()
+                && request.group.is_none()
+                && !args.iter().any(|arg| arg == "-Y") =>
+        {
+            request
+        }
         _ => {
             eprintln!("oxishark: analyze needs one capture file and optional --json");
             return ExitCode::from(2);
@@ -89,7 +94,8 @@ impl Overview {
         }
         // The browser Connections pass uses statistics taps, and does not apply
         // the datagram note which is appropriate for the packet display filter.
-        self.log_plan.extract_record(frame, compat, &mut self.log_fields, true, None, Some(info));
+        self.log_plan
+            .extract_record(frame, compat, &mut self.log_fields, true, None, Some(info));
         if let Some(note) = note.filter(|note| !note.is_datagram()) {
             note.apply(&mut self.log_fields);
         }
@@ -128,10 +134,15 @@ impl Overview {
         };
         let mut out = Vec::new();
         if json {
-            let _ = write!(out,
+            let _ = write!(
+                out,
                 r#"{{"schema_version":"1","kind":"analyze","compat":"{}","scope":"whole capture","analysis_complete":{},"capture":{{"frames":{},"read_status":"{}","captured_bytes":"{}","timed_frames":{},"duration_status":"{}","span_ns":"#,
-                profile(compat), data.complete() && counts.is_some(),
-                data.frames, data.read_status, self.facts.bytes(), self.facts.timed_frames(),
+                profile(compat),
+                data.complete() && counts.is_some(),
+                data.frames,
+                data.read_status,
+                self.facts.bytes(),
+                self.facts.timed_frames(),
                 duration_status
             );
             if let Some(span) = self.facts.span_ns() {
@@ -149,22 +160,33 @@ impl Overview {
             }
             out.extend_from_slice(b"},\"connections\":");
             if let Some(counts) = counts {
-                let _ = write!(out,
+                let _ = write!(
+                    out,
                     r#"{{"status":"complete","connections":{},"tcp_connections":{},"failed_attempts":{}}}"#,
-                    counts.connections, counts.tcp_connections, counts.failed_attempts);
+                    counts.connections, counts.tcp_connections, counts.failed_attempts
+                );
             } else {
-                let _ = write!(out,
+                let _ = write!(
+                    out,
                     r#"{{"status":"unavailable","reason":"{}","connections":null,"tcp_connections":null,"failed_attempts":null}}"#,
-                    self.unavailable);
+                    self.unavailable
+                );
             }
-            out.extend_from_slice(b",\"notices\":{\"status\":\"unsupported\",\"count\":null},\"problems\":");
+            out.extend_from_slice(
+                b",\"notices\":{\"status\":\"unsupported\",\"count\":null},\"problems\":",
+            );
             out.extend(data.render_json("", compat));
             out.extend_from_slice(b"}\n");
         } else {
-            let _ = writeln!(out,
+            let _ = writeln!(
+                out,
                 "Capture: {} frames, {} captured bytes\nRead: {}; time: {} ({} timed frames)",
-                data.frames, self.facts.bytes(), data.read_status, duration_status,
-                self.facts.timed_frames());
+                data.frames,
+                self.facts.bytes(),
+                data.read_status,
+                duration_status,
+                self.facts.timed_frames()
+            );
             if let Some(span) = self.facts.span_ns() {
                 let _ = writeln!(out, "Observed duration: {span} ns");
             }
@@ -173,13 +195,17 @@ impl Overview {
                 let _ = writeln!(out, "  {name}: {count}");
             }
             if let Some(counts) = counts {
-                let _ = writeln!(out,
+                let _ = writeln!(
+                    out,
                     "Connections: {} ({} TCP, {} failed TCP attempts)",
-                    counts.connections, counts.tcp_connections, counts.failed_attempts);
+                    counts.connections, counts.tcp_connections, counts.failed_attempts
+                );
             } else {
                 let _ = writeln!(out, "Connections unavailable: {}", self.unavailable);
             }
-            out.extend_from_slice(b"Notices: not evaluated. Failed TCP attempts do not prove packet loss.\n");
+            out.extend_from_slice(
+                b"Notices: not evaluated. Failed TCP attempts do not prove packet loss.\n",
+            );
             out.extend(data.render_text("", compat));
         }
         out
@@ -197,7 +223,10 @@ mod tests {
         let bytes = include_bytes!("../../../../web/examples/nxdomain.pcap");
         let mut reader = CaptureReader::new(Cursor::new(bytes)).unwrap();
         let (frame, info) = reader.next_record().unwrap().unwrap();
-        let mut overview = Overview { frames: LOG_FRAMES, ..Overview::default() };
+        let mut overview = Overview {
+            frames: LOG_FRAMES,
+            ..Overview::default()
+        };
         overview.observe(&frame, &info, &Fields::default(), None, Compat::default());
         assert!(overview.logs.is_none());
         assert_eq!(overview.unavailable, "connection input budget exceeded");
