@@ -207,11 +207,11 @@ def records(frames, v6):
     return bytes(out)
 
 
-def check(label, frames, v6, fields, options=()):
+def check(label, frames, v6, fields, options=(), filters=FILTERS):
     data = records(frames, v6)
     env = tshark_table.our_env()
     columns = ["frame.number", "frame.cap_len", "frame.len", *known(fields)]
-    for expr in ["", *FILTERS]:
+    for expr in ["", *filters]:
         args = ["-nr", "-", *options, "-Tfields", "-Eaggregator=|", "-Eoccurrence=a"]
         args += [f"-e{name}" for name in columns]
         if expr:
@@ -233,7 +233,7 @@ def check(label, frames, v6, fields, options=()):
                     where = f"frame {cells[0].decode()} (captured {cells[1].decode()})"
                     sys.exit(f"{label} differs for {expr!r} in {where}:\n" + "\n".join(names))
             sys.exit(f"{label} differs for {expr!r}: {len(a)} against {len(b)} rows")
-    print(f"{label}: {len(frames)} messages, {len(FILTERS) + 1} selections, identical rows")
+    print(f"{label}: {len(frames)} messages, {len(filters) + 1} selections, identical rows")
 
 
 def check_short_quotes():

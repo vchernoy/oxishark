@@ -2645,20 +2645,77 @@ fn esp_header(data: &[u8], f: &mut Fields) {
     }
 }
 
-// RFC 4302 section 2. The first two fields appear together. Report
-// only the fixed numeric header, without processing any protected data.
-fn authentication_header(data: &[u8], f: &mut Fields) {
+/// The authentication headers in front of the protocol they protect: what follows them, or `None`
+/// when one is cut short. A quoted packet shows only the fields of the first.
+fn ah_chain<'a>(
+    mut proto: u8,
+    mut payload: &'a [u8],
+    mut reported: Option<usize>,
+    quoted: bool,
+    v6: bool,
+    f: &mut Fields,
+) -> Option<(u8, &'a [u8], Option<usize>)> {
+    // An empty payload behind an IPv4 header selects nothing; behind IPv6 it is malformed.
+    let mut inside = v6;
+    while proto == 51 && !quoted {
+        f.proto("ah");
+        if inside && !f.check((payload.len(), reported.unwrap_or(payload.len())), 2) {
+            return None;
+        }
+        inside = true;
+        let (next, size) = authentication_header(payload, reported, true, f)?;
+        proto = next;
+        payload = payload.get(size..).unwrap_or_default();
+        reported = reported.map(|r| r.saturating_sub(size));
+    }
+    Some((proto, payload, reported))
+}
+
+// RFC 4302 section 2. The first two fields appear together. The header is
+// `(length + 2) * 4` bytes: the fixed twelve and the integrity check value, and the
+// protocol it names follows. Returns that protocol and the size of the header when the
+// payload is to be dissected next (not in a quote); a header cut short throws.
+fn authentication_header(
+    data: &[u8],
+    reported: Option<usize>,
+    chain: bool,
+    f: &mut Fields,
+) -> Option<(u8, usize)> {
+    let sizes = (data.len(), reported.unwrap_or(data.len()));
+    if chain && sizes.1 > 0 && !f.check(sizes, 2) {
+        return None;
+    }
     let (Some(next), Some(length)) = (byte(data, 0), byte(data, 1)) else {
-        return;
+        return None;
     };
     f.set("ah.next_header", next);
     f.set("ah.length", length);
+    if let Some(reserved) = slice(data, 2, 2) {
+        f.set_text("ah.reserved", || hex_text(reserved));
+    }
     if let Some(spi) = be32(data, 4) {
         f.set_text("ah.spi", || hex_number(spi, 8));
     }
     if let Some(seq) = be32(data, 8) {
         f.set("ah.sequence", seq);
     }
+    if !chain {
+        return None;
+    }
+    // The fixed twelve bytes are read whatever the length says; a header announced as shorter
+    // overlaps the start of the payload (length 0) and has an empty check value.
+    let size = (usize::from(length) + 2) * 4;
+    if let Some(icv) = slice(data, 12, size.saturating_sub(12)) {
+        // An empty byte string reads <MISSING> in `-T fields`.
+        f.set_text("ah.icv", || {
+            if icv.is_empty() {
+                "<MISSING>".to_string()
+            } else {
+                hex_text(icv)
+            }
+        });
+    }
+    f.check(sizes, size.max(12)).then_some((next, size))
 }
 
 fn ipv4_taps(d: &[u8], rem: usize, hl: usize, quoted: bool, total: Option<u16>, f: &mut Fields) {
@@ -3021,6 +3078,11 @@ fn ipv4_upper<'a>(
     quoted: bool,
     f: &mut Fields,
 ) -> Option<(&'a [u8], usize, bool)> {
+    let outer = proto;
+    let (proto, payload, reported) = ah_chain(proto, payload, reported, quoted, false, f)?;
+    if outer == 51 && proto == 17 && !more_fragments && !quoted {
+        check_udp_length(payload, reported, false, f);
+    }
     match proto {
         0 | 43 | 44 | 60 if !quoted && reported.is_some_and(|n| n > 0) => {
             if more_fragments && whole {
@@ -3055,7 +3117,7 @@ fn ipv4_upper<'a>(
             if !quoted {
                 f.proto("ah");
             }
-            authentication_header(payload, f);
+            authentication_header(payload, reported, false, f);
         }
         50 if header && reported.is_some_and(|n| n > 0) => {
             if !quoted {
@@ -3080,7 +3142,15 @@ fn ipv4_upper<'a>(
         89 => ospf_header(payload, quoted, f),
         112 => vrrp_header(payload, quoted, f),
         132 => sctp_header(payload, quoted, f),
-        _ if !quoted => ip_other(proto, payload.len(), reported.unwrap_or(0), f),
+        // Behind an authentication header a cut payload of such a protocol is not a short frame.
+        _ if !quoted => {
+            let rep = if outer == 51 {
+                payload.len()
+            } else {
+                reported.unwrap_or(0)
+            };
+            ip_other(proto, payload.len(), rep, f);
+        }
         _ => {}
     }
     None
@@ -3568,6 +3638,11 @@ fn ipv6_upper<'a>(
     icmp_presence: bool,
     f: &mut Fields,
 ) -> Option<(&'a [u8], usize, bool)> {
+    let outer = nh;
+    let (nh, payload, reported) = ah_chain(nh, payload, reported, quoted, true, f)?;
+    if outer == 51 && nh == 17 && !quoted {
+        check_udp_length(payload, reported, true, f);
+    }
     match nh {
         4 | 41 => return Some((payload, reported?, nh == 41)),
         47 => {
@@ -3580,7 +3655,7 @@ fn ipv6_upper<'a>(
             if !quoted {
                 f.proto("ah");
             }
-            authentication_header(payload, f);
+            authentication_header(payload, reported, false, f);
         }
         50 if !past_end => {
             if !quoted {
@@ -3597,7 +3672,7 @@ fn ipv6_upper<'a>(
         ),
         17 => udp(payload, reported, (true, quoted), f),
         58 => {
-            if icmp_presence {
+            if icmp_presence || (outer == 51 && payload.is_empty()) {
                 f.9.mark(HeaderPresence::ICMPV6);
             }
             icmp(payload, reported, (quoted, fragmented), f, true);
@@ -3606,7 +3681,14 @@ fn ipv6_upper<'a>(
         89 => ospf_header(payload, quoted, f),
         112 => vrrp_header(payload, quoted, f),
         132 => sctp_header(payload, quoted, f),
-        _ if !quoted => ip_other(nh, payload.len(), reported.unwrap_or(0), f),
+        _ if !quoted => {
+            let rep = if outer == 51 {
+                payload.len()
+            } else {
+                reported.unwrap_or(0)
+            };
+            ip_other(nh, payload.len(), rep, f);
+        }
         _ => {}
     }
     None
@@ -4891,7 +4973,12 @@ mod ah_tests {
         let header = [59, 4, 0, 0, 0, 0, 0, 1, 255, 255, 255, 255];
         for end in 0..=header.len() {
             let mut fields = Fields::default();
-            authentication_header(header.get(..end).unwrap_or_default(), &mut fields);
+            authentication_header(
+                header.get(..end).unwrap_or_default(),
+                None,
+                false,
+                &mut fields,
+            );
             assert_eq!(fields.get("ah.next_header"), (end >= 2).then_some("59"));
             assert_eq!(fields.get("ah.length"), (end >= 2).then_some("4"));
             assert_eq!(fields.get("ah.spi"), (end >= 8).then_some("0x00000001"));
