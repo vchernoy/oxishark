@@ -13,7 +13,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { repeatedEndpoint } from "./alert-fixtures.mjs";
 import { serve } from "./serve.mjs";
 
@@ -141,18 +141,7 @@ async function checkScope(page, file) {
   assert.equal(await page.inputValue("#stats-scope-choice"), "whole", "alerts start on the whole input");
   assert.match(await scope(), /^Scope: whole input$/);
   assert.deepEqual(await names(), ["DNS::NXDOMAIN_Storm"], "the full log has one storm");
-  assert.match(await page.textContent("#alert-library > summary"), /3 built-in, 0 example/);
-  assert.equal(await page.isVisible("#alert-rules"), false);
-  assert.ok(await page.$eval("#stats-table tbody tr", row => {
-    const rect = row.getBoundingClientRect();
-    return rect.height > 0 && rect.top >= 0 && rect.bottom <= innerHeight;
-  }), "the first notice fits before scrolling");
-  await showLibrary(page);
-  const dns = page.locator("#alert-rules .rule").filter({ has: page.locator("input[value='DNS::NXDOMAIN_Storm']") });
-  await dns.locator("summary").click();
-  assert.match(await dns.locator("pre").innerText(), /above\s+2\b/);
-  assert.match(await dns.locator("pre").innerText(), /window\s+60s/);
-  await page.click("#alert-library > summary");
+  await checkDnsRule(page);
   assert.equal(await page.textContent("#log-cli code"), command);
   // A filter does not change the whole-input pass (no new count), and the scope line says so.
   await page.fill("#filter", requests);
@@ -216,6 +205,21 @@ async function checkScope(page, file) {
   assert.match(await page.textContent("#log-cli"), /incomplete/);
   assert.match(await page.textContent("#stats-note"), /incomplete/);
   console.log(`[${browserName}] scope: whole input keeps the storm under a request filter, matching frames drop it (as oxiwatch on the requests)`);
+}
+
+async function checkDnsRule(page) {
+  assert.match(await page.textContent("#alert-library > summary"), /3 built-in, 0 example/);
+  assert.equal(await page.isVisible("#alert-rules"), false);
+  assert.ok(await page.$eval("#stats-table tbody tr", row => {
+    const rect = row.getBoundingClientRect();
+    return rect.height > 0 && rect.top >= 0 && rect.bottom <= innerHeight;
+  }), "the first notice fits before scrolling");
+  await showLibrary(page);
+  const dns = page.locator("#alert-rules .rule").filter({ has: page.locator("input[value='DNS::NXDOMAIN_Storm']") });
+  await dns.locator("summary").press("Enter");
+  assert.match(await dns.locator("pre").innerText(), /above\s+2\b/);
+  assert.match(await dns.locator("pre").innerText(), /window\s+60s/);
+  await page.locator("#alert-library > summary").press("Enter");
 }
 
 async function showLibrary(page) {
@@ -435,6 +439,43 @@ async function checkPhone(browser, file) {
   }
 }
 
+// The file:// build must include the capture, rule library and worker. Use
+// the real example button and keyboard selection, without a local server.
+async function checkStandalone(browser) {
+  const page = await browser.newPage({ offline: true, viewport: { width: 1280, height: 720 } });
+  const url = pathToFileURL(join(root, "web/pkg/oxishark.html")).href;
+  const requests = [];
+  page.on("request", request => {
+    if (request.url() !== url && !request.url().startsWith("blob:")) requests.push(request.url());
+  });
+  page.on("pageerror", e => fail("standalone Alerts page error", String(e)));
+  try {
+    await page.goto(url);
+    await page.click('[data-example="nxdomain.pcap"]');
+    await page.waitForSelector("#grid .r");
+    await alerts(page);
+    assert.equal(await page.textContent("#stats-scope"), "Scope: whole input");
+    assert.deepEqual((await rowsOf(page)).map(([name]) => name), ["DNS::NXDOMAIN_Storm"]);
+    await checkDnsRule(page);
+    await page.locator("#stats-table tbody tr").press("Enter");
+    assert.deepEqual(await shownFrames(page, 6), [3, 4, 7, 8, 15, 16]);
+
+    const filter = "dns.flags.response == 0";
+    await page.fill("#filter", filter);
+    await page.press("#filter", "Escape");
+    await alerts(page);
+    await redrawn(page, () => page.selectOption("#stats-scope-choice", "matching"));
+    assert.equal(await page.getAttribute("#stats-body", "data-key"), "conn|" + filter);
+    assert.match(await page.textContent("#stats-note"), /^No alerts\./);
+    assert.deepEqual(await rowsOf(page), []);
+    assert.ok(await page.isDisabled("#notice-download"));
+    assert.deepEqual(requests, []);
+    console.log(`[${browserName}] standalone offline: built-in DNS rule, six evidence frames, requests-only empty result`);
+  } finally {
+    await page.close();
+  }
+}
+
 let failed = false;
 const fail = (msg, extra) => { failed = true; console.log(`FAIL ${msg}`, extra ?? ""); };
 const server = await serve(0);
@@ -467,6 +508,7 @@ try {
   await checkCombined(page, join(root, "web/examples/portscan.pcap"));
   await page.close();
   await checkPhone(browser, join(root, "web/examples/portscan.pcap"));
+  await checkStandalone(browser);
 } finally {
   await browser.close();
   server.close();
