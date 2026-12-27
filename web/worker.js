@@ -734,7 +734,8 @@ self.onmessage = async ({ data }) => {
       const { json, colors } = rowsOf(data.indices, data.colors);
       // Only viewport rows need timing provenance. Exports keep the raw cells.
       const timed = data.id >= 0 ? Uint8Array.from(data.indices, i => Number(session.has_timestamp(i))) : null;
-      self.postMessage({ type: "rows", id: data.id, indices: data.indices, json, colors, timed, ver: data.ver });
+      const epochs = data.id >= 0 && data.needEpoch ? Array.from(data.indices, i => session.reference_epoch(i)) : null;
+      self.postMessage({ type: "rows", id: data.id, indices: data.indices, json, colors, timed, epochs, ver: data.ver });
     }
   } catch (e) {
     self.postMessage({ type: "error", message: String(e?.message ?? e) });

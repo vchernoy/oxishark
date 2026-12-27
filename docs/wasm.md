@@ -536,6 +536,13 @@ with a short list. Choosing a different time format in Summary opens All fields.
   `ip.addr`), **Add** them, move them up or down, remove them. **Short list** picks a set that suits a phone (frame
   number, time, length, addresses and ports); **Reset to every field** clears the custom list and opens All fields. At most 32 columns. The
   details panel has a **+ column** button on every field line. The first field added from the default starts the short list.
+- **Time reference.** Select a packet (or focus the list and press Enter, then use the arrow keys).
+  Choose **Set time reference** in the details pane. **Summary** uses its time column for signed
+  offsets (Δt). **Custom** and **All fields** add a temporary **Time from reference** column
+  on the left, even if you omit or format the epoch field. The banner identifies the reference frame
+  and its original timestamp. A dash means the packet has no verified timestamp.
+  Filtering out the reference frame keeps the same zero. **Reset time reference** or opening a
+  capture clears it. The offset is display-only and never enters saved layouts, CSV, JSON or packet exports.
 - **Time format.** The time column (`frame.time_epoch`) defaults to nine fractional digits. Choose
   `e` to use each packet's recorded precision or `r` for seconds since the first timestamp.
   `d` measures time since the preceding packet, including hidden packets. `dd` uses the preceding

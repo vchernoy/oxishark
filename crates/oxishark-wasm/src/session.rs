@@ -1325,6 +1325,17 @@ impl Session {
         matches!(meta.precision, Some(0..=9)) && meta.ts_nsec < 1_000_000_000
     }
 
+    /// Original epoch for a viewport row when its layout omits or formats the time field.
+    /// Read the index directly, without changing the exported cells or rereading the frame.
+    #[must_use]
+    pub fn reference_epoch(&self, index: u32) -> Option<String> {
+        if !self.has_timestamp(index) {
+            return None;
+        }
+        let meta = self.store.metas.get(index as usize)?;
+        Some(format!("{}.{:09}", meta.ts_sec, meta.ts_nsec))
+    }
+
     /// Present fields of one zero-based frame as [layer, name, values] triples.
     /// In spooled mode pass its captured bytes from the range given by locate.
     #[must_use]
@@ -1399,10 +1410,25 @@ mod tests {
     }
 
     #[test]
+    fn reference_epoch_ignores_column_layout() {
+        let mut data = capture();
+        // First record in a little-endian microsecond pcap.
+        data[24..28].copy_from_slice(&42u32.to_le_bytes());
+        data[28..32].copy_from_slice(&123u32.to_le_bytes());
+        let mut s = Session::from_bytes(&data).unwrap();
+        assert!(s.set_time_format("r"));
+        assert_eq!(s.reference_epoch(0).as_deref(), Some("42.000123000"));
+        s.set_columns("frame.number");
+        assert_eq!(s.reference_epoch(0).as_deref(), Some("42.000123000"));
+    }
+
+    #[test]
     fn reference_timestamp_requires_known_timing() {
         let s = Session::from_bytes(&capture()).unwrap();
         assert!(s.has_timestamp(0)); // Epoch zero in the fixture.
         assert!(!s.has_timestamp(2));
+        assert_eq!(s.reference_epoch(0).as_deref(), Some("0.000000000"));
+        assert_eq!(s.reference_epoch(2), None);
 
         let mut restored = Session::spooled();
         let mut header = [0u8; SPOOL_HDR];
@@ -1418,6 +1444,9 @@ mod tests {
         assert!(!restored.has_timestamp(0));
         assert!(!restored.has_timestamp(1));
         assert!(!restored.has_timestamp(2));
+        for i in 0..3 {
+            assert_eq!(restored.reference_epoch(i), None);
+        }
     }
 
     #[test]
