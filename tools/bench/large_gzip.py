@@ -33,6 +33,7 @@ DST = socket.inet_aton("198.51.100.2")
 SIZES = {
     "smoke": 100_000,
     "regular-smoke": 1_000_000,
+    "clipped-smoke": 1_000_000,
     "weekly": 1_000_000_000,
     "1": 1_000_000_000,
     "5": 5_000_000_000,
@@ -40,11 +41,15 @@ SIZES = {
 KNOWN_HASHES = {
     "smoke": "f174c6db2eb60b01fb727bff0091ccd55194597f112648d7fde74f321b9e8f76",
     "regular-smoke": "60cbf0198b0cb909b2150fab0c474d42cd9191e680f9ed5ba7a01e4ecbd03b1f",
+    "clipped-smoke": "3a6bd088f4f8a1e9e8b190d4cf5b80fc7897301db6c209149897ea012b3d7031",
     "weekly": "7cfb8c3175518f12eeb92914fa6e44bb95249b3fb20de5b6cbb1a63137f8def5",
     "1": "aae774b6b65b98b146d7f152a0c706dc0f6c5b5ca07da0e3f71a51d7af36cbe3",
     "5": "c5662a688a82f6591b5e0fe9fae7ed4b9fb3487bcd88a68ada1b951c3bfaddf5",
 }
 BASE_FIELDS = ["frame.number", "frame.len", "ip.proto"]
+SMOKE_SIZES = ("smoke", "regular-smoke", "clipped-smoke")
+LEGACY_RELEASE = "oxishark 0.1.0 (31cc28b2dd50)"
+LOST_COUNTERS = ("tcp_conversations", "pending_pings", "pending_dns", "udp_conversations")
 
 
 def checksum(data):
@@ -308,12 +313,100 @@ def check_rows(oxi_path, ref_path, packet_count, fields):
     }
 
 
+def is_count(value):
+    return type(value) is int and value >= 0
+
+
+def validate_summary(data, packet_count, require_lost_state):
+    """Separate bounded display clipping from input totals, omitted data and lost flow state.
+
+    The v0.1.0 legacy summary reports only TCP evictions; absent modern counters
+    are explicitly unavailable. The modern/default path must report every
+    required counter, and any extra counters are retained and validated too.
+    """
+    if not isinstance(data, dict):
+        return {"malformed_summary": True}, ["summary is not an object"]
+    failures = []
+    result = {
+        name: data.get(name)
+        for name in (
+            "schema_version",
+            "flow_evictions",
+            "omitted_tcp_frames",
+            "omitted_udp_datagrams",
+            "truncated",
+            "capture",
+            "event_count",
+        )
+    }
+    if result["schema_version"] != "1":
+        failures.append("unknown or missing summary schema")
+    for name in ("flow_evictions", "omitted_tcp_frames", "omitted_udp_datagrams"):
+        value = result[name]
+        if not is_count(value) or value != 0:
+            failures.append(f"{name} is missing, invalid or nonzero")
+    capture = result["capture"]
+    expected_totals = {
+        "frames": packet_count,
+        "wire_bytes": packet_count * PACKET_BYTES,
+        "captured_bytes": packet_count * PACKET_BYTES,
+    }
+    result["input_totals_match_fixture"] = isinstance(capture, dict) and all(
+        is_count(capture.get(key)) and capture[key] == value
+        for key, value in expected_totals.items()
+    )
+    if not result["input_totals_match_fixture"]:
+        failures.append("summary input frame/byte totals do not match the fixture")
+
+    lost = data.get("lost_state")
+    if "lost_state" not in data and not require_lost_state:
+        result["lost_state"] = dict.fromkeys(LOST_COUNTERS)
+        result["lost_state"]["tcp_conversations"] = result["flow_evictions"]
+        result["lost_state_availability"] = "legacy_tcp_only"
+        result["lost_state_unavailable"] = list(LOST_COUNTERS[1:])
+    else:
+        reported = lost if isinstance(lost, dict) else {}
+        missing = [name for name in LOST_COUNTERS if name not in reported]
+        result["lost_state"] = {**dict.fromkeys(LOST_COUNTERS), **reported}
+        result["lost_state_availability"] = "full" if not missing else "incomplete"
+        result["lost_state_unavailable"] = missing
+        if not isinstance(lost, dict) or missing:
+            failures.append("modern lost_state object/counters missing or invalid")
+        for name, value in reported.items():
+            if not is_count(value) or value != 0:
+                failures.append(f"lost_state.{name} is invalid or nonzero")
+        if reported.get("tcp_conversations") != result["flow_evictions"]:
+            failures.append("lost_state.tcp_conversations disagrees with flow_evictions")
+
+    event_count = result["event_count"]
+    events = data.get("events")
+    shown = len(events) if isinstance(events, list) else None
+    result["displayed_events"] = shown
+    result["clipped_events"] = None
+    if not is_count(event_count) or shown is None or event_count < shown:
+        failures.append("missing or inconsistent event_count/events")
+    else:
+        clipped = event_count - shown
+        result["clipped_events"] = clipped
+        omissions = (result["omitted_tcp_frames"], result["omitted_udp_datagrams"])
+        if all(is_count(value) for value in omissions):
+            expected_truncated = bool(clipped or any(omissions))
+            if result["truncated"] is not expected_truncated:
+                failures.append("truncated flag inconsistent with event clipping/data omissions")
+    return result, failures
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--oxishark", required=True)
     parser.add_argument("--tshark", default="tshark")
     parser.add_argument(
         "--expected-tshark", help="Fail if the reference version changes (weekly baseline)"
+    )
+    parser.add_argument(
+        "--require-lost-state",
+        action="store_true",
+        help="Require all modern lost-state counters, regardless of release banner",
     )
     parser.add_argument("--binary-source", default="explicit local binary")
     parser.add_argument("--reference-package", default="not supplied")
@@ -375,6 +468,12 @@ def main():
             )
         os.environ["OXISHARK_COMPAT"] = series
         report["compatibility_profile"] = series
+        require_lost_state = (
+            args.require_lost_state or report["versions"]["oxishark"] != LEGACY_RELEASE
+        )
+        report["summary_profile"] = (
+            "modern-required" if require_lost_state else "v0.1.0-legacy-allowed"
+        )
         oxi, oxi_ambiguous = registry(args.oxishark, os.environ)
         ref, ref_ambiguous = registry(args.tshark, os.environ)
         report["registry"] = {
@@ -391,13 +490,13 @@ def main():
         }
         if not set(BASE_FIELDS + ["tcp.stream"]) <= (oxi.keys() & ref.keys()):
             raise RuntimeError("one or more selected fields are not registered by both tools")
-        for size in dict.fromkeys(["smoke", "regular-smoke", *args.sizes]):
+        for size in dict.fromkeys([*SMOKE_SIZES, *args.sizes]):
             archive = args.out / f"{size}.pcap.gz"
             fixture = generate(archive, size)
             report["fixtures"].append(fixture)
             save()
             inputs = [archive]
-            if size in ("smoke", "regular-smoke"):
+            if size in SMOKE_SIZES:
                 raw = archive.with_suffix("")
                 with gzip.open(archive, "rb") as decoded:
                     raw.write_bytes(decoded.read())
@@ -458,9 +557,9 @@ def main():
                             for run in entry["runs"].values()
                         )
                     )
-                    if size in ("smoke", "regular-smoke") and capture.suffix == ".pcap":
+                    if size in SMOKE_SIZES and capture.suffix == ".pcap":
                         smoke_hashes[len(fields)] = hashes
-                    if size in ("smoke", "regular-smoke") and capture.suffix == ".gz":
+                    if size in SMOKE_SIZES and capture.suffix == ".gz":
                         entry["plain_gzip_parity"] = smoke_hashes[len(fields)] == hashes
                         entry["passed"] &= entry["plain_gzip_parity"]
                     for run in entry["runs"].values():
@@ -475,7 +574,7 @@ def main():
                             f"incomplete or different output: {size}, {capture.suffix}, {fields}"
                         )
                         report["failures"].append(failure)
-                        if size in ("smoke", "regular-smoke"):
+                        if size in SMOKE_SIZES:
                             raise RuntimeError(failure)
             # Separate summary run: observe state loss, not part of timing comparisons.
             summary_file = args.out / "summary.json"
@@ -495,24 +594,19 @@ def main():
                 or summary["peak_rss_mib"] is None
                 or summary["output_bytes"] > 32 * 1024 * 1024
             ):
-                report["failures"].append(
-                    f"{size}: summary incomplete or exceeds 32 MiB JSON validation budget"
-                )
+                failure = f"{size}: summary incomplete or exceeds 32 MiB JSON validation budget"
+                report["failures"].append(failure)
+                if size in SMOKE_SIZES:
+                    raise RuntimeError(failure)
                 continue
             data = json.loads(summary_file.read_text())
-            fixture["summary"] = {
-                name: data.get(name)
-                for name in ("flow_evictions", "omitted_tcp_frames", "truncated", "capture")
-            }
-            if (
-                data.get("flow_evictions") != 0
-                or data.get("omitted_tcp_frames") != 0
-                or data.get("truncated") is not False
-            ):
-                report["failures"].append(f"{size}: summary reported incomplete state")
-            if data.get("capture", {}).get("frames") != fixture["packets"]:
-                report["failures"].append(f"{size}: summary frame count differs")
+            fixture["summary"], summary_failures = validate_summary(
+                data, fixture["packets"], require_lost_state
+            )
+            report["failures"].extend(f"{size}: {failure}" for failure in summary_failures)
             save()
+            if size in SMOKE_SIZES and summary_failures:
+                raise RuntimeError(f"incomplete summary for {size}: {summary_failures}")
         if report["failures"]:
             raise RuntimeError("one or more measured workloads incomplete; see failures")
         report["status"] = "complete"

@@ -30,9 +30,9 @@ python3 tools/bench/large_gzip.py --oxishark /path/to/oxishark \
   --tshark tshark --sizes 1 5 --out /path/to/scratch/large-gzip
 ```
 
-The 64-frame repeated and 652-frame regular controls compare raw PCAP
-and gzip output for both tools, with and without the selected TCP stream
-field. The regular fixtures use consecutive sequence values instead of
+The 64-frame repeated, 652-frame repeated (exercise clipped event display),
+and 652-frame regular controls compare raw PCAP and gzip output for both
+tools, with and without the selected TCP stream field. The regular fixtures use consecutive sequence values instead of
 repeating the same sequences: they remain one-direction synthetic data,
 not real conversations or diverse application traffic. The stress files
 reproduce the deterministic low-entropy fixture from the issue's first
@@ -60,7 +60,19 @@ count of blank UDP stream cells, and require byte-identical output between
 tools. An exit failure, timeout, stderr, missing/malformed or unexpected
 row/cell, or missing RSS metric fails visibly (do not read an incomplete
 comparison as a pass). Separately run OxiShark summary on each gzip input;
-check capture count and state loss, not as part of the paired timings.
+check exact capture frame/byte totals, both TCP/UDP omissions and flow
+state loss, not as part of the paired timings. For modern builds all four
+lost-state counters (TCP conversations, pending pings, pending DNS and UDP
+conversations) are required; any additional emitted counters are also
+retained and checked. The weekly job explicitly requires the modern object.
+Only the exact v0.1.0 release banner permits the legacy TCP-only summary:
+independent ping/DNS/UDP loss counters are marked unavailable, not zero.
+The summary `truncated` flag can reflect clipping of the bounded event
+list: its count of total/displayed/clipped events is checked and reported.
+Display-only clipping is accepted when input totals match and reported
+omissions/loss are zero; missing input, omitted TCP or UDP data, nonzero
+reported state loss or inconsistent flags/counts fail. The reader exit and
+stderr and independent row comparison remain separately required.
 All output remains local except the small incremental JSON metric report;
 the runner uploads only that report (90-day retention), never raw captures,
 TSV, or packet bytes.

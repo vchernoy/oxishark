@@ -70,8 +70,10 @@ jobs:
           timeout=1800
           binary="$RUNNER_TEMP/oxi-release/oxishark"
           source="published v0.1.0"
+          summary_flags=()
           if [ "$EVENT_NAME" = schedule ]; then
             REQUESTED_SIZES=weekly
+            summary_flags+=(--require-lost-state)
             timeout=300
             binary="$GITHUB_WORKSPACE/target/release/oxishark"
             source="main $(git rev-parse HEAD) glibc release build; $(rustc --version)"
@@ -87,7 +89,7 @@ jobs:
           python3 tools/bench/large_gzip.py \
             --oxishark "$binary" --tshark tshark --expected-tshark 4.2.2 \
             --binary-source "$source" --reference-package "$(dpkg-query -W -f='${Version}' tshark)" \
-            --sizes "$@" --out "$RUNNER_TEMP/large-gzip" \
+            --sizes "$@" --out "$RUNNER_TEMP/large-gzip" "${summary_flags[@]}" \
             --timeout "$timeout" --memory-mib 6144
       - name: Keep the metric report (never the captures or TSV outputs)
         if: always()
