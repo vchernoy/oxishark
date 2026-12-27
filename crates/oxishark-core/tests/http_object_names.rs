@@ -72,8 +72,8 @@ fn a_response_cut_inside_a_line_takes_the_request_on_4_4_and_later() {
     assert_eq!(names(Compat::V46Early, &segments), ["object3"]);
     assert_eq!(names(Compat::V46, &segments), ["object3"]);
     // (before 4.6 the whole response in the same shape is no object at all)
-    assert!(names(Compat::V42, &segments).is_empty());
-    assert!(names(Compat::V44, &segments).is_empty());
+    assert_eq!(names(Compat::V42, &segments), Vec::<String>::new());
+    assert_eq!(names(Compat::V44, &segments), Vec::<String>::new());
 }
 
 #[test]
