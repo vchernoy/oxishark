@@ -2,6 +2,7 @@
 // Only the rows in view are in the DOM; the worker holds the capture (its frame bytes in the
 // browser's private file storage when available) and answers row requests. Nothing leaves the page.
 import { clearBytes, showBytes } from "./bytes.js";
+import { setupExercises } from "./exercise-ui.mjs";
 import { buildPacketCommand } from "./packet-command.mjs";
 import { csvLine } from "./csv.mjs";
 import { filterString } from "./literal.mjs";
@@ -896,6 +897,11 @@ function gotScan(m) {
   const found = view.all ? m.total : view.n;
   const bar = $("scanbar");
   bar.hidden = m.done;
+  if (m.done && m.id === filterSeq) {
+    exercises.scanned(appliedFilter, commandFields);
+    if (exerciseJump?.id === m.id && found === 1 && frameAt(0) + 1 === exerciseJump.frame) selectRow(0);
+    exerciseJump = null;
+  }
   bar.max = m.total || 1;
   bar.value = m.processed;
   $("progress").textContent = view.all
@@ -944,6 +950,7 @@ function workspace(active, lossMessage = "") {
 
 function openError(message) {
   opening = false;
+  exercises.loading(null);
   status(message, true);
   $("recover").hidden = false;
   $("recover").focus();
@@ -1003,6 +1010,7 @@ function onMessage({ data }) {
       (data.storage.stored && data.storage.keepRequested && !data.storage.restored ? "; kept for your next visit" : "") +
       (note ? `; NOT kept for your next visit: ${note}` : ""), Boolean(note));
     $("status").hidden = !data.warning && !note;
+    exercises.opened();
     scheduleDraw();
   } else if (data.type === "save-progress") {
     gotSaveProgress(data);
@@ -1298,7 +1306,9 @@ async function purgeOnLoad() {
 }
 
 /** Starts a fresh Worker and resets the page for a capture; `message` is the first thing the worker is told. */
-async function begin(message, what) {
+async function begin(message, what, lesson = null) {
+  exerciseJump = null;
+  exercises.loading(lesson);
   const id = ++captureRequest;
   opening = true;
   workspace(false);
@@ -1354,9 +1364,9 @@ async function begin(message, what) {
 
 // One path for both a picked file and a built-in example: a Blob goes to a fresh Worker.
 // Only a file the user picked is kept for the next visit (and only if the box is ticked).
-function open(blob, name, keep) {
+function open(blob, name, keep, lesson = null) {
   $("capture-name").textContent = name;
-  return begin({ type: "open", blob, name, lastModified: blob.lastModified ?? 0, keep, summary: useSummary }, `reading ${name}...`);
+  return begin({ type: "open", blob, name, lastModified: blob.lastModified ?? 0, keep, summary: useSummary }, `reading ${name}...`, lesson);
 }
 
 function openStored(id, backend, name) {
@@ -1366,6 +1376,8 @@ function openStored(id, backend, name) {
 
 async function closeCapture(forget) {
   if (!worker) return;
+  exercises.loading(null);
+  exerciseJump = null;
   const id = ++captureRequest;
   finishExport("");
   $("export").disabled = true;
@@ -1475,6 +1487,18 @@ $("file").addEventListener("change", (ev) => {
   if (file) open(file, file.name, $("keep").checked);
 });
 
+let exerciseJump = null;
+const exercises = setupExercises({
+  $,
+  active: () => opening || document.body.classList.contains("viewer"),
+  start: lesson => open(new Blob([samples[lesson.filename]]), lesson.filename, false, lesson),
+  apply(filter, frame) {
+    stats.show("packets");
+    insertFilter(filter);
+    exerciseJump = frame ? { id: filterSeq, frame } : null;
+  },
+});
+
 for (const btn of document.querySelectorAll("button[data-example]")) {
   btn.addEventListener("click", () => {
     const name = btn.dataset.example;
@@ -1493,6 +1517,7 @@ $("apply-filter").addEventListener("click", () => {
 $("filter").addEventListener("input", () => {
   if (!worker || !total) return;
   showFilterError(null);
+  exercises.clearCommand();
   filterSeq += 1;
   filterTexts.set(filterSeq, $("filter").value);
   updateScope();

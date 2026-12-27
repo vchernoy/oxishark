@@ -30,6 +30,7 @@ import { checkDetails } from "./details.mjs";
 import { checkSave, checkSaveCancel, checkSaveStorage } from "./save.mjs";
 import { checkComposition, checkContrast, checkLegend, chipFiltersMatchColors } from "./legend.mjs";
 import { checkScheme } from "./scheme.mjs";
+import { checkExercises } from "./exercise-ui.mjs";
 import { checkColumns, checkSummary } from "./columns.mjs";
 import { checkRules, checkRulesBig } from "./rules.mjs";
 import { checkWorkspace } from "./workspace.mjs";
@@ -1071,6 +1072,7 @@ try {
   if (!examples) checkLegendFilters();
   if (examples) await checkTaskGuides(browser, `http://127.0.0.1:${server.address().port}/`, root);
   if (examples) await checkSummary(browser, `http://127.0.0.1:${server.address().port}/`);
+  if (examples) await checkExercises(browser, `http://127.0.0.1:${server.address().port}/`, root);
   if (examples) await checkScope(browser, `http://127.0.0.1:${server.address().port}/`);
   if (examples) await checkMobile(browser, `http://127.0.0.1:${server.address().port}/`);
   await checkStorage(browser, `http://127.0.0.1:${server.address().port}/`, join(root, "web/examples/varied.pcap"));

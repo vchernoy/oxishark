@@ -58,6 +58,21 @@
       </details>
     </nav>
   </div>
+  <details id="exercise" hidden>
+    <summary id="exercise-title"></summary>
+    <p id="exercise-question"></p>
+    <details id="exercise-hint"><summary>Hint</summary><p id="exercise-tip"></p></details>
+    <div id="exercise-actions"></div>
+    <details id="exercise-solution" hidden>
+      <summary>Explain the answer</summary>
+      <div id="exercise-answer"></div>
+      <div id="exercise-command" hidden>
+        <p>Reproduce the applied selection in a POSIX shell. Replace CAPTURE.pcap with the shell-quoted local path to <code id="exercise-file"></code>.</p>
+        <code id="exercise-cli"></code>
+      </div>
+    </details>
+    <button id="exercise-dismiss">Dismiss exercise</button>
+  </details>
   <section id="files" aria-label="Capture files">
     <div id="session" class="bar">
       <strong id="capture-name"></strong>
@@ -86,6 +101,7 @@
         <ul id="stored-list"></ul>
       </div>
       <div id="samples">
+        <nav id="exercise-links" aria-label="Guided exercises"><strong>Guided exercises</strong></nav>
         <h3>Try a sample</h3>
         <div class="example-groups">
         <h4>TCP</h4>
