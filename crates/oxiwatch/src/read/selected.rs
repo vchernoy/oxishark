@@ -212,7 +212,7 @@ mod tests {
         assert_eq!(dns.output.rows[0].get(9), Some("example.org"));
         assert_eq!(dns.output.rows[1].get(9), Some("-"));
         assert_eq!(logs[1].output.spec.path, "conn");
-        assert!(logs[1].output.rows.is_empty());
+        assert_eq!(logs[1].output.rows, [] as [writer::Row; 0]);
 
         let saved = writer::text(spec, &dns.output.rows, "start", "end");
         let copy = import(&[saved.as_bytes()]).unwrap();
