@@ -1,0 +1,93 @@
+# Compressed-capture scale checkpoint (#976, #975)
+
+The **Compressed capture benchmark** workflow uses the same standard public
+Linux runner for both tools, sequentially. The weekly Sunday run builds
+current `main` in release mode and checks a 1 GB regular-sequence fixture.
+The manual workflow measures **published OxiShark 0.1.0**, with an option
+for the regular-sequence control, the repeated-segment 1 GB and 5 GB stress
+fixtures, both stress sizes, or smoke. No automatic large test per PR:
+only changes to the harness trigger tiny controls. The existing nightly
+instruction/allocation check and weekly protocol coverage are complementary,
+not replacements for measured elapsed time, RSS and correctness.
+
+The hosted reference is Ubuntu 24.04's TShark 4.2.2 (different from the
+initial local 4.4.19 measurement); the command fails
+visibly if the observed version drifts and reports the package version.
+Weekly measurements identify the current source SHA and glibc release
+build; manual 0.1.0 release runs identify the published musl binary.
+Do not compare these as if they were the same build.
+
+## Local reproduction
+
+On Linux x86-64, retrieve the release archive and its published SHA256SUMS
+from the [0.1.0 release](https://github.com/vchernoy/oxishark/releases/tag/v0.1.0)
+and check the archive before extraction. Obtain the TShark binary using your
+distribution's official packages; do not obtain its source. Requires Python
+3.10+, GNU time and util-linux prlimit. From the repository root:
+
+```sh
+python3 tools/bench/large_gzip.py --oxishark /path/to/oxishark \
+  --tshark tshark --sizes 1 5 --out /path/to/scratch/large-gzip
+```
+
+The 64-frame repeated and 652-frame regular controls compare raw PCAP
+and gzip output for both tools, with and without the selected TCP stream
+field. The regular fixtures use consecutive sequence values instead of
+repeating the same sequences: they remain one-direction synthetic data,
+not real conversations or diverse application traffic. The stress files
+reproduce the deterministic low-entropy fixture from the issue's first
+measurement: seed 97601, 128 repeated Ethernet/IPv4 packet templates, 64
+UDP tuples and 64 TCP tuples, deliberately repeated TCP sequence values.
+For the approximate 1 and 5 **decimal GB decoded** cases, every decoded
+byte is hashed and checked against the known fixture's SHA256 before
+measuring. Gzip uses compression level 1 and a fixed timestamp. Archive
+sizes may depend on the zlib version; decoded bytes and their hash must not.
+Expected frame counts: 653,594 and 3,267,972. These files are highly
+compressible and repeated-segment stress cases, **not typical real
+traffic**. Do not generalize their speed or memory to other input mixes.
+
+For a regular 1 GB local run, select `--sizes weekly`. Its decoded hash is
+`7cfb8c3175518f12eeb92914fa6e44bb95249b3fb20de5b6cbb1a63137f8def5`.
+It has the same 653,594-frame count as the repeated 1 GB fixture.
+
+Every comparison requests the same field projection and default preferences:
+`frame.number`, `frame.len`, `ip.proto`, then separately adds `tcp.stream`.
+TShark defaults may perform additional internal analysis; no identical
+internal workload is asserted. Set the OxiShark compatibility profile
+from the actual observed TShark version as the oracle does. Compare **every
+row with the independent expected values** including the legitimate positive
+count of blank UDP stream cells, and require byte-identical output between
+tools. An exit failure, timeout, stderr, missing/malformed or unexpected
+row/cell, or missing RSS metric fails visibly (do not read an incomplete
+comparison as a pass). Separately run OxiShark summary on each gzip input;
+check capture count and state loss, not as part of the paired timings.
+All output remains local except the small incremental JSON metric report;
+the runner uploads only that report (90-day retention), never raw captures,
+TSV, or packet bytes.
+
+Report distinction: unique registered field names are counted from the two
+actual binaries' `-G fields`, grouped by the *reference* protocol owner;
+intersection is **declared support**, not observed correctness. Names with
+ambiguous protocol ownership are excluded and reported separately. The
+per-protocol registry counts include registered, declared supported,
+unsupported, selected and supported-but-not-selected. Per-measurement
+counts are separate: selected/populated fields, expected/actual rows,
+matched/compared populated cells, truly blank cells, mismatches and hashes.
+A zero-difference projection is not global compatibility. See also
+[protocol coverage](../../docs/protocol-coverage.md).
+
+One sequential run per query; no tight regression threshold is imposed on
+shared-runner wall time. Shared-runner load/cache, default internal
+analysis, and repeated segments limit interpretation. Record measured exact
+versions, decoded and archive size/hash, generation and verification time
+separately, wall time and GNU time peak RSS. Each process is bounded to
+6 GiB virtual address space, 512 MiB per output file and 30 minutes by
+default (5 minutes in the weekly run, 90 seconds for each smoke operation);
+a killed process may lack an RSS value, explicitly null and never treated
+as success. Override the safe bounds locally using `--help`.
+The separately validated summary JSON has a 32 MiB reading budget.
+
+The next tranche is independent, **licensed** mixed/real captures and
+additional traffic patterns, sizes, repetitions and platforms. That is
+not covered by this synthetic checkpoint. Do not put PCAPs or unredacted
+private outputs in GitHub artifacts, caches, or issues.
