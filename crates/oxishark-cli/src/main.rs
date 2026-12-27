@@ -3,7 +3,7 @@
 //! Supported so far: `-r <file|->`, live capture with `-i <interface>`,
 //! `-T fields -e <field>... -E <opt=val>`, `-c N`, `-n`, `-q`, `-Q`, `-l`, and
 //! `-o <pref>:FALSE` for the reassembly preferences the dissector never applies.
-//! `oxishark table <file>` (internal TSV for the oracle) is kept as is.
+//! `oxishark table <file>` (internal TSV for the oracle) is kept as is. All options: `help.txt`.
 
 mod args;
 mod calendar;
@@ -11,6 +11,7 @@ mod completion;
 mod filter;
 mod flush;
 mod follow;
+mod help;
 mod hex;
 mod hosts;
 mod json;
@@ -42,25 +43,6 @@ const VERSION: &str = concat!(
     env!("OXISHARK_COMMIT"),
     ")"
 );
-
-const USAGE: &str = "usage: oxishark -i <interface> [-f <capture filter>] [-s <length>] [-p] [-I] [-B <MiB>] [-y <link type>] [-a duration:N|filesize:N|files:N|packets:N]... [-b filesize:N|duration:N|interval:N|packets:N|files:N]... [-c N] <output options as below>   (live capture through an installed dumpcap or tcpdump)\n\
-       oxishark -D | -L [-i <interface>]   (interfaces, link types)\n\
-       oxishark -r <file|-> [-X read_format:<reader>] [--temp-dir <dir>] [--log-level <level>] [--log-domains <list>] [--log-file <new-file>] [--disable-protocol vxlan|ntp|ssdp|mdns|llmnr|dhcp] [--enable-protocol vxlan|ntp|ssdp|mdns|llmnr|dhcp] -T fields|json|ek|pdml -e <field>... [-E header=y|n] [-E separator=<c>]\n\
-       [-E occurrence=f|l|a] [-E aggregator=<c>] [-E quote=d|s|n] [-E bom=y|n] [-c N] [-d udp.port==N,dns|mdns|llmnr|dhcp|ntp|ssdp|vxlan|data]... [-n | -N <mntdNgv> [-H <hosts>]] [-q|-Q] [-l] [--flush-lines N] [--flush-interval T] [--stats-interval T] [--stats-file <file>] [-2 [-R <read filter>] | -M <packets>] [-Y <display filter>] [--reference] [--index-offset ±HH:MM]\n\
-       [--disable-heuristic dns_udp] [--enable-heuristic dns_udp]\n\
-       oxishark -G help|fields|protocols|ftypes|defaultprefs|currentprefs\n\
-       oxishark -r <pcap|pcapng|snoop|-> [-Y <filter>] [-c N] [-F pcapng|pcap|nsecpcap|modpcap|rh6_1pcap|snoop] [-g] [--compress gzip|lz4|none] -w <new-file|-> [ -P -T fields -e <field> ]\n\
-       oxishark -nr <capture> -T text|tabs [-Y <filter>] [-P -x]   (ARP, echo packets, UDP data and simple DNS queries)\n\
-       oxishark -r <capture> -T jsonraw -j frame [-Y <filter>]\n\
-       oxishark -r <file|-> [-Y <filter>] -x [--color] [--hexdump frames|ascii|delimit|noascii|time] [-t e|r|d|dd|a|ad|adoy|u|ud|udoy] [-u s|hms] [-S <separator>]\n\
-       oxishark -G dissector-tables|dissectors|decodes|heuristic-decodes|values\n\
-       oxishark -r <file|-> --export-objects http,<dir> [-q]   (HTTP bodies to files, named as tshark names them)\n\
-       oxishark -r <file|-> [--ox-log all|<log>,...] [--ox-rules <file>]... [--ox-fingerprints] [--ox-log-dir <dir>|-] [--ox-log-format tsv|json] [--ox-log-strict] [-q | -T ...]   (Zeek-style logs: conn.log, dns.log, ...; notice.log from alert rules)\n\
-       oxishark -r <file|-> --ox-strict [-T ...]   (exit status 20 when analysis state was dropped to stay within memory limits)\n\
-       oxishark --completions bash|zsh|fish\n\
-       oxishark -nr <capture> -T psml [-Y <filter>]   (ARP, echo packets, UDP data and simple DNS queries)\n\
-       oxishark summary <file|->   (JSON capture overview)\n\
-       oxishark table <file.pcap|file.pcapng>   (TSV of all dissected fields, for the oracle)";
 
 /// The tshark release to imitate where releases differ: `OXISHARK_COMPAT=4.0`, `=4.2`, `=4.4` or `=4.6` (the
 /// default). The oracle sets it from the version of the tshark it compares against.
@@ -1424,6 +1406,55 @@ pub(crate) fn capture_status(
     ExitCode::SUCCESS
 }
 
+/// Prints a help text; a reader that has gone (`| head`) is no error.
+fn print_help(text: &str) -> ExitCode {
+    match sink(std::io::stdout().write_all(text.as_bytes())) {
+        Sink::Failed(code) => code,
+        _ => ExitCode::SUCCESS,
+    }
+}
+
+/// `oxishark summary <file|->`.
+fn summary_command(args: &[String]) -> ExitCode {
+    match args {
+        _ if help::wanted(args) => print_help(help::SUMMARY),
+        [path] => summary::run(path),
+        _ => {
+            eprintln!("oxishark: summary needs one capture file (see oxishark summary -h)");
+            ExitCode::from(2)
+        }
+    }
+}
+
+/// `oxishark table <file> [-o pref:value]...`
+fn table_command(args: &[String]) -> ExitCode {
+    if help::wanted(args) {
+        return print_help(help::TABLE);
+    }
+    let usage = || {
+        eprintln!(
+            "oxishark: table needs one capture file and takes only -o (see oxishark table -h)"
+        );
+        ExitCode::from(2)
+    };
+    let Some((path, rest)) = args.split_first() else {
+        return usage();
+    };
+    let mut prefs = oxishark_core::Prefs::default();
+    let mut ip_defrag = args::Defrag::default();
+    let mut it = rest.iter();
+    while let Some(a) = it.next() {
+        let ok = a == "-o"
+            && it
+                .next()
+                .is_some_and(|v| args::apply_pref(&mut prefs, &mut ip_defrag, v).is_ok());
+        if !ok {
+            return usage();
+        }
+    }
+    table(path, prefs, ip_defrag)
+}
+
 fn main() -> ExitCode {
     let argv: Vec<String> = std::env::args().skip(1).collect();
     if let Some(code) = reports::handle(&argv, compat()) {
@@ -1432,27 +1463,15 @@ fn main() -> ExitCode {
     if let Some(code) = completion::handle(&argv) {
         return code;
     }
-    if let [cmd, path, rest @ ..] = argv.as_slice() {
-        if cmd == "summary" && rest.is_empty() {
-            return summary::run(path);
+    match argv.as_slice() {
+        [] => {
+            // Nothing was done, so no success for a script that calls it like this.
+            eprint!("{}", help::start());
+            return ExitCode::from(2);
         }
-        if cmd == "table" {
-            // `oxishark table <file> [-o pref:value]...`
-            let mut prefs = oxishark_core::Prefs::default();
-            let mut it = rest.iter();
-            let mut ip_defrag = args::Defrag::default();
-            while let Some(a) = it.next() {
-                let ok = a == "-o"
-                    && it
-                        .next()
-                        .is_some_and(|v| args::apply_pref(&mut prefs, &mut ip_defrag, v).is_ok());
-                if !ok {
-                    eprintln!("{USAGE}");
-                    return ExitCode::from(2);
-                }
-            }
-            return table(path, prefs, ip_defrag);
-        }
+        [cmd, rest @ ..] if cmd == "summary" => return summary_command(rest),
+        [cmd, rest @ ..] if cmd == "table" => return table_command(rest),
+        _ => {}
     }
     match args::parse(&argv, compat()) {
         Ok(Command::Run(o)) => run(&o),
@@ -1460,10 +1479,7 @@ fn main() -> ExitCode {
         Ok(Command::LinkTypes(interfaces)) => {
             live::print_list(oxishark_input::list_link_types(&interfaces), 5)
         }
-        Ok(Command::Help) => {
-            println!("{USAGE}");
-            ExitCode::SUCCESS
-        }
+        Ok(Command::Help) => print_help(&help::options()),
         Ok(Command::HexHelp) => {
             println!("Usage: oxishark --hexdump <option>");
             println!("  all      Print all available data sources (frame only)");
@@ -1484,9 +1500,6 @@ fn main() -> ExitCode {
         }
         Err(e) => {
             eprintln!("oxishark: {}", e.message);
-            if e.code == 2 && argv.is_empty() {
-                eprintln!("{USAGE}");
-            }
             ExitCode::from(e.code)
         }
     }
