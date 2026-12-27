@@ -1,6 +1,7 @@
 """Compare saved classic pcap bytes and read the filtered result back with tshark."""
 
 import gzip
+import json
 import os
 import random
 import struct
@@ -681,11 +682,37 @@ def compressed_output(env):
     print(f"capture compression: {len(cases)} bidirectional checks on {env['OXISHARK_COMPAT']}")
 
 
+def time_reference_exports(env):
+    """Match the CLI side of the hidden-reference browser saves in tools/wasm/columns.mjs."""
+    cases = Path(__file__).with_name("time_reference.json")
+    fields = ["tshark", "-nr-", "-Tfields", "-eframe.time_epoch"]
+    with tempfile.TemporaryDirectory() as tmp:
+        for name, case in json.loads(cases.read_text(encoding="utf-8")).items():
+            source = ROOT / "web/examples" / name
+            data = source.read_bytes()
+            select = ["-Y", case["filter"]]
+            before = subprocess.check_output([*fields, *select], input=data)
+            if before.decode().splitlines() != case["epochs"]:
+                raise SystemExit(f"unexpected reference selection for {name}")
+            for fmt in ("pcap", "pcapng"):
+                path = Path(tmp) / f"{name}.{fmt}"
+                args = [*select, "-F", fmt, "-w"]
+                expected = subprocess.check_output(["tshark", "-r", "-", *args, "-"], input=data)
+                subprocess.run([CLI, "-r", source, *args, path], check=True, env=env)
+                actual = path.read_bytes()
+                if deterministic(actual, fmt) != deterministic(expected, fmt):
+                    raise SystemExit(f"reference export bytes differ for {name} as {fmt}")
+                if subprocess.check_output(fields, input=actual) != before:
+                    raise SystemExit(f"reference export epochs differ for {name} as {fmt}")
+                print(f"hidden reference: {name} as {fmt} matches tshark records and epochs")
+
+
 def check():
     source = ROOT / "web/examples/varied.pcap"
     # Feed tshark via stdin as in tshark_table.py (Ubuntu AppArmor).
     data = source.read_bytes()
     env = tshark_table.our_env()
+    time_reference_exports(env)
     compressed_output(env)
     names(env)
     modified_pcap(env)
