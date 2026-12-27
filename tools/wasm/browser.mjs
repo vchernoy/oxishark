@@ -7,6 +7,8 @@
 // Usage: node tools/wasm/browser.mjs [file.pcap] [screenshot.png]   one picked file (default: corpus tcp_http)
 //        node tools/wasm/browser.mjs --examples [screenshot-dir]    click each "example" button
 // Needs `playwright` (NODE_PATH is honoured) and target/release/oxishark.
+import "./exercise-check.mjs";
+import { getExercise } from "../../web/exercises.mjs";
 import { lz4 } from "./lz4.mjs";
 import { gzipSync } from "node:zlib";
 import assert from "node:assert/strict";
@@ -928,6 +930,11 @@ try {
     if (c.name === "reassembly") await checkReassembly(page, c.file, setFilter, tsv.length - 1);
     if (c.name === "retransmission") await checkRetransmission(page, c.file, setFilter, tsv.length - 1);
     if (c.name === "nxdomain") await checkNxdomain(page, c.file, setFilter, tsv.length - 1);
+    const exercise = examples ? getExercise(c.name) : null;
+    if (exercise) {
+      await checkFrames(page, c.file, setFilter, tsv.length - 1,
+        Object.fromEntries(exercise.selections.map(({ filter, frames }) => [filter, frames])));
+    }
     if (c.name === "arp") {
       // 4 resolutions in 2 request/reply pairs plus a unicast one; probes, announcement, gratuitous reply, 3 unanswered
       await checkFrames(page, c.file, setFilter, tsv.length - 1, {

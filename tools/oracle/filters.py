@@ -795,7 +795,12 @@ def cmd_fixed(sub, minimum):
 def fieldless_headers():
     """Keep #43 header regressions outside the known-gap allowance, even for ICMPv6."""
     root = Path(ROOT) / "corpus"
-    cases = [(root / "synthetic/rawip_229_malformed.pcap", 1, "ipv6")]
+    cases = [
+        (root / "synthetic/rawip_229_malformed.pcap", 1, "ipv6"),
+        # Malformed expert items without a hierarchy exception (#726).
+        (root / "synthetic/rawip_229.pcap", 4, "_ws.malformed"),
+        (root.parent / "web/examples/bad.pcap", 108, "_ws.malformed"),
+    ]
     for name, number, proto in (
         ("dns", 37, "ipv6"),
         ("http", 1144, "ipv6"),
