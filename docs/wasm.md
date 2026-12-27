@@ -1,5 +1,13 @@
 # oxishark in the browser (WebAssembly)
 
+[Try DNS errors](https://oxishark.org/?exercise=nxdomain) with the built-in sample.
+Choose **Start DNS errors**, then **Apply · NXDOMAIN replies**. You should see frames
+4, 8 and 16. Open **Explain the answer** for the matching CLI command.
+The [DNS investigation guide](guide-nxdomain.md) shows how to trace one alert back to
+all six query and reply frames. In the standalone HTML, choose **Guided exercises → DNS errors**.
+
+## Explore a capture
+
 In **Help**, choose **System**, **Light** or **Dark**. System follows changes to the device appearance.
 In Details, right-click a field or activate its **…** button to copy its value, add a column or preview
 a filter. Applying the expression replaces the current filter. Escape cancels the preview.

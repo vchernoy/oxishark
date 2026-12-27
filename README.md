@@ -6,6 +6,20 @@ Analyze packet captures locally, without uploading them. OxiShark is a packet an
 
 ## First result in under a minute
 
+[Open the DNS errors exercise](https://oxishark.org/?exercise=nxdomain) in your browser.
+The sample is built in. Choose **Start DNS errors**, then **Apply · NXDOMAIN replies**.
+Frames **4, 8 and 16** report missing names. Open **Explain the answer** for the CLI command.
+
+Clear the filter and open **Alerts**. With **Whole input** and the default built-in rules,
+select the single `DNS::NXDOMAIN_Storm` notice to see the queries and replies in frames
+**3, 4, 7, 8, 15 and 16**. Three distinct missing names from one client in 60 seconds exceed
+the sample threshold of two. Typos can trigger this rule too. The notice alone does not prove an incident.
+
+To repeat the selection in a terminal, [download nxdomain.pcap](https://raw.githubusercontent.com/vchernoy/oxishark/main/web/examples/nxdomain.pcap)
+and replace `CAPTURE.pcap` in the displayed command with its local path.
+
+### Try a downloaded capture in the browser and CLI
+
 **Question:** which DNS names are in this capture, and which frames ask for them?
 
 **In the browser** (nothing to install):
