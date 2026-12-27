@@ -207,14 +207,15 @@ To look into packet captures, follow https://raw.githubusercontent.com/vchernoy/
 ```
 
 An agent without a shell can use the read-only server [`oxishark-mcp`](docs/mcp.md) over the Model Context Protocol instead. It is not in
-the release archives yet:
+the release archives yet. Choose an existing folder for `--root` or create one as below. The client can read captures in its subfolders too.
 
 ```bash
 cargo install --locked --git https://github.com/vchernoy/oxishark oxishark-mcp
+mkdir -p ~/captures
 claude mcp add captures -- oxishark-mcp --root ~/captures      # Claude Code; other clients: docs/mcp.md
 ```
 
-In PowerShell on Windows the second command is `claude mcp add captures '--' oxishark-mcp --root $HOME\captures`.
+In PowerShell on Windows, create the folder first, then run `claude mcp add captures '--' oxishark-mcp --root $HOME\captures`.
 
 ## How we test
 
