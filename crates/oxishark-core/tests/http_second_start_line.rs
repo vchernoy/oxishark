@@ -72,3 +72,28 @@ fn the_coding_in_front_of_the_last_start_line_makes_the_body_chunked() {
     // (a last line with no body has none)
     check(&[OK, CHUNKED, NM], b"", &[]);
 }
+
+/// A headers-only segment whose first start line has no body: the reassembly does not wait for
+/// chunks, so there is no (empty) chunked body to export; what comes in later segments is read on
+/// its own (observed on 4.2.2, 4.4.19, 4.6.4 and 4.6.10).
+#[test]
+fn headers_alone_after_a_start_line_with_no_body_give_no_empty_object() {
+    let head = [NM, CHUNKED, OK, b"\r\n"].concat();
+    for compat in [Compat::V42, Compat::V44, Compat::V46Early, Compat::V46] {
+        assert_eq!(
+            bodies(compat, &[&head]),
+            Vec::<Vec<u8>>::new(),
+            "{compat:?}"
+        );
+        assert_eq!(
+            bodies(compat, &[&head, b"3\r\nab", NEXT]),
+            [b"3\r\nab".to_vec()],
+            "{compat:?}"
+        );
+        assert_eq!(
+            bodies(compat, &[&head, b"2\r\nab\r\n0\r\n\r\n", NEXT]),
+            [b"2\r\nab\r\n0\r\n\r\n".to_vec()],
+            "{compat:?}"
+        );
+    }
+}

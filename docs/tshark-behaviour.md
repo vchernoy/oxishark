@@ -790,7 +790,12 @@ The `Content-Length` and `Transfer-Encoding` lines in front of the last start li
   with `304` in front and a chunk that is cut the frame is malformed and has no object; with `304` as the last line there is no
   body to read.
 - A `Content-Length` of the last message itself replaces one in front of it (a bad value cancels a good one, as within one
-  message), and a coding is chunked once any line said it.
+  message; observed on 4.2.2, 4.2.6, 4.4.19, 4.6.4 and 4.6.10, case `Content-Length: x` in `CARRY_SHAPES`), and a coding is
+  chunked once any line said it.
+- The same cases with the body delivered in later segments (split at the end of the header section, inside the first chunk
+  header, and in two or more pieces) are in the corpus too. A first start line that has no body (`304`) does not make the
+  reassembly wait for chunks, so a headers-only segment ending in `304`, `Transfer-Encoding: chunked`, `200`, blank line
+  exports no (empty) object, and the data that follows is read on its own.
 
 ## Export objects: `--export-objects http,<dir>` (#50)
 
