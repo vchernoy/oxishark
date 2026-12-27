@@ -273,7 +273,7 @@ async function checkLibrary(page, file) {
   await open(page, file);
   await alerts(page);
   await showLibrary(page);
-  const list = await page.$eval("#alert-rules .rule", (rs) => rs.map((r) => ({
+  const list = await page.$$eval("#alert-rules .rule", (rs) => rs.map((r) => ({
     label: r.querySelector("label").textContent.trim(),
     key: r.querySelector("input").value,
     on: r.querySelector("input").checked,
