@@ -10,6 +10,7 @@ capture of the corpus that is a plain file, through `-T fields -e tcp.reassemble
 
 import argparse
 import os
+import shutil
 import subprocess
 import tempfile
 from pathlib import Path
@@ -97,9 +98,13 @@ def main():
         for path in corpus:
             if path.name in known:
                 continue
+            # tshark 4.6.4 of the CI image cannot read a corpus file with `-2` ("You don't
+            # have permission to read the file"; plain reads work), so both read a copy.
+            copy = Path(folder) / path.name
+            shutil.copyfile(path, copy)
             (tcode, want, terror), (code, got, error) = (
-                run(TSHARK, path, [], None),
-                run(CLI, path, [], env),
+                run(TSHARK, copy, [], None),
+                run(CLI, copy, [], env),
             )
             if want == got:
                 same += 1

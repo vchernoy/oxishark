@@ -878,7 +878,7 @@ impl Annotation {
             self.analysis_fields(&mut out);
         }
         if let Some(r) = self.reasm.as_deref().filter(|r| r.ends_in != 0) {
-            out.push(("tcp.reassembled_in", r.ends_in.text()));
+            out.add("tcp.reassembled_in", || r.ends_in.text());
         }
         if let Some(r) = reasm {
             for (name, value) in &r.tcp {
