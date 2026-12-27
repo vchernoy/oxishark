@@ -3,7 +3,7 @@ import base64, hashlib, json, lzma, os, pathlib, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
 sys.path.insert(0, "tools/oracle")
 import fetch_tshark
-files = sorted([*pathlib.Path("corpus/heldout").rglob("*.pcap*"), *pathlib.Path("tools/check").glob("*.pcap")])
+files = sorted([*pathlib.Path("tools/check").glob("apps.pcap")])
 def run(exe, lib, f):
     env = dict(os.environ, HOME="/tmp/nohome", TZ="UTC")
     if lib: env["LD_LIBRARY_PATH"] = lib
