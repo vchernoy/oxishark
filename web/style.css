@@ -365,7 +365,24 @@ body:not(.viewer) #files, .choosing #welcome { max-width:820px; margin:auto; }
 #capture-name { max-width:min(40vw,420px); overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
 body:not(.viewer) #session { justify-content:center; }
 #storage-info[open] { flex-basis:100%; }
-#stored, #reopen { margin:12px 0; }
+#stored, #reopen { margin:12px 0; text-align:left; }
+.viewer .mast { flex-wrap:wrap; }
+.viewer.choosing #welcome {
+  max-height:48vh; overflow:auto; overscroll-behavior:contain; box-sizing:border-box;
+  padding:12px 10px; margin-block:8px; border:1px solid var(--edge); border-radius:12px;
+  background:var(--page);
+}
+/* On wide screens put the active file alongside the masthead. Keep the full
+   width for warnings, storage details and update notices. */
+@media (min-width:1120px) {
+  .viewer:not(.choosing) header:not(:has(#status:not([hidden]), #lost-state:not([hidden]), #storage-info[open], #update)) {
+    display:grid; grid-template-columns:fit-content(64%) minmax(0,1fr);
+    align-items:center; gap:4px 20px;
+  }
+  .viewer:not(.choosing) #analysis { grid-column:1 / -1; min-width:0; }
+  .viewer:not(.choosing) #session:has(#status[hidden]) { margin:0; justify-content:flex-end; }
+  .viewer:not(.choosing) #session:has(#status[hidden]) #capture-name { flex:1 1 120px; text-align:right; }
+}
 #files :focus-visible, .mast :focus-visible { outline:3px solid var(--sea); outline-offset:3px; }
 @media(max-width:620px) {
   .mast { gap:8px; flex-wrap:wrap; }

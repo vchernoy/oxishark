@@ -26,6 +26,22 @@ function measure() {
   };
 }
 
+// Chromium baseline, #1058 at 7cb824633, job 160989108168. Both delivery
+// modes gave the same results. Compare actual rows, not just toolbar height.
+const baseline = {
+  1280: { top: 221.1875, packets: 23, inspector: 10 },
+  1366: { top: 221.1875, packets: 25, inspector: 11 },
+  390: { top: 246.78125, packets: 13, inspector: 6 },
+};
+
+function compareWorkspace(width, state, metrics) {
+  const before = baseline[width];
+  return {
+    pixelsSaved: before.top - metrics.firstRowTop,
+    rowsGained: metrics.fullRows - before[state],
+  };
+}
+
 export async function checkWorkspace(browser, server, root, shotDir) {
   const base = `http://127.0.0.1:${server.address().port}/`;
   const results = [];
@@ -71,17 +87,24 @@ export async function checkWorkspace(browser, server, root, shotDir) {
           await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
           const metrics = await page.evaluate(measure);
           const name = `workspace-${mode}-${width}x${height}-${state}`;
-          console.log(`[${name}] ${JSON.stringify(metrics)}`);
-          results.push({ mode, width, height, state, ...metrics });
+          const delta = compareWorkspace(width, state, metrics);
+          console.log(`[${name}] ${JSON.stringify({ ...metrics, ...delta })}`);
+          results.push({ mode, width, height, state, ...metrics, ...delta });
           if (shotDir) await page.screenshot({ path: join(shotDir, name + ".png") });
           assert.equal(metrics.pageOverflow, 0, name);
+          assert.equal(metrics.rowHeight, mobile ? 40 : 20, name);
+          const gain = mobile ? 0 : state === "packets" ? 2 : 1;
+          assert.ok(delta.rowsGained >= gain, `${name}: expected at least ${gain} more full rows`);
           assert.equal(metrics.firstFrame, "1", name);
           assert.equal(metrics.inspectorHeight > 0, state === "inspector", name);
         }
 
         // Browsing samples and backing out must preserve the open inspection.
+        assert.match(await page.textContent("#open-more"), /Open.*Samples/);
         await page.locator("#open-more").press("Enter");
         assert.ok(await page.isVisible("#pick"));
+        assert.equal(await page.evaluate(() => document.activeElement.id), "pick");
+        assert.ok(await page.$eval("#welcome", el => el.clientHeight <= innerHeight / 2 && el.scrollHeight > el.clientHeight));
         await page.keyboard.press("Escape");
         assert.equal(await page.evaluate(() => document.activeElement.id), "open-more");
         assert.ok(await page.isHidden("#welcome"));
@@ -90,9 +113,18 @@ export async function checkWorkspace(browser, server, root, shotDir) {
         await page.locator("#viewport").press("Escape");
         assert.ok(await page.isHidden("#details"));
 
+        await page.fill("#filter", "frame.number <= 2");
+        await page.press("#filter", "Enter");
+        await page.waitForFunction(() => document.getElementById("displayed").textContent === "2 of 531 displayed");
+        await page.locator("#open-more").press("Enter");
+        await page.keyboard.press("Escape");
+        assert.equal(await page.inputValue("#filter"), "frame.number <= 2");
+        assert.equal(await page.textContent("#displayed"), "2 of 531 displayed");
+
         // A picked file can have a much longer name than a built-in example.
         await page.locator("#close").press("Enter");
         await page.waitForSelector("#pick");
+        if (!offline) await page.check("#keep");
         const name = "long-capture-name-".repeat(8) + ".pcap";
         await page.setInputFiles("#file", {
           name, mimeType: "application/octet-stream", buffer: readFileSync(join(root, "web/examples/varied.pcap")),
@@ -100,6 +132,43 @@ export async function checkWorkspace(browser, server, root, shotDir) {
         await page.waitForSelector("#grid.summary #rows .r .c");
         assert.equal(await page.textContent("#capture-name"), name);
         assert.equal((await page.evaluate(measure)).pageOverflow, 0, name);
+        await page.locator("#storage-info summary").press("Enter");
+        assert.ok(await page.isVisible("#storage"));
+        assert.equal((await page.evaluate(measure)).pageOverflow, 0, name);
+        await page.locator("#storage-info summary").press("Enter");
+        if (!offline) {
+          await page.waitForSelector("#stored-list .open-stored", { state: "attached" });
+          assert.ok(await page.isHidden("#stored"));
+          await page.locator("#open-more").press("Enter");
+          assert.ok(await page.isVisible("#stored-list .open-stored"));
+          await page.keyboard.press("Escape");
+          assert.ok(await page.isHidden("#stored"));
+          await page.locator("#close").press("Enter");
+          await page.waitForSelector("#stored-list .open-stored");
+          await page.locator("#stored-list .open-stored").press("Enter");
+          await page.waitForFunction(() => document.getElementById("status").textContent.includes("frames restored"));
+          assert.ok(await page.isHidden("#stored"));
+          assert.ok(await page.isVisible("#forget"));
+          await page.locator("#forget").press("Enter");
+          await page.waitForSelector("#pick");
+        }
+        // Opening errors and non-fatal read warnings must remain visible.
+        await page.setInputFiles("#file", {
+          name: "unreadable.pcap", mimeType: "application/octet-stream", buffer: Buffer.alloc(64, 255),
+        });
+        await page.waitForSelector("#recover");
+        assert.ok(await page.isVisible("#status"));
+        assert.match(await page.textContent("#status"), /^error:/);
+        assert.ok(await page.isHidden("#grid"));
+        if (!offline) await page.uncheck("#keep");
+        await page.setInputFiles("#file", {
+          name: "partial.pcap", mimeType: "application/octet-stream",
+          buffer: readFileSync(join(root, "corpus/synthetic/dns_basic.pcap")).subarray(0, -1),
+        });
+        await page.waitForSelector("#grid.summary #rows .r .c");
+        assert.ok(await page.isVisible("#status"));
+        assert.match(await page.textContent("#status"), /last complete frame: 1/);
+        assert.equal((await page.evaluate(measure)).pageOverflow, 0, "partial capture");
         assert.deepEqual(await page.evaluate(() => window.blockedDirectives), []);
         assert.deepEqual(requests, []);
       } finally {
