@@ -1,0 +1,99 @@
+name: Compressed capture benchmark
+
+# Weekly current-main regular-sequence 1 GB baseline; pathological 1/5 GB stays manual.
+on:
+  pull_request:
+    paths:
+      - 'tools/bench/large_gzip.py'
+      - 'tools/bench/large_gzip.md'
+      - 'tools/bench/test_large_gzip.py'
+      - '.github/workflows/large-gzip.yml'
+  schedule:
+    - cron: '43 5 * * 0'
+  workflow_dispatch:
+    inputs:
+      sizes:
+        description: Decoded synthetic size (decimal GB)
+        type: choice
+        options:
+          - smoke
+          - weekly
+          - '1'
+          - '5'
+          - '1 5'
+        default: '1 5'
+
+permissions:
+  contents: read
+
+jobs:
+  compressed:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 210
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Get the reference binary
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -y tshark time
+          tshark --version
+          dpkg-query -W tshark
+      - name: Harness unit checks
+        run: python3 -m unittest discover -s tools/bench -p test_large_gzip.py
+      - uses: dtolnay/rust-toolchain@stable
+        if: github.event_name == 'schedule'
+      - uses: Swatinem/rust-cache@v2
+        if: github.event_name == 'schedule'
+      - name: Build the current source for the weekly baseline
+        if: github.event_name == 'schedule'
+        run: cargo build --release --locked -p oxishark
+      - name: Obtain and verify published OxiShark 0.1.0
+        if: github.event_name != 'schedule'
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/oxi-release"
+          cd "$RUNNER_TEMP/oxi-release"
+          url=https://github.com/vchernoy/oxishark/releases/download/v0.1.0
+          archive=oxishark-x86_64-unknown-linux-musl.tar.gz
+          curl --fail --silent --show-error --location --retry 2 --max-time 120 "$url/SHA256SUMS" -o SHA256SUMS
+          curl --fail --silent --show-error --location --retry 2 --max-time 120 "$url/$archive" -o "$archive"
+          grep "  $archive$" SHA256SUMS | sha256sum --check -
+          tar -xzf "$archive"
+          ./oxishark --version
+      - name: Run sequential comparison
+        env:
+          REQUESTED_SIZES: ${{ inputs.sizes }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          timeout=1800
+          binary="$RUNNER_TEMP/oxi-release/oxishark"
+          source="published v0.1.0"
+          if [ "$EVENT_NAME" = schedule ]; then
+            REQUESTED_SIZES=weekly
+            timeout=300
+            binary="$GITHUB_WORKSPACE/target/release/oxishark"
+            source="main $(git rev-parse HEAD) glibc release build; $(rustc --version)"
+          fi
+          case "$REQUESTED_SIZES" in
+            smoke|'') set -- smoke; timeout=90 ;;
+            weekly) set -- weekly; timeout=300 ;;
+            1) set -- 1 ;;
+            5) set -- 5 ;;
+            '1 5') set -- 1 5 ;;
+            *) echo "Invalid size selection" >&2; exit 2 ;;
+          esac
+          python3 tools/bench/large_gzip.py \
+            --oxishark "$binary" --tshark tshark --expected-tshark 4.2.2 \
+            --binary-source "$source" --reference-package "$(dpkg-query -W -f='${Version}' tshark)" \
+            --sizes "$@" --out "$RUNNER_TEMP/large-gzip" \
+            --timeout "$timeout" --memory-mib 6144
+      - name: Keep the metric report (never the captures or TSV outputs)
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: compressed-capture-report
+          path: ${{ runner.temp }}/large-gzip/report.json
+          retention-days: 90
+          if-no-files-found: warn
