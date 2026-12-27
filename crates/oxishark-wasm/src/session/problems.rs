@@ -261,8 +261,14 @@ mod tests {
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web/examples/bad.pcap");
         let bytes = std::fs::read(path).unwrap_or_default();
         let mut s = Session::from_bytes(&bytes).unwrap_or_else(|_| unreachable!());
-        assert!(problems(&mut s, "").contains("\"filter\":\"_ws.malformed\",\"count\":71}"));
-        assert_eq!(shown(&mut s, "_ws.malformed && frame.number == 108"), 1);
+        assert!(problems(&mut s, "").contains("\"filter\":\"_ws.malformed\",\"count\":74}"));
+        // IPv6 version, VLAN length and both UDP length errors in bad.pcap (#726).
+        let filter = "_ws.malformed && frame.number >= 108 && frame.number <= 111";
+        for indexed in [true, false] {
+            s.set_summary(indexed);
+            assert!(s.set_filter(filter).contains("\"ok\":true"));
+            assert_eq!(s.scan(0, s.frames()), [107, 108, 109, 110]);
+        }
         assert_eq!(shown(&mut s, "_ws.malformed && tcp"), 11);
     }
 

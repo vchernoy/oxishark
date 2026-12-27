@@ -791,6 +791,9 @@ def fieldless_headers():
         # Malformed expert items without a hierarchy exception (#726).
         (root / "synthetic/rawip_229.pcap", 4, "_ws.malformed"),
         (root.parent / "web/examples/bad.pcap", 108, "_ws.malformed"),
+        (root.parent / "web/examples/bad.pcap", 109, "_ws.malformed"),
+        (root.parent / "web/examples/bad.pcap", 110, "_ws.malformed"),
+        (root.parent / "web/examples/bad.pcap", 111, "_ws.malformed"),
     ]
     for name, number, proto in (
         ("dns", 37, "ipv6"),

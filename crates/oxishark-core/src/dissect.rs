@@ -2022,7 +2022,13 @@ fn eth_payload(d: &[u8], rem: usize, mut t: u16, mut off: usize, f: &mut Fields)
         };
         if name == "vlan" {
             match inner {
-                0..=1500 => f.set("vlan.len", inner),
+                0..=1500 => {
+                    f.set("vlan.len", inner);
+                    // Compare with the wire payload after this tag, not the snapshot (#726).
+                    if usize::from(inner) > left.1.saturating_sub(4) {
+                        f.9.mark(HeaderPresence::MALFORMED);
+                    }
+                }
                 _ => f.set_text("vlan.etype", || hex_number(inner, 4)),
             }
         }
@@ -2857,7 +2863,20 @@ fn ipv4_layer<'a>(
     if !quoted && reported == Some(0) && matches!(proto, 1 | 6 | 17) {
         return None;
     }
-    let whole = d.len() >= usize::from(raw_total?);
+    let raw_total = usize::from(raw_total?);
+    // A bad UDP length is a Malformed expert item, not a hierarchy exception (#726).
+    // Compare the two declared lengths before any wire or snapshot limit. A fragment
+    // or an ICMP quote need not contain the original datagram.
+    if proto == 17 && !quoted && !more_fragments {
+        let declared = raw_total.checked_sub(hl);
+        if be16(payload, 4)
+            .zip(declared)
+            .is_some_and(|(len, limit)| len < 8 || usize::from(len) > limit)
+        {
+            f.9.mark(HeaderPresence::MALFORMED);
+        }
+    }
+    let whole = d.len() >= raw_total;
     let depth = f.11.len();
     let next = ipv4_upper(
         proto,
