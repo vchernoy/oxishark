@@ -233,7 +233,7 @@ fn empty_logs_leave_previous_data_intact() {
 
         let (code, text, err) = run("small.pcap", &["--ox-log-strict", "--stdout"]);
         assert_eq!(code, Some(0), "{err}");
-        assert!(!text.is_empty());
+        assert_ne!(text, "");
         assert!(!err.contains("no rows"), "{err}");
         std::fs::remove_file(dir.join("dns.log")).unwrap();
         std::fs::create_dir(dir.join("dns.log")).unwrap();
