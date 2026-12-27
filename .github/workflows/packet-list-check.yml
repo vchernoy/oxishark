@@ -17,3 +17,4 @@ jobs:
           path: target/tshark-versions
           key: tshark-versions-${{ hashFiles('tools/oracle/fetch_tshark.py') }}
       - run: python3 tools/check/refs.py
+      - run: python3 tools/check/tables.py
