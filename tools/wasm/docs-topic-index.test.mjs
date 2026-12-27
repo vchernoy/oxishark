@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
+import { runInNewContext } from "node:vm";
 import { topicIndex } from "./docs-topic-index.mjs";
 
 test("retains actual heading IDs and includes flags, fields, and keywords", () => {
@@ -23,7 +24,7 @@ test("deduplicates keywords, caps per-section terms, and rejects excessive index
   assert.throws(() => topicIndex([["example.html", "a".repeat(530000), ""]]), /exceeds 512 KiB/);
 });
 
-test("built index contains actual guide links, matches required terms, and needs no script", () => {
+test("built index contains actual guide links, matches required terms, and keeps static navigation", () => {
   const html = readFileSync("web/docs/topic-index.html", "utf8");
   const docs = readdirSync("docs").filter(name => name.endsWith(".md"));
   const home = readFileSync("web/docs/index.html", "utf8");
@@ -41,8 +42,54 @@ test("built index contains actual guide links, matches required terms, and needs
   assert.ok(html.includes('href="privacy.html">'));
   assert.ok(html.includes('href="tcp-history.html">'));
   assert.ok(html.includes("Incomplete analysis"));
-  assert.ok(!/<script\b|<form\b/i.test(html));
+  assert.deepEqual(html.match(/<script\b[^>]*>/gi), ['<script defer src="../docs-search.js">']);
+  assert.ok(!/<form\b/i.test(html));
+  assert.ok(html.includes('<div id="topic-search" hidden>'));
+  assert.equal((html.match(/<section>/g) || []).length, docs.length + 1);
   assert.ok(html.includes("connect-src 'none'"));
   assert.ok(Buffer.byteLength(html) < 524288 + 4096);
   // The real docs builder has already validated every local target and anchor.
+});
+
+test("local search keeps matching sections, reports misses and resets on Escape", () => {
+  const handlers = {};
+  const controls = {
+    "topic-search": { hidden: true },
+    "topic-query": { value: "", addEventListener(key, fn) { handlers[key] = fn; } },
+    "topic-status": {},
+  };
+  const group = (title, alias, ...rows) => ({
+    querySelector: tag => tag === "h2" ? { textContent: title } : alias && { textContent: alias },
+    items: rows.map(textContent => ({ textContent })),
+    querySelectorAll() { return this.items; },
+  });
+  const guides = [
+    group("CLI", null, "Display — -Y, tcp.stream", "DNS — NXDOMAIN"),
+    group("TCP history", "Incomplete analysis", "Limits"),
+    group("Privacy", null, "Local files"),
+  ];
+  const document = {
+    getElementById: id => controls[id],
+    querySelectorAll: () => guides,
+  };
+  runInNewContext(readFileSync("web/docs-search.js", "utf8"), { document });
+  assert.equal(controls["topic-search"].hidden, false);
+  for (const [query, index] of [["-Y", 0], [" tcp.stream ", 0], ["nxdomain", 0],
+    ["privacy", 2], ["incomplete analysis", 1]]) {
+    controls["topic-query"].value = query;
+    handlers.input();
+    assert.deepEqual(guides.map(g => g.hidden), guides.map((_, i) => i !== index));
+    assert.equal(controls["topic-status"].textContent, "1 matching guide");
+    if (index === 0) assert.deepEqual(guides[0].items.map(i => i.hidden), [query === "nxdomain", query !== "nxdomain"]);
+  }
+  controls["topic-query"].value = ".*";
+  handlers.input();
+  assert.match(controls["topic-status"].textContent, /No matches/);
+  assert.ok(guides.every(g => g.hidden));
+  handlers.keydown({ key: "Escape", isComposing: true });
+  assert.equal(controls["topic-query"].value, ".*");
+  handlers.keydown({ key: "Escape", preventDefault() {} });
+  assert.equal(controls["topic-query"].value, "");
+  assert.ok(guides.every(g => !g.hidden && g.items.every(i => !i.hidden)));
+  assert.equal(controls["topic-status"].textContent, "");
 });

@@ -10,7 +10,8 @@
 // Needs `playwright` with the browser, target/release/oxishark and target/release/oxiwatch.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readdirSync, readFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -117,6 +118,42 @@ async function checkFile(page, file) {
   // An ICMP error that quotes a TCP header matches `tcp` too (its connection is the ICMP one).
   assert.ok(tcpRows.every((p) => p === "tcp" || p.startsWith("icmp ")), `${name}: non-TCP rows with filter tcp`);
   await connections(page, "");
+}
+
+/** A matching-scope download must reproduce a nonempty subset, including its protocol logs (#964). */
+async function checkFilteredDownloads(page, file) {
+  const filter = "frame.number <= 8"; // First four of eight complete DNS exchanges.
+  const dir = mkdtempSync(join(tmpdir(), "oxishark-matching-"));
+  const subset = join(dir, "first-four.pcap");
+  try {
+    execFileSync(oxishark, ["-r", file, "-Y", filter, "-w", subset]);
+    await open(page, file);
+    await connections(page, filter);
+    for (const [scope, capture, count] of [["matching", subset, 4], ["whole", file, 8]]) {
+      if (scope === "whole") {
+        await page.selectOption("#stats-scope-choice", scope);
+        await page.waitForFunction(() => document.getElementById("stats-body").dataset.key === "conn|");
+      }
+      assert.equal(await page.inputValue("#stats-scope-choice"), scope);
+      assert.equal(await page.inputValue("#filter"), filter);
+      for (const name of ["conn", "dns"]) {
+        await pickLog(page, name);
+        const want = execFileSync(oxiwatch, ["-r", capture, "--stdout", "--log", name], { encoding: "utf8" });
+        assert.equal(body(want).filter(line => !line.startsWith("#")).length, count, `${scope} ${name} rows`);
+        assert.deepEqual(body(await downloaded(page, name)), body(want), `${scope} ${name} download`);
+        if (scope === "matching") {
+          assert.equal(await page.$("#log-cli code"), null);
+          assert.match(await page.textContent("#log-cli"), /save the filtered capture first/);
+        } else {
+          assert.equal(await page.textContent("#log-cli code"), `oxiwatch -r CAPTURE.pcap --stdout --log ${name}`);
+        }
+      }
+    }
+    await pickLog(page, "conn");
+    await page.fill("#filter", "");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 async function checkClick(page, file) {
@@ -246,6 +283,7 @@ try {
   page.on("pageerror", (e) => fail("page error", String(e)));
   await page.goto(base);
   for (const f of files) await checkFile(page, f);
+  await checkFilteredDownloads(page, join(root, "web/examples/nxdomain.pcap"));
   await checkClick(page, join(root, "web/examples/varied.pcap"));
   await checkSamePorts(page, join(root, "crates/oxiwatch/tests/data/conn_timers.pcap"));
   await checkFingerprints(page, join(root, "crates/oxiwatch/tests/data/fingerprints.pcap"));

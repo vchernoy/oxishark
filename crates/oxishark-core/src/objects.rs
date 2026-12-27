@@ -425,7 +425,10 @@ impl Out<'_> {
         let no_body = matches!(parsed.kind, Kind::Response(c) if http::no_body(c));
         let chunked =
             parsed.chunked && !no_body && !(reply != Reply::Plain && parsed.body.is_empty());
-        if lost || parsed.packed || parsed.body.is_empty() && !chunked {
+        // (a body whose first size line is empty has no chunks at all: no object, not even an
+        // empty one, observed on 4.2.2 and 4.6.4)
+        let no_chunks = chunked && http::line(&parsed.body, 0).is_some_and(|(t, _)| t.is_empty());
+        if lost || parsed.packed || no_chunks || parsed.body.is_empty() && !chunked {
             return;
         }
         let body = if chunked {

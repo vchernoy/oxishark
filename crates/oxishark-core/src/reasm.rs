@@ -543,7 +543,7 @@ impl Pending {
             return match step {
                 Chunks::End(walk) => {
                     out.broken = walk.is_malformed(mode.0);
-                    out.lost = walk.lost;
+                    out.lost = walk.short;
                     if self.preface == Preface::Maybe {
                         self.preface = Preface::of_chunks(&self.held, mode.0);
                     }
@@ -813,7 +813,7 @@ pub(crate) struct Outcome {
     chunked: bool,
     /// The packet is malformed (`Switch::broken`).
     broken: bool,
-    /// The chunks of the message that ends run past the end of the data (`Walk::lost`).
+    /// The chunks of the message that ends run past the end of the data (`Walk::short`).
     lost: bool,
     /// [`Input::keep`], the messages read, and how many were given up because they were too big.
     keep: usize,
