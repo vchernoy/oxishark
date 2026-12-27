@@ -278,6 +278,22 @@ impl Watch {
 
 #[wasm_bindgen]
 impl Session {
+    /// Compact overview of a finished Connections pass, without serializing the connection/log
+    /// rows or their selectors. Failed attempts are precisely the TCP states S0, REJ and RSTOS0
+    /// (as in the built-in `Repeated_Failures` rule), not proof of network loss (the capture may
+    /// end before the reply).
+    #[must_use]
+    pub fn stats_overview_connections(&self) -> String {
+        let Some(watch) = self.stats.as_ref().and_then(|r| r.watch()) else {
+            return failure("no finished Connections pass");
+        };
+        let counts = oxiwatch::overview::ConnectionCounts::from_conns(&watch.finished().conns);
+        format!(
+            "{{\"ok\":true,\"connections\":{},\"tcp_connections\":{},\"failed_attempts\":{}}}",
+            counts.connections, counts.tcp_connections, counts.failed_attempts
+        )
+    }
+
     /// The Alerts tab: the notices of the built-in rules (`crates/oxiwatch/rules/builtin.rules`)
     /// except those named in `off` (one name per line), of the example rules
     /// (`crates/oxiwatch/rules/examples.rules`) whose key is in `on` (one `Example::Name` per line),
@@ -300,6 +316,35 @@ impl Session {
         custom: &str,
         list_names: Vec<String>,
         lists: Vec<String>,
+    ) -> String {
+        self.notice_result(off, on, custom, &list_names, &lists, false)
+    }
+
+    /// Like `stats_notices` but counts notice rows and returns the applied built-in rules and
+    /// remarks only. Use exactly the same rule loading and validation path as Alerts.
+    #[must_use]
+    #[allow(clippy::needless_pass_by_value)]
+    pub fn stats_overview_notices(
+        &self,
+        off: &str,
+        on: &str,
+        custom: &str,
+        list_names: Vec<String>,
+        lists: Vec<String>,
+    ) -> String {
+        self.notice_result(off, on, custom, &list_names, &lists, true)
+    }
+}
+
+impl Session {
+    fn notice_result(
+        &self,
+        off: &str,
+        on: &str,
+        custom: &str,
+        list_names: &[String],
+        lists: &[String],
+        compact: bool,
     ) -> String {
         let Some(watch) = self.stats.as_ref().and_then(|r| r.watch()) else {
             return failure("no finished Connections pass");
@@ -348,7 +393,7 @@ impl Session {
                     "{first} has the same file name, which the page cannot tell apart: rename one"
                 ));
             }
-            let picked = list_names.iter().zip(&lists).find(|(n, _)| *n == name);
+            let picked = list_names.iter().zip(lists).find(|(n, _)| *n == name);
             picked.map(|(_, text)| text.clone()).ok_or_else(|| {
                 missing = Some(name.to_owned());
                 String::new()
@@ -382,11 +427,22 @@ impl Session {
         let remarks: Vec<String> = waiting.into_iter().chain(remarks).chain(notes).collect();
         push_json_str(&mut out, &remarks.join("; "));
         out.push(',');
-        watch.push_notices(&mut out, &rules);
+        if compact {
+            let _ = write!(
+                out,
+                "\"count\":{}",
+                rules.notices(&watch.finished().outputs).rows.len()
+            );
+        } else {
+            watch.push_notices(&mut out, &rules);
+        }
         out.push('}');
         out
     }
+}
 
+#[wasm_bindgen]
+impl Session {
     /// The rule library of the Alerts tab, for the finished Connections pass: every ready-made
     /// rule (the built-in ones, then the examples) with what it gives on this capture.
     ///
@@ -736,6 +792,32 @@ mod tests {
         assert!(
             !got.contains("\"selectors\":[\"\""),
             "a row without a filter"
+        );
+    }
+
+    #[test]
+    fn compact_overview_uses_the_finished_connection_and_alert_passes() {
+        let (mut s, _) = pass("nxdomain.pcap");
+        assert_eq!(
+            s.stats_overview_connections(),
+            "{\"ok\":true,\"connections\":8,\"tcp_connections\":0,\"failed_attempts\":0}"
+        );
+        let counted = s.stats_overview_notices("", "", "", vec![], vec![]);
+        assert!(counted.contains("\"count\":1"));
+        assert!(!counted.contains("\"rows\":"));
+        assert!(
+            s.stats_notices("", "", "", vec![], vec![])
+                .contains("DNS::NXDOMAIN_Storm")
+        );
+        let disabled = s.stats_overview_notices("DNS::NXDOMAIN_Storm", "", "", vec![], vec![]);
+        assert!(disabled.contains("\"count\":0"));
+        let bad = s.stats_overview_notices("", "", "rule A {", vec![], vec![]);
+        assert!(bad.starts_with("{\"ok\":false"));
+        s.stats_cancel();
+        assert!(s.stats_overview_connections().starts_with("{\"ok\":false"));
+        assert!(
+            s.stats_overview_notices("", "", "", vec![], vec![])
+                .starts_with("{\"ok\":false")
         );
     }
 

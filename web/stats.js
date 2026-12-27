@@ -11,6 +11,7 @@
 
 import { MORE_STATS, drawMore, moreSpec } from "./more-stats.mjs";
 import { drawProblems } from "./problems.mjs";
+import { drawOverview } from "./overview.mjs";
 
 const SVG = "http://www.w3.org/2000/svg";
 const SHOW = 500; // rows drawn at first, and added by each "show more"
@@ -167,7 +168,7 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
   const scopes = { connections: "matching", alerts: "whole" };
   const scoped = () => tab === "connections" || tab === "alerts";
   /** The filter text the pass is given: the display filter, or nothing when the whole input is used. */
-  const passFilter = () => (scoped() && scopes[tab] === "whole" ? "" : filterText().trim());
+  const passFilter = () => (tab === "overview" || (scoped() && scopes[tab] === "whole") ? "" : filterText().trim());
   let fingerprints = false; // ssl.log and ssh.log with JA3, JA4 and HASSH (oxiwatch --fingerprints)
   // Alerts: built-in rules turned off (names) and the user's own rules, kept in the browser.
   const stored = (k) => { try { return localStorage.getItem(k) ?? ""; } catch { return ""; } };
@@ -181,6 +182,7 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
   let listErrors = [];
   /** The reading of picked files: one pick after the other, so the last one wins. */
   let listReading = Promise.resolve();
+  let captureGeneration = 0; // retire asynchronous list reads with the capture that picked them
   /** The text in the My rules box when it differs from the applied one. */
   let draft = null;
   /** The combined alerts that are open, by their cells. */
@@ -188,6 +190,22 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
   let libraryOpen = false;
   let noticeSeq = 0; // id of the last notices request
   let timer = 0;
+  let captureFacts = {};
+  let overviewCache = null;
+  let overviewReturn = null;
+  // Snapshot the same active rules and list content as Alerts. A custom or example rule can need
+  // fingerprint columns; include them in its on-demand pass rather than a third scan.
+  const overviewProfile = () => ({
+    off: rulesOff.join("\n"), on: rulesOn.join("\n"), examples: rulesOn.length,
+    custom: customRules, lists: listFiles.filter((f) => customRules.includes(f.name)),
+    fingerprints: fingerprints || Boolean(customRules.trim() || rulesOn.length),
+  });
+  const sameProfile = (a, b) => Boolean(a && b && a.off === b.off && a.on === b.on &&
+    a.custom === b.custom && a.fingerprints === b.fingerprints &&
+    a.lists.length === b.lists.length && a.lists.every((f, i) => {
+      const g = b.lists[i];
+      return f === g || (f.name === g.name && f.text === g.text);
+    }));
 
   const panel = $("stats");
   const body = $("stats-body");
@@ -195,6 +213,33 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
   let range = null;
   resetRange.addEventListener("click", () => {
     if (range) select(range.original);
+  });
+
+
+  const overviewBack = $("overview-return");
+  function followOverview(action) {
+    overviewReturn ??= { filter: filterText(), connections: scopes.connections, alerts: scopes.alerts, logName };
+    overviewBack.hidden = false;
+    if (action.tab === "packets") {
+      // Overview uses whole-input counts. Temporarily select exactly the counted frames, rather
+      // than intersect with the old filter and misleadingly show fewer. Explicit return restores it.
+      select(action.filter);
+    } else {
+      scopes[action.tab] = "whole";
+      if (action.tab === "connections") logName = "conn";
+      show(action.tab);
+    }
+  }
+  overviewBack.addEventListener("click", () => {
+    if (!overviewReturn) return;
+    const original = overviewReturn;
+    overviewReturn = null;
+    overviewBack.hidden = true;
+    scopes.connections = original.connections;
+    scopes.alerts = original.alerts;
+    logName = original.logName;
+    if (filterText() !== original.filter) select(original.filter);
+    show("overview");
   });
 
   const note = $("stats-note");
@@ -210,6 +255,7 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
   const captureName = () => $("capture-name")?.textContent ?? "";
 
   const spec = () => {
+    if (tab === "overview") return "overview";
     if (tab === "connections" || tab === "alerts") return fingerprints ? "conn,fingerprints" : "conn";
     if (tab === "protocols") return "io,phs";
     if (tab === "more") return moreKind.value;
@@ -219,6 +265,8 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
   };
 
   function show(name) {
+    const previous = tab;
+    clearTimeout(timer);
     tab = name;
     for (const t of tabs) {
       const on = t.dataset.tab === name;
@@ -236,14 +284,29 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
     $("stats-scope-label").hidden = !scoped();
     if (scoped()) $("stats-scope-choice").value = scopes[tab];
     // The Connections and Alerts tabs say what they do next to their own buttons.
-    $("stats-hint").hidden = name === "connections" || name === "alerts" || name === "more" || name === "problems";
+    $("stats-hint").hidden = name === "connections" || name === "alerts" || name === "more" || name === "problems" || name === "overview";
     $("stats-metric-label").hidden = name !== "io";
-    if (stats) {
+    if (name === "overview") {
+      if (overviewCache && sameProfile(overviewCache.profile, overviewProfile())) {
+        seq++;
+        noticeSeq++;
+        send({ type: "stats-cancel" });
+        setBusy(false);
+        shown = overviewCache;
+        stale = false;
+        draw();
+      } else if (previous !== name || !shown?.pending) start();
+    } else if (stats) {
       if (stale || shown?.key !== key()) start();
       else if (shown && !shown.pending) draw(); // Connections and Alerts share a pass
     } else {
+      // A queued final result must not resurrect a cancelled pass after the user opens Packets.
+      seq++;
+      noticeSeq++;
       send({ type: "stats-cancel" });
       setBusy(false);
+      if (shown?.pending) shown = null;
+      if (shown?.notices === null) delete shown.notices;
       stale = shown?.whole ? false : shown?.filter !== filterText();
     }
   }
@@ -262,15 +325,27 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
     clearTimeout(timer);
     if (!open || tab === "packets") return;
     const id = ++seq;
+    noticeSeq++;
     $("log-cli")?.remove();
-    shown = shown && { ...shown, pending: true };
+    const profile = tab === "overview" ? overviewProfile() : null;
+    // Packets may have hidden a completed Overview without replacing shown. Never display
+    // that overview (and its evidence buttons) while a different statistic is counting.
+    if (!profile && shown?.data.kind === "overview") {
+      shown = null;
+      delete body.dataset.key;
+      body.replaceChildren();
+    }
+    shown = profile
+      ? { key: key(), filter: "", whole: true, data: { kind: "overview" }, pending: true, profile, ms: 0 }
+      : shown && { ...shown, pending: true };
     note.textContent = "counting...";
     note.className = "";
     setBusy(true);
     // The connection log carries the page's clock in its #open/#close lines, as Zeek's does.
     const sent = spec().startsWith("conn") ? spec().replace("conn", `conn,${Math.floor(Date.now() / 1000)}`) : tab === "more" ? moreSpec(spec(), captureName()) : spec();
-    send({ type: "stats", id, spec: sent, filter: passFilter() });
-    pendingKey = { id, key: key(), filter: passFilter(), whole: scoped() && scopes[tab] === "whole" };
+    pendingKey = { id, key: key(), filter: passFilter(), whole: tab === "overview" || (scoped() && scopes[tab] === "whole"), profile };
+    if (profile) draw();
+    send({ type: "stats", id, spec: sent, filter: passFilter(), ...(profile ? { profile } : {}) });
   }
   let pendingKey = null;
 
@@ -281,6 +356,7 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
       resetRange.hidden = true;
     }
     if (tab === "packets") { stale = !shown?.whole; return; }
+    if (tab === "overview") { draw_scope(); return; }
     // On the whole input the filter text does not change the pass: nothing to count again.
     if (scoped() && scopes[tab] === "whole") {
       stale = shown?.key !== key();
@@ -294,9 +370,16 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
     timer = setTimeout(start, 250);
   }
 
-  function reset(isOpen, partial = false) {
+  function reset(isOpen, partial = false, facts = {}) {
+    captureGeneration++;
+    listReading = Promise.resolve(); // a new capture need not wait for the old one's reads
     open = isOpen;
     incomplete = partial;
+    captureFacts = facts;
+    overviewCache = null;
+    overviewReturn = null;
+    overviewBack.hidden = true;
+    clearTimeout(timer);
     libraryOpen = false;
     noticeSeq++;
     range = null;
@@ -309,6 +392,7 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
     shown = null;
     stale = true;
     seq += 1;
+    delete body.dataset.key;
     body.replaceChildren();
     note.textContent = "";
     setBusy(false);
@@ -319,7 +403,7 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
 
   function message(m) {
     if (m.type === "stats-notices") {
-      if (m.id !== noticeSeq || !shown) return;
+      if (m.id !== noticeSeq || shown?.data.kind !== "conn") return;
       const result = JSON.parse(m.json);
       // The worker dropped the pass (another tab ran, or the packet list was shown): count again.
       // Or a rule names a fingerprint column, which this pass does not have.
@@ -336,12 +420,23 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
       if (tab === "alerts") draw();
       return;
     }
-    if (m.id !== seq) return; // a cancelled pass's leftover
+    if (m.id !== seq || tab === "packets") return; // a cancelled pass's leftover
     if (m.type === "stats-progress") {
       setBusy(true, m.done, m.total);
-      note.textContent = `counting: ${m.done.toLocaleString("en-US")} / ${m.total.toLocaleString("en-US")} frames`;
+      note.textContent = `counting: ${m.done.toLocaleString("en-US")} / ${m.total.toLocaleString("en-US")} ${tab === "overview" ? "frame visits (two passes)" : "frames"}`;
+    } else if (m.type === "stats-overview-stage") {
+      if (tab !== "overview" || !shown?.pending) return;
+      shown.data = JSON.parse(m.json);
+      draw();
     } else if (m.type === "stats-error") {
       setBusy(false);
+      if (tab === "overview" && shown) {
+        shown.pending = false;
+        draw();
+        note.textContent = m.message;
+        note.className = "err";
+        return;
+      }
       // A filter that does not parse is already reported next to the filter box; keep the last result.
       note.textContent = m.kind ? "The filter is not valid; showing the last valid one." : m.message;
       note.className = m.kind ? "" : "err";
@@ -349,7 +444,8 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
     } else if (m.type === "stats-result") {
       setBusy(false);
       const data = JSON.parse(m.json);
-      shown = { key: pendingKey?.key, filter: pendingKey?.filter ?? "", whole: pendingKey?.whole ?? false, data, ms: m.ms };
+      shown = { key: pendingKey?.key, filter: pendingKey?.filter ?? "", whole: pendingKey?.whole ?? false, profile: pendingKey?.profile, data, ms: m.ms };
+      if (data.kind === "overview" && data.problems?.ok && data.connections?.ok && data.notices?.ok) overviewCache = shown;
       stale = false;
       sort = { col: -1, dir: 1 };
       limit = SHOW;
@@ -361,7 +457,10 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
   /** Says which frames the table on screen was made of (and what the display filter does meanwhile). */
   function draw_scope() {
     if (!shown) return;
-    if (scoped() && shown.whole) {
+    if (tab === "overview") {
+      const f = filterText().trim();
+      $("stats-scope").textContent = "Scope: whole input" + (f ? ' (the display filter "' + f + '" is unchanged; evidence can temporarily replace it)' : "");
+    } else if (scoped() && shown.whole) {
       const f = filterText().trim();
       $("stats-scope").textContent = "Scope: whole input" + (f ? ` (the display filter "${f}" only chooses the packets shown on a click)` : "");
     } else if (scoped()) {
@@ -403,6 +502,12 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
     body.dataset.key = shown.key ?? ""; // for tests: which pass the table on screen is for
     note.className = "";
     const time = `${ms.toFixed(0)} ms`;
+    if (data.kind === "overview") {
+      if (!shown.pending) note.textContent = "Whole-input diagnosis in " + time + (incomplete ? "; capture or analysis may be incomplete." : "");
+      body.append(...drawOverview(captureFacts, data, { el, busy: Boolean(shown.pending), incomplete,
+        profile: shown.profile, follow: followOverview }));
+      return;
+    }
     if (data.ok === false) {
       note.textContent = data.message;
       note.className = "err";
@@ -660,6 +765,9 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
 
   /** Asks the worker for the notices of the rules that are on (the pass is finished). */
   function askNotices() {
+    // Old controls can still be visible while a new pass is pending. Do not ask the worker
+    // to evaluate rules until the matching Connections result is active in Alerts.
+    if (!open || tab !== "alerts" || shown?.data.kind !== "conn" || shown.pending || shown.key !== key()) return;
     $("log-cli")?.remove();
     // Keep the editors available while the worker runs, but retire old results immediately.
     if (tab === "alerts") {
@@ -846,8 +954,10 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
 
   /** Picks the files that My rules name in `set .. from "<file>"`; they are read here and go nowhere. */
   function listPicker() {
+    const pickerGeneration = captureGeneration;
     const input = el("input", { type: "file", id: "alert-lists", multiple: true });
-    const take = async (files) => {
+    const take = async (files, generation) => {
+      if (!open || generation !== captureGeneration) return;
       const errors = [];
       const read = await Promise.all(files.map(async (f) => {
         try {
@@ -857,15 +967,38 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
           return null;
         }
       }));
+      if (!open || generation !== captureGeneration) return;
       const names = new Set(files.map((f) => f.name));
       listFiles = [...listFiles.filter((f) => !names.has(f.name)), ...read.filter(Boolean)];
       listErrors = errors;
-      if (shown) askNotices();
+      // The user can leave Alerts while files are being read. A completed Overview caches
+      // the exact profile it used, and a running one owns an equally immutable snapshot.
+      const profile = overviewProfile();
+      if (overviewCache && !sameProfile(overviewCache.profile, profile)) overviewCache = null;
+      if (tab === "overview" && shown?.data.kind === "overview") {
+        if (!sameProfile(shown.profile, profile)) {
+          if (shown.cancelled) {
+            // Honour an explicit Cancel even when a newly read list changes the profile.
+            shown = { ...shown, profile, data: { kind: "overview" }, ms: 0 };
+            draw();
+            note.textContent = "Cancelled; rules changed. Select Overview to count again.";
+          } else start();
+        }
+        return;
+      }
+      // A cached Connections result can be reused by Alerts, but its previous notice rows
+      // may be from another list selection. Retire those without asking a different active pass.
+      if (shown?.data.kind === "conn" && !shown.pending) {
+        noticeSeq++;
+        delete shown.notices;
+        if (tab === "alerts") askNotices();
+      }
     };
     input.addEventListener("change", () => {
+      if (!open || tab !== "alerts" || pickerGeneration !== captureGeneration) return;
       const files = [...input.files];
       takeDraft();
-      listReading = listReading.then(() => take(files));
+      listReading = listReading.then(() => take(files, pickerGeneration));
     });
     const names = listFiles.map((f) => f.name).join(", ");
     return el("span", {},
@@ -1072,8 +1205,12 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
     seq += 1;
     send({ type: "stats-cancel" });
     setBusy(false);
+    if (tab === "overview" && shown) {
+      shown.pending = false;
+      shown.cancelled = true;
+      draw();
+    } else shown = null;
     note.textContent = "cancelled";
-    shown = null;
     stale = true;
   });
   let drawnWidth = 0;
