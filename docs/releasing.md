@@ -17,6 +17,14 @@ Pushing a version tag publishes ready-to-run binaries of both programs, `oxishar
 | `SHA256SUMS` | SHA-256 of every archive, in `sha256sum` format |
 | `install.sh`, `install.ps1` | the installers from [`packaging/`](../packaging/) |
 | `oxishark.rb` | the Homebrew formula, filled in for this release |
+| `oxishark.html`, `oxishark.html.sha256` | standalone offline analyzer and its separate checksum (official releases with this workflow) |
+
+Save the two standalone files together and run `sha256sum -c oxishark.html.sha256`
+before opening the HTML locally. The pair comes from the successful push to `main`
+at the release commit. CI builds the unmodified **Development build**. The hosted
+site adds its own build and revision label, so its checksum can differ. Use the
+checksum from the same release as the HTML. Pre-releases and older releases such
+as v0.2.0 do not include the pair.
 
 The text of the release page (`tools/release/notes.sh`) has three parts:
 
@@ -86,6 +94,10 @@ them pass:
 
 - **CI is green on that commit**: the run waits for the `CI` workflow of the push to `main` (fmt,
   clippy, tests, MSRV, the tshark comparison, the wasm build and browser check).
+  It takes the `oxishark-standalone` artifact from that exact run and verifies the
+  filename and digest before forwarding both files. Missing, expired or invalid
+  artifacts block publication. If the artifact expired, rerun that commit's main
+  CI to regenerate it before retrying.
 - **The full test suite on every release target**: `cargo test --workspace --release` natively on
   Linux musl x86_64 and arm64, macOS Apple Silicon and Intel (Rosetta 2), Windows x64 and ARM64,
   with the same static settings as the shipped binaries. Dry runs, also those of pull requests that
