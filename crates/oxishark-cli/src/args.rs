@@ -2157,7 +2157,8 @@ fn check_session(o: &Options) -> Result<(), CliError> {
 
 /// `ip.defragment` and `ipv6.defragment` with statistics: only what the statistics follow.
 fn check_defrag_with_stats(o: &Options) -> Result<(), CliError> {
-    if o.defrag.v6.is_some() && o.follow.is_none() && !o.stats.is_empty() && !o.phs_only() {
+    let v6_phs = o.phs_only() && o.defrag.v6 != Some(false);
+    if o.defrag.v6.is_some() && o.follow.is_none() && !o.stats.is_empty() && !v6_phs {
         return Err(unsupported(
             "ipv6.defragment with statistics requires UDP follow",
         ));
@@ -2478,10 +2479,48 @@ mod tests {
             ])
             .is_err()
         );
+        // The hierarchy follows the defragmentation (#659): TRUE is exact, FALSE is not.
+        for pref in ["ip.defragment:TRUE", "ipv6.defragment:TRUE"] {
+            assert!(p(&["-r", "x", "-q", "-z", "io,phs", "-o", pref]).is_ok());
+        }
+        assert!(
+            p(&[
+                "-r",
+                "x",
+                "-q",
+                "-z",
+                "conv,tcp",
+                "-o",
+                "ipv6.defragment:TRUE"
+            ])
+            .is_err()
+        );
+        assert!(
+            p(&[
+                "-r",
+                "x",
+                "-q",
+                "-z",
+                "io,phs",
+                "-z",
+                "conv,tcp",
+                "-o",
+                "ip.defragment:TRUE"
+            ])
+            .is_err()
+        );
         assert_eq!(
-            p(&["-r", "x", "-q", "-z", "io,phs", "-o", "ip.defragment:TRUE"])
-                .unwrap_err()
-                .code,
+            p(&[
+                "-r",
+                "x",
+                "-q",
+                "-z",
+                "conv,tcp",
+                "-o",
+                "ip.defragment:TRUE"
+            ])
+            .unwrap_err()
+            .code,
             2
         );
         let Ok(Command::Run(o)) = p(&[
