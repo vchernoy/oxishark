@@ -408,7 +408,7 @@ jobs:
             exit 0
           fi
           tools/release/notes.sh "$TAG" "$PRERELEASE" "$SHA" > "$RUNNER_TEMP/notes.md"
-          # The install block comes first; GitHub's list of changes is appended after it.
+          # Our notes come first; GitHub's list of changes is appended after them.
           args=(--title "oxishark $TAG" --notes-file "$RUNNER_TEMP/notes.md" --generate-notes)
           if [ "$REF_TYPE" = tag ]; then
             args+=(--verify-tag)
