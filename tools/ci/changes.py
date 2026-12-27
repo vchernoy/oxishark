@@ -42,6 +42,8 @@ RULES = [
     (r"docs/agents\.md", {"site", "oracle"}),
     # The browser checks the rendered task commands against the native programs.
     (r"docs/guide-.*\.md", {"site", "browser"}),
+    # Text of the GitHub release pages; not a page of the documentation.
+    (r"docs/release-notes/.*\.md", set()),
     # The HTML documentation. docs.mjs escapes raw HTML, so a page can break links, not layout.
     (r"docs/.*\.md|docs/images/.*\.(png|svg)", {"site"}),
     # A directory here without a manifest breaks every cargo command, whatever file made it.

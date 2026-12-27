@@ -27,6 +27,7 @@ EXAMPLES = {
     "docs/oxiwatch.md": {"site"},
     "docs/agents.md": {"site", "oracle"},
     "docs/research/plugins.md": {"site"},
+    "docs/release-notes/0.2.0.md": set(),
     "docs/images/fields.svg": {"site"},
     "docs/tshark-versions.md": {"site", "oracle"},
     "README.md": {"site", "oracle"},
