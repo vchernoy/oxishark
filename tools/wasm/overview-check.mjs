@@ -4,6 +4,8 @@
 import assert from "node:assert/strict";
 import { captureMetrics, analysisMetrics, drawOverview } from "../../web/overview.mjs";
 import { createStats } from "../../web/worker-stats.js";
+import { setupStats } from "../../web/stats.js";
+import { checkOverviewState } from "./overview-state-check.mjs";
 
 const byId = (items, id) => items.find((m) => m.id === id);
 const facts = { total: 16, captured_bytes: "1662", timed_frames: 16, span_ns: "7117000000" };
@@ -122,4 +124,20 @@ for (const change of ["cancel", "replace"]) {
   assert.deepEqual(JSON.parse(messages.at(-1).json), data.problems);
   assert.equal(messages.some((m) => m.type === "stats-overview-stage"), false);
 }
-console.log("Capture overview model and worker lifetime checks passed");
+// Bind a minimal DOM only for the state-machine test; restore the Node globals afterwards.
+const savedGlobals = new Map(["document", "localStorage", "ResizeObserver"].map((name) =>
+  [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
+try {
+  await checkOverviewState(assert, (globals) => {
+    for (const [name, value] of Object.entries(globals)) {
+      Object.defineProperty(globalThis, name, { value, writable: true, configurable: true });
+    }
+    return setupStats;
+  });
+} finally {
+  for (const [name, descriptor] of savedGlobals) {
+    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+    else delete globalThis[name];
+  }
+}
+console.log("Capture overview model, worker lifetime and delayed UI state checks passed");

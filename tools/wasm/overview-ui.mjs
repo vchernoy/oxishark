@@ -83,6 +83,84 @@ export async function checkOverview(browser, base, root) {
       await settled();
       await value("notices", "0"); // must not reuse the previous rule profile's cached count
 
+      // A list picked from Alerts can finish reading after returning to Overview. Hold that
+      // file read, let a real missing-list overview finish, then release it without refocusing
+      // or changing tabs. The overview must count again under the now-complete profile.
+      await metric("notices").locator("button").click();
+      await page.waitForSelector("#alert-results");
+      if ((await page.locator("#alert-own").getAttribute("open")) === null) await page.click("#alert-own > summary");
+      await page.fill("#alert-custom", 'set nets addr from "overview-list.txt"\nrule My::Listed {\n    where id.orig_h in $nets\n    group id.orig_h\n    above 0\n}\n');
+      await page.evaluate(() => {
+        const original = File.prototype.arrayBuffer;
+        let release;
+        const gate = new Promise((r) => { release = r; });
+        const state = { started: false, release() {
+          File.prototype.arrayBuffer = original;
+          release();
+        } };
+        File.prototype.arrayBuffer = function () {
+          if (this.name !== "overview-list.txt") return original.call(this);
+          state.started = true;
+          return gate.then(() => original.call(this));
+        };
+        window.__overviewListGate = state;
+      });
+      await page.setInputFiles("#alert-lists", { name: "overview-list.txt", mimeType: "text/plain", buffer: Buffer.from("0.0.0.0/0\n") });
+      await page.waitForFunction(() => window.__overviewListGate.started);
+      await page.click("#overview-return");
+      await settled();
+      await value("notices", "0");
+      assert.match(await metric("notices").textContent(), /overview-list\.txt/);
+      await page.evaluate(() => window.__overviewListGate.release());
+      await page.waitForFunction(() => {
+        const cell = document.querySelector("[data-metric=notices]");
+        return document.getElementById("stats").getAttribute("aria-busy") === "false" &&
+          Number(cell?.dataset.value) > 0 && !cell?.textContent.includes("wait for overview-list.txt");
+      });
+      assert.equal(await page.locator("#tab-overview").getAttribute("aria-selected"), "true");
+      const updatedNotices = Number(await metric("notices").getAttribute("data-value"));
+      await metric("notices").locator("button").click();
+      await page.waitForSelector("#alert-results");
+      assert.match(await page.textContent("#alert-results"), /My::Listed/);
+      assert.equal(await page.locator("#alert-results tbody tr").count(), updatedNotices);
+      if ((await page.locator("#alert-own").getAttribute("open")) === null) await page.click("#alert-own > summary");
+      await page.fill("#alert-custom", "");
+      await page.click("#alert-apply");
+      await page.waitForFunction(() => document.getElementById("stats-note").textContent.includes("No alerts"));
+      await page.click("#overview-return");
+      await settled();
+      await value("notices", "0");
+
+      // A completed Overview can stay cached when Packets is active. Hold the next Protocols
+      // request so the pending view is observable, rather than depending on capture speed.
+      await page.click("#tab-packets");
+      await page.evaluate(() => {
+        const original = Worker.prototype.postMessage;
+        const state = { started: false, release: null };
+        Worker.prototype.postMessage = function (m, ...rest) {
+          if (!state.started && m?.type === "stats" && m.spec === "io,phs") {
+            state.started = true;
+            state.release = () => {
+              Worker.prototype.postMessage = original;
+              return original.call(this, m, ...rest);
+            };
+            return;
+          }
+          return original.call(this, m, ...rest);
+        };
+        window.__overviewStatsGate = state;
+      });
+      await page.click("#tab-protocols");
+      await page.waitForFunction(() => window.__overviewStatsGate.started &&
+        document.getElementById("stats").getAttribute("aria-busy") === "true");
+      assert.equal(await page.locator("#stats-body [data-metric]").count(), 0, "old Overview evidence controls must not appear under Protocols");
+      await page.evaluate(() => window.__overviewStatsGate.release());
+      await page.waitForFunction(() => document.getElementById("stats-body").dataset.key.startsWith("io,phs|") &&
+        document.getElementById("stats").getAttribute("aria-busy") === "false");
+      await page.click("#tab-overview");
+      await settled();
+      await value("notices", "0");
+
       // Switch input while the overview is selected: old capture results and the return filter
       // must not reappear. Independent retransmission evidence includes both frames 14 and 19.
       const retransmission = readFileSync(join(root, "web/examples/retransmission.pcap"));

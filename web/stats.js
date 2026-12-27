@@ -182,6 +182,7 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
   let listErrors = [];
   /** The reading of picked files: one pick after the other, so the last one wins. */
   let listReading = Promise.resolve();
+  let captureGeneration = 0; // retire asynchronous list reads with the capture that picked them
   /** The text in the My rules box when it differs from the applied one. */
   let draft = null;
   /** The combined alerts that are open, by their cells. */
@@ -201,7 +202,10 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
   });
   const sameProfile = (a, b) => Boolean(a && b && a.off === b.off && a.on === b.on &&
     a.custom === b.custom && a.fingerprints === b.fingerprints &&
-    a.lists.length === b.lists.length && a.lists.every((f, i) => f === b.lists[i]));
+    a.lists.length === b.lists.length && a.lists.every((f, i) => {
+      const g = b.lists[i];
+      return f === g || (f.name === g.name && f.text === g.text);
+    }));
 
   const panel = $("stats");
   const body = $("stats-body");
@@ -293,10 +297,6 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
         draw();
       } else if (previous !== name || !shown?.pending) start();
     } else if (stats) {
-      if (previous === "overview") {
-        shown = null;
-        body.replaceChildren();
-      }
       if (stale || shown?.key !== key()) start();
       else if (shown && !shown.pending) draw(); // Connections and Alerts share a pass
     } else {
@@ -328,6 +328,13 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
     noticeSeq++;
     $("log-cli")?.remove();
     const profile = tab === "overview" ? overviewProfile() : null;
+    // Packets may have hidden a completed Overview without replacing shown. Never display
+    // that overview (and its evidence buttons) while a different statistic is counting.
+    if (!profile && shown?.data.kind === "overview") {
+      shown = null;
+      delete body.dataset.key;
+      body.replaceChildren();
+    }
     shown = profile
       ? { key: key(), filter: "", whole: true, data: { kind: "overview" }, pending: true, profile, ms: 0 }
       : shown && { ...shown, pending: true };
@@ -364,6 +371,8 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
   }
 
   function reset(isOpen, partial = false, facts = {}) {
+    captureGeneration++;
+    listReading = Promise.resolve(); // a new capture need not wait for the old one's reads
     open = isOpen;
     incomplete = partial;
     captureFacts = facts;
@@ -756,6 +765,9 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
 
   /** Asks the worker for the notices of the rules that are on (the pass is finished). */
   function askNotices() {
+    // Old controls can still be visible while a new pass is pending. Do not ask the worker
+    // to evaluate rules until the matching Connections result is active in Alerts.
+    if (!open || tab !== "alerts" || shown?.data.kind !== "conn" || shown.pending || shown.key !== key()) return;
     $("log-cli")?.remove();
     // Keep the editors available while the worker runs, but retire old results immediately.
     if (tab === "alerts") {
@@ -942,8 +954,10 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
 
   /** Picks the files that My rules name in `set .. from "<file>"`; they are read here and go nowhere. */
   function listPicker() {
+    const pickerGeneration = captureGeneration;
     const input = el("input", { type: "file", id: "alert-lists", multiple: true });
-    const take = async (files) => {
+    const take = async (files, generation) => {
+      if (!open || generation !== captureGeneration) return;
       const errors = [];
       const read = await Promise.all(files.map(async (f) => {
         try {
@@ -953,15 +967,38 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
           return null;
         }
       }));
+      if (!open || generation !== captureGeneration) return;
       const names = new Set(files.map((f) => f.name));
       listFiles = [...listFiles.filter((f) => !names.has(f.name)), ...read.filter(Boolean)];
       listErrors = errors;
-      if (shown) askNotices();
+      // The user can leave Alerts while files are being read. A completed Overview caches
+      // the exact profile it used, and a running one owns an equally immutable snapshot.
+      const profile = overviewProfile();
+      if (overviewCache && !sameProfile(overviewCache.profile, profile)) overviewCache = null;
+      if (tab === "overview" && shown?.data.kind === "overview") {
+        if (!sameProfile(shown.profile, profile)) {
+          if (shown.cancelled) {
+            // Honour an explicit Cancel even when a newly read list changes the profile.
+            shown = { ...shown, profile, data: { kind: "overview" }, ms: 0 };
+            draw();
+            note.textContent = "Cancelled; rules changed. Select Overview to count again.";
+          } else start();
+        }
+        return;
+      }
+      // A cached Connections result can be reused by Alerts, but its previous notice rows
+      // may be from another list selection. Retire those without asking a different active pass.
+      if (shown?.data.kind === "conn" && !shown.pending) {
+        noticeSeq++;
+        delete shown.notices;
+        if (tab === "alerts") askNotices();
+      }
     };
     input.addEventListener("change", () => {
+      if (!open || tab !== "alerts" || pickerGeneration !== captureGeneration) return;
       const files = [...input.files];
       takeDraft();
-      listReading = listReading.then(() => take(files));
+      listReading = listReading.then(() => take(files, pickerGeneration));
     });
     const names = listFiles.map((f) => f.name).join(", ");
     return el("span", {},
@@ -1170,6 +1207,7 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
     setBusy(false);
     if (tab === "overview" && shown) {
       shown.pending = false;
+      shown.cancelled = true;
       draw();
     } else shown = null;
     note.textContent = "cancelled";
