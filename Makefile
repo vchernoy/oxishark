@@ -49,6 +49,7 @@ oracle:
 	python3 tools/oracle/esp.py
 	python3 tools/oracle/igmp.py
 	python3 tools/oracle/icmp.py
+	python3 tools/oracle/presence.py
 	python3 tools/oracle/vrrp.py
 	python3 tools/oracle/dhcp.py
 	python3 tools/oracle/dhcpv6.py
