@@ -180,7 +180,7 @@ fn sample_cap_stdin_gzip_partial_and_invalid_scope() {
             .output()
             .unwrap();
         assert!(!out.status.success());
-        assert!(out.stdout.is_empty());
+        assert_eq!(out.stdout, [] as [u8; 0]);
         assert!(
             String::from_utf8_lossy(&out.stderr).contains(if flag == "-Y" {
                 "invalid scope"

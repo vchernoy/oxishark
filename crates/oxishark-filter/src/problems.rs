@@ -195,7 +195,7 @@ pub struct Problems {
 }
 
 impl Problems {
-    /// Compile all groups, or just the selected ID; example_limit controls sample storage,
+    /// Compile all groups, or just the selected ID; `example_limit` controls sample storage,
     /// not the number of matches counted. Pass 0 when only counts are needed.
     ///
     /// # Errors
