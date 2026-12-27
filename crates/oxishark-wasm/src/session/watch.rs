@@ -280,7 +280,7 @@ impl Watch {
 impl Session {
     /// Compact overview of a finished Connections pass, without serializing the connection/log
     /// rows or their selectors. Failed attempts are precisely the TCP states S0, REJ and RSTOS0
-    /// (as in the built-in Repeated_Failures rule), not proof of network loss (the capture may
+    /// (as in the built-in `Repeated_Failures` rule), not proof of network loss (the capture may
     /// end before the reply).
     #[must_use]
     pub fn stats_overview_connections(&self) -> String {
@@ -325,7 +325,7 @@ impl Session {
         self.notice_result(off, on, custom, &list_names, &lists, false)
     }
 
-    /// Like stats_notices but counts notice rows and returns the applied built-in rules and
+    /// Like `stats_notices` but counts notice rows and returns the applied built-in rules and
     /// remarks only. Use exactly the same rule loading and validation path as Alerts.
     #[must_use]
     #[allow(clippy::needless_pass_by_value)]
