@@ -1656,6 +1656,9 @@ fn radiotap(data: &[u8], rem: usize, f: &mut Fields) {
         return;
     };
     let Some(first) = be32(header, 4).map(u32::swap_bytes) else {
+        // The declared header fits the capture but cannot hold the first presence word.
+        // Report the malformed length without changing the protocol hierarchy (#726).
+        f.9.mark(HeaderPresence::MALFORMED);
         return;
     };
     let mut offset = 8;

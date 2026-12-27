@@ -5832,6 +5832,30 @@ mod presence_tests {
     }
 
     #[test]
+    fn radiotap_length_must_include_the_first_presence_word() {
+        let mut fields = Fields::default();
+        let mut data = [0u8; 18];
+        data[8] = 0xd4; // A complete ten-byte ACK follows the eight-byte header.
+        for compat in [Compat::V42, Compat::V46] {
+            for len in 0..=8 {
+                data[2] = len;
+                let frame = Frame {
+                    number: 1,
+                    ts_sec: 0,
+                    ts_nsec: 0,
+                    orig_len: 18,
+                    linktype: 127,
+                    data: &data,
+                };
+                dissect_into(&frame, compat, &mut fields, false);
+                assert_eq!(protocol_present("_ws.malformed", &fields), len < 8);
+                assert!(!protocol_present("_ws.short", &fields));
+                assert!(!fields.chain().contains(&"_ws.malformed"));
+            }
+        }
+    }
+
+    #[test]
     fn cooked_llc_distinguishes_missing_bytes_from_capture_cuts() {
         let mut fields = Fields::default();
         for (linktype, header, protocol) in [(113, 16, 14), (276, 20, 0)] {
