@@ -257,9 +257,7 @@ fn mpls_stack(data: &[u8], f: &mut Fields) {
         let word = u32::from_be_bytes(entry);
         f.set("icmp.mpls.label", word >> 12);
         f.set("icmp.mpls.exp", (word >> 9) & 7);
-        f.set_text("icmp.mpls.s", || {
-            if word & 0x100 != 0 { "True" } else { "False" }.to_string()
-        });
+        f.set("icmp.mpls.s", boolean(f, word & 0x100 != 0));
         f.set("icmp.mpls.ttl", word & 0xff);
     }
     let rest = data.chunks_exact(4).remainder();
@@ -276,19 +274,15 @@ fn text(bytes: &[u8]) -> Option<String> {
         .then(|| bytes.iter().map(|&b| char::from(b)).collect::<String>())
 }
 
-fn flag(set: bool) -> &'static str {
-    if set { "True" } else { "False" }
-}
-
 /// RFC 5837 interface information: the type byte holds the role and four presence flags, the data
 /// the index, address, name and MTU that they announce, in this order.
 fn interface_information(ctype: u8, data: &[u8], f: &mut Fields) {
     f.set("icmp.int_info.role", ctype >> 6);
     f.set("icmp.int_info.reserved", (ctype >> 4) & 3);
-    f.set("icmp.int_info.ifindex", flag(ctype & 8 != 0));
-    f.set("icmp.int_info.ipaddr", flag(ctype & 4 != 0));
-    f.set("icmp.int_info.name_present", flag(ctype & 2 != 0));
-    f.set("icmp.int_info.mtu_present", flag(ctype & 1 != 0));
+    f.set("icmp.int_info.ifindex", boolean(f, ctype & 8 != 0));
+    f.set("icmp.int_info.ipaddr", boolean(f, ctype & 4 != 0));
+    f.set("icmp.int_info.name_present", boolean(f, ctype & 2 != 0));
+    f.set("icmp.int_info.mtu_present", boolean(f, ctype & 1 != 0));
     let mut at = 0;
     if ctype & 8 != 0 {
         let Some(index) = be32(data, at) else { return };
