@@ -290,6 +290,26 @@ mod tests {
     }
 
     #[test]
+    fn radiotap_exceptions_match_in_the_index_and_full_scan() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus/synthetic/radiotap.pcap");
+        let bytes = std::fs::read(path).unwrap();
+        let mut s = Session::from_bytes(&bytes).unwrap();
+        let cuts: Vec<u32> = (14..47).collect();
+        for indexed in [true, false] {
+            s.set_summary(indexed);
+            assert!(s.set_filter("_ws.malformed").contains("\"ok\":true"));
+            // Zero-based indices for the beacon and four invalid Radiotap lengths.
+            assert_eq!(s.scan(0, s.frames()), [11, 47, 48, 49, 50]);
+            assert!(s.set_filter("_ws.short").contains("\"ok\":true"));
+            assert_eq!(s.scan(0, s.frames()), cuts);
+        }
+        let result = problems(&mut s, "");
+        assert!(result.contains("\"filter\":\"_ws.malformed\",\"count\":5}"));
+        assert!(result.contains("\"filter\":\"_ws.short\",\"count\":33}"));
+    }
+
+    #[test]
     fn cooked_llc_exceptions_match_in_the_index_and_full_scan() {
         use std::path::Path;
 

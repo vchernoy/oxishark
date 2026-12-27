@@ -1925,6 +1925,14 @@ The supported subset includes unprotected data with a zero-OUI SNAP header.
 It does not decode management bodies, aggregated frames or protected payloads.
 Compared with tshark 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10.
 
+The [TShark 4.2.2 counts in #726](https://github.com/vchernoy/oxishark/issues/726)
+are five matches for `_ws.malformed` and 33 for `_ws.short` in this capture.
+Run `tshark -nr corpus/synthetic/radiotap.pcap -Y _ws.malformed -T fields -e frame.number`
+and repeat with `_ws.short` to compare frame numbers. The [Radiotap format](https://radiotap.org/)
+includes the first four-byte presence word in the header length. Frames 48–50 declare
+0, 4 and 7 bytes, all below the eight-byte minimum. Frame 51 declares 255 bytes
+with only eight on the wire. Frames 15–47 are capture cuts of a longer packet.
+
 ## Capture output (#47)
 
 In classic pcap the low 16 bits identify the link type. Bit 26 signals a

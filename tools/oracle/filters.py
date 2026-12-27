@@ -816,18 +816,22 @@ def fieldless_headers():
     print(f"Fieldless headers: {len(cases)} exact selections with both evaluators")
 
 
-def cooked_exceptions():
-    """Check the complete frame lists, including the protocol controls in frames 11 and 12."""
+def link_exceptions():
+    """Check exact malformed and short selections for each link type (#726)."""
     env = our_env()
-    for name, last in (("sll.pcap", 29), ("sll2.pcap", 33)):
+    for name, malformed, short in (
+        ("sll.pcap", [10], range(13, 30)),
+        ("sll2.pcap", [10], range(13, 34)),
+        ("radiotap.pcap", [12, 48, 49, 50, 51], range(15, 48)),
+    ):
         data = (Path(ROOT) / "corpus/synthetic" / name).read_bytes()
-        for expr, frames in (("_ws.malformed", [10]), ("_ws.short", range(13, last + 1))):
+        for expr, frames in (("_ws.malformed", malformed), ("_ws.short", short)):
             args = ["-nr-", *TSHARK_OPTS_STAGE0, "-Y", expr, "-Tfields", "-eframe.number"]
             for cmd in (["tshark"], [OURS], [OURS, "--reference"]):
                 result = subprocess.check_output([*cmd, *args], input=data, env=env)
                 if list(map(int, result.split())) != list(frames):
-                    sys.exit(f"cooked exceptions: {cmd} {name} {expr}: {result!r}")
-    print("SLL and SLL2: exact malformed and short selections with both evaluators")
+                    sys.exit(f"link exceptions: {cmd} {name} {expr}: {result!r}")
+    print("SLL, SLL2 and Radiotap: exact malformed and short selections with both evaluators")
 
 
 def cmd_unsupported():
@@ -983,7 +987,7 @@ def main():
         print("\n".join(FIXED))
     elif cmd == "all":  # everything, threshold 100: what `make oracle` calls
         fieldless_headers()
-        cooked_exceptions()
+        link_exceptions()
         cmd_unsupported()
         for sub in ("synthetic", "loopback", "generated"):
             if sub == "generated" and not os.path.isdir(f"{ROOT}/corpus/generated"):
