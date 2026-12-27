@@ -188,7 +188,14 @@ impl HttpObjects {
         };
         // What the reassembly of the HTTP fields is fed: the segment's payload, or what HTTP
         // gets of it, with the analysis flags (none when another protocol took the segment).
+        let takes = self.takes_request(&ann, f);
         let Some(input) = self.flows.take_http_input() else {
+            // (a piece the flows keep for the reassembly: it shows what it holds of HTTP)
+            if takes {
+                if let Some(conv) = self.convs.get_mut(&(ann.stream_number(), 0)) {
+                    conv.shared.slot = None;
+                }
+            }
             return;
         };
         let stream = (ann.stream_number(), input.tunnel);
@@ -199,6 +206,9 @@ impl HttpObjects {
         let conv = self.convs.entry(stream).or_default();
         let first = *conv.first.get_or_insert((seg.src, seg.sport));
         let d = usize::from(first != (seg.src, seg.sport));
+        if takes {
+            conv.shared.slot = None;
+        }
         if conv.shared.switched {
             return;
         }
@@ -250,6 +260,24 @@ impl HttpObjects {
 }
 
 impl HttpObjects {
+    /// 4.4 and later: a response whose headers end inside a line takes the request of its
+    /// conversation, though it shows nothing (the rule of `Conv::show_uris`, #64), so the object
+    /// that ends later is named after its frame (observed, #1036).
+    fn takes_request(&self, ann: &crate::flow::Annotation, f: &Fields) -> bool {
+        !self.compat.is_40_or_42()
+            && ann.shows_plain()
+            && f.5.http.iter().any(|m| {
+                matches!(
+                    m,
+                    http::Msg::Response {
+                        interim: false,
+                        shown: false,
+                        ..
+                    }
+                )
+            })
+    }
+
     /// A UDP datagram that went to HTTP (SSDP): its first message, with no reassembly.
     fn datagram(&mut self, fr: &Frame<'_>, f: &Fields) {
         let Some((one, other, payload)) = crate::stats::udp_datagrams(fr, f).last() else {
