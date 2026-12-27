@@ -400,7 +400,7 @@ impl Session {
     /// `io,phs`, `endpoints,<type>` (`eth`, `ip`, `ipv6`, `tcp`, `udp`), `io,stat,<interval>` (seconds,
     /// 0 for the whole capture) or one of the "More statistics" (see `more_stats::SPECS`;
     /// `hosts;<capture name>`), the arguments of the CLI's `-z`, or `problems` (the Problems tab,
-    /// see `problems::GROUPS`); `filter` is a display filter
+    /// see `oxishark_filter::problems::GROUPS`); `filter` is a display filter
     /// (blank for none) that restricts the counted frames like `-z conv,tcp,<filter>` does.
     /// Returns `{"ok":true,"total":N}` or `{"ok":false,"message":".."}` (the shape of
     /// [`Session::set_filter`] when the filter is wrong).
@@ -458,7 +458,7 @@ impl Session {
         // As the CLI does for `-z`: the statistics read any field but those of TLS, which only filters
         // do.
         let groups = match &stat {
-            Stat::Problems(p) => p.filters.as_slice(),
+            Stat::Problems(p) => p.filters(),
             _ => &[],
         };
         let plan = FieldPlan::all_but_unread(compiled.iter().chain(groups).map(super::plan_of));
