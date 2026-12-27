@@ -188,3 +188,74 @@ fn a_closed_pipe_keeps_its_status_in_strict_mode() {
     assert_eq!(status(&[]), status(&["--ox-strict"]));
     assert_ne!(status(&["--ox-strict"]), Some(20));
 }
+
+/// A pcap of `count` IPv6 first fragments with distinct identifications, then their tails.
+fn fragment_flood(count: u32) -> Vec<u8> {
+    let mut out = Vec::new();
+    for magic in [
+        0xA1B2_C3D4_u32.to_le_bytes().as_slice(),
+        &[2, 0, 4, 0],
+        &[0; 8],
+    ] {
+        out.extend_from_slice(magic);
+    }
+    out.extend_from_slice(&65535_u32.to_le_bytes());
+    out.extend_from_slice(&1_u32.to_le_bytes());
+    let udp = [0x13, 0x88, 0x17, 0x70, 0, 16, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8];
+    let frame = |id: u32, offset: u16, more: bool, data: &[u8]| {
+        let mut f = vec![
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 0x86, 0xdd, 0x60, 0, 0, 0,
+        ];
+        f.extend((8 + u16::try_from(data.len()).unwrap()).to_be_bytes());
+        f.extend([
+            44, 64, 0x20, 1, 0xd, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1,
+        ]);
+        f.extend([
+            0x20, 1, 0xd, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 17, 0,
+        ]);
+        f.extend((offset | u16::from(more)).to_be_bytes());
+        f.extend(id.to_be_bytes());
+        f.extend(data);
+        f
+    };
+    let mut all = Vec::new();
+    for id in 0..count {
+        all.push(frame(id, 0, true, &udp[..8]));
+    }
+    for id in 0..count {
+        all.push(frame(id, 8, false, &udp[8..]));
+    }
+    for f in all {
+        out.extend_from_slice(&[0; 8]);
+        let len = u32::try_from(f.len()).unwrap().to_le_bytes();
+        out.extend_from_slice(&len);
+        out.extend_from_slice(&len);
+        out.extend_from_slice(&f);
+    }
+    out
+}
+
+#[test]
+fn dropped_ipv6_fragments_in_a_statistics_run_are_reported() {
+    let bytes = fragment_flood(5000);
+    for (extra, code) in [(&[][..], 0), (&["--ox-strict"][..], 20)] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_oxishark"));
+        command.env("OXISHARK_COMPAT", "4.6");
+        command.args(extra);
+        command.args(["-r", "-", "-q", "-z", "conv,udp"]);
+        command.stdout(Stdio::piped()).stderr(Stdio::piped());
+        command.stdin(Stdio::piped());
+        let mut child = command.spawn().unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        let input = bytes.clone();
+        let writer = std::thread::spawn(move || stdin.write_all(&input));
+        let out = child.wait_with_output().unwrap();
+        writer.join().unwrap().unwrap();
+        assert_eq!(out.status.code(), Some(code));
+        assert!(
+            text(&out.stderr).contains("unfinished IP datagrams"),
+            "{}",
+            text(&out.stderr)
+        );
+    }
+}

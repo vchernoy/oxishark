@@ -5,6 +5,7 @@ import struct
 import subprocess
 from pathlib import Path
 
+import ip_defrag as m
 import tshark_table
 from ah import record as ip_record
 
@@ -67,7 +68,60 @@ def short_headers():
     print(f"UDP short headers: {number} tables and field rows on {env['OXISHARK_COMPAT']}")
 
 
+def v6_cases():
+    """One UDP datagram in four IPv6 fragments, in several orders, repeated or cut (#100)."""
+    udp = bytes([0x13, 0x88, 0x17, 0x70, 0x0B, 0xC0, 0, 0]) + b"A" * 3000
+    cuts = [(0, 936), (2808, 200), (936, 936), (1872, 936)]
+    parts = [
+        m.fragment6(udp[at : at + size], at, at + size < len(udp), 777, 17) for at, size in cuts
+    ]
+    other = m.fragment6(udp[:512], 0, False, 778, 17)
+    for order in (
+        "0213",
+        "3120",
+        "1320",
+        "0123",
+        "00213",
+        "02130213",
+        "021",
+        "13",
+        "0213x",
+        "x0213",
+    ):
+        frames = [other if c == "x" else parts[int(c)] for c in order]
+        yield f"IPv6 {order}", m.pcap(frames)
+
+
+def check_v6():
+    env = tshark_table.our_env()
+    total = 0
+    for name, data in v6_cases():
+        for pref in (None, "TRUE"):
+            args = ["-n", "-q", "-r", "-"]
+            if pref:
+                args.extend(["-o", f"ipv6.defragment:{pref}"])
+            for table in ("conv,udp", "endpoints,udp", "conv,ipv6", "endpoints,ipv6"):
+                args.extend(["-z", table])
+            expected = subprocess.check_output(["tshark", *args], input=data)
+            actual = subprocess.check_output([CLI, *args], input=data, env=env)
+            if actual != expected:
+                raise SystemExit(f"IPv6 UDP statistics differ for {name}, defragment={pref}")
+            total += 1
+            # The protocol hierarchy follows the same defragmentation (#659, #800).
+            for tree in ("io,phs", "io,phs,udp"):
+                args = ["-n", "-q", "-r", "-", "-z", tree]
+                if pref:
+                    args.extend(["-o", f"ipv6.defragment:{pref}"])
+                expected = subprocess.check_output(["tshark", *args], input=data)
+                actual = subprocess.check_output([CLI, *args], input=data, env=env)
+                if actual != expected:
+                    raise SystemExit(f"IPv6 {tree} differs for {name}, defragment={pref}")
+                total += 1
+    print(f"IPv6 UDP statistics: {total} exact comparisons on {env['OXISHARK_COMPAT']}")
+
+
 def check():
+    check_v6()
     short_headers()
     env = tshark_table.our_env()
     total = 0
