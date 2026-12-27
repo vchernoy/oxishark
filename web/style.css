@@ -671,6 +671,14 @@ main { flex-direction:column; }
   font:12px/1.35 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; white-space:pre; tab-size:8; }
 .peer0 { color:var(--peer0); background:var(--peer0-bg); }
 .peer1 { color:var(--peer1); background:var(--peer1-bg); }
+#follow-toggle[aria-pressed="true"] { background:var(--peer0-bg); color:var(--peer0); }
+#follow-sequence { scroll-padding-top:4em; flex:1; min-width:0; min-height:0; overflow:auto; border:1px solid var(--edge); }
+#follow-sequence table { width:100%; border-spacing:0; font-size:13px; font-variant-numeric:tabular-nums; }
+#follow-sequence caption { padding:6px; text-align:left; }
+#follow-sequence th, #follow-sequence td { padding:4px 8px; border-bottom:1px solid var(--edge); text-align:left; }
+#follow-sequence th { position:sticky; top:0; background:var(--surface); }
+#follow-sequence td:nth-child(3) { text-align:center; white-space:nowrap; font-size:16px; }
+#follow-sequence button { min-width:3em; cursor:pointer; }
 .follow-row { cursor:pointer; margin:0 6px 0 0; padding:0 6px; font-size:12px; line-height:1.4; min-height:0; }
 .follow-row::before { content:"Follow"; }
 .follow-row:disabled { cursor:default; }

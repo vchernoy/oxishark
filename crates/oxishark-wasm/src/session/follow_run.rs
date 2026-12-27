@@ -49,6 +49,7 @@ pub(super) struct FollowRun {
     nodes: Option<(Endpoint, Endpoint)>,
     /// `tcp.stream` of the first segment taken.
     stream: Option<u32>,
+    sequence: Sequence,
     kept: Vec<Kept>,
     kept_bytes: usize,
     cut: bool,
@@ -113,6 +114,64 @@ fn display_filter(
         side(&first, first_port, &last, last_port),
         side(&last, last_port, &first, first_port)
     )
+}
+
+// Record segments before reassembly suppresses control packets and repeated data.
+// Keep no payload and spend no per-segment storage beyond the visible prefix.
+#[derive(Default)]
+struct Sequence {
+    count: usize,
+    skipped: usize,
+    rows: String,
+}
+
+impl Sequence {
+    fn push(
+        &mut self,
+        fr: &oxishark_core::Frame<'_>,
+        fields: &oxishark_core::dissect::Fields,
+        peer: u8,
+        timed: bool,
+        len: u32,
+    ) {
+        self.count += 1;
+        if self.count > 256 {
+            return;
+        }
+        let out = &mut self.rows;
+        if !out.is_empty() {
+            out.push(',');
+        }
+        let _ = write!(out, "[{},{peer},", fr.number);
+        if timed {
+            let _ = write!(out, "\"{}{:09}\"", fr.ts_sec, fr.ts_nsec);
+        } else {
+            out.push_str("null");
+        }
+        out.push(',');
+        push_json_str(out, fields.get("tcp.flags").unwrap_or_default());
+        let cut = fr.data.len() < fr.orig_len as usize;
+        let _ = write!(out, ",{len},{cut},[");
+        let mut comma = "";
+        for name in [
+            "tcp.analysis.duplicate_ack",
+            "tcp.analysis.fast_retransmission",
+            "tcp.analysis.spurious_retransmission",
+            "tcp.analysis.retransmission",
+            "tcp.analysis.out_of_order",
+            "tcp.analysis.lost_segment",
+            "tcp.analysis.ack_lost_segment",
+            "http.request.method",
+            "http.response.code",
+        ] {
+            if fields.get(name).is_some() {
+                out.push_str(comma);
+                push_json_str(out, name);
+                comma = ",";
+            }
+        }
+        out.push_str("]]");
+    }
 }
 
 impl FollowRun {
@@ -186,6 +245,9 @@ impl FollowRun {
                         .store
                         .dissect_record(&FieldPlan::all_but_unread([]), i, fr, false);
                 let Some(seg) = Segment::of(fr, &fields, note) else {
+                    if matches!(self.target, Target::Number(n) if n == note.stream_number()) {
+                        self.sequence.skipped += 1;
+                    }
                     return;
                 };
                 let wanted = match self.target {
@@ -194,6 +256,21 @@ impl FollowRun {
                 };
                 if !wanted {
                     return;
+                }
+                if matches!(self.target, Target::Number(_)) {
+                    let (a, b) = follow.nodes().unwrap_or((seg.src, seg.dst));
+                    let peer = match (seg.src, seg.dst) {
+                        pair if a != b && pair == (a, b) => 0,
+                        pair if a != b && pair == (b, a) => 1,
+                        _ => 2, // ambiguous endpoints
+                    };
+                    self.sequence.push(
+                        fr,
+                        &fields,
+                        peer,
+                        session.has_timestamp(i as u32),
+                        seg.seglen.unwrap_or_default(),
+                    );
                 }
                 self.stream.get_or_insert(seg.stream);
                 follow.push(&seg, fr, |event| taken.push(owned(event)));
@@ -410,6 +487,7 @@ impl Session {
             follower,
             nodes: None,
             stream: None,
+            sequence: Sequence::default(),
             kept: Vec::new(),
             kept_bytes: 0,
             cut: false,
@@ -516,6 +594,33 @@ impl Session {
             .unwrap_or_default()
     }
 
+    /// Bounded prefix of a finished numbered TCP selection, or JSON null. Each row
+    /// contains frame, sending node, timestamp (decimal ns or null), flags, TCP length,
+    /// capture truncation and the names of native analysis and HTTP fields present.
+    #[must_use]
+    pub fn follow_sequence(&self) -> String {
+        let Some(run) = self.follow.as_ref() else {
+            return "null".into();
+        };
+        if run.next < run.total
+            || run.error.is_some()
+            || !matches!((run.proto, run.target), (Proto::Tcp, Target::Number(_)))
+        {
+            return "null".into();
+        }
+        let seq = &run.sequence;
+        let lost = self.flows.lost();
+        let incomplete = lost.tcp_conversations != 0 || lost.ip_datagrams != 0;
+        format!(
+            r#"{{"count":{},"skipped":{},"partial":{},"incomplete":{},"rows":[{}]}}"#,
+            seq.count,
+            seq.skipped,
+            self.warning.is_some(),
+            incomplete,
+            seq.rows
+        )
+    }
+
     /// The followed stream in `mode` (`ascii`, `hex`, `raw` or `yaml`) as JSON: `header`,
     /// `chunks` (`[peer, frame, text]` of `peer` 0 or 1, every peer with -1, up to `max_bytes` of
     /// text), `footer`, `shown`, `count`, `cut` (the stream was longer than what is kept),
@@ -571,6 +676,24 @@ mod tests {
     }
 
     #[test]
+    fn sequence_counts_past_the_prefix_without_retaining_more_rows() {
+        let s = session("../../web/examples/retransmission.pcap");
+        let fr = s.store.frame(0).unwrap();
+        let fields = oxishark_core::dissect::Fields::default();
+        let mut seq = Sequence::default();
+        for _ in 0..256 {
+            seq.push(&fr, &fields, 0, false, 0);
+        }
+        assert_eq!(seq.rows.matches("[1,0,null,").count(), 256);
+        let prefix = seq.rows.clone();
+        for _ in 0..1000 {
+            seq.push(&fr, &fields, 1, true, 0);
+        }
+        assert_eq!(seq.count, 1256);
+        assert_eq!(seq.rows, prefix);
+    }
+
+    #[test]
     fn retransmissions_print_once() {
         let mut s = session("../../web/examples/retransmission.pcap");
         follow(&mut s, "tcp,0");
@@ -581,8 +704,12 @@ mod tests {
         let json = s.follow_text("ascii", 1, 1500);
         assert!(json.contains("\"shown\":1,\"count\":7"), "{json}");
         assert!(json.contains("\"filter\":\"tcp.stream == 0\""), "{json}");
+        let sequence = s.follow_sequence();
+        assert!(sequence.contains(r#""count":23,"skipped":0"#));
+        assert_eq!(sequence.matches(r#""tcp.analysis.duplicate_ack""#).count(), 3);
         // The same stream by its endpoints, in either order.
         follow(&mut s, "tcp,93.184.216.34:80,10.0.0.5:41300");
+        assert_eq!(s.follow_sequence(), "null");
         assert_eq!(s.follow_download("raw"), text.replace(
             "Filter: tcp.stream eq 0",
             "Filter: ((ip.src eq 93.184.216.34 and tcp.srcport eq 80) and (ip.dst eq 10.0.0.5 and tcp.dstport eq 41300)) or ((ip.src eq 10.0.0.5 and tcp.srcport eq 41300) and (ip.dst eq 93.184.216.34 and tcp.dstport eq 80))",
@@ -630,6 +757,10 @@ mod tests {
             let filter =
                 format!("tcp.stream == 0 && frame.number >= {first} && frame.number <= {last}");
             let text = memory.follow_download("ascii");
+            let sequence = memory.follow_sequence();
+            assert_eq!(sequence, spooled.follow_sequence());
+            assert!(sequence.contains(&format!(r#""count":{},"#, last - first + 1)));
+            assert!(sequence.contains(&format!(r#""rows":[[{first},0,"#)));
             let json = memory.follow_text("ascii", -1, 1 << 20);
             assert!(json.contains(&format!("\"filter\":\"{filter}\"")), "{json}");
             if first == 1 {
