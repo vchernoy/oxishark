@@ -692,6 +692,7 @@ impl HeaderPresence {
     const LLDP: u16 = 1 << 5;
     const DHCP: u16 = 1 << 6;
     const AD: u16 = 1 << 7;
+    const MALFORMED: u16 = 1 << 8;
 
     fn mark(&mut self, flag: u16) {
         self.0 |= flag;
@@ -707,6 +708,7 @@ impl HeaderPresence {
             "lldp" => Self::LLDP,
             "dhcp" => Self::DHCP,
             "ieee8021ad" => Self::AD,
+            "_ws.malformed" => Self::MALFORMED,
             _ => return false,
         };
         self.0 & flag != 0
@@ -3303,6 +3305,9 @@ fn ipv6_layer<'a>(
     // one byte. Only the older bare LINKTYPE_IPV6 path stops without data.
     if !quoted {
         if d.first().is_some_and(|b| b >> 4 != 6) && matches!(f.chain(), [] | ["raw" | "eth"]) {
+            // Bogus IPv6 version is a Malformed expert item, not a thrown exception.
+            // It matches the display filter without changing the io,phs chain (#726).
+            f.9.mark(HeaderPresence::MALFORMED);
             let bare = f.chain().is_empty();
             f.proto("ipv6");
             if !bare {
@@ -3589,7 +3594,7 @@ fn icmp(d: &[u8], reported: Option<usize>, context: (bool, bool), f: &mut Fields
             f.5.echo = Some(crate::stats::icmp::Echo::new(pair, ty, sum, id, seq));
         }
     }
-    if let (true, false, Some(kind @ 133..=137), false) = (v6, quoted, kind, f.thrown()) {
+    if let (true, Some(kind @ 133..=137), false) = (v6, kind, f.thrown()) {
         icmp::neighbor_options(d, reported.unwrap_or(d.len()), kind, f);
     }
     let carries_packet = kind.is_some_and(|t| {

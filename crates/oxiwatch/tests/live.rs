@@ -396,6 +396,88 @@ fn a_log_on_the_standard_output() {
     assert!(!fake.dir.join("conn.log").exists());
 }
 
+/// A final status can arrive while the client is still sending its request.
+#[test]
+fn an_early_response_waits_for_the_request() {
+    let mut packets = tcp(0, 41500);
+    packets.truncate(3);
+    let request = b"POST / HTTP/1.1\r\nHost: example.com\r\nContent-Length: 2\r\n\r\na";
+    let interim = b"HTTP/1.1 100 Continue\r\n\r\n";
+    let reply = b"HTTP/1.1 204 No Content\r\n\r\n";
+    let mut client = 101u32;
+    let mut server = 501u32;
+    let mut send = |up: bool, data: &[u8]| {
+        let (seq, ack, from, to) = if up {
+            (&mut client, server, (1, 41500), (2, 9999))
+        } else {
+            (&mut server, client, (2, 9999), (1, 41500))
+        };
+        let mut rest = [seq.to_be_bytes(), ack.to_be_bytes()].concat();
+        rest.extend([0x50, ACK, 0xff, 0xff, 0, 0, 0, 0]);
+        rest.extend_from_slice(data);
+        *seq += u32::try_from(data.len()).unwrap();
+        packets.push((0, frame(6, from, to, &rest)));
+    };
+    send(true, request);
+    send(false, interim);
+    send(false, reply);
+    send(true, b"b");
+
+    let bytes = pcap(&packets);
+    let mut stream = oxiwatch::Stream::new(false);
+    let mut logs = oxiwatch::Logs::default();
+    let mut got = Vec::new();
+    for f in oxishark_core::read_capture(&bytes).unwrap().frames {
+        stream.frame(&f);
+        logs.frame(&f);
+        got.extend(stream.finished().filter(|r| r.spec.path == "http"));
+        assert_eq!(got.len(), usize::from(f.number == 7));
+    }
+    assert_eq!(got[0].row.get(16), Some("204"));
+    assert_eq!(got[0].row.get(18), Some("100"));
+    stream.end();
+    got.extend(stream.finished().filter(|r| r.spec.path == "http"));
+    let whole = logs.finish();
+    let http = whole.iter().find(|o| o.spec.path == "http").unwrap();
+    let rows: Vec<_> = got.into_iter().map(|r| r.row).collect();
+    assert_eq!(rows, http.rows);
+}
+
+/// The pipe stays open after the POST response, before either FIN.
+#[test]
+fn http_and_its_alert_do_not_wait_for_eof() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let bytes = std::fs::read(root.join("web/examples/httppipe.pcap")).unwrap();
+    let capture = oxishark_core::read_capture(&bytes).unwrap();
+    let packets: Vec<_> = capture
+        .frames
+        .iter()
+        .take(21)
+        .map(|f| (0, f.data.to_vec()))
+        .collect();
+    let prefix = pcap(&packets);
+    let fake = Fake::new("dumpcap", STAY, &prefix);
+    let rule = "rule Test::Upload { log http; where status_code == 201; above 0 }";
+    std::fs::write(fake.dir.join("a.rules"), rule).unwrap();
+    let mut command = fake.command(&["-l", "-r", "-", "--rules", "a.rules", "-d", "live"]);
+    let mut run = Running(command.stdin(Stdio::piped()).spawn().unwrap());
+    let mut input = run.0.stdin.take().unwrap();
+    input.write_all(&prefix).unwrap();
+    fake.wait_for_rows("live/http.log", 5);
+    fake.wait_for_rows("live/notice.log", 1);
+    assert!(run.is_running());
+    assert_eq!(rows(&fake.read("live/conn.log")).len(), 0);
+    drop(input);
+    let (code, err) = run.finish();
+    assert_eq!(code, Some(0), "{err}");
+    let batch = fake.run(&["-r", "in.pcap", "--rules", "a.rules"]);
+    assert_eq!(batch.0, Some(0));
+    for name in ["http.log", "notice.log", "files.log"] {
+        let live = fake.read(&format!("live/{name}"));
+        assert_eq!(rows(&live), rows(&fake.read(name)), "{name}");
+    }
+}
+
 /// `-l` does the same for a pipe, and changes nothing but the order of the rows.
 #[test]
 fn rows_of_a_pipe() {

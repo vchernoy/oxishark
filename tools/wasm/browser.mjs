@@ -7,6 +7,8 @@
 // Usage: node tools/wasm/browser.mjs [file.pcap] [screenshot.png]   one picked file (default: corpus tcp_http)
 //        node tools/wasm/browser.mjs --examples [screenshot-dir]    click each "example" button
 // Needs `playwright` (NODE_PATH is honoured) and target/release/oxishark.
+import "./exercise-check.mjs";
+import { getExercise } from "../../web/exercises.mjs";
 import { lz4 } from "./lz4.mjs";
 import { gzipSync } from "node:zlib";
 import assert from "node:assert/strict";
@@ -466,6 +468,15 @@ async function checkLostState(page) {
   assert.ok(await warning.isVisible());
   const message = await warning.textContent();
   assert.match(message, /discarded state for 1 unfinished IP datagram\.$/);
+  // Both whole-input hints must honor the counters from the real opened message.
+  const checkHint = async (tab) => {
+    await page.click(tab);
+    await page.waitForSelector("#log-cli");
+    assert.match(await page.textContent("#log-cli"), /incomplete/);
+    assert.equal(await page.$("#log-cli code"), null);
+    await page.click("#tab-packets");
+  };
+  await checkHint("#tab-alerts");
   await setFilter(page, "frame.number == 1", 1, 30000, "1");
   assert.equal(await warning.textContent(), message);
   await page.click("#close");
@@ -475,6 +486,7 @@ async function checkLostState(page) {
   await openStoredFirst(page, capture.name);
   assert.ok(await warning.isVisible());
   assert.equal(await warning.textContent(), message);
+  await checkHint("#tab-connections");
   await page.click("#forget");
   await page.waitForFunction(() => document.getElementById("filter").disabled);
   assert.ok(await warning.isHidden());
@@ -928,6 +940,11 @@ try {
     if (c.name === "reassembly") await checkReassembly(page, c.file, setFilter, tsv.length - 1);
     if (c.name === "retransmission") await checkRetransmission(page, c.file, setFilter, tsv.length - 1);
     if (c.name === "nxdomain") await checkNxdomain(page, c.file, setFilter, tsv.length - 1);
+    const exercise = examples ? getExercise(c.name) : null;
+    if (exercise) {
+      await checkFrames(page, c.file, setFilter, tsv.length - 1,
+        Object.fromEntries(exercise.selections.map(({ filter, frames }) => [filter, frames])));
+    }
     if (c.name === "arp") {
       // 4 resolutions in 2 request/reply pairs plus a unicast one; probes, announcement, gratuitous reply, 3 unanswered
       await checkFrames(page, c.file, setFilter, tsv.length - 1, {

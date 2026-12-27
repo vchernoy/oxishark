@@ -71,7 +71,18 @@ def check_guide(cwd):
     print(f"{GUIDE.name}: {len(commands)} commands run, {compared} outputs equal")
 
 
+def check_portable():
+    """BSD `paste` (macOS) needs a file name: `paste -sd, -` works with both (#1004)."""
+    for question in QUESTIONS:
+        for key in ("command", "server", "reference"):
+            if re.search(r"\bpaste -sd,(?! -)", question.get(key, "")):
+                raise SystemExit(
+                    f"{question['id']} ({key}): use `paste -sd, -`, BSD paste needs a file"
+                )
+
+
 def check_questions(parent):
+    check_portable()
     tshark = shutil.which("tshark") is not None
     referenced = 0
     for question in QUESTIONS:

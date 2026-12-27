@@ -646,12 +646,15 @@ pub(super) fn neighbor_options(d: &[u8], reported: usize, kind: u8, f: &mut Fiel
     if !f.check(sizes, at) {
         return;
     }
+    // The option before is a DNS server list whose length leaves half an address (an even number
+    // of units): a zero-length option that ends the message right behind it is not shown.
+    let mut misfit = false;
     while at < reported && f.check(sizes, at + 2) {
         let (Some(ty), Some(units)) = (byte(d, at), byte(d, at + 1)) else {
             return;
         };
-        // An option of length zero is only shown when its eight bytes are captured.
-        if units == 0 && d.len() < at + 8 {
+        // An option of length zero is shown as far as its two bytes are captured.
+        if units == 0 && d.len() < at + 8 && misfit {
             return;
         }
         f.set("icmpv6.opt", 1);
@@ -662,6 +665,7 @@ pub(super) fn neighbor_options(d: &[u8], reported: usize, kind: u8, f: &mut Fiel
         }
         let end = at + usize::from(units) * 8;
         option_fields(ty, units, d.get(at..).unwrap_or_default(), f);
+        misfit = ty == 25 && units % 2 == 0;
         at = end;
         if !f.check(sizes, at) {
             return;
@@ -850,4 +854,41 @@ fn v6_checksum_holds(src: &[u8], dst: &[u8], d: &[u8]) -> bool {
     pseudo.extend_from_slice(&[0, 0, 0, 58]);
     pseudo.extend_from_slice(d);
     checksum_holds(&pseudo)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dissect::Compat;
+
+    /// The option types listed for a router advertisement with `options` behind its 16 bytes.
+    fn listed(options: &[u8]) -> Vec<String> {
+        let mut d = vec![134, 0, 0, 0];
+        d.extend_from_slice(&[0; 12]);
+        d.extend_from_slice(options);
+        let mut f = Fields::scratch(Compat::V42);
+        neighbor_options(&d, d.len(), 134, &mut f);
+        f.get_all("icmpv6.opt.type")
+            .map(ToString::to_string)
+            .collect()
+    }
+
+    #[test]
+    fn a_zero_length_option_is_shown_with_fewer_than_eight_bytes_left() {
+        assert_eq!(listed(&[1, 0]), ["1"]);
+        assert_eq!(listed(&[99, 0, 0, 0, 0]), ["99"]);
+    }
+
+    #[test]
+    fn a_zero_length_option_behind_a_misfit_dns_server_list_is_not_shown() {
+        let mut rdnss = vec![25, 2, 0, 0, 0, 0, 0, 5];
+        rdnss.extend_from_slice(&[0; 8]);
+        assert_eq!(listed(&rdnss), ["25"]);
+        rdnss.extend_from_slice(&[99, 0]);
+        assert_eq!(listed(&rdnss), ["25"]);
+        let mut fits = vec![25, 3, 0, 0, 0, 0, 0, 5];
+        fits.extend_from_slice(&[0; 16]);
+        fits.extend_from_slice(&[99, 0]);
+        assert_eq!(listed(&fits), ["25", "99"]);
+    }
 }

@@ -121,7 +121,14 @@ impl Filter {
         fields: &Fields,
         view: &impl partial::View,
     ) -> Option<bool> {
-        partial::eval(&self.expr, &eval::Frame { number, fields }, view)
+        // Large alert selectors are standalone frame sets. The frame number is always
+        // known, so a summary scan can use the same index as a full dissection.
+        match &self.node {
+            compiled::Node::Leaf(compiled::Leaf::InUint(d, set)) if d.name == "frame.number" => {
+                Some(set.contains(number))
+            }
+            _ => partial::eval(&self.expr, &eval::Frame { number, fields }, view),
+        }
     }
 
     /// Whether a test explicitly names this field, including frame.number.
