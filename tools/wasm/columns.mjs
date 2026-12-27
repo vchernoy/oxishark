@@ -5,6 +5,7 @@
 // short list, reset), the details panel's action, persistence in localStorage and the limit of 32 columns.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { csvLine } from "../../web/csv.mjs";
@@ -284,6 +285,19 @@ async function checkTimeReference(browser, base) {
     await page.press("#set-reference", "Enter");
     await page.click("#hide-details");
   };
+  // The oracle checks these same CLI saves against TShark (tools/oracle/save.py).
+  const cases = JSON.parse(readFileSync(join(root, "tools/oracle/time_reference.json"), "utf8"));
+  const checkReferenceExport = async (name, total, displayedTimes) => {
+    const { filter, epochs } = cases[name];
+    await checkSave(page, {
+      cli, file: join(root, "web/examples", name), tag: `reference ${name}`, total,
+      formats: ["pcap", "pcapng"], filters: [filter],
+    });
+    await times(displayedTimes);
+    assert.equal(await page.textContent("#displayed"), `${epochs.length} of ${total} displayed`);
+    const rows = JSON.parse(await download(page, "json"));
+    assert.deepEqual(rows.map(r => r[TIME_FIELD]), epochs);
+  };
   try {
     await page.goto(base);
     await page.click('[data-example="nxdomain.pcap"]');
@@ -304,15 +318,7 @@ async function checkTimeReference(browser, base) {
     await times(["-1.027 s"]);
     await page.click("#view > summary");
 
-    // Hide the reference. Both native saves must match the unadjusted CLI output byte for byte.
-    await checkSave(page, {
-      cli, file: join(root, "web/examples/nxdomain.pcap"), tag: "reference", total: 16,
-      formats: ["pcap", "pcapng"], filters: ["frame.number <= 2"],
-    });
-    await times(["-1.027 s", "-1.015 s"]);
-    assert.equal(await page.textContent("#displayed"), "2 of 16 displayed");
-    const rows = JSON.parse(await download(page, "json"));
-    assert.deepEqual(rows.map(r => r[TIME_FIELD]), ["1700000000.000000000", "1700000000.012000000"]);
+    await checkReferenceExport("nxdomain.pcap", 16, ["-1.027 s", "-1.015 s"]);
     await page.press("#reset-reference", "Enter");
     await times(["0.000000", "0.012000"]);
     await anchor(1);
@@ -329,6 +335,13 @@ async function checkTimeReference(browser, base) {
     assert.ok(await page.$eval("#viewport", e => e.scrollWidth <= e.clientWidth));
     await page.click("#reset-reference");
     await times(["0.000000", "0.020000"]);
+
+    // Keep packets on both sides of frame 6 while the reference itself is filtered out.
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.waitForSelector("#grid:not(.two-line)");
+    await anchor(5);
+    await times(["-0.0565 s"]);
+    await checkReferenceExport("retransmission.pcap", 23, ["-0.0565 s", "+0.0243 s", "+0.3168 s"]);
     assert.deepEqual(errors, []);
   } finally {
     await page.close();
