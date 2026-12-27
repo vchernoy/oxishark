@@ -156,6 +156,28 @@ fn oxiwatch(args: &[&str]) -> (Option<i32>, String, String) {
     (out.status.code(), text(&out.stdout), text(&out.stderr))
 }
 
+/// A mistake gets one line, not the whole help after it, which would hide the line.
+#[test]
+fn a_mistake_in_the_options_gets_one_line() {
+    for (args, message) in [
+        (&["--jsn"][..], "unknown argument: --jsn"),
+        (&["-r"], "-r needs a capture file"),
+        (
+            &["--json"],
+            "no capture given (use -r <capture|-> or -i <interface>)",
+        ),
+    ] {
+        let expected = format!("oxiwatch: {message} (see oxiwatch -h)\n");
+        assert_eq!(oxiwatch(args), (Some(1), String::new(), expected));
+    }
+    let (code, out, err) = oxiwatch(&[]);
+    assert_eq!((code, out.as_str()), (Some(1), ""));
+    assert!(err.contains("no capture given") && err.contains("  --rules <file> "));
+    let (code, out, err) = oxiwatch(&["-h"]);
+    assert_eq!((code, err.as_str()), (Some(0), ""));
+    assert!(out.contains("  --rules <file> "));
+}
+
 /// `-d` creates a directory that is missing, parents included, but only when there is a log to write.
 #[test]
 fn a_missing_output_directory_is_created() {

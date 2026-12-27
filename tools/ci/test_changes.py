@@ -167,7 +167,9 @@ class SkippedCode(unittest.TestCase):
         self.assert_only(r"\bweb/[\w./-]*", r"^web/examples", rust)
         # `tools/list` and `tools/call` are methods of the Model Context Protocol.
         self.assert_only(r'(?:"|\.\./)tools/[\w./-]*', r'^"tools/(list|call)$', rust)
-        self.assert_only(r"[\w./-]+\.md\b", r"^docs/oxiwatch\.md$", rust)  # named in --help
+        self.assert_only(
+            r"[\w./-]+\.md\b", r"^(//github\.com/.*/)?docs/(oxiwatch|summary)\.md$", rust
+        )  # named in --help
 
     def test_oracle(self):
         oracle = [*self.strings("tools/oracle/*.py"), *self.strings("tools/*.py")]

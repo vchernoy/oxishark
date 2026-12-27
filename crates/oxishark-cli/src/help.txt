@@ -1,0 +1,191 @@
+Reads packet captures and shows their packets, fields and statistics. The
+options, output and exit codes follow tshark; the ones that tshark does not have
+are marked with +.
+
+usage: oxishark -r <file|-> [options]                 read a capture
+       oxishark -i <interface> [options] [<filter>]   capture live
+       oxishark summary <file|->                      overview (see summary -h)
+
+Files are pcap, pcapng or snoop, also compressed (gzip, LZ4, zstd); - is the
+standard input. There is no default text output yet: choose the output with -T,
+-z, -x, -w, --export-objects or --ox-log.
+
+Examples:
+  oxishark -r file.pcap -Y dns -T fields -e frame.number -e dns.qry.name
+  oxishark -r file.pcap -T json -e ip.src -e ip.dst
+  oxishark -r file.pcap -q -z conv,tcp
+  oxishark -r file.pcap -Y 'tcp.port == 80' -w web.pcapng
+  oxishark -r file.pcap -q --ox-log all --ox-log-dir logs
+
+Reading:
+  -r <file|->              read this capture
+  -c <n>                   stop after reading n packets
+  -2                       read the file twice, as -R needs it
+  -M <n>                   forget all connections after every n packets
+  -X read_format:<name>    read only this file format, by its name in tshark,
+                           such as 'Wireshark/... - pcapng'
+
+Live capture, through an installed dumpcap or tcpdump:
+  -i, --interface <interface>
+                           capture on this interface: a name, or a number of the
+                           list -D; may be repeated
+  -f <filter>              capture filter, such as 'tcp port 80'; also possible
+                           as the last arguments
+  -D, --list-interfaces    list the interfaces
+  -L, --list-data-link-types
+                           list the link types of the interface
+  -s, --snapshot-length <bytes>
+                           keep only so many bytes of each packet
+  -p, --no-promiscuous-mode
+                           do not use promiscuous mode
+  -I, --monitor-mode       monitor mode (Wi-Fi)
+  -B, --buffer-size <MiB>  size of the kernel buffer
+  -y, --linktype <type>    link type, one of the list -L
+  -a, --autostop <condition>
+                           stop after duration:<seconds>, packets:<n>,
+                           filesize:<kB> or files:<n>
+  -b, --ring-buffer <condition>
+                           with -w: go on to the next file after
+                           duration:<seconds>, interval:<seconds>,
+                           packets:<n> or filesize:<kB>; files:<n> keeps only
+                           the last n files
+  -g                       let the group read the files that are written
+
+Filters:
+  -Y <filter>              use only the packets that match this display filter,
+                           such as 'ip.src == 10.0.0.0/8 and tcp.port == 443'
+  -R <filter>              with -2: drop the other packets in the first pass
+
+Output of packets:
+  -T <format>              fields, json, ek or pdml: the fields of -e
+                           text, tabs or psml: one line per packet (only ARP,
+                           ping, UDP data and simple DNS queries so far)
+                           jsonraw: raw bytes and offsets, with -j frame
+  -e <field>               print this field; may be repeated. All names:
+                           oxishark -G fields
+  -E <name>=<value>        for -T fields: header=y|n, separator=/t|/s|<char>,
+                           occurrence=f|l|a (first, last, all values),
+                           aggregator=,|/s|<char>, quote=d|s|n, bom=y|n
+  -x                       print the bytes in hexadecimal and ASCII
+  --hexdump <option>       the same with options: frames, ascii, delimit,
+                           noascii, time; --hexdump help explains them
+  -S <text>                with -x: print this line between packets
+  -P                       print packets also when -w writes them
+  -t <type>                time in -T text, tabs, psml and --hexdump time:
+                           r        since the first packet (default)
+                           d, dd    since the previous packet, the previous one
+                                    shown
+                           e        since 1970
+                           a, ad, adoy  local time; with the date; with the day
+                                    of the year
+                           u, ud, udoy  the same in UTC
+                           with .<n>, such as e.3, n decimals
+  -u s|hms                 with -t r, d and dd: seconds (default), or hours,
+                           minutes and seconds
+  -j <layers>, -J <layers>
+                           the layers to print. Only jsonraw needs it, as
+                           -j frame; the fields of -e take precedence
+  -V, -O <protocols>       details of all or of these protocols: accepted with
+                           -T pdml -e, where they change nothing
+  --no-duplicate-keys      for json and jsonraw: repeated keys become an array
+  --color                  accepted; the output stays plain
+  --index-offset <+HH:MM|-HH:MM>
+                         + for -T json, jsonraw and ek: time zone of the date in
+                           the index name (default: UTC)
+  -q                       for statistics, logs or objects alone; the rows of -T
+                           are still printed if it is given
+  -Q                       as -q, and no messages about a live capture
+  -l                       write out each packet at once
+  --flush-lines <n>      + write out after n lines
+  --flush-interval <time>
+                         + write out after this time, such as 1s or 200ms
+
+Statistics (with -q; most take a display filter at the end, after a comma):
+  -z conv,<type>           conversations: eth, ip, ipv6, tcp or udp
+  -z endpoints,<type>      endpoints: the same types
+  -z io,stat,<seconds>     packets and bytes per interval; 0: no intervals
+  -z io,phs                protocol hierarchy
+  -z follow,tcp|udp,<mode>,<stream>
+                           content of a stream; mode is ascii, hex, raw or yaml
+  -z <name>,tree           counts: dns, plen (packet lengths), ptype, ip_hosts,
+                           ip_srcdst, ip_ttl, dests; for IPv6 ipv6_ptype,
+                           ipv6_hosts, ipv6_srcdst, ipv6_hop, ipv6_dests
+  -z icmp,srt              response times of ping; icmpv6,srt for IPv6
+  -z hosts[,ipv4|ipv6]     names of addresses, from -H or -N d
+  --stats-interval <time>
+                         + report the progress on stderr this often
+  --stats-file <file>    + append the progress to this file as JSON lines
+
+Writing:
+  -w <file|->              write the packets to a new capture file
+  -F <format>              its format: pcapng (default), pcap, nsecpcap,
+                           modpcap, rh6_1pcap or snoop
+  --compress <method>      gzip, lz4 or none (default: by the ending of the
+                           file name, .gz or .lz4)
+  --capture-comment <text>
+                           add this comment to a pcapng file; may be repeated
+  -W n                     write the names of addresses to a pcapng file
+  --export-objects http,<directory>
+                           save the content of HTTP messages as files
+
+Zeek-style logs and alerts, as the program oxiwatch writes them:
+  --ox-log <logs>        + write these logs, all or a list such as conn,dns,http
+  --ox-rules <file>      + write the alerts of these rules to notice.log; may be
+                           repeated (rules: docs/oxiwatch.md)
+  --ox-fingerprints      + add the JA3, JA4 and HASSH columns to the logs
+  --ox-log-dir <directory|->
+                         + where the logs go (default: the current directory)
+  --ox-log-format <format>
+                         + tsv (default) or json
+  --ox-log-strict        + exit with 2 if the file of a log without rows is
+                           still there from an earlier run
+
+Decoding:
+  -d udp.port==<port>,<protocol>
+                           decode a UDP port, or a range such as 5000-5010, as
+                           dns, mdns, llmnr, dhcp, ntp, ssdp, vxlan or data
+  -o <name>:<TRUE|FALSE>   set a preference; names and values: oxishark -G
+                           currentprefs
+  --enable-protocol <names>, --disable-protocol <names>
+                           switch dhcp, llmnr, mdns, ntp, ssdp or vxlan on
+                           or off
+  --enable-heuristic dns_udp, --disable-heuristic dns_udp
+                           look for DNS on all UDP ports (default), or do not
+  --reference, --no-optimize
+                         + evaluate -Y without the fast path, to check it
+
+Names:
+  -n                       show no names, only numbers
+  -N <letters>             show names only for: m (MAC addresses, the default),
+                           t (ports), n (addresses, from -H or the capture),
+                           d (addresses, from DNS answers in the capture)
+  -H <file>                names of addresses, in the format of /etc/hosts
+
+Reports and other options:
+  -G <report>              fields, protocols, values and more; the list: -G help
+  --elastic-mapping-filter <protocols>
+                           after -G elastic-mapping: only these protocols
+  --list-fields [<start>]
+                         + names for -Y in the browser version; --list-fields
+                           --cli [<start>] adds those that only -Y knows here
+  --list-output-fields [<start>]
+                         + names for -e
+  --completions <shell>  + completion script for bash, zsh or fish
+  --ox-strict            + exit with 20 if connections were forgotten to stay
+                           within the memory limits
+  --temp-dir <directory>   checked, but not needed: there are no temporary files
+  --log-level <level>      messages about the run: error, critical, warning,
+                           message (default), info, debug or noisy
+  --log-domains <names>    messages only of these parts, such as Capture
+  --log-file <file>        copy these messages to a new file
+  -v, --version            print the version and the commit it was built from
+  -h, --help               show this help
+
+Environment:
+  OXISHARK_COMPAT          the tshark release to follow: 4.0, 4.2, 4.4 or 4.6
+                           (default)
+  OXISHARK_MAX_FLOWS, OXISHARK_MAX_SEGMENTS, OXISHARK_MAX_REASM_BYTES
+                           memory limits for connections; 0 is no limit
+
+More about each option:
+https://github.com/vchernoy/oxishark/blob/main/docs/cli-reference.md
