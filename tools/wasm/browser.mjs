@@ -32,6 +32,7 @@ import { checkComposition, checkContrast, checkLegend, chipFiltersMatchColors } 
 import { checkScheme } from "./scheme.mjs";
 import { checkExercises } from "./exercise-ui.mjs";
 import "./overview-check.mjs";
+import "./overview-wasm-check.mjs";
 import { checkOverview } from "./overview-ui.mjs";
 import { checkColumns, checkSummary } from "./columns.mjs";
 import { checkRules, checkRulesBig } from "./rules.mjs";
