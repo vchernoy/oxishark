@@ -37,7 +37,10 @@ pub fn import(files: &[&[u8]]) -> Result<Vec<Imported>, String> {
     let mut remaining = 2 * FILE_BYTES;
     for (index, file) in files.iter().enumerate() {
         if file.len() > FILE_BYTES || file.len() > remaining {
-            return Err(format!("file {}: limit 8 MiB each, 16 MiB total", index + 1));
+            return Err(format!(
+                "file {}: limit 8 MiB each, 16 MiB total",
+                index + 1
+            ));
         }
         remaining -= file.len();
     }
@@ -117,7 +120,10 @@ fn parse(bytes: &[u8], registry: &[&'static LogSpec], limit: usize) -> Result<Im
     let text = std::str::from_utf8(bytes).map_err(|e| format!("expected UTF-8: {e}"))?;
     for (index, line) in text.lines().enumerate() {
         if line.len() > LINE_BYTES || line.contains(['\r', '\0']) {
-            return Err(format!("line {}: too long or contains CR or NUL", index + 1));
+            return Err(format!(
+                "line {}: too long or contains CR or NUL",
+                index + 1
+            ));
         }
     }
     let mut input = text.lines().enumerate().peekable();
