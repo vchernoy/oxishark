@@ -236,6 +236,8 @@ pub const COLUMNS: &[&str] = &[
     "icmpv6.opt.advertisement_interval",
     "icmpv6.opt.rdnss.lifetime",
     "icmpv6.opt.rdnss",
+    "icmpv6.opt.dnssl.lifetime",
+    "icmpv6.opt.dnssl",
     "icmpv6.unknown_data.expert",
     "icmpv6.undecoded.option",
     "icmpv6.mtu",

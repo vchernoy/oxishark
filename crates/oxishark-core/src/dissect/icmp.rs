@@ -659,6 +659,16 @@ pub(super) fn neighbor_options(d: &[u8], reported: usize, kind: u8, f: &mut Fiel
         }
         let end = at + usize::from(units) * 8;
         option_fields(ty, units, d.get(at..).unwrap_or_default(), f);
+        if ty == 31 {
+            // The fixed part is read whole; the names are read as far as they go, and the end of
+            // the option is not checked against the message.
+            if !f.check(sizes, at + 8) || !dnssl_names(d, at, end, sizes, f) {
+                return;
+            }
+            misfit = false;
+            at = end;
+            continue;
+        }
         // The dissector of these options reads its fixed layout whatever the announced length is:
         // past the end of the message that is an exception, and nothing after the option is listed.
         let read = match ty {
@@ -675,6 +685,26 @@ pub(super) fn neighbor_options(d: &[u8], reported: usize, kind: u8, f: &mut Fiel
             return;
         }
     }
+}
+
+/// The search list of a DNSSL option (RFC 8106): domain names one after the other from the
+/// eighth byte on. The names are read like those of DNS and are not cut at the end of the option
+/// (the last one may run on into the next bytes of the message); a name that leaves the message
+/// ends the dissection. A zero byte where a name should start (the padding) ends the list.
+/// Returns false when the dissection ended.
+fn dnssl_names(d: &[u8], at: usize, end: usize, sizes: (usize, usize), f: &mut Fields) -> bool {
+    let mut pos = at + 8;
+    while pos < end {
+        if byte(d, pos) == Some(0) {
+            break;
+        }
+        let Some((name, next, _, _)) = crate::dns::name_labels(d, pos) else {
+            return f.check(sizes, d.len() + 1);
+        };
+        f.set_text("icmpv6.opt.dnssl", || name.clone());
+        pos = next;
+    }
+    true
 }
 
 /// Prefix information (type 3): the fields at fixed offsets, whatever the option's length.
@@ -719,7 +749,7 @@ fn option_fields(ty: u8, units: u8, o: &[u8], f: &mut Fields) {
         3 => 32,
         5 | 7 | 8 => 8,
         24 => 8 + if units <= 3 { (length - 8).min(16) } else { 0 },
-        1 | 2 | 25 | 37 | 38 => length,
+        1 | 2 | 25 | 31 | 37 | 38 => length,
         _ => 0,
     };
     // A reserved field is shown once the bytes before it are captured, even if it is not.
@@ -801,6 +831,12 @@ fn option_fields(ty: u8, units: u8, o: &[u8], f: &mut Fields) {
             }
         }
         38 => pref64(o, f),
+        31 => {
+            reserved(f, 2);
+            if let Some(v) = be32(o, 4) {
+                f.set("icmpv6.opt.dnssl.lifetime", v);
+            }
+        }
         25 => {
             reserved(f, 2);
             if let Some(v) = be32(o, 4) {
@@ -813,7 +849,7 @@ fn option_fields(ty: u8, units: u8, o: &[u8], f: &mut Fields) {
         }
         _ => {}
     }
-    let decoded = matches!(ty, 1..=3 | 5 | 7 | 8 | 24 | 25 | 37 | 38);
+    let decoded = matches!(ty, 1..=3 | 5 | 7 | 8 | 24 | 25 | 31 | 37 | 38);
     if !decoded && undecoded(ty, f.compat()) {
         f.set("icmpv6.undecoded.option", 1);
     } else if decoded && length > consumed && o.len() >= length && ty != 25 {
@@ -917,6 +953,37 @@ mod tests {
         fits.extend_from_slice(&[0; 22]);
         fits.extend_from_slice(&[1, 1, 0, 0, 0, 0, 0, 0]);
         assert_eq!(listed(&fits), ["3", "1"]);
+    }
+
+    #[test]
+    fn a_search_list_shows_its_names_up_to_the_padding() {
+        let search = |options: &[u8]| {
+            let mut d = vec![134, 0, 0, 0];
+            d.extend_from_slice(&[0; 12]);
+            d.extend_from_slice(options);
+            let mut f = Fields::scratch(Compat::V42);
+            neighbor_options(&d, d.len(), 134, &mut f);
+            f.get_all("icmpv6.opt.dnssl")
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+        };
+        let mut two = vec![31, 3, 0, 0, 0, 0, 0, 60];
+        two.extend_from_slice(&[1, b'a', 1, b'b', 0, 3, b'c', b'o', b'm', 0]);
+        two.resize(24, 0);
+        assert_eq!(search(&two), ["a.b", "com"]);
+        // A zero byte where a name starts ends the list, whatever follows.
+        let padded = [31, 2, 0, 0, 0, 0, 0, 60, 0, 1, b'x', 0, 0, 0, 0, 0];
+        assert!(search(&padded).is_empty());
+        // A name may run on past the end of the option into the next bytes.
+        let mut over = vec![31, 1, 0, 0, 0, 0, 0, 60];
+        over.extend_from_slice(&[
+            1, b'a', 1, b'b', 3, b'c', b'd', b'e', 0, 0, 0, 0, 0, 0, 0, 0,
+        ]);
+        assert!(search(&over).is_empty());
+        over[1] = 2;
+        over.truncate(16);
+        over.extend_from_slice(&[0; 2]);
+        assert_eq!(search(&over), ["a.b.cde"]);
     }
 
     #[test]
