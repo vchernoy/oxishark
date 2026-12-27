@@ -5943,7 +5943,8 @@ mod presence_tests {
         data[9] = 17;
         data[20..24].copy_from_slice(&[0xc0, 1, 0xc0, 2]);
         for (len, cap, orig_len, flags, malformed) in [
-            (7u16, 36, 36, 0, true),
+            (0u16, 36, 36, 0, true),
+            (7, 36, 36, 0, true),
             (8, 36, 36, 0, false),
             (16, 36, 36, 0, false),
             (17, 36, 36, 0, true),
@@ -5960,6 +5961,43 @@ mod presence_tests {
                 ts_nsec: 0,
                 orig_len,
                 linktype: 228,
+                data: &data[..cap],
+            };
+            dissect_into(&frame, Compat::V42, &mut fields, false);
+            assert_eq!(protocol_present("_ws.malformed", &fields), malformed);
+            assert!(!fields.chain().contains(&"_ws.malformed"));
+        }
+    }
+
+    #[test]
+    fn udp_length_uses_the_ipv6_payload_after_extensions() {
+        let mut fields = Fields::default();
+        // An eight-byte extension header followed by a sixteen-byte UDP datagram.
+        let mut data = [0u8; 64];
+        data[0] = 0x60;
+        data[5] = 24;
+        data[40] = 17;
+        data[48..52].copy_from_slice(&[0xc0, 1, 0xc0, 2]);
+        for (next, more, len, cap, malformed) in [
+            (60, 0, 0u16, 64, false), // UDP length zero over IPv6.
+            (60, 0, 7, 64, true),
+            (60, 0, 8, 64, false),
+            (60, 0, 16, 64, false),
+            (60, 0, 17, 64, true),
+            (60, 0, 16, 58, false), // Snapshot cuts the data.
+            (60, 0, 17, 53, false), // Only one length byte.
+            (44, 0, 24, 64, true),  // Atomic fragment.
+            (44, 1, 24, 64, false), // First of several fragments.
+        ] {
+            data[6] = next;
+            data[43] = more;
+            data[52..54].copy_from_slice(&len.to_be_bytes());
+            let frame = Frame {
+                number: 1,
+                ts_sec: 0,
+                ts_nsec: 0,
+                orig_len: 64,
+                linktype: 229,
                 data: &data[..cap],
             };
             dissect_into(&frame, Compat::V42, &mut fields, false);

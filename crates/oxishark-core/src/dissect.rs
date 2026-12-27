@@ -2879,13 +2879,7 @@ fn ipv4_layer<'a>(
     // Compare the two declared lengths before any wire or snapshot limit. A fragment
     // or an ICMP quote need not contain the original datagram.
     if proto == 17 && !quoted && !more_fragments {
-        let declared = raw_total.checked_sub(hl);
-        if be16(payload, 4)
-            .zip(declared)
-            .is_some_and(|(len, limit)| len < 8 || usize::from(len) > limit)
-        {
-            f.9.mark(HeaderPresence::MALFORMED);
-        }
+        check_udp_length(payload, raw_total.checked_sub(hl), false, f);
     }
     let whole = d.len() >= raw_total;
     let depth = f.11.len();
@@ -3540,6 +3534,10 @@ fn ipv6_layer<'a>(
     }
     let payload = d.get(off..end).unwrap_or(&[]);
     let reported = claimed.checked_sub(40 + ext);
+    if nh == 17 && !quoted && !first_fragment {
+        // IPv6 payload length includes extension headers (RFC 8200 section 3).
+        check_udp_length(payload, usize::from(plen).checked_sub(ext), true, f);
+    }
     // A complete header can select ICMPv6 before even the type byte arrives. Limit extension
     // handling to the observed case of one destination header filled with a single PadN option.
     let icmp_presence = payload.is_empty()
@@ -3907,6 +3905,18 @@ pub(crate) fn hex_text(bytes: &[u8]) -> String {
         out.extend_from_slice(PAIRS.get(usize::from(b)).unwrap_or(&[b'0'; 2]));
     }
     String::from_utf8(out).unwrap_or_default()
+}
+
+// Compare declared lengths, independent of wire and snapshot cuts. IPv6 UDP
+// length zero takes its size from the enclosing packet (RFC 2675 section 4).
+fn check_udp_length(payload: &[u8], declared: Option<usize>, v6: bool, f: &mut Fields) {
+    if be16(payload, 4)
+        .filter(|&len| !v6 || len != 0)
+        .zip(declared)
+        .is_some_and(|(len, limit)| len < 8 || usize::from(len) > limit)
+    {
+        f.9.mark(HeaderPresence::MALFORMED);
+    }
 }
 
 fn udp(d: &[u8], on_wire: Option<usize>, (v6, quoted): (bool, bool), f: &mut Fields) {

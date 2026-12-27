@@ -796,6 +796,11 @@ def fieldless_headers():
         (root.parent / "web/examples/bad.pcap", 111, "_ws.malformed"),
         (root / "synthetic/link_fields.pcap", 14, "_ws.malformed"),
     ]
+    # IPv6 UDP lengths below eight or beyond the declared payload (#726).
+    cases.extend(
+        (root / "synthetic/edge_seed100.pcap", number, "_ws.malformed")
+        for number in (79, 83, 85, 87, 89, 99)
+    )
     for name, number, proto in (
         ("dns", 37, "ipv6"),
         ("http", 1144, "ipv6"),
