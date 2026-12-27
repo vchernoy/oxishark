@@ -271,6 +271,82 @@ export async function checkColumns(page, file, tag) {
   console.log(`[${tag}] columns: short list, search, add, reorder, remove, ${TIME_FORMATS.length} time formats, exports, reload, details action, limit ${MAX_COLUMNS} and reset as -T fields and -t`);
 }
 
+// The display offset must work even if the layout formats or omits the raw epoch.
+async function checkLayoutReference(browser, base) {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  const errors = [];
+  page.on("pageerror", e => errors.push(String(e)));
+  const names = ["frame.number", TIME_FIELD];
+  const prefs = { v: 1, columns: names, time: "raw" };
+  const widths = () => page.$$eval("#headrow .h", hs => hs.map(h => h.style.width));
+  const offsets = expected => page.waitForFunction(want => {
+    const rows = document.querySelectorAll("#grid:not(.summary) #rows .r");
+    return document.querySelector("#headrow .h")?.textContent === "Time from reference" &&
+      want.every(([i, value]) => rows[i]?.firstChild.textContent === value);
+  }, expected);
+  const filtered = [[0, "-0.03 s"], [1, "+0.05 s"]];
+  try {
+    await page.addInitScript(([key, value]) => localStorage.setItem(key, JSON.stringify(value)), [STORAGE_KEY, prefs]);
+    await page.goto(base);
+    await page.click('[data-example="reassembly.pcap"]');
+    await headerIs(page, names);
+    const before = await widths();
+    await page.press("#viewport", "Enter");
+    for (let i = 0; i < 3; i++) await page.press("#viewport", "ArrowDown");
+    await page.waitForSelector("#set-reference:enabled");
+    await page.press("#set-reference", "Enter");
+    await page.click("#hide-details");
+    await offsets([[0, "-0.03 s"], [3, "0 s"], [4, "+0.01 s"], [8, "+0.05 s"]]);
+    assert.deepEqual((await drawn(page))[3][1], ["0 s", "4", "1700000000.030000000"]);
+    assert.deepEqual((await widths()).slice(1), before);
+    await page.fill("#filter", "frame.number == 1 || frame.number == 9");
+    await offsets(filtered);
+    const raw = [["1", "1700000000.000000000"], ["9", "1700000000.080000000"]];
+    assert.equal(await download(page, "csv"), [csvLine(names), ...raw.map(csvLine)].join(""));
+    assert.deepEqual(JSON.parse(await download(page, "json")),
+      raw.map(([number, epoch]) => ({ "frame.number": number, [TIME_FIELD]: epoch })));
+
+    await page.click("#view > summary");
+    await page.click("#columns summary");
+    await page.selectOption("#preset", "summary");
+    await page.waitForFunction(() => document.querySelector("#grid.summary #rows .r .c:nth-child(2)")?.textContent === "-0.03 s");
+    assert.equal(await page.textContent("#headrow .h:nth-child(2)"), "Δt");
+    await page.selectOption("#preset", "all");
+    await offsets(filtered);
+    await page.selectOption("#preset", "custom");
+    await headerIs(page, ["Signed time from frame 4", ...names]);
+    await offsets(filtered);
+    await page.click("#view > summary");
+    await page.press("#reset-reference", "Enter");
+    await headerIs(page, names);
+    assert.deepEqual((await drawn(page)).map(row => row[1]), raw);
+    assert.deepEqual(await widths(), before);
+    assert.deepEqual(await page.evaluate(key => JSON.parse(localStorage.getItem(key)), STORAGE_KEY), prefs);
+
+    // Start again without an absolute column. Cached relative text is not an epoch.
+    await page.click("#view > summary");
+    await selectTime(page, "r");
+    await page.click("#view > summary");
+    await page.click("#rows .r:first-child .c:first-child");
+    await page.waitForSelector("#set-reference:enabled");
+    await page.press("#set-reference", "Enter");
+    await page.click("#hide-details");
+    await offsets([[0, "0 s"], [1, "+0.08 s"]]);
+    await page.click("#view > summary");
+    await page.click(`#column-list .column[data-field="${TIME_FIELD}"] .del`);
+    await headerIs(page, ["Signed time from frame 1", "frame.number"]);
+    await offsets([[0, "0 s"], [1, "+0.08 s"]]);
+    await page.click("#view > summary");
+    await page.setViewportSize({ width: 390, height: 844 });
+    assert.ok(await page.$eval("#headrow .h", h => h.getBoundingClientRect().right <= innerWidth));
+    await page.press("#reset-reference", "Enter");
+    await headerIs(page, ["frame.number"]);
+    assert.deepEqual(errors, []);
+  } finally {
+    await page.close();
+  }
+}
+
 async function checkTimeReference(browser, base) {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   const errors = [];
@@ -362,6 +438,7 @@ export async function checkSummary(browser, base) {
   assert.equal(project(true), "0 s");
   assert.equal(project(false), "—");
   await checkTimeReference(browser, base);
+  await checkLayoutReference(browser, base);
   const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
   const errors = [];
   page.on("pageerror", e => errors.push(String(e)));
