@@ -9,3 +9,5 @@ pre { padding: 1rem; }
 table { border-collapse: collapse; font-size: 0.9rem; }
 th, td { text-align: left; padding: 0.4rem; border: 1px solid #ccd3dc; }
 :target { background-color: #fff0c7; }
+#topic-query { display: block; box-sizing: border-box; width: min(100%, 36rem); margin: .3rem 0; padding: .45rem; font: inherit; }
+#topic-help { font-size: .9rem; }
