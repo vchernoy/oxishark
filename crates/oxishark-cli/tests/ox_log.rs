@@ -51,7 +51,11 @@ fn expected(capture: &Path, count: usize) -> Texts {
         o.write(&mut out, "", true).unwrap();
         (o.spec.path.to_owned(), String::from_utf8(out).unwrap())
     };
-    logs.finish().iter().map(text).collect()
+    logs.finish()
+        .iter()
+        .filter(|log| !log.rows.is_empty())
+        .map(text)
+        .collect()
 }
 
 fn written(dir: &Path) -> Texts {
@@ -527,6 +531,54 @@ fn fingerprints_only_on_request() {
         assert_eq!(out.status.code(), Some(1), "{args:?}");
         let stderr = String::from_utf8(out.stderr).unwrap();
         assert!(stderr.contains(message), "{stderr}");
+    }
+}
+
+#[test]
+fn an_empty_connection_log_preserves_previous_rows() {
+    let root = Path::new(ROOT);
+    let dns = root.join("web/examples/nxdomain.pcap");
+    let arp = root.join("web/examples/arp.pcap");
+    for format in ["tsv", "json"] {
+        let dir = scratch(&format!("empty-conn-{format}"));
+        let path = dir.join("conn.log");
+        let args = [
+            "-q",
+            "--ox-log",
+            "conn",
+            "--ox-log-format",
+            format,
+            "--ox-log-dir",
+            dir.to_str().unwrap(),
+        ];
+        let strict = [&args[..], &["--ox-log-strict"]].concat();
+        let fresh = oxishark(&arp, &strict);
+        assert!(fresh.status.success() && fresh.stderr.is_empty());
+        assert!(!path.exists());
+
+        assert!(oxishark(&dns, &args).status.success());
+        let old = fs::read_to_string(&path).unwrap();
+        assert!(old.lines().any(|line| !line.starts_with('#')));
+        let warning = oxishark(&arp, &args);
+        assert!(warning.status.success());
+        let err = String::from_utf8_lossy(&warning.stderr);
+        assert!(err.contains("warning: conn.log has no rows"), "{err}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), old);
+        let failed = oxishark(&arp, &strict);
+        assert_eq!(failed.status.code(), Some(2));
+        let err = String::from_utf8_lossy(&failed.stderr);
+        assert!(err.contains("error: conn.log has no rows"), "{err}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), old);
+
+        let stdout = [&args[..6], &["-"]].concat();
+        let out = oxishark(&arp, &stdout);
+        assert!(out.status.success() && out.stderr.is_empty());
+        if format == "json" {
+            assert!(out.stdout.is_empty());
+        } else {
+            assert!(String::from_utf8_lossy(&out.stdout).contains("#path\tconn"));
+        }
+        fs::remove_dir_all(dir).unwrap();
     }
 }
 
