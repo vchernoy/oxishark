@@ -918,4 +918,18 @@ mod tests {
         fits.extend_from_slice(&[1, 1, 0, 0, 0, 0, 0, 0]);
         assert_eq!(listed(&fits), ["3", "1"]);
     }
+
+    #[test]
+    fn extension_object_booleans_print_as_one_and_zero_on_4_0() {
+        let flags = |compat| {
+            let mut f = Fields::scratch(compat);
+            interface_information(0b0100_1010, &[0; 16], &mut f);
+            f.get_all("icmp.int_info.ifindex")
+                .chain(f.get_all("icmp.int_info.ipaddr"))
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(flags(Compat::V40), ["1", "0"]);
+        assert_eq!(flags(Compat::V42), ["True", "False"]);
+    }
 }
