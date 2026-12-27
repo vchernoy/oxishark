@@ -602,6 +602,24 @@ pub(crate) enum Msg {
     },
 }
 
+impl Msg {
+    /// Heap bytes the strings of the message own (their capacities).
+    fn owned(&self) -> usize {
+        match self {
+            Self::Request { uri, raw, .. } => {
+                uri.capacity() + raw.as_ref().map_or(0, String::capacity)
+            }
+            Self::Response { .. } => 0,
+        }
+    }
+}
+
+/// Memory a list of messages takes, for the table's accounting: the vector's capacity and what
+/// the messages own (a `Response` owns nothing on the heap, by design).
+pub(crate) fn msgs_size(msgs: &Vec<Msg>) -> usize {
+    msgs.capacity() * size_of::<Msg>() + msgs.iter().map(Msg::owned).sum::<usize>()
+}
+
 /// Sets `http.request` or `http.response` once the headers are whole, and notes a status line.
 fn name_kind(f: &mut Fields, (request, response): (bool, bool), whole: bool, code: Option<u32>) {
     if whole {
