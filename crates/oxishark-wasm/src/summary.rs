@@ -194,7 +194,7 @@ fn protocol_bits(fields: &Fields) -> u64 {
             || bit(gate).is_some_and(|g| seen & (1 << g) != 0)
             || (*p == "ssdp" && fields.chain().contains(&"ssdp"))
             || (*p == "tls" && fields.chain().contains(&"tls"))
-            // The exceptions (`_ws.malformed`, `_ws.short`) carry no fields, only a chain entry.
+            // Thrown exceptions are in the chain. Expert items use fieldless_protocol above.
             || (p.starts_with("_ws.") && fields.chain().contains(p));
         let on = any
             && match *p {

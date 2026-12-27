@@ -120,6 +120,7 @@ impl Logs {
             fields,
             conn: &seen,
             packet: &p,
+            streaming: self.finished.is_some(),
             clock: analyzer::Clock {
                 now: self.now,
                 before: self.before,
@@ -134,7 +135,7 @@ impl Logs {
             self.conn.keep(seen.index);
         }
         if self.finished.is_some() {
-            self.collect(0);
+            self.collect(seen.index, false);
         }
         Some(seen)
     }
@@ -171,7 +172,7 @@ impl Logs {
                 service(&self.decided, c, found);
             }
             if self.finished.is_some() {
-                self.collect(index);
+                self.collect(index, true);
             }
         }
     }

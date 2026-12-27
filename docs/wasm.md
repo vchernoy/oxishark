@@ -301,6 +301,14 @@ the whole input; each tab keeps its choice. Downloads are made from the scope on
 follows the same read limits as the other tabs. The Wasm spec is `conn,<unix seconds>`, with `,fingerprints` after it for the columns of `oxiwatch --fingerprints` (the box above `ssl.log` and `ssh.log`, or a rule that names one); the seconds
 are the page's clock for the `#open`/`#close` lines.
 
+The CLI hint next to each download uses `CAPTURE.pcap` as a placeholder for the original file. It shows
+`oxiwatch -r CAPTURE.pcap --stdout --log conn` for the full connection log and follows the selected log and its
+fingerprint columns. For Alerts it uses `--rules crates/oxiwatch/rules/builtin.rules` from the same version of OxiShark.
+With different rules, reproduce the enabled rules and any referenced lists separately. If the browser reports a read
+warning or lost state, the results may be incomplete and the hint omits the command. A nonempty filter in matching
+scope also hides the command. Save the filtered capture first, since applying `-Y` to `oxishark --ox-log` alone
+still logs the entire input read.
+
 The **Log** picker of the tab shows the other logs of the same pass: `dns.log`, `http.log`, `ssl.log`, `x509.log`, `files.log`, `ftp.log`,
 `ssh.log`, `dhcp.log` and the three NTP logs (`ntp.log`, `ntp_control.log`, `ntp_private.log`), each with its row count (a
 log without rows cannot be picked). A protocol log is shown with Zeek's own column names and cells, sortable

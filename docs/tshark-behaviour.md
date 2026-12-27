@@ -1648,6 +1648,16 @@ dissects them). 4.4.19 is a mix (issue #68): in flags it behaves like 4.6 (`fiel
 `-T fields`), but it dissects like 4.2 and exits with 2 on a truncated file. This is the `V44` profile; before it,
 `OXISHARK_COMPAT=4.4` selected the 4.2 profile and about 9% of the flag runs differed from 4.4.19.
 
+## Malformed expert items in display filters (#726)
+
+The [4.2.2 observations in #726](https://github.com/vchernoy/oxishark/issues/726) include
+`web/examples/bad.pcap` frame 108. Its Ethernet type selects IPv6, but its version nibble is 4.
+It matches `-Y _ws.malformed` and appears as “Bogus IPv6 version” in `-q -z expert` without
+a corresponding exception in the protocol hierarchy. On the dedicated IPv6 link type, the
+[same check](https://github.com/vchernoy/oxishark/issues/726#issuecomment-8100085011)
+with `-Y _ws.malformed` found four matches in `rawip_229.pcap`
+and 36 in `rawip_229_malformed.pcap` under `corpus/synthetic/`.
+
 ## Display filters (`-Y`, tshark 4.2.2, found by `tools/oracle/filters.py`)
 
 Language and evaluator: `crates/oxishark-filter` (the reference evaluator walks the tree over a fully

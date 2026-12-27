@@ -212,6 +212,21 @@ mod tests {
     }
 
     #[test]
+    fn indexed_frame_sets_agree_with_the_reference() {
+        let fields = Fields::default();
+        let view = V(&[], &[]);
+        let expr = "frame.number in {14..16, 3..9, 2, 6..7, 8..11, 2, 18..12, 16..17}";
+        let f = Filter::parse(expr).unwrap();
+        for n in 0..=20 {
+            let want = f.matches_reference(n, &fields);
+            assert_eq!(f.matches_partial(n, &fields, &view), Some(want));
+            assert_eq!(f.matches(n, &fields), want);
+            assert_eq!(f.matches_enum(n, &fields), want);
+        }
+        assert_eq!(partial("tcp.port in {1..3}", &fields, &view), None);
+    }
+
+    #[test]
     fn names_of_a_filter() {
         let f = Filter::parse(
             "tcp.port == 80 and (ip.addr == 10.0.0.1 or not tcp.flags.syn) and frame.number > 3",

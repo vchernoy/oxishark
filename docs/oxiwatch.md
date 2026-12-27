@@ -204,7 +204,8 @@ possible. Without either program the message says what to install. A capture nee
 
 | rows | written |
 |---|---|
-| `conn.log`, `ssl.log`, `http.log`, `files.log`, `ssh.log` without a successful login | when the connection is removed: 5 s after its close, 5 s after a SYN without an answer, about 10 to 20 s after the last packet on a UDP DNS port, otherwise once it has been quiet for the inactivity timeout and a minute more (UDP and ICMP 2 min, TCP 6 min, SSH and FTP an hour) |
+| `conn.log`, `ssl.log`, `files.log`, `ssh.log` without a successful login | when the connection is removed: 5 s after its close, 5 s after a SYN without an answer, about 10 to 20 s after the last packet on a UDP DNS port, otherwise once it has been quiet for the inactivity timeout and a minute more (UDP and ICMP 2 min, TCP 6 min, SSH and FTP an hour) |
+| `http.log` | on an intact HTTP/1.x keep-alive connection, when the final reply including its body and trailers is complete and the request is finished. Pipelined rows keep request order. Pending transactions and responses delimited by connection close wait for connection removal. |
 | `dns.log` | with the reply; a query without one when its connection is removed |
 | `x509.log`, `ftp.log`, the NTP logs, `ssh.log` with a successful login | with the packet that completes the row |
 | `dhcp.log` | with the first packet after the transaction has expired |
@@ -297,8 +298,11 @@ On the captures in this repository 2699 of 2731 rows select exactly the frames t
   header, for example).
 
 An alert or a `dhcp.log` row of several connections selects the packets of all of them. The ranges of
-connections on the same endpoints are in one list: `frame.number in {21..25, 26}`. For more than 1000
-connections the filter has only the addresses and ports, as it would become too long.
+connections on the same endpoints are in one list, for example `frame.number in {21..25, 26}`.
+For more than 1,000 distinct connections the browser uses a single set of frame numbers to stay
+within the display filter's operator limit. It combines consecutive frames into ranges and leaves
+gaps for unrelated packets and packets excluded from the statistics pass. Each reassembled datagram
+contributes the frame that completed it. This selection is specific to the current capture.
 
 ## dns.log
 
@@ -1113,7 +1117,8 @@ and none for traffic that stays exactly at the threshold of a rule. By the clock
 | | `-l -r -` (pipe) | `-i` (live) |
 |---|---:|---:|
 | names that do not exist, long names (`dns.log`, at once) | under 0.01 s | 0.2 s |
-| scans, floods, SSH sessions, 404 answers (the connection's row comes 5 s after it) | 5.0 s | 5.2 s |
+| completed HTTP replies (404 and SQL injection rules, timed from the response) | about 0 s | about 0.2 s |
+| scans, floods, SSH sessions (the connection's row comes 5 s after it) | 5.0 s | 5.2 s |
 | the last connection before silence (the time goes on once a second, one second behind) | after the next packet | 6 to 7.2 s |
 
 The alerts are the same, cell by cell, without pauses, five times faster and with a pause of 5 s in the middle, and

@@ -37,6 +37,8 @@ pub struct Ctx<'a> {
     pub conn: &'a Seen,
     pub(crate) packet: &'a Packet,
     pub(crate) clock: Clock,
+    /// The caller drains completed rows after each packet.
+    pub(crate) streaming: bool,
     /// Set by an analyzer that has just recognised SSH or FTP: Zeek lets such a connection be
     /// quiet for an hour before it takes the next packet for a new one.
     pub(crate) keep: Cell<bool>,

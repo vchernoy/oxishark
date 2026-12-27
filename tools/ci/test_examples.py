@@ -2,6 +2,7 @@
 
 import contextlib
 import io
+import json
 import unittest
 
 import check_examples
@@ -27,6 +28,24 @@ class Inventory(unittest.TestCase):
             check_examples.inventory = original
         self.assertEqual(status, 1)
         self.assertIn("web/index.html buttons: missing extra", out.getvalue())
+
+    def test_exercise_catalog_rejects_unknown_id_and_wrong_answer(self):
+        names = check_examples.inventory()
+        _, html, wasm, _ = check_examples.sources()
+        catalog = json.loads(check_examples.read("web/exercises.json"))
+        catalog["https://example.com/capture"] = catalog["nxdomain"]
+        catalog["nxdomain"]["selections"][0]["frames"] = [0, 17]
+        catalog["reassembly"]["title"] = "Wrong title"
+        del catalog["retransmission"]
+        issues = check_examples.exercise_catalog_problems(names, html, wasm, catalog)
+        self.assertIn(
+            "web/exercises.json https://example.com/capture: unknown built-in example", issues
+        )
+        self.assertIn("web/exercises.json nxdomain: invalid answer frames", issues)
+        self.assertIn(
+            "web/exercises.json reassembly: title differs from the example button", issues
+        )
+        self.assertIn("web/exercises.json: missing retransmission", issues)
 
 
 if __name__ == "__main__":
