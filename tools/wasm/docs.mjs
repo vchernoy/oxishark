@@ -3,6 +3,7 @@ import { copyFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync } fro
 import { basename, dirname, join } from "node:path/posix";
 import { Marked } from "marked";
 import { escape, navigation } from "./docs-navigation.mjs";
+import { topicIndex } from "./docs-topic-index.mjs";
 
 const read = path => readFileSync(path, "utf8");
 const repo = "https://github.com/vchernoy/oxishark";
@@ -34,6 +35,9 @@ function image(source, href) {
 }
 
 mkdirSync("web/docs", { recursive: true });
+const indexPage = "topic-index.html";
+if ([...pages.values()].includes(indexPage)) throw Error("documentation topic index conflicts with a guide");
+const indexed = [];
 for (const [source, output] of pages) {
   const ids = new Set();
   const markdown = new Marked({ renderer: {
@@ -51,6 +55,8 @@ for (const [source, output] of pages) {
       return `<h${depth} id="${id}">${this.parser.parseInline(tokens)}</h${depth}>\n`;
     },
   } });
+  const rendered = markdown.parse(read(source));
+  indexed.push([output, titles.get(source), rendered]);
   writeFileSync("web/docs/" + output, `<!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8">
@@ -61,13 +67,30 @@ ${csp}
 <link rel="stylesheet" href="../docs.css">
 </head><body>
 <nav><a href="../index.html">Analyzer</a> · <a href="index.html">Documentation</a> · <a href="privacy.html">Privacy</a></nav>
-${source === "README.md" ? "<h2>Guides</h2>" + contents + `<p>The hosted analyzer and its built-in examples are cached for offline use, but the documentation pages are not precached.\nTo browse all generated guides without Internet access, keep the built web directory and serve it locally\n(see <a href="wasm.html#building-and-checking">Building and checking</a>).\nThe standalone analyzer HTML does not contain the guides.</p>` : ""}
-<main>${markdown.parse(read(source))}</main>
+${source === "README.md" ? `<h2>Guides</h2><p><a href="${indexPage}">Find a topic, command flag, or protocol field</a></p>` + contents + `<p>The hosted analyzer and its built-in examples are cached for offline use, but the documentation pages are not precached.\nTo browse all generated guides without Internet access, keep the built web directory and serve it locally\n(see <a href="wasm.html#building-and-checking">Building and checking</a>).\nThe standalone analyzer HTML does not contain the guides.</p>` : ""}
+<main>${rendered}</main>
 </body></html>\n`);
 }
 
+writeFileSync("web/docs/" + indexPage, `<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+${csp}
+<meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Documentation topic index · oxishark</title>
+<link rel="stylesheet" href="../docs.css">
+</head><body>
+<nav><a href="index.html">Documentation</a> · <a href="../index.html">Analyzer</a></nav>
+<main><h1>Documentation topic index</h1>
+<p>Use your browser's Find command (Ctrl+F on Windows/Linux, Command+F on macOS, or Find in page on a phone) to search guide titles, section headings, and selected flags and protocol field names. Follow a result to its section. This index is not a full-text search.</p>
+<p>The index also works without JavaScript. Keep the built web directory and serve it locally to browse this page and its linked guides without Internet access. The hosted analyzer does not precache documentation.</p>
+${topicIndex(indexed)}
+</main>
+</body></html>\n`);
+
 // Validate the generated links and the analyzer's entry points on every build.
-const files = new Map(["index.html", ...Array.from(pages.values(), p => "docs/" + p)]
+const files = new Map(["index.html", "docs/" + indexPage, ...Array.from(pages.values(), p => "docs/" + p)]
   .map(path => [path, read("web/" + path)]));
 for (const [source, html] of files) {
   for (const [, href] of html.matchAll(/<a [^>]*href="([^"]+)"/g)) {
