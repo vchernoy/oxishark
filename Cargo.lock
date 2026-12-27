@@ -164,7 +164,7 @@ dependencies = [
 
 [[package]]
 name = "oxishark"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "flate2",
  "lz4_flex",
@@ -178,7 +178,7 @@ dependencies = [
 
 [[package]]
 name = "oxishark-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "brotli-decompressor",
  "flate2",
@@ -189,14 +189,14 @@ dependencies = [
 
 [[package]]
 name = "oxishark-filter"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "oxishark-core",
 ]
 
 [[package]]
 name = "oxishark-input"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "oxishark-core",
  "rustix",
@@ -205,7 +205,7 @@ dependencies = [
 
 [[package]]
 name = "oxishark-mcp"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "flate2",
  "oxishark-core",
@@ -217,7 +217,7 @@ dependencies = [
 
 [[package]]
 name = "oxishark-wasm"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "oxishark-core",
  "oxishark-filter",
@@ -227,7 +227,7 @@ dependencies = [
 
 [[package]]
 name = "oxiwatch"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "flate2",
  "oxishark-core",
