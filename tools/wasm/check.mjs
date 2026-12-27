@@ -210,7 +210,33 @@ function allHits(s, stored) {
   }
   return Array.from(s.scan_take());
 }
+// #726: compare complete capture-local selections, including the spooled scan used by
+// the browser. An unsupported filter or a failed CLI run must not count as agreement.
+const exceptionFiles = new Set([
+  join(root, "corpus/synthetic/dns_tcp_retrans.pcap"),
+  join(root, "corpus/synthetic/edge_seed100.pcap"),
+]);
+function checkExceptions(file, mem, sp, stored) {
+  for (const expr of ["_ws.malformed", "_ws.short"]) {
+    const label = `${file} ${expr}`;
+    const r = spawnSync(cli, ["-r", file, "-Y", expr, "-T", "fields", "-e", "frame.number"], { encoding: "utf8" });
+    assert.equal(r.status, 0, `${label}: ${r.error || r.stderr}`);
+    const expected = r.stdout.split("\n").filter(Boolean).map(Number);
+    assert.ok(expected.length, `${label}: no CLI matches`);
+    for (const [session, data, mode] of [[mem, null, "memory"], [sp, stored, "spooled"]]) {
+      assert.ok(JSON.parse(session.set_filter(expr)).ok, `${label}: ${mode} rejected filter`);
+      for (const indexed of [true, false]) {
+        session.set_summary(indexed);
+        const frames = allHits(session, data).map(i => i + 1);
+        assert.deepEqual(frames, expected, `${label}: ${mode}, summary=${indexed}`);
+      }
+    }
+    console.log(`${label}: ${expected.length} frames match the CLI in all four scans`);
+  }
+}
+
 function checkFilters(file, bytes) {
+  const exceptions = exceptionFiles.has(resolve(file));
   const mem = Session.streaming();
   const sp = Session.spooled();
   let stored;
@@ -218,7 +244,11 @@ function checkFilters(file, bytes) {
     mem.push(bytes); mem.finish();
     sp.push(bytes); sp.finish();
     stored = Buffer.from(sp.take_spool());
-  } catch { mem.free(); sp.free(); return 0; }
+  } catch (error) {
+    mem.free(); sp.free();
+    if (exceptions) throw error;
+    return 0;
+  }
   let bad = 0;
   const frames = JSON.parse(mem.info()).total;
   for (const e of filterList) {
@@ -241,6 +271,7 @@ function checkFilters(file, bytes) {
     if (want !== got) { bad += 1; console.log(`FAIL ${file}: filter "${e}" differs from oxishark -Y`); }
   }
   rmSync(dir, { recursive: true, force: true });
+  if (exceptions) checkExceptions(file, mem, sp, stored);
   mem.free(); sp.free();
   return bad + 0 * frames;
 }
