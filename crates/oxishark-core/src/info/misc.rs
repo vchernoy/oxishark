@@ -1,0 +1,111 @@
+//! ARP, IP without a protocol above it, NTP, DHCP and link layers.
+
+use super::{Context, Out};
+use crate::capture::Frame;
+use crate::dissect::ArpOperation;
+use std::borrow::Cow;
+use std::fmt::Write as _;
+
+pub(super) fn arp(frame: &Frame<'_>, out: &mut Out<'_>, context: Context) {
+    out.protocol = Cow::Borrowed("ARP");
+    let data = frame.data;
+    // Ethernet and IPv4, with one VLAN tag at most, and nothing but padding behind it.
+    let tag = if data.get(12..14) == Some(&[0x81, 0]) {
+        4
+    } else {
+        0
+    };
+    let end = 42 + tag;
+    if frame.linktype != 1
+        || data.get(12 + tag..20 + tag) != Some(&[8, 6, 0, 1, 8, 0, 6, 4])
+        || !(data.len() == end || data.len() == 60)
+        || data.get(end..).unwrap_or_default().iter().any(|b| *b != 0)
+    {
+        out.exact = false;
+    }
+    let source = out.field("arp.src.proto_ipv4");
+    let destination = out.field("arp.dst.proto_ipv4");
+    let mac = out.field("arp.src.hw_mac");
+    let text = match out.fields.arp_operation() {
+        Some(ArpOperation::Opcode(1)) => format!("Who has {destination}? Tell {source}"),
+        Some(ArpOperation::Opcode(2)) => format!("{source} is at {mac}"),
+        Some(ArpOperation::Announcement) => format!("ARP Announcement for {source}"),
+        Some(ArpOperation::Probe) => format!("Who has {destination}? (ARP Probe)"),
+        Some(ArpOperation::GratuitousRequest) => format!("Gratuitous ARP for {source} (Request)"),
+        Some(ArpOperation::GratuitousReply) => format!("Gratuitous ARP for {source} (Reply)"),
+        Some(ArpOperation::Opcode(n)) => {
+            out.exact = false;
+            format!("ARP operation {n}")
+        }
+        None => {
+            out.exact = false;
+            String::new()
+        }
+    };
+    out.push(&text);
+    out.exact &= !context.forgotten;
+    if let Some(ip) = context.conflict {
+        let _ = write!(out.info, " (duplicate use of {ip} detected!)");
+    }
+}
+
+/// An IP packet whose payload nothing dissected.
+pub(super) fn network(top: &str, out: &mut Out<'_>) {
+    out.protocol = Cow::Borrowed(if top == "ip" { "IPv4" } else { "IPv6" });
+    out.exact = false;
+    let next = if top == "ip" { "ip.proto" } else { "ipv6.nxt" };
+    if let Some(n) = out.fields.get(next) {
+        let _ = write!(out.info, "IP protocol {n}");
+    }
+}
+
+pub(super) fn ntp(out: &mut Out<'_>) {
+    out.protocol = Cow::Borrowed("NTP");
+    let version = out.number("ntp.flags.vn");
+    let mode = match out.number("ntp.flags.mode") {
+        Some(1) => "symmetric active",
+        Some(2) => "symmetric passive",
+        Some(3) => "client",
+        Some(4) => "server",
+        Some(5) => "broadcast",
+        _ => {
+            out.exact = false;
+            "message"
+        }
+    };
+    let version = version.unwrap_or(0);
+    out.exact &= (1..=4).contains(&version);
+    let _ = write!(out.info, "NTP Version {version}, {mode}");
+}
+
+pub(super) fn dhcp(_frame: &Frame<'_>, out: &mut Out<'_>) {
+    out.protocol = Cow::Borrowed("DHCP");
+    let kind = match out.number("dhcp.option.dhcp") {
+        Some(1) => "Discover",
+        Some(2) => "Offer",
+        Some(3) => "Request",
+        Some(4) => "Decline",
+        Some(5) => "ACK",
+        Some(6) => "NAK",
+        Some(7) => "Release",
+        Some(8) => "Inform",
+        _ => {
+            out.exact = false;
+            "message"
+        }
+    };
+    let id = out.field("dhcp.id");
+    let _ = write!(out.info, "DHCP {kind:<8} - Transaction ID {id}");
+}
+
+/// Any other protocol: only its name.
+pub(super) fn other(top: &str, out: &mut Out<'_>) {
+    out.exact = false;
+    out.protocol = Cow::Owned(match top {
+        "" | "eth" => "Ethernet".to_owned(),
+        name => name.to_uppercase(),
+    });
+    if let Some(ty) = out.fields.get("eth.type") {
+        let _ = write!(out.info, "EtherType {ty}");
+    }
+}

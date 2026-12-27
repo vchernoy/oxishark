@@ -20,6 +20,7 @@ pub mod follow;
 mod hart;
 pub mod hierarchy;
 mod http;
+pub mod info;
 pub mod iostat;
 mod ipdefrag;
 pub mod lengths;

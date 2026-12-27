@@ -7,10 +7,11 @@ usage: oxishark -r <file|-> [options]                 read a capture
        oxishark summary <file|->                      overview (see summary -h)
 
 Files are pcap, pcapng or snoop, also compressed (gzip, LZ4, zstd); - is the
-standard input. There is no default text output yet: choose the output with -T,
--x or -w, or with -q and one or more of -z, --export-objects and --ox-log.
+standard input. Without other options the output is a list of the packets, one
+line each. A line that tshark may word differently has [oxishark] in it.
 
 Examples:
+  oxishark -r file.pcap
   oxishark -r file.pcap -Y dns -T fields -e frame.number -e dns.qry.name
   oxishark -r file.pcap -T json -e ip.src -e ip.dst
   oxishark -r file.pcap -q -z conv,tcp
@@ -60,9 +61,8 @@ Filters:
 
 Output of packets:
   -T <format>              fields, json, ek or pdml: the fields of -e
-                           text, tabs or psml: one line per packet. So far only
-                           for ARP, ping, UDP data and simple DNS queries; any
-                           other packet ends the run with an error
+                           text, tabs or psml: the list of packets, one line
+                           each; text is the default
                            jsonraw: raw bytes and offsets, with -j frame
   -e <field>               print this field; may be repeated. All names:
                            oxishark --list-output-fields; with descriptions:
@@ -74,9 +74,9 @@ Output of packets:
   --hexdump <option>       the same with options: frames, ascii, delimit,
                            noascii, time; --hexdump help explains them
   -S <text>                with -x: print this line between packets
-  -P                       with -T text -x: print also the line of each packet.
+  -P                       with -x or -w: print also the line of each packet.
                            Next to -w, -T fields prints its rows without it
-  -t <type>                time in -T text, tabs, psml and --hexdump time:
+  -t <type>                time in the list of packets and --hexdump time:
                            r        since the first packet (default)
                            d, dd    since the previous packet, the previous one
                                     shown
@@ -98,15 +98,17 @@ Output of packets:
   --index-offset <+HH:MM|-HH:MM>
                          + for -T json, jsonraw and ek: time zone of the date in
                            the index name (default: UTC)
-  -q                       needed for statistics, logs or objects without -T;
+  -q                       no list of packets, only statistics, logs or objects;
                            with -T its rows are still printed
-  -Q                       as -q, and no messages about a live capture
+  -Q                       as -q, and no messages about a live capture or the
+                           lines with [oxishark]
   -l                       write out each packet at once
   --flush-lines <n>      + write out after n lines
   --flush-interval <time>
                          + write out after this time, such as 1s or 200ms
 
-Statistics (with -q; most take a display filter at the end, after a comma):
+Statistics (with -q, or behind the list of packets; most take a display filter
+at the end, after a comma):
   -z conv,<type>           conversations: eth, ip, ipv6, tcp or udp
   -z endpoints,<type>      endpoints: the same types
   -z io,stat,<seconds>     packets and bytes per interval; 0: no intervals

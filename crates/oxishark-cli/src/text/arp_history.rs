@@ -31,13 +31,20 @@ impl ArpHistory {
     }
 
     pub(crate) fn observe(&mut self, fr: &Frame<'_>, limit: usize) -> Result<Option<Ipv4Addr>, ()> {
-        if fr.linktype != 1 || fr.data.get(12..20) != Some(&[8, 6, 0, 1, 8, 0, 6, 4]) {
+        // (behind one VLAN tag too)
+        let tag = if fr.data.get(12..14) == Some(&[0x81, 0]) {
+            4
+        } else {
+            0
+        };
+        let packet = fr.data.get(tag..).unwrap_or_default();
+        if fr.linktype != 1 || packet.get(12..20) != Some(&[8, 6, 0, 1, 8, 0, 6, 4]) {
             return Ok(None);
         }
         let (Some([0, op @ (1 | 2)]), Some((source, sender)), Some((target, recipient))) = (
-            fr.data.get(20..22),
-            fr.data.get(22..).and_then(endpoint),
-            fr.data.get(32..).and_then(endpoint),
+            packet.get(20..22),
+            packet.get(22..).and_then(endpoint),
+            packet.get(32..).and_then(endpoint),
         ) else {
             return Ok(None);
         };

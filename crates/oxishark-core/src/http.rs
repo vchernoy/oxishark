@@ -103,6 +103,8 @@ pub(crate) struct Switch {
     /// `Content-Encoding` keeps the dissector of the body from seeing the bytes as they are.
     media: (u32, u32),
     coded: bool,
+    /// It is packed with gzip.
+    gzip: bool,
     /// The conversation goes to the protocol of a `101`: what is behind it in the data is not read.
     pub(crate) left: bool,
     /// Whether the body of the message read last, at this offset, starts an HTTP/2 connection
@@ -125,6 +127,8 @@ pub(crate) struct Switch {
     pub(crate) lost: bool,
     /// The messages read.
     pub(crate) read: Read,
+    /// The start line to come is one among the headers of the message, not its first.
+    pub(crate) within: bool,
     /// Only when reassembling a chunked body: what is shown ends at a line with no colon, so
     /// nothing after the body is read.
     pub(crate) last: bool,
@@ -145,12 +149,17 @@ enum Media {
 /// preface as a body of each type tshark lists (`-G decodes`), on 4.2.2, 4.4.7 and 4.6.4.
 const TAKEN: &[u8] = include_bytes!("media_types.txt");
 
+/// The type in a `Content-Type` header, without what follows it.
+fn media_name(value: &[u8]) -> &[u8] {
+    let value = value.trim_ascii();
+    let end = value.iter().position(|b| matches!(b, b';' | b' ' | b'\t'));
+    value.get(..end.unwrap_or(value.len())).unwrap_or(value)
+}
+
 impl Media {
     /// (observed: the type ends at a semicolon or a space, not at a comma)
     fn of(value: &[u8], compat: Compat) -> Self {
-        let value = value.trim_ascii();
-        let end = value.iter().position(|b| matches!(b, b';' | b' ' | b'\t'));
-        let name = value.get(..end.unwrap_or(value.len())).unwrap_or(value);
+        let name = media_name(value);
         let is = |names: &[&str]| {
             names
                 .iter()
@@ -379,6 +388,7 @@ impl Switch {
         self.ctype = 0;
         self.media = (0, 0);
         self.coded = false;
+        self.gzip = false;
         self.preface = (Preface::No, 0);
     }
 }
@@ -1071,6 +1081,7 @@ fn headers(
             length = parsed; // a bad value cancels an earlier good one
         } else if name.eq_ignore_ascii_case(b"content-encoding") {
             f.7.coded = !value.trim_ascii().eq_ignore_ascii_case(b"identity");
+            f.7.gzip = value.trim_ascii().eq_ignore_ascii_case(b"gzip");
         } else if name.eq_ignore_ascii_case(b"content-type") {
             let at = (value.as_ptr() as usize).wrapping_sub(d.as_ptr() as usize);
             f.7.media = (at as u32, value.len() as u32);
@@ -1360,6 +1371,7 @@ pub(crate) enum Need {
 }
 
 /// One message starting at `pos`: its fields go to `f`.
+#[allow(clippy::too_many_lines)]
 fn message(
     d: &[u8],
     pos: usize,
@@ -1421,6 +1433,11 @@ fn message(
         return Step::NotMessage;
     }
     f.proto("http");
+    if (kind_request || kind_response) && !std::mem::take(&mut f.7.within) {
+        f.note_line("http.(line)", || {
+            String::from_utf8_lossy(first).into_owned()
+        });
+    }
     let (length, coding, end) = if kind_request || kind_response {
         headers(d, after_first, None, desegment, f)
     } else if desegment {
@@ -1453,6 +1470,8 @@ fn message(
         }
         End::Next(at) => {
             // One header section is one layer, however many start lines it has.
+            f.7.within = true;
+            f.note_line("(odd)", String::new);
             if f.11.last() == Some(&"http") {
                 f.11.pop();
             }
@@ -1478,7 +1497,72 @@ fn message(
     };
     let step = body_step(d, body, (cut, desegment), (kind, length, coding), f);
     look_into(d, body, (coding, desegment), &step, f);
+    note_body(
+        d,
+        body,
+        (coding, desegment, head_reply || no_body),
+        &step,
+        f,
+    );
     step
+}
+
+/// Notes the type of the body for the packet list, if there is one: `http.(type?)` when that shows
+/// only later, and `(odd)` when what tshark says depends on bytes that are not here.
+fn note_body(
+    d: &[u8],
+    body: usize,
+    (coding, desegment, ignored): (Coding, bool, bool),
+    step: &Step,
+    f: &mut Fields,
+) {
+    let (at, len) = f.7.media;
+    if !f.has_lines() || len == 0 {
+        return;
+    }
+    let here = d.get(body..).unwrap_or_default();
+    let (known, first) = match *step {
+        Step::Done(_) | Step::Incomplete(Need::Chunks) if coding == Coding::Chunked && !ignored => {
+            match line(here, 0) {
+                Some((text, at)) => {
+                    let some = size_line(text).size != Some(0);
+                    (Some(some), here.get(at..).unwrap_or_default())
+                }
+                None => (None, here),
+            }
+        }
+        Step::Done(end) => (Some(end > body), here),
+        Step::Rest { response: true, .. } if desegment && here.is_empty() => (None, here),
+        Step::Rest { .. } => (Some(!here.is_empty()), here),
+        _ => return,
+    };
+    if known == Some(false) {
+        return;
+    }
+    let name = media_name(
+        d.get(at as usize..)
+            .and_then(|v| v.get(..len as usize))
+            .unwrap_or_default(),
+    );
+    let name = String::from_utf8_lossy(name).to_ascii_lowercase();
+    let start: &[u8] = match (f.7.coded, f.7.gzip) {
+        (true, true) => &[0x1f, 0x8b],
+        (false, _) if name.ends_with("xml") => b"<",
+        _ => b"",
+    };
+    if ignored
+        || known.is_none() && !here.is_empty()
+        || f.7.coded && !f.7.gzip
+        || !first.starts_with(start)
+    {
+        f.note_line("(odd)", String::new);
+    }
+    let note = if known.is_some() {
+        "http.(type)"
+    } else {
+        "http.(type?)"
+    };
+    f.note_line(note, || name);
 }
 
 /// Looks at the body between `body` and the end of the message as the dissector that gets it does:
@@ -1533,6 +1617,9 @@ fn look_into(
         }
         Coding::Other => return,
     };
+    if picture || preface == Preface::Yes {
+        f.note_line("http.(media)", String::new);
+    }
     // (rarely, and with the PNG or the XML all there)
     let throws = throws && matches!(*step, Step::Done(end) if end <= d.len());
     if preface == Preface::No && !throws {
@@ -1747,8 +1834,10 @@ pub(crate) fn extent(d: &[u8], reply: Reply, f: &mut Fields) -> (Extent, usize, 
             let need = awaited(d, start, reply);
             if let Some((need @ (Need::OneMore | Need::Nothing), body)) = need {
                 f.7.broken = body > 0;
+                f.note_line("(odd)", String::new);
                 return (Extent::More(need), start, start);
             }
+            f.note_line("(odd)", String::new);
             f.7.differs = true;
             let mut pos = start;
             let end = loop {

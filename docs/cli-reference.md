@@ -148,44 +148,61 @@ The browser handles gzip, Zstandard and standard LZ4 frames locally, including i
 ### PSML summary XML
 
 `oxishark -nr docs/samples/dns_basic.pcap -T psml -Y dns` prints the
-seven default summary columns as XML. It uses the ARP, ICMP and UDP subset
-below. A filter matching nothing still produces the column structure.
+seven default columns of the [packet list](#the-packet-list) as XML. A filter matching nothing still produces the column structure.
 The creator identifies OxiShark. Use PSML without `-e`, `-x`, `--color`
 or statistics. Discard partial XML if the command exits with an error.
 
-### ARP, ICMP and UDP packet summaries
+### The packet list
 
-`oxishark -nr corpus/synthetic/arp_icmp.pcap -T text` shows the ARP
-exchange and both ping requests. Echo requests and replies require complete
-Ethernet packets with ordinary IPv4 or IPv6 headers and code zero.
-Replies identify the most recent matching request, even when hidden by
-a display filter. The table holds up to `OXISHARK_MAX_FLOWS` pending
-requests. Fragmented packets are unsupported in these summaries.
+Without an output option, `oxishark -r file` prints one line per packet, as tshark does. So does a live capture
+(`oxishark -i eth0`):
 
-`oxishark -nr corpus/synthetic/arp_icmp.pcap -Y arp -T tabs` shows
-Ethernet MAC addresses, the IPv4 address being queried and the reply.
-ARP requests, replies, probes and announcements can be 42 bytes or
-60 bytes with zero padding. Duplicate IPv4 warnings use the first
-unicast hardware address seen in Ethernet ARP, including packets
-hidden by a display filter. This table keeps up to `OXISHARK_MAX_FLOWS`
-distinct addresses per capture. Exceeding the limit stops the summary
-with status 2.
+```text
+$ oxishark -r web/examples/retransmission.pcap -c 14
+    1   0.000000     10.0.0.5 → 93.184.216.34 TCP 54 41300 → 80 [SYN] Seq=0 Win=8192 Len=0
+    2   0.020000 93.184.216.34 → 10.0.0.5     TCP 54 80 → 41300 [SYN, ACK] Seq=0 Ack=1 Win=8192 Len=0
+    3   0.040000     10.0.0.5 → 93.184.216.34 TCP 54 41300 → 80 [ACK] Seq=1 Ack=1 Win=8192 Len=0
+    4   0.041000     10.0.0.5 → 93.184.216.34 HTTP 108 GET /files/archive.bin HTTP/1.1
+    ...
+   13   0.079800     10.0.0.5 → 93.184.216.34 TCP 54 [TCP Dup ACK 10#3] 41300 → 80 [ACK] Seq=55 Ack=1001 Win=8192 Len=0
+   14   0.080800 93.184.216.34 → 10.0.0.5     TCP 1054 [oxishark] [TCP Fast Retransmission] 80 → 41300 [ACK] Seq=1001 Ack=55 Win=8192 Len=1000
+oxishark: 1 of 14 packets has [oxishark] in the list: tshark may describe it differently
+```
 
-`oxishark -nr docs/samples/dns_basic.pcap -T text` prints one line
-per packet. Use `-T tabs` for tab separators or add `-P -x` for a
-summary followed by the packet bytes. A display filter such as
-`-Y ipv6` keeps the original packet numbers and relative times.
+**The mark `[oxishark]`.** Every packet gets a line, also when oxishark does not know the protocol or has not learned
+how tshark describes such a packet. Then `[oxishark] ` stands in front of the last column, and the line shows what
+oxishark knows: the lowest protocol it recognised and its main values. A line without the mark is the line of
+the tshark release that oxishark follows (`OXISHARK_COMPAT`, 4.6 by default), byte for byte. The check
+`tools/oracle/packet_list.py` fails when one is not. It covers about 156,000 packets and would not notice a kind of
+packet that none of them has, so please [report](https://github.com/vchernoy/oxishark/issues/new?template=mismatch.yml) one that you see.
 
-UDP summaries cover complete Ethernet IPv4 or IPv6 packets with plain
-UDP data or a single standard DNS A or AAAA question. Use numeric
-addresses and ordinary IP headers. Relative time is the default.
-For a gap since the preceding displayed packet, use
-`-T tabs -Y dns -t dd -u hms`. For the preceding input packet,
-use `-t d`. The absolute, epoch and UTC formats listed below also
-work in summaries. Here `-u hms` also applies to relative time.
-On 4.2 and newer, `-t e.3` prints epoch times to milliseconds.
-Other selected packets stop the command with status 2 and a frame
-number. Earlier rows may already have been printed.
+At the end of the run, standard error says how many packets have the mark; `-Q` leaves that out. To drop the marked
+lines from the output, use `grep -v '\[oxishark\]'`; to drop the mark, `sed 's/\[oxishark\] //'`.
+
+| Protocol | Lines like tshark's | Marked |
+| --- | --- | --- |
+| TCP | flags, numbers, options, all `tcp.analysis` notes, segments of a longer message | combinations of notes that no capture has shown; segments that repeat or replace data of a longer message; data of a protocol that oxishark does not read, such as SSH |
+| HTTP/1.x | requests, responses, the types of text, script, JSON and XML bodies | images and other bodies that tshark takes apart; compressed with `br` or `zstd`; damaged headers |
+| TLS | records and handshake messages with their versions and the server name | damaged records; certificates that cannot be read |
+| DNS, mDNS, LLMNR | questions and answers with the common record types | rarer types; cut or damaged messages |
+| ICMP, ICMPv6, ARP | echo with the frame of the answer, errors, neighbor discovery, ARP with duplicate addresses | MLDv2 reports and rarer types |
+| UDP | data on ports that no protocol of tshark has | ports that belong to a protocol oxishark does not read; data that looks like one, such as QUIC, STUN or DTLS |
+| Others | | always: fragments, DHCP, SCTP, OSPF, 802.11 and the rest |
+
+In the example captures of this repository 92% of the lines have no mark. In the corpora, made of rare and damaged packets,
+it is 55%. With `OXISHARK_COMPAT=4.0` nearly all TCP and HTTP lines have it, since those lines were studied on newer releases.
+
+Names of vendors in MAC addresses come from a public registry and can be spelled in another way than in tshark
+([name resolution](name-resolution.md)); `-n` shows numbers. These lines have no mark.
+
+**Options.** `-T text` is the same list, `-T tabs` puts tabs between the columns, `-T psml` writes XML. `-Y` selects packets
+and keeps their numbers and relative times. `-t` and `-u` change the time: `-t d` is the time since the preceding
+packet, `-t dd` since the preceding one shown, `-t e.3` the epoch time in milliseconds (from 4.2 on), `-u hms` shows hours
+and minutes. `-x` replaces the list by the bytes; `-P -x` prints both. With `-w` the list needs `-P`.
+With `-z` the list comes before the tables, so add `-q` for the tables alone.
+
+**Memory.** Requests that wait for an answer, addresses seen in ARP and streams recognised by their data are remembered up to
+`OXISHARK_MAX_FLOWS` each. After that the lines which could depend on what was forgotten have the mark.
 
 ### Hex dumps
 
@@ -980,8 +997,7 @@ An ordinary user usually has no right to capture:
 
 - Options, messages and exit codes are those of tshark 4.2.2, 4.4.7 and 4.6.4 ([compared with them](tshark-behaviour.md#live-capture-51)).
   An option before the first `-i` is the default for all interfaces.
-- Rows, statistics, `-Y`, `-w` with `-P` and the other output options work as with `-r`. The default text output is
-  still missing, so choose columns with `-T fields -e ...`.
+- The [packet list](#the-packet-list), rows, statistics, `-Y`, `-w` with `-P` and the other output options work as with `-r`.
 - Ctrl+C, SIGTERM, SIGHUP, a closed output pipe and `-c` end the capture program too, and what it had already captured is
   still printed or saved. The number of packets that the system dropped is reported at the end.
 - `-w` writes a new file and refuses an existing one. Its packets are written out before oxishark waits for more, so

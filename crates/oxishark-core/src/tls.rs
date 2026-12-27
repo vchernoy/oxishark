@@ -120,6 +120,16 @@ impl State {
         (0x0300..=0x0303).contains(&self.server_version) && !self.v13
     }
 
+    /// The protocol as the packet list names it, with the version of a record until the server has
+    /// chosen one.
+    fn name(&self, record: u16) -> &'static str {
+        let version = match self.server_version {
+            0 => record,
+            chosen => chosen,
+        };
+        version_name(if self.v13 { 0x0304 } else { version })
+    }
+
     pub(crate) fn is_v13(&self) -> bool {
         self.v13
     }
@@ -220,6 +230,24 @@ pub(crate) enum Sink<'a> {
 }
 
 impl Sink<'_> {
+    /// Whether the packet list is asked for.
+    pub(crate) fn has_lines(&self) -> bool {
+        match self {
+            Self::Frame(f) => f.has_lines(),
+            Self::List(_, plan) => plan.has_lines(),
+            Self::Nothing => false,
+        }
+    }
+
+    /// See [`Fields::note_line`].
+    fn note_line(&mut self, name: &'static str, render: impl FnOnce() -> String) {
+        match self {
+            Self::Frame(f) => f.note_line(name, render),
+            Self::List(list, plan) if plan.has_lines() => list.push((name, render())),
+            Self::List(..) | Self::Nothing => {}
+        }
+    }
+
     pub(crate) fn wants(&self, name: &str) -> bool {
         match self {
             Self::Frame(f) => f.wants_tls() && f.wants(name),
@@ -452,12 +480,35 @@ pub(crate) struct Origin {
     pub(crate) frame: u32,
 }
 
+/// A version as the packet list names it.
+pub(crate) fn version_name(version: u16) -> &'static str {
+    match version {
+        0x0300 => "SSLv3",
+        0x0301 => "TLSv1",
+        0x0302 => "TLSv1.1",
+        0x0303 => "TLSv1.2",
+        0x0304 => "TLSv1.3",
+        _ => "",
+    }
+}
+
 /// Dissects the records of one segment.
 pub(crate) fn dissect(d: &[u8], st: &mut State, from: Origin, out: &mut Sink<'_>) {
     stream(st, out);
     st.over = d.len();
+    if st.server_version != 0 || st.v13 {
+        out.note_line("tls.(chosen)", || st.name(0).to_owned());
+    }
     // Data that ends inside a field ends the dissection of the segment.
-    let _ = records(d, st, from, out);
+    if records(d, st, from, out).is_err() {
+        out.note_line("(odd)", String::new);
+    }
+    out.note_line("tls.(version)", || {
+        // Until the server has chosen, the first record of the data tells, once it is all here.
+        let whole = be16(d, 3).is_some_and(|len| d.len() >= 5 + usize::from(len));
+        st.name(if whole { be16(d, 1).unwrap_or(0) } else { 0 })
+            .to_owned()
+    });
 }
 
 fn records(d: &[u8], st: &mut State, from: Origin, out: &mut Sink<'_>) -> Result<(), Cut> {
