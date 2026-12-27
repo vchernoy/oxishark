@@ -810,7 +810,10 @@ mod tests {
         let counted = s.stats_overview_notices("", "", "", vec![], vec![]);
         assert!(counted.contains("\"count\":1"));
         assert!(!counted.contains("\"rows\":"));
-        assert!(s.stats_notices("", "", "", vec![], vec![]).contains("DNS::NXDOMAIN_Storm"));
+        assert!(
+            s.stats_notices("", "", "", vec![], vec![])
+                .contains("DNS::NXDOMAIN_Storm")
+        );
         let disabled = s.stats_overview_notices("DNS::NXDOMAIN_Storm", "", "", vec![], vec![]);
         assert!(disabled.contains("\"count\":0"));
         let bad = s.stats_overview_notices("", "", "rule A {", vec![], vec![]);

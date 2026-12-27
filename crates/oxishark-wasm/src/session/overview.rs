@@ -76,7 +76,11 @@ mod tests {
         restored.restore(&header).unwrap();
         restored.restore(&[NO_TIME]).unwrap();
         restored.finish_restore(None).unwrap();
-        assert!(restored.info().contains("\"captured_bytes\":\"0\",\"timed_frames\":0,\"span_ns\":null"));
+        assert!(
+            restored
+                .info()
+                .contains("\"captured_bytes\":\"0\",\"timed_frames\":0,\"span_ns\":null")
+        );
     }
 
     #[test]
@@ -89,7 +93,9 @@ mod tests {
         input[82..86].copy_from_slice(&7_u32.to_le_bytes());
         let session = Session::from_bytes(&input).unwrap();
         assert!(
-            session.info().contains("\"captured_bytes\":\"84\",\"timed_frames\":2,\"span_ns\":\"3000000000\"")
+            session.info().contains(
+                "\"captured_bytes\":\"84\",\"timed_frames\":2,\"span_ns\":\"3000000000\""
+            )
         );
     }
 }
