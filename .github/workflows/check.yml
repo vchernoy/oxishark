@@ -1,0 +1,29 @@
+name: Windows Ctrl+C check
+# One-off check on this branch only; not meant for main.
+on:
+  push:
+    branches: [claude/windows-ctrl-c-check]
+permissions:
+  contents: read
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix: { os: [windows-2022, windows-2025] }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --locked -p oxishark -p oxiwatch
+      - run: python tools/windows/ctrl_c.py
+      - if: always()
+        run: cargo test --locked -p oxishark-input --lib console
+      - if: always()
+        run: |
+          choco install wireshark -y --no-progress 2>&1 | Select-Object -Last 2
+          $env:PATH = "$env:GITHUB_WORKSPACE\target\debug;$env:PATH"
+          python -I .github\install-check\live_windows.py $env:GITHUB_WORKSPACE
+          exit $LASTEXITCODE
