@@ -2,8 +2,18 @@
 use std::io::{self, Write};
 use std::process::ExitCode;
 
+/// The options here that are for users. Any other that does not begin with [`INTERNAL`] is refused, and
+/// the help must name each (`help.rs` has the test).
+pub(crate) const PUBLIC: &[&str] = &["--completions", "--list-fields", "--list-output-fields"];
+
+/// How the lookups that only the completion scripts call begin.
+const INTERNAL: &str = "--complete-";
+
 pub(crate) fn handle(args: &[String]) -> Option<ExitCode> {
     let (cmd, rest) = args.split_first()?;
+    if !PUBLIC.contains(&cmd.as_str()) && !cmd.starts_with(INTERNAL) {
+        return None;
+    }
     let mut out = io::stdout().lock();
     match cmd.as_str() {
         "--complete-reports" => complete_reports(&mut out),
