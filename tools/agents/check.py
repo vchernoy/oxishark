@@ -47,6 +47,8 @@ def fresh(parent, name):
     return target
 
 
+# Note: the guide shows the request URI on a response row (frame 38 of varied.pcap), as tshark
+# 4.4 and later do; a local tshark 4.2 leaves it empty, so compare with 4.4 or later (CI: 4.6).
 def guide_blocks(text):
     """Yield (command, expected output or None) for each `bash` block."""
     blocks = [(lang, textwrap.dedent(body)) for _, lang, body in BLOCK.findall(text)]

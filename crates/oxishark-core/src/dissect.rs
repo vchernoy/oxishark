@@ -759,6 +759,8 @@ pub(crate) struct Taps {
     quoted_start: Option<(usize, usize, usize)>,
     /// The DNS messages of the frame, for the pairing of requests and responses.
     pub(crate) dns: Vec<crate::dns_match::Tx>,
+    /// The HTTP messages of the frame, for the matching of responses with requests.
+    pub(crate) http: Vec<crate::http::Msg>,
     pub(crate) fragment: Option<crate::stats::fragments::Fragment>,
     /// The outermost IPv4 and IPv6 fragments this frame carries, for the defragmentation.
     /// Boxed: few frames have any, and every frame moves this struct.
@@ -1040,6 +1042,13 @@ impl Fields {
         self.5.unlisted = self.5.unlisted.saturating_add(1);
     }
 
+    /// Whether the messages read are noted for the matching of responses with requests: the
+    /// release puts the URI on responses. Not by the plan: the requests of the frames the plan
+    /// leaves out are in the state all the same (#64).
+    pub(crate) fn tracks_uris(&self) -> bool {
+        !self.1.is_40_or_42()
+    }
+
     /// Whether the field plan keeps field `name`.
     pub(crate) fn wants_field(&self, name: &str) -> bool {
         self.8.wants(name)
@@ -1309,6 +1318,7 @@ fn prepare(fields: &mut Fields, compat: Compat, collect_stats: bool) {
     next.5.quoted_fragment = None;
     next.5.quoted_start = None;
     next.5.dns.clear();
+    next.5.http.clear();
     next.5.fragment = None;
     next.5.defrag = [None, None];
     next.5.vlan_id = 0;

@@ -28,7 +28,7 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(__file__))
 from fields import TSHARK_OPTS_FLOWS, TSHARK_OPTS_STAGE0
-from tshark_table import our_env, version
+from tshark_table import our_env
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 OURS = f"{ROOT}/target/release/oxishark"
@@ -140,7 +140,6 @@ GENERATED_UNITS = [
 # (unit, frame number) -> issue. An expression whose differing frames are ALL such frames counts as
 # "known": it does not fail the threshold but is printed with its issue number. Anything else fails.
 #   #43: a protocol was dissected but yielded no fields (e.g. bare http)
-#   #64: tshark 4.6 also sets http.request.uri on the response frame
 # Empty for now: #44 (dns.a) and #45 (dns.qry.name) no longer reproduce after #36.
 KNOWN_GAPS = {}
 # #43 is found by definition: tshark says the protocol is there, we have no fields for it. These are
@@ -709,11 +708,6 @@ def compare_one(path, data, expr, known):
     return "badrc", (trc, orc)
 
 
-def response_frames(path):
-    """HTTP response frames by our dissection (tshark 4.6 puts http.request.uri on them, #64)."""
-    return {int(f): 64 for f in ours(path, "http.response.code")[1]}
-
-
 def known_frames(name, path, data):
     """Frames of known differences of a unit: the table above and the #43 presence gaps."""
     known = {f: n for (u, f), n in KNOWN_GAPS.items() if u == name}
@@ -743,12 +737,9 @@ def corpus_files(sub):
 def run_cases(name, path, exprs):
     data = Path(path).read_bytes()
     known = known_frames(name, path, data)
-    responses = response_frames(path) if not version().startswith("4.2") else {}
 
     def one(e):
-        # tshark 4.6 copies http.request.uri into the response frame (#64); we do not.
-        k = {**responses, **known} if "http.request.uri" in e else known
-        return (e, *compare_one(path, data, e, k))
+        return (e, *compare_one(path, data, e, known))
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=WORKERS) as ex:
         return list(ex.map(one, exprs))

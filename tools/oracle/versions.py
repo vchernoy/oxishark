@@ -128,12 +128,10 @@ def table(version, pcap_data, cols):
     if version.doubles_backslashes():
         text = tshark_table.unescape(text)
     rows = []
-    requested = {}
     for ln in text.split("\n")[1:-1]:
         vals = ln.split("\t")
         vals += [""] * (len(cols) - len(vals))
         row = dict(zip(cols, vals, strict=False))
-        tshark_table.drop_copied_uris(row, requested)
         rows.append(row)
     return rows, unsupported
 

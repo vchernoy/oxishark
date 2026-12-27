@@ -1020,7 +1020,8 @@ try {
         "http.response == 1": [6, 8, 11, 16, 21],
         "http.response.code == 200": [6, 8, 11, 16],
         "http.response.code == 201": [21],
-        'http.request.uri contains "/static/"': [4],
+        // the response in frame 6 carries the URI of the request it answers, as in tshark 4.4 and later
+        'http.request.uri contains "/static/"': [4, 6],
       });
     }
     if (c.name === "tls") {

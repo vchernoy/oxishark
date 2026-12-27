@@ -1,0 +1,227 @@
+//! The `http.request.uri` that tshark 4.4 and later show on the response (#64): the request a
+//! response answers is the last one of the conversation that no final response has taken. The
+//! rules were observed on tshark 4.4.19, 4.6.4 and 4.6.10 (`docs/tshark-behaviour.md`, "The URI on
+//! a response"); the oracle compares many more shapes (`corpus/tcp_cases`).
+
+#![allow(clippy::unwrap_used, clippy::indexing_slicing)]
+
+use oxishark_core::{Compat, Flows, Frame, Limits, Prefs, dissect::FieldPlan};
+
+const CLIENT: bool = true;
+const SERVER: bool = false;
+const GET_A: &[u8] = b"GET /a HTTP/1.1\r\nHost: h\r\n\r\n";
+const GET_B: &[u8] = b"GET /b HTTP/1.1\r\nHost: h\r\n\r\n";
+const GET_C: &[u8] = b"GET /c HTTP/1.1\r\nHost: h\r\n\r\n";
+const OK: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n";
+const CONTINUE: &[u8] = b"HTTP/1.1 100 Continue\r\n\r\n";
+
+/// The `http.request.uri` values of each segment of a conversation, `|` between them. With
+/// `narrow` the field plan keeps nothing but that field.
+fn uris(compat: Compat, desegment: bool, narrow: bool, segments: &[(bool, &[u8])]) -> Vec<String> {
+    let prefs = Prefs {
+        desegment,
+        ..Prefs::default()
+    };
+    let mut flows = Flows::new(prefs, Limits::default());
+    if narrow {
+        flows.set_plan(FieldPlan::new(["http.request.uri"].into_iter()));
+    }
+    let mut seq = [1u32, 1];
+    let mut out = Vec::new();
+    for (i, &(from_client, payload)) in segments.iter().enumerate() {
+        let d = usize::from(!from_client);
+        let (src, dst) = if from_client {
+            (50123, 80)
+        } else {
+            (80, 50123)
+        };
+        let mut tcp = Vec::new();
+        tcp.extend(u16::to_be_bytes(src));
+        tcp.extend(u16::to_be_bytes(dst));
+        tcp.extend(seq[d].to_be_bytes());
+        tcp.extend(seq[1 - d].to_be_bytes());
+        tcp.extend([0x50, 0x18, 0x20, 0, 0, 0, 0, 0]);
+        tcp.extend(payload);
+        seq[d] += u32::try_from(payload.len()).unwrap();
+        let total = u16::try_from(20 + tcp.len()).unwrap().to_be_bytes();
+        let (from, to) = if from_client { (1, 2) } else { (2, 1) };
+        let mut packet = vec![2, 0, 0, 0, 0, 2, 2, 0, 0, 0, 0, 1, 8, 0];
+        packet.extend([0x45, 0, total[0], total[1], 0, 1, 0, 0, 64, 6, 0, 0]);
+        packet.extend([10, 0, 0, from, 10, 0, 0, to]);
+        packet.extend(tcp);
+        let fr = Frame {
+            number: i as u64 + 1,
+            ts_sec: 1000,
+            ts_nsec: u32::try_from(i).unwrap() * 1000,
+            orig_len: u32::try_from(packet.len()).unwrap(),
+            linktype: 1,
+            data: &packet,
+        };
+        let f = flows.dissect(&fr, compat);
+        out.push(f.get_all("http.request.uri").collect::<Vec<_>>().join("|"));
+    }
+    out
+}
+
+/// What 4.4 and 4.6 show, and what 4.2 shows (no URI on a response).
+fn check(segments: &[(bool, &[u8])], desegment: bool, expected: &[&str], old: &[&str]) {
+    for compat in [Compat::V44, Compat::V46Early, Compat::V46] {
+        for narrow in [false, true] {
+            assert_eq!(
+                uris(compat, desegment, narrow, segments),
+                expected,
+                "{compat:?}, narrow plan {narrow}"
+            );
+        }
+    }
+    for compat in [Compat::V40, Compat::V42] {
+        assert_eq!(uris(compat, desegment, false, segments), old, "{compat:?}");
+    }
+}
+
+#[test]
+fn a_response_shows_the_uri_of_the_request_and_uses_it_up() {
+    let all = [(CLIENT, GET_A), (SERVER, OK), (SERVER, OK)];
+    for desegment in [false, true] {
+        check(&all, desegment, &["/a", "/a", ""], &["/a", "", ""]);
+    }
+    let two = [(CLIENT, GET_A), (CLIENT, GET_B), (SERVER, OK), (SERVER, OK)];
+    check(&two, false, &["/a", "/b", "/b", ""], &["/a", "/b", "", ""]);
+}
+
+#[test]
+fn an_interim_response_leaves_the_request_for_the_final_one() {
+    let segments = [
+        (CLIENT, GET_A),
+        (SERVER, CONTINUE),
+        (SERVER, OK),
+        (SERVER, OK),
+    ];
+    check(
+        &segments,
+        false,
+        &["/a", "/a", "/a", ""],
+        &["/a", "", "", ""],
+    );
+}
+
+#[test]
+fn the_messages_of_a_segment_are_taken_in_order() {
+    let after = [OK, GET_C].concat();
+    let segments = [(CLIENT, GET_A), (SERVER, &after), (SERVER, OK)];
+    // (the response comes before the request behind it, which the next response takes)
+    check(&segments, false, &["/a", "/a|/c", "/c"], &["/a", "/c", ""]);
+    let before = [GET_B, OK].concat();
+    let segments = [(CLIENT, GET_A), (CLIENT, &before)];
+    check(&segments, false, &["/a", "/b|/b"], &["/a", "/b"]);
+    // (one request, three responses: only the first takes it)
+    let three = [OK, OK, OK].concat();
+    let segments = [(CLIENT, GET_A), (SERVER, &three)];
+    check(&segments, false, &["/a", "/a"], &["/a", ""]);
+}
+
+#[test]
+fn a_response_in_pieces_shows_it_where_it_ends() {
+    let (head, tail) = OK.split_at(30);
+    let segments = [(CLIENT, GET_A), (SERVER, head), (SERVER, tail)];
+    check(&segments, true, &["/a", "", "/a"], &["/a", "", ""]);
+    // (without reassembly the headers are cut inside a line: the request is taken, not shown)
+    let segments = [(CLIENT, GET_A), (SERVER, &OK[..30]), (SERVER, OK)];
+    check(&segments, false, &["/a", "", ""], &["/a", "", ""]);
+}
+
+#[test]
+fn a_response_with_no_request_shows_nothing() {
+    let segments = [(SERVER, OK), (CLIENT, GET_A), (SERVER, OK)];
+    check(&segments, false, &["", "/a", "/a"], &["", "/a", ""]);
+}
+
+/// Sends one TCP segment of the conversation on `port` (client side or server side).
+fn send(flows: &mut Flows, n: u64, port: u16, seq: u32, from_client: bool, payload: &[u8]) {
+    let (src, dst) = if from_client { (port, 80) } else { (80, port) };
+    let mut tcp = Vec::new();
+    tcp.extend(u16::to_be_bytes(src));
+    tcp.extend(u16::to_be_bytes(dst));
+    tcp.extend(seq.to_be_bytes());
+    tcp.extend(1u32.to_be_bytes());
+    tcp.extend([0x50, 0x18, 0x20, 0, 0, 0, 0, 0]);
+    tcp.extend(payload);
+    let total = u16::try_from(20 + tcp.len()).unwrap().to_be_bytes();
+    let (from, to) = if from_client { (1, 2) } else { (2, 1) };
+    let mut packet = vec![2, 0, 0, 0, 0, 2, 2, 0, 0, 0, 0, 1, 8, 0];
+    packet.extend([0x45, 0, total[0], total[1], 0, 1, 0, 0, 64, 6, 0, 0]);
+    packet.extend([10, 0, 0, from, 10, 0, 0, to]);
+    packet.extend(tcp);
+    let fr = Frame {
+        number: n,
+        ts_sec: 1000,
+        ts_nsec: 0,
+        orig_len: u32::try_from(packet.len()).unwrap(),
+        linktype: 1,
+        data: &packet,
+    };
+    let _ = flows.dissect(&fr, Compat::V46Early);
+}
+
+fn get(path_len: usize) -> Vec<u8> {
+    let mut v = b"GET /".to_vec();
+    v.extend(std::iter::repeat_n(b'x', path_len));
+    v.extend(b" HTTP/1.1\r\nHost: h\r\n\r\n");
+    v
+}
+
+/// The URI held for a response counts against the limit of held bytes (#64): it is not cut, the
+/// oldest conversations are dropped instead, and the count returns to nothing with the slots.
+#[test]
+fn the_held_uri_counts_against_the_limit() {
+    let limits = Limits {
+        max_reasm_bytes: 100_000,
+        ..Limits::default()
+    };
+    let mut flows = Flows::new(Prefs::default(), limits);
+    let big = get(30_000);
+    for i in 0..50u16 {
+        send(&mut flows, u64::from(i) + 1, 40_000 + i, 1, CLIENT, &big);
+        assert!(
+            flows.reasm_bytes() <= 100_000,
+            "{} held",
+            flows.reasm_bytes()
+        );
+    }
+    assert!(flows.evicted() > 0);
+    assert!(
+        flows.reasm_bytes() >= 30_000,
+        "{} held",
+        flows.reasm_bytes()
+    );
+
+    // a response takes the slot; the count goes back to nothing (a fresh table, no eviction)
+    let mut flows = Flows::new(Prefs::default(), Limits::default());
+    let mut n = 0;
+    for i in 0..20u16 {
+        n += 1;
+        send(&mut flows, n, 40_000 + i, 1, CLIENT, &big);
+    }
+    assert!(flows.reasm_bytes() >= 20 * 30_000);
+    // a longer, then a shorter request replace the slot without drift
+    let (long, short) = (get(50_000), get(10));
+    n += 1;
+    send(&mut flows, n, 40_000, 1 + big.len() as u32, CLIENT, &long);
+    let after_long = flows.reasm_bytes();
+    assert!(after_long >= 19 * 30_000 + 50_000);
+    n += 1;
+    send(
+        &mut flows,
+        n,
+        40_000,
+        1 + (big.len() + long.len()) as u32,
+        CLIENT,
+        &short,
+    );
+    assert!(flows.reasm_bytes() < after_long - 49_000);
+    for i in 0..20u16 {
+        n += 1;
+        send(&mut flows, n, 40_000 + i, 1, SERVER, OK);
+    }
+    assert_eq!(flows.reasm_bytes(), 0);
+}
