@@ -2892,35 +2892,16 @@ pub(crate) fn dissect_reassembled(
     f.5.disabled = true;
     let next = if v6 {
         // Extension headers at the start of the fragmentable part come before the upper layer.
-        let (mut nh, mut rest) = (proto, data);
-        let mut walked = true;
-        while matches!(nh, 0 | 43 | 60) {
-            ipv6_ext_head(nh, rest, &mut f);
-            let size = rest.get(1).map_or(0, |&units| (usize::from(units) + 1) * 8);
-            if size == 0 || size > rest.len() {
-                walked = false;
-                break;
-            }
-            ipv6_ext_fields(nh, rest, size, &mut f);
-            if matches!(nh, 0 | 60) && !check_ipv6_options(rest, rest.len(), size, &mut f) {
-                walked = false;
-                break;
-            }
-            nh = rest.first().copied().unwrap_or_default();
-            rest = rest.get(size..).unwrap_or_default();
-            f.unlisted_layer();
-        }
-        if walked {
-            ipv6_upper(
+        match reassembled_extensions(proto, data, &mut f) {
+            Some((nh, rest)) => ipv6_upper(
                 nh,
                 rest,
                 Some(rest.len()),
                 (false, false, false),
                 false,
                 &mut f,
-            )
-        } else {
-            None
+            ),
+            None => None,
         }
     } else {
         ipv4_upper(
@@ -2953,6 +2934,45 @@ pub(crate) fn dissect_reassembled(
         chain: f.11,
         labels: f.13,
     }
+}
+
+/// The extension headers (hop-by-hop, routing, destination options) at the start of a reassembled
+/// IPv6 payload, walked like those of an unfragmented packet; returns the protocol behind them and
+/// the bytes of it, or `None` when the walk ended in an exception. A routing header with segments
+/// left changes the destination that the upper layer is checked and paired against.
+fn reassembled_extensions<'a>(proto: u8, data: &'a [u8], f: &mut Fields) -> Option<(u8, &'a [u8])> {
+    let (mut nh, mut rest) = (proto, data);
+    let mut hop = None;
+    while matches!(nh, 0 | 43 | 60) {
+        ipv6_ext_head(nh, rest, f);
+        let sizes = (rest.len(), rest.len());
+        if !f.check(sizes, 2) {
+            return None;
+        }
+        let size = (usize::from(byte(rest, 1)?) + 1) * 8;
+        ipv6_ext_fields(nh, rest, size, f);
+        if !f.check(sizes, size) {
+            return None;
+        }
+        if nh == 43 {
+            let header = rest.get(..size)?;
+            if routing_need(header) > size {
+                f.exception(false);
+                return None;
+            }
+            let dst = hop.or_else(|| f.3.map(|(_, dst)| dst));
+            hop = dst.and_then(|dst| routing_hop(header, dst)).or(hop);
+        } else if !check_ipv6_options(rest, rest.len(), size, f) {
+            return None;
+        }
+        nh = byte(rest, 0)?;
+        rest = rest.get(size..)?;
+        f.unlisted_layer();
+    }
+    if let (Some(hop), Some((_, dst))) = (hop, f.3.as_mut()) {
+        *dst = hop;
+    }
+    Some((nh, rest))
 }
 
 /// The protocol an IPv4 packet carries, given its payload (`reported` bytes long on the wire).
@@ -5013,5 +5033,46 @@ mod quoted_fragment_tests {
         let mut f = fields();
         f.cut_span((3, 4, 0), (1, 2, 0));
         assert_eq!(f.0.len(), 4);
+    }
+}
+
+#[cfg(test)]
+mod reassembled_extensions_tests {
+    use super::{Addr, Compat, Fields, reassembled_extensions};
+
+    fn fields() -> Fields {
+        let mut f = Fields::scratch(Compat::V42);
+        f.3 = Some((Addr::new(&[1; 16]).unwrap(), Addr::new(&[2; 16]).unwrap()));
+        f
+    }
+
+    #[test]
+    fn options_and_routing_headers_lead_to_the_upper_layer() {
+        // Destination options (PadN), then a type 2 routing header with one segment left.
+        let mut data = vec![43, 0, 1, 4, 0, 0, 0, 0];
+        data.extend_from_slice(&[58, 2, 2, 1, 0, 0, 0, 0]);
+        data.extend_from_slice(&[9; 16]);
+        data.extend_from_slice(&[128, 0, 0, 0]);
+        let mut f = fields();
+        let (nh, rest) = reassembled_extensions(60, &data, &mut f).expect("walked");
+        assert_eq!((nh, rest), (58, &[128, 0, 0, 0][..]));
+        // The segment left puts the address of the routing header in place of the destination.
+        assert_eq!(f.3.map(|(_, dst)| dst), Addr::new(&[9; 16]));
+    }
+
+    #[test]
+    fn a_header_that_runs_past_the_data_ends_the_walk() {
+        let mut f = fields();
+        assert!(reassembled_extensions(60, &[58, 3, 1, 0], &mut f).is_none());
+        // A routing header too short for its type is an exception too.
+        let mut f = fields();
+        assert!(reassembled_extensions(43, &[58, 0, 2, 0, 0, 0, 0, 0], &mut f).is_none());
+    }
+
+    #[test]
+    fn no_extension_header_leaves_the_protocol_as_it_is() {
+        let mut f = fields();
+        let (nh, rest) = reassembled_extensions(58, &[1, 2, 3], &mut f).expect("no headers");
+        assert_eq!((nh, rest), (58, &[1, 2, 3][..]));
     }
 }
