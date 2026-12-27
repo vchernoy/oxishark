@@ -36,7 +36,11 @@ def run(tool, path, options, env, filters=()):
     for name in FIELDS:
         command += ["-e", name]
     result = subprocess.run(command, capture_output=True, env=env, check=False)
-    return result.returncode, result.stdout.decode().splitlines()
+    return (
+        result.returncode,
+        result.stdout.decode().splitlines(),
+        result.stderr.decode(),
+    )
 
 
 def main():
@@ -47,14 +51,16 @@ def main():
     env = tshark_table.our_env()
     # tshark 4.0 shows no segments for some messages that are damaged (as in tls_segments.py).
     banner = subprocess.run([TSHARK, "-v"], capture_output=True, check=True).stdout.decode()
-    old = tuple(int(n) for n in banner.split("TShark (Wireshark) ")[1].split(".")[:2]) < (4, 2)
+    full = banner.split("TShark (Wireshark) ")[1].split()[0].rstrip(".")
+    old = tuple(int(n) for n in full.split(".")[:2]) < (4, 2)
+    env["OXISHARK_COMPAT"] = full
     failed = False
     with tempfile.TemporaryDirectory() as folder:
         for mode, options, least in MODES:
             data, owner = tls_segments.capture(a.seed, mode)
             path = Path(folder) / "case.pcap"
             path.write_bytes(data)
-            (_, want), (code, got) = (
+            (_, want, _), (code, got, _) = (
                 run(TSHARK, path, options, None),
                 run(CLI, path, options, env),
             )
@@ -91,12 +97,17 @@ def main():
         for path in corpus:
             if path.name in known:
                 continue
-            (_, want), (_, got) = run(TSHARK, path, [], None), run(CLI, path, [], env)
+            (tcode, want, terror), (code, got, error) = (
+                run(TSHARK, path, [], None),
+                run(CLI, path, [], env),
+            )
             if want == got:
                 same += 1
             else:
                 failed = True
-                print(f"tcp.reassembled_in differs on {path.name}")
+                print(f"tcp.reassembled_in differs on {path.name} (exit {code}): {error.strip()}")
+                print(f"  tshark (exit {tcode}): {want[:3]} {terror.strip()[-300:]}")
+                print(f"  ours:   {got[:3]}")
         print(f"tcp.reassembled_in: {same} corpus captures agree")
     if failed:
         raise SystemExit("tcp.reassembled_in differs")
