@@ -79,22 +79,10 @@ def compare(name, data, fmt, args):
     left, right = packets(fmt, ref.stdout), packets(fmt, got.stdout)
     if len(left) != len(right):
         raise ValueError((name, fmt, len(left), len(right)))
-    known = []
     for i, (a, b) in enumerate(zip(left, right, strict=True), 1):
         if a == b:
             continue
-        # Only a generated response URI absent from our dissection (#64).
         la, lb = [p["_source"]["layers"] if fmt == "json" else p[1]["layers"] for p in (a, b)]
-        uri, code = (
-            ("http.request.uri", "http.response.code")
-            if fmt == "json"
-            else ("http_request_uri", "http_response_code")
-        )
-        if code in la and uri in la and uri not in lb:
-            del la[uri]
-            if a == b:
-                known.append(i)
-                continue
         raise ValueError(
             (
                 name,
@@ -107,15 +95,9 @@ def compare(name, data, fmt, args):
                 },
             )
         )
-    if known:
-        print(f"  {name} {fmt}: #64 generated response URI on {known}")
-        # Re-run without the generated URI so one exception cannot mask formatting
-        # differences elsewhere in a capture.
-        pos = args.index("http.request.uri")
-        compare(name, data, fmt, args[: pos - 1] + args[pos + 1 :])
-    elif ref.stdout != got.stdout:
+    if ref.stdout != got.stdout:
         raise ValueError((name, fmt, "structure matches but bytes differ"))
-    return len(left), len(known)
+    return len(left)
 
 
 def main():
@@ -148,12 +130,10 @@ def main():
             compare("quoted", repeated(), fmt, flags)
             if fmt == "json":
                 compare("quoted", repeated(), fmt, [*flags, "--no-duplicate-keys"])
-        frames = excluded = 0
+        frames = 0
         for name, data in captures():
-            n, k = compare(name, data, fmt, args)
-            frames += n
-            excluded += k
-        print(f"{fmt}: {frames - excluded}/{frames} exact structures, {excluded} known differences")
+            frames += compare(name, data, fmt, args)
+        print(f"{fmt}: {frames}/{frames} exact structures")
 
 
 if __name__ == "__main__":

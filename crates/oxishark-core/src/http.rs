@@ -538,6 +538,16 @@ pub(crate) fn ascii(f: &mut Fields, name: &'static str, b: &[u8]) {
     if !f.wants(name) {
         return;
     }
+    let (out, raw) = shown(b);
+    if let Some(raw) = raw {
+        f.6.push((name, f.get_all(name).count(), raw));
+    }
+    f.set(name, out);
+}
+
+/// The text of a field value as it is shown, and the characters as they were when a control
+/// character was written as an escape.
+fn shown(b: &[u8]) -> (String, Option<String>) {
     let mut escaped = false;
     let mut out = String::new();
     for &c in b.iter().take_while(|&&c| c != 0) {
@@ -554,9 +564,8 @@ pub(crate) fn ascii(f: &mut Fields, name: &'static str, b: &[u8]) {
             _ => out.push(char::from(c)),
         }
     }
-    if escaped {
-        let raw = b
-            .iter()
+    let raw = escaped.then(|| {
+        b.iter()
             .copied()
             .take_while(|&c| c != 0)
             .map(|c| {
@@ -566,10 +575,65 @@ pub(crate) fn ascii(f: &mut Fields, name: &'static str, b: &[u8]) {
                     char::REPLACEMENT_CHARACTER
                 }
             })
-            .collect();
-        f.6.push((name, f.get_all(name).count(), raw));
+            .collect()
+    });
+    (out, raw)
+}
+
+/// A message the dissector read in a frame, in the order of the frame, for the conversation's
+/// request matching: tshark 4.4 and later put the URI of the request a response answers on the
+/// response (observed on 4.4.19, 4.6.4 and 4.6.10; 4.0 and 4.2 do not).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Msg {
+    /// A request line, with the URI as the field shows it (and the characters of an escape).
+    /// `tracked`: a response can answer it (`NOTIFY` and its kin are not).
+    Request {
+        uri: String,
+        raw: Option<String>,
+        tracked: bool,
+    },
+    /// A status line. `shown`: its header section was read to the end, the only response that
+    /// takes a request. `interim`: a 1xx code, which leaves the request for the next response.
+    /// `at`: where the URI goes among the fields (the end of the message's).
+    Response {
+        interim: bool,
+        shown: bool,
+        at: usize,
+    },
+}
+
+/// Sets `http.request` or `http.response` once the headers are whole, and notes a status line.
+fn name_kind(f: &mut Fields, (request, response): (bool, bool), whole: bool, code: Option<u32>) {
+    if whole {
+        if response {
+            f.set("http.response", bool_text(true, f.compat()));
+        } else if request {
+            f.set("http.request", bool_text(true, f.compat()));
+        }
     }
-    f.set(name, out);
+    if response {
+        note_response(f, code, whole);
+    }
+}
+
+/// Notes a status line for the matching of responses with requests; the URI of the request goes
+/// behind the fields of the message.
+fn note_response(f: &mut Fields, code: Option<u32>, shown: bool) {
+    if f.tracks_uris() {
+        let at = f.0.len();
+        let interim = code.is_none_or(|c| c < 200);
+        f.5.http.push(Msg::Response { interim, shown, at });
+    }
+}
+
+impl Msg {
+    /// The message with its fields `by` places further on.
+    pub(crate) fn moved_by(mut self, by: usize) -> Self {
+        if let Self::Response { at, .. } = &mut self {
+            *at += by;
+        }
+        self
+    }
 }
 
 /// One line without its terminator, and the offset after it. The line ends at the first CR or LF
@@ -615,6 +679,14 @@ fn request_line(l: &[u8], truncated: bool, f: &mut Fields) -> bool {
     ascii(f, "http.request.method", m);
     let uri = parts.next().unwrap_or(&[]);
     ascii(f, "http.request.uri", uri);
+    if f.tracks_uris() {
+        let (uri, raw) = shown(uri);
+        f.5.http.push(Msg::Request {
+            uri,
+            raw,
+            tracked: !untracked(l),
+        });
+    }
     // tshark emits an empty URI but no version when the payload ends in the
     // request before the URI starts (edge_seed100 frames 767, 768, 1113).
     if !truncated || l.len() > m.len() + 1 {
@@ -1346,13 +1418,8 @@ fn message(
         pos + first.len() == d.len() && method(first).is_some_and(|m| first.len() <= m.len() + 1);
     f.7.broken |= in_method;
     let cut_short = matches!(end, End::Cut) || in_method;
-    if !cut_short && !matches!(end, End::Next(_)) {
-        if kind_response {
-            f.set("http.response", bool_text(true, f.compat()));
-        } else if kind_request && !notify {
-            f.set("http.request", bool_text(true, f.compat()));
-        }
-    }
+    let whole = !cut_short && !matches!(end, End::Next(_));
+    name_kind(f, (kind_request && !notify, kind_response), whole, code);
     let body = match end {
         End::Stop => return Step::Incomplete(Need::OneMore),
         // Only without reassembly: tshark takes the packet for malformed.
@@ -1633,6 +1700,7 @@ pub(crate) fn extent(d: &[u8], reply: Reply, f: &mut Fields) -> (Extent, usize, 
         return (Extent::NotMessage, start, start);
     }
     let (fields, layers, raw, before) = (f.0.len(), f.11.len(), f.6.len(), f.7);
+    let msgs = f.5.http.len();
     let extent = match message(d, start, (false, true, reply), f) {
         Step::NotMessage | Step::Next(_) => Extent::NotMessage,
         Step::Incomplete(need) => Extent::More(need),
@@ -1650,6 +1718,7 @@ pub(crate) fn extent(d: &[u8], reply: Reply, f: &mut Fields) -> (Extent, usize, 
             f.0.truncate(fields);
             f.11.truncate(layers);
             f.6.truncate(raw);
+            f.5.http.truncate(msgs);
             f.7 = before;
             let need = awaited(d, start, reply);
             if let Some((need @ (Need::OneMore | Need::Nothing), body)) = need {

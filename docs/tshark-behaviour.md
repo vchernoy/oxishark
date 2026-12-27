@@ -737,6 +737,39 @@ speaks first. A tunnel is known to tshark by the host and port in the URI and th
 connections to one proxy with a tunnel to the same `h:31001` share what is known of it, a tunnel opened inside it included. And when the server speaks first in a tunnel and in the one inside it,
 some segments show other fields (4.2.2, 4.4.7 and 4.6.4: `h:443` inside `h:443`, proxy on 8080, shows TLS; oxishark nothing).
 
+### The URI on a response (#64)
+
+Observed on tshark 4.0.17, 4.2.2, 4.2.6 (none of this), 4.4.19, 4.6.4 (as CI has it, unpacked from the Ubuntu packages) and 4.6.10 (all
+three the same). From 4.4 on a response frame has an `http.request.uri` of its own, the URI of the request it answers; the field is
+not in the bytes of the frame. It comes from state that the conversation keeps, so it does not depend on what the frame shows of
+the request, and a plan that leaves out the request's frame needs it all the same. `oxishark` (`Conv::show_uris`, `OXISHARK_COMPAT`
+4.4 or later) notes the request and status lines of each frame as events, independent of the field plan, and matches them in the order of the frames:
+
+- One slot for each conversation, not for each direction: a request sets it (`GET /a`, `GET /b` leaves `/b`; a request sent by the
+  server side takes the place of one sent by the client side), and a response shows the slot at the end of its fields. A final response
+  (any code from 200 on) uses it up: `GET /a`, 200, 200 shows `/a` on the first only. A `1xx` response shows it and leaves it for
+  the next one (`100` then `200` show `/a` both), as does a response with no code (`HTTP/1.1 ` and nothing else). A response with no request
+  in the conversation shows nothing. `HEAD` and `CONNECT` are requests like the others (the `200` of `CONNECT h:443` shows `h:443`).
+- `NOTIFY`, `SUBSCRIBE` and `UNSUBSCRIBE` are not requests that a response takes (`GET /a`, `NOTIFY /n`, 200 shows `/a`), except behind
+  another request, or a response that took one, in the same frame: then they take the place of that request (as in the object
+  names, `docs/tshark-behaviour.md`, "Export objects").
+- Inside a frame the messages go one after the other, and the URI of a request in the frame is the field of the request, in the order
+  of the messages: `GET /b` and a `200` in one segment show `/b|/b`; a `200` and `GET /c` after `GET /a` show `/a|/c`; three
+  responses in one segment after three requests show the URI once, on the first.
+- When the field appears. The request counts from its line on, even with the headers cut (without reassembly `GET /a HTTP/` is a
+  request, which a response later takes). A response shows the URI only when its headers are complete (`http.response` is
+  set): one cut inside a line (`HTTP/1.1 200 OK\r\nCont`) shows the code and no URI, but it takes the request all the same, so
+  the response behind it shows nothing either; one that ends at the end of a line (`Transfer-Encoding: chunked\r\n`) shows it.
+  With reassembly everything happens at the frame that completes the message: a response in two segments shows the URI on the
+  second, a request in two segments takes the slot at the second, and a message that is never completed does nothing.
+- A segment that the analysis drops (a retransmission) is not read, so it neither sets nor uses the slot. In a tunnel opened by
+  `CONNECT` (**[4.6]**, which reads HTTP in it) the segments inside have a conversation, and a slot, of their own.
+- Up to 4.2 nothing of this (`oxishark` gives no URI on a response for `Compat::V40` and `Compat::V42`). `http.request_in` and
+  `http.time` come with it in tshark; they are not supported here.
+
+The oracle used to drop these URIs from the reference (`drop_copied_uris`); it compares them now, on all versions.
+Cases: `URI_CASES` in `tools/corpus/gen_tcp_cases.py`, `crates/oxishark-core/tests/http_request_uri.rs`.
+
 ## Export objects: `--export-objects http,<dir>` (#50)
 
 Observed with tshark 4.2.2 (`tshark -r f.pcap -q --export-objects http,<dir>`), and identical on 4.4.7, 4.6.4 and
@@ -1661,7 +1694,7 @@ dissected frame; `-Y` runs an optimized evaluator that must give the same answer
   frames that pass (`-c 1 -Y ip` on a file whose first frame is ARP prints nothing).
 - **tshark 4.2.2 crashes:** nested `xor` sometimes kills tshark (SIGSEGV/SIGABRT), so the oracle does not generate it.
   `frame.time_epoch < 4000000000` gives an empty result on 4.2.2 (not checked on other versions) and is not in the oracle.
-- **tshark 4.6:** `http.request.uri` is also set on response frames (copied from the request), so `-Y http.request.uri` differs; issue #64.
+- **tshark 4.4 and later:** `http.request.uri` is also set on the response frame, the URI of the request it answers, so `-Y http.request.uri` matches responses too ("The URI on a response", #64).
 - **Not supported (exit code 2, "not supported yet"):** arithmetic (`ip.ttl + 1`), slices (`ip.src[0:1]`), functions
   (`len()`, `lower()`), `not in`, negative numbers, date strings, `contains`/`matches` on a protocol, `any`/`all`. `matches` uses
   our own matcher (a PCRE subset: classes, groups, `|`, `* + ? {n,m}`, lazy quantifiers, `\d \w \s \b`, `(?i)`; no back-references or
@@ -1711,7 +1744,7 @@ Run `tshark -r corpus/synthetic/edge_seed100.pcap -o tcp.desegment_tcp_streams:F
 A payload ending at `GET` or `GET ` has an empty URI and no version.
 For `GET /`, the version exists and is empty. Replacing the host in the synthetic
 HTTP request with an embedded tab yields a JSON tab escape, distinct from a literal
-backslash followed by t. The oracle tests this and reports generated response URIs (#64).
+backslash followed by t. The oracle tests this.
 
 ## Raw frame JSON (#77)
 

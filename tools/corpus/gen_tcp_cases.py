@@ -1215,6 +1215,41 @@ CODING_CASES = [
     if not (value == b"gzip, chunked" and length)
 ]
 
+# Which request a response shows the `http.request.uri` of (#64; tshark 4.4 and later, one slot for
+# each conversation, in the order of the frame): the last request no final response has taken. A
+# 1xx response leaves it, a response cut inside a line takes it without showing it.
+_GA, _GB, _GC = (b"GET /%s HTTP/1.1\r\nHost: h\r\n\r\n" % u for u in (b"a", b"b", b"c"))
+_R = b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"
+_R100 = b"HTTP/1.1 100 Continue\r\n\r\n"
+_R201 = b"HTTP/1.1 201 C\r\nContent-Length: 0\r\n\r\n"
+URI_CASES = [
+    _sent(_GA, (_R,), (_R,)),
+    _sent(_GA, _GB, (_R,), (_R,)),
+    _sent(_GA, (_R,), _GB, (_R201,)),
+    _sent(_GA, _GB + _GC, (_R + _R + _R,)),
+    _sent(_GA, _GB + _R),
+    _sent(_GA, (_R + _GC,), (_R,)),
+    _sent(_GA, (_R100,), (_R,)),
+    _sent(_GA, (_R100 + _R,)),
+    _sent(_GA, (_R + _R100,)),
+    _sent((_R,), _GA, (_R,)),
+    _sent(_GA, (_GB,), (_R,)),
+    _sent(_GA, b"NOTIFY /n HTTP/1.1\r\n\r\n", (_R,)),
+    _sent(b"HEAD /h HTTP/1.1\r\n\r\n", (_R,)),
+    _sent(b"CONNECT h:443 HTTP/1.1\r\n\r\n", (b"HTTP/1.1 200 OK\r\n\r\n",)),
+    _sent(_GA[:12], _GA[12:], (_R,)),
+    _sent(_GA, (_R[:30],), (_R[30:],)),
+    _sent(_GA, (_R[:30],), (_R[30:],), _GB, (_R201,)),
+    _sent(
+        _GA, (b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n",), (b"\r\n0\r\n\r\n",), (_R201,)
+    ),
+    _sent(_GA, (b"HTTP/1.1 200 OK\r\nCont",), (_R201,)),
+    _sent(_GA, (b"HTTP/1.1 200 OK\r\nCont",), (b"ent-Length: 0\r\n\r\n",), (_R201,)),
+    _sent(_GA, (b"HTTP/1.1 ",), (_R201,)),
+    _sent(_GA, (b"HTTP/1.1 200",), (_R201,)),
+    _sent(b"GET /a HTTP/", (_R,)),
+]
+
 
 CASES = [
     spurious_one_segment,
@@ -1277,6 +1312,7 @@ CASES = [
     *HUGE_CASES,
     *GAP_CASES,
     *BODY_CASES,
+    *URI_CASES,
 ]
 
 

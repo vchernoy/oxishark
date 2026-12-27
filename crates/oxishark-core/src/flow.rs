@@ -559,6 +559,9 @@ struct Conv {
     completeness: u8,
     /// What HTTP remembers, once a segment gave it something.
     web: Option<Box<Web>>,
+    /// The request the next response shows the URI of (#64): the last one that no final response
+    /// has answered yet, once there was one.
+    asked: Option<Box<Asked>>,
     /// What TLS has learned from the records so far, once it has seen one.
     tls: Option<Box<crate::tls::State>>,
     /// tshark's heuristic took the conversation for HTTP: every segment of it goes to HTTP.
@@ -573,6 +576,20 @@ struct Conv {
     /// The frame that last touched the conversation (for eviction).
     last_frame: u32,
 }
+
+/// The HTTP fields of a segment of a conversation that the heuristic bound to HTTP, and the
+/// messages behind them (#64).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Bound {
+    http: Vec<(&'static str, String)>,
+    events: Vec<crate::http::Msg>,
+}
+
+/// The URI of a request, as the field shows it, and the characters of an escape in it.
+type Uri = (String, Option<String>);
+
+/// The request a response is going to show the URI of.
+type Asked = Option<Uri>;
 
 /// What HTTP remembers of a conversation.
 #[derive(Debug, Clone, Default)]
@@ -715,7 +732,10 @@ pub struct Annotation {
     reasm: Option<Box<ReasmNote>>,
     /// The conversation was taken for HTTP by an earlier segment (no reassembly): the HTTP fields
     /// of a segment that does not look like HTTP by itself.
-    bound_http: Vec<(&'static str, String)>,
+    bound: Option<Box<Bound>>,
+    /// The URIs of requests that responses of the plain dissection show (#64): where they go in
+    /// its fields, the value, and the characters of an escape.
+    uris: Option<Box<[(usize, Uri)]>>,
     /// The TLS fields of the segment, read with the conversation's state.
     tls: Option<Box<crate::tls::Packed>>,
     /// The payload shown as `data` is TLS's, as the conversation is.
@@ -729,6 +749,8 @@ struct ReasmNote {
     tcp: Vec<(&'static str, String)>,
     /// The HTTP fields of the finished messages.
     http: Vec<(&'static str, String)>,
+    /// The messages behind `http`, for the request matching (#64).
+    events: Vec<crate::http::Msg>,
     /// A DNS over TCP segment that takes part in a message of other segments: the DNS fields of
     /// the plain dissection are replaced by these.
     dns: Option<Vec<(&'static str, String)>>,
@@ -797,6 +819,22 @@ fn add_tail(chain: &mut Vec<&'static str>) {
 }
 
 /// Appends the pairs the plan of `f` keeps.
+/// Puts the URI of a request, shown by the response that answers it, at place `at` of the fields.
+fn insert_uri(f: &mut Fields, at: usize, uri: &str, raw: Option<&str>) {
+    const NAME: &str = "http.request.uri";
+    let at = at.min(f.0.len());
+    let before = f.0.iter().take(at).filter(|(n, _)| *n == NAME).count();
+    for (name, occurrence, _) in &mut f.6 {
+        if *name == NAME && *occurrence >= before {
+            *occurrence += 1;
+        }
+    }
+    if let Some(raw) = raw {
+        f.6.push((NAME, before, raw.to_owned()));
+    }
+    f.0.insert(at, (NAME, uri.to_owned()));
+}
+
 fn add_wanted(f: &mut Fields, pairs: &[(&'static str, String)]) {
     for (name, value) in pairs {
         if f.wants(name) {
@@ -831,6 +869,11 @@ impl Annotation {
 
     /// Adds the fields to a frame's list, right after its TCP fields.
     pub fn apply(&self, f: &mut Fields) {
+        if f.wants("http.request.uri") {
+            for (at, (uri, raw)) in self.uris.iter().flat_map(|u| u.iter()).rev() {
+                insert_uri(f, *at, uri, raw.as_deref());
+            }
+        }
         let pairs: &[crate::dns_match::Match] = self.reasm.as_ref().map_or(&[], |r| &r.pairs);
         // A note that only carries the matching fields is not a reassembly.
         let reasm = self.reasm.as_deref().filter(|r| !r.only_pairs);
@@ -893,7 +936,7 @@ impl Annotation {
             add_wanted(f, &r.http);
         }
         if !self.drop_payload {
-            add_wanted(f, &self.bound_http);
+            add_wanted(f, self.bound.as_ref().map_or(&[], |b| &b.http));
         }
         if !self.drop_payload || show_flagged {
             for m in pairs {
@@ -1388,6 +1431,11 @@ impl Flows {
             });
             note.pairs = pairs;
         }
+        if !seg.compat.is_40_or_42() {
+            if let Some(conv) = self.map.get_mut(&Key::of(seg).0) {
+                conv.show_uris(f, &mut ann);
+            }
+        }
         Some(Note::Segment(ann))
     }
 
@@ -1532,6 +1580,101 @@ impl Flows {
 }
 
 impl Conv {
+    /// The request matching of tshark 4.4 and later (#64): a response shows the `http.request.uri`
+    /// of the request it answers, which is the last one of the conversation that no final response
+    /// has taken (a 1xx response leaves it). The messages are taken in the order of the frame, the
+    /// ones the frame shows only: what a retransmission or the middle of a reassembly hides did
+    /// not happen.
+    fn show_uris(&mut self, f: &Fields, ann: &mut Annotation) {
+        use crate::http::Msg;
+        if ann.reasm.as_ref().is_some_and(|r| r.tunnel) {
+            return;
+        }
+        let show_flagged = ann.reasm.as_ref().is_some_and(|r| r.show_flagged);
+        let plain = !ann.drop_payload && !ann.strip_http;
+        let reasm = ann
+            .reasm
+            .as_ref()
+            .is_some_and(|r| !r.only_pairs && (!ann.drop_payload || show_flagged));
+        let bound = !ann.drop_payload;
+        let empty: &[Msg] = &[];
+        let sources = [
+            if plain { &f.5.http[..] } else { empty },
+            match ann.reasm.as_ref() {
+                Some(r) if reasm => &r.events[..],
+                _ => empty,
+            },
+            match ann.bound.as_ref() {
+                Some(b) if bound => &b.events[..],
+                _ => empty,
+            },
+        ];
+        if sources.iter().all(|msgs| msgs.is_empty()) {
+            return;
+        }
+        let asked: &mut Asked = self.asked.get_or_insert_with(Box::default);
+        let mut shown: [Vec<(usize, Uri)>; 3] = Default::default();
+        // What the last message of the frame had taken, and whether it was a response and a 1xx
+        // one: a NOTIFY and its kin, which no response takes, take the place of that request when
+        // they come behind it in the frame (the `objects` module has the same rule).
+        let (mut info, mut open): (Option<(String, Option<String>)>, Option<bool>) = (None, None);
+        for (msgs, shown) in sources.into_iter().zip(&mut shown) {
+            for m in msgs {
+                match m {
+                    Msg::Request { uri, raw, tracked } => {
+                        let this = (uri.clone(), raw.clone());
+                        if *tracked {
+                            info = Some(this.clone());
+                            *asked = Some(this);
+                        } else if let Some(info) = &mut info {
+                            *info = this;
+                            if asked.is_some() {
+                                asked.clone_from(&Some(info.clone()));
+                            }
+                        } else if let Some(interim) = open {
+                            info = Some(this);
+                            if interim && asked.is_none() {
+                                asked.clone_from(&info);
+                            }
+                        }
+                    }
+                    Msg::Response {
+                        interim,
+                        shown: whole,
+                        at,
+                    } => {
+                        // (a response whose headers are cut inside a line takes the request
+                        // without showing it)
+                        let taken = if *interim {
+                            asked.clone()
+                        } else {
+                            asked.take()
+                        };
+                        info.clone_from(&taken);
+                        open = Some(*interim);
+                        if let Some((uri, raw)) = taken.filter(|_| *whole) {
+                            shown.push((*at, (uri, raw)));
+                        }
+                    }
+                }
+            }
+        }
+        let [on_plain, on_reasm, on_bound] = shown;
+        ann.uris = (!on_plain.is_empty()).then(|| on_plain.into_boxed_slice());
+        if let Some(r) = ann.reasm.as_deref_mut() {
+            for (at, (uri, _)) in on_reasm.into_iter().rev() {
+                r.http
+                    .insert(at.min(r.http.len()), ("http.request.uri", uri));
+            }
+        }
+        if let Some(b) = ann.bound.as_deref_mut() {
+            for (at, (uri, _)) in on_bound.into_iter().rev() {
+                b.http
+                    .insert(at.min(b.http.len()), ("http.request.uri", uri));
+            }
+        }
+    }
+
     /// A keep-alive repeats the last byte of its direction: when that byte is part of a message
     /// of several segments, tshark leaves the probe to the reassembly and shows no `data`.
     fn note_joined(
@@ -1777,6 +1920,9 @@ impl Conv {
             return;
         }
         let show_flagged = note.reasm.as_ref().is_some_and(|r| r.show_flagged);
+        if !seg.compat.is_40_or_42() {
+            tunnel.conv.show_uris(&f, &mut note);
+        }
         note.apply(&mut f);
         let (mut tcp, mut fields) = (Vec::new(), Vec::new());
         for pair in std::mem::take(&mut f.0) {
@@ -1976,6 +2122,7 @@ impl Conv {
                     ann.reasm = Some(Box::new(ReasmNote {
                         tcp: o.tcp,
                         http: o.http,
+                        events: o.events,
                         dns: None,
                         txs: Vec::new(),
                         pairs: Vec::new(),
@@ -2033,7 +2180,13 @@ impl Conv {
                 }
                 self.http_upgraded |= scratch.7.switched;
                 let seen = self.note_messages(scratch.7.read);
-                ann.bound_http = scratch.0;
+                let events = std::mem::take(&mut scratch.5.http);
+                ann.bound = (!scratch.0.is_empty() || !events.is_empty()).then(|| {
+                    Box::new(Bound {
+                        http: std::mem::take(&mut scratch.0),
+                        events,
+                    })
+                });
                 let mut chain = scratch.11;
                 if scratch.7.read.rest && seen {
                     add_tail(&mut chain);
@@ -2086,6 +2239,7 @@ impl Conv {
         self.http_bound |= crate::http::by_heuristic(seg.sport, seg.dport);
         note.chain = o.chain;
         note.http = o.http;
+        note.events = o.events;
         // A message that goes on takes the segments over.
         let slot = self.pair(dir).0.reasm.as_deref_mut();
         if slot.is_some_and(|p| p.came_in(input.seq, segments)) {
@@ -2393,6 +2547,7 @@ impl Conv {
             dirs: [Dir::new(compat), Dir::new(compat)],
             completeness: 0,
             web: None,
+            asked: None,
             tls: None,
             http_bound: false,
             http_upgraded: false,
@@ -2522,7 +2677,8 @@ impl Conv {
             initial_rtt: 0,
             strip_http: false,
             reasm: None,
-            bound_http: Vec::new(),
+            bound: None,
+            uris: None,
             tls: None,
             tls_chain: false,
         };

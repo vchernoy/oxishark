@@ -92,6 +92,8 @@ pub(crate) struct Pending {
     until: usize,
     /// The headers' fields, once the headers are complete.
     fields: Pairs,
+    /// The messages the headers read, for the matching of responses with requests.
+    events: Vec<http::Msg>,
     /// The protocols of the headers, and the `Content-Type` kind (see `Switch::ctype`).
     chain: Vec<&'static str>,
     ctype: u8,
@@ -213,6 +215,7 @@ impl Pending {
             shown: false,
             until: 0,
             fields: Vec::new(),
+            events: Vec::new(),
             chain: Vec::new(),
             ctype: 0,
             reply: Reply::Plain,
@@ -496,6 +499,7 @@ impl Pending {
         heads.note(tmp.7.read);
         self.asked = Asked::default();
         self.fields = tmp.0;
+        self.events = std::mem::take(&mut tmp.5.http);
         self.chain = tmp.11;
         if tmp.7.read.rest && heads.seen {
             self.chain.push("http");
@@ -526,6 +530,7 @@ impl Pending {
             // The segment is no subdissector's: nobody asks for another one, the message ends here
             // (observed: it shows the reassembly fields, no HTTP).
             self.fields = Vec::new();
+            self.events = Vec::new();
             self.chain = Vec::new();
             self.ctype = 0;
             return Step::Ends(self.contig);
@@ -582,6 +587,7 @@ impl Pending {
                 self.ctype = tmp.7.ctype;
                 self.chain = tmp.11;
                 self.fields = tmp.0;
+                self.events = std::mem::take(&mut tmp.5.http);
                 self.preface = tmp.7.open_preface(&self.held, mode.0).0;
                 let body = tmp.7.body.min(self.held.len());
                 self.held.drain(..body);
@@ -608,6 +614,7 @@ impl Pending {
                 self.ctype = tmp.7.ctype;
                 self.chain = tmp.11;
                 self.fields = tmp.0;
+                self.events = std::mem::take(&mut tmp.5.http);
                 self.note_preface(tmp.7.open_preface(&self.held, mode.0), 0);
                 for (off, data) in std::mem::take(&mut self.early) {
                     if self.preface != Preface::No {
@@ -802,6 +809,8 @@ pub(crate) struct Outcome {
     pub tcp: Pairs,
     /// The HTTP fields of the messages that end in this segment.
     pub http: Pairs,
+    /// The messages behind `http`, in order.
+    pub events: Vec<http::Msg>,
     /// A message that begins and ends in this segment has HTTP fields, kept by the plan or not.
     pub found: bool,
     /// The segment is flagged by the analysis, yet it shows the message it completes.
@@ -824,6 +833,14 @@ pub(crate) struct Outcome {
 }
 
 impl Outcome {
+    /// Adds the fields of messages, and the messages behind them.
+    fn add(&mut self, fields: Pairs, events: Vec<http::Msg>) {
+        let base = self.http.len();
+        self.http.extend(fields);
+        self.events
+            .extend(events.into_iter().map(|m| m.moved_by(base)));
+    }
+
     /// The packet ends here with an exception.
     fn malformed(&mut self) {
         self.broken = true;
@@ -916,7 +933,7 @@ fn scan(
                 out.chain.extend(tmp.11.iter().copied());
                 out.found |= tmp.7.found;
                 out.touched |= tmp.7.differs;
-                out.http.extend(tmp.0);
+                out.add(tmp.0, std::mem::take(&mut tmp.5.http));
                 if tmp.7.broken {
                     out.malformed();
                     break;
@@ -941,7 +958,7 @@ fn scan(
                 heads.note(tmp.7.read);
                 out.chain.extend(tmp.11.iter().copied());
                 out.found |= tmp.7.found;
-                out.http.extend(tmp.0);
+                out.add(tmp.0, std::mem::take(&mut tmp.5.http));
                 out.switched |= tmp.7.preface.0 == Preface::Yes;
                 break;
             }
@@ -974,6 +991,7 @@ fn scan(
                 if !matches!(need, Need::OneMore | Need::Chunks) {
                     p.chain = tmp.11;
                     p.fields = tmp.0;
+                    p.events = std::mem::take(&mut tmp.5.http);
                     p.note_preface(tmp.7.open_preface(rest, mode.0), start_in_rest);
                 }
                 *slot = Some(Box::new(p));
@@ -1266,7 +1284,7 @@ pub(crate) fn feed(
                 }
                 out.taken.extend(p.taken(p.base + walked, out.lost));
                 out.chain.extend(p.chain.iter().copied());
-                out.http.extend(p.fields.iter().cloned());
+                out.add(p.fields.clone(), p.events.clone());
                 if out.broken || p.last {
                     out.end_of_joined();
                     return out;
@@ -1312,6 +1330,7 @@ pub(crate) fn feed(
         heads.push(p.asked);
         out.taken.extend(p.taken(length, false));
         out.http = p.fields;
+        out.events = p.events;
         let off = usize::try_from(i.seq.wrapping_sub(p.start)).unwrap_or(0);
         let cut = length.saturating_sub(off).min(i.payload.len());
         feed_rest(slot, stash, done, i.after(cut), mode, heads, &mut out);
@@ -1345,7 +1364,7 @@ fn feed_rest(
     };
     let tail = feed(slot, stash, done, &rest, mode, heads);
     out.tcp.extend(tail.tcp);
-    out.http.extend(tail.http);
+    out.add(tail.http, tail.events);
     out.chain.extend(tail.chain);
     out.found |= tail.found;
     out.switched |= tail.switched;

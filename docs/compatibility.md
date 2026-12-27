@@ -202,7 +202,6 @@ The causes found so far:
 - `tls`: an SSL 2 header at the start of a conversation, and rare cases after repeated or late segments ([#796](https://github.com/vchernoy/oxishark/issues/796), [#836](https://github.com/vchernoy/oxishark/issues/836)).
 - `_ws.malformed` and `_ws.short`: which damaged or cut-short packets are marked ([#726](https://github.com/vchernoy/oxishark/issues/726)).
 - HTTP messages with lost, repeated or reordered segments ([#720](https://github.com/vchernoy/oxishark/issues/720)).
-- tshark 4.4 and 4.6 repeat `http.request.uri` on the response. In captures without loss this is the only reassembly difference ([#64](https://github.com/vchernoy/oxishark/issues/64)).
 - tshark 4.6 reads HTTP in some retransmitted segments with damaged TCP headers ([#728](https://github.com/vchernoy/oxishark/issues/728)).
 - IPv4 fragments: a first fragment quoted in an ICMP error, a ping reply in fragments, TCP inside fragments. An extra quoted packet also shifts later `tcp.stream` and `udp.stream` numbers of the capture ([#693](https://github.com/vchernoy/oxishark/issues/693), [#775](https://github.com/vchernoy/oxishark/issues/775), [#691](https://github.com/vchernoy/oxishark/issues/691)).
 - Two 802.1ad tags in one frame ([#792](https://github.com/vchernoy/oxishark/issues/792)).
