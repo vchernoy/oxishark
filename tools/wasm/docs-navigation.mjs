@@ -1,8 +1,8 @@
 // Task-based guide index; unclassified top-level Markdown files remain linked.
 const GROUPS = [
   ["Open a capture", ["wasm", "privacy", "live-input"]],
-  ["Investigate a symptom", ["summary", "tcp-history", "name-resolution"]],
-  ["Automate a query", ["cli-reference", "migration", "agents", "mcp"]],
+  ["Investigate a symptom", ["guide-nxdomain", "guide-tls-sni", "summary", "tcp-history", "name-resolution"]],
+  ["Automate a query", ["guide-json", "cli-reference", "migration", "agents", "mcp"]],
   ["Use logs and rules", ["oxiwatch"]],
   ["Check compatibility and performance", ["compatibility", "protocol-coverage", "dns-compatibility",
     "tshark-behaviour", "tshark-versions", "testing", "blind-checks", "private-holdout",

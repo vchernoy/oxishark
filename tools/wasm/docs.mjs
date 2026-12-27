@@ -1,6 +1,7 @@
 // Build static pages only. No Markdown renderer or external resources in the browser.
 import { copyFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path/posix";
+import { getExercise } from "../../web/exercises.mjs";
 import { Marked } from "marked";
 import { escape, navigation } from "./docs-navigation.mjs";
 import { topicIndex } from "./docs-topic-index.mjs";
@@ -15,7 +16,18 @@ for (const file of readdirSync("docs").sort()) {
 const titles = new Map([...pages.keys()].map(path => [path, read(path).match(/^# (.+)$/m)[1]]));
 const contents = navigation([...pages].slice(1).map(([path, output]) => [output, titles.get(path)]));
 
+// Only catalog examples become local downloads. No user path, filter or
+// capture URL is passed to the analyzer.
+const downloads = new Set();
 function link(source, href) {
+  if (href.startsWith("../web/examples/")) {
+    const id = /^\.\.\/web\/examples\/([a-z]+)\.pcap$/.exec(href)?.[1];
+    const example = getExercise(id);
+    if (!example) throw Error(`${source}: unknown exercise link ${href}`);
+    const target = "examples/" + example.filename;
+    downloads.add(target);
+    return "../" + target;
+  }
   if (/^https?:\/\//.test(href) || href.startsWith("#")) return href;
   if (/^\.\.\/\.\.\/issues\/\d+$/.test(href)) return repo + href.slice(5);
   const [relative, anchor] = href.split("#");
@@ -104,6 +116,10 @@ for (const [source, html] of files) {
     if (/^https?:/.test(href) || href.startsWith("pkg/")) continue;
     const [relative, anchor] = href.split("#");
     const target = relative ? join(dirname(source), relative) : source;
+    if (downloads.has(target) && !anchor) {
+      if (!readFileSync("web/" + target).length) throw Error(`empty example: ${target}`);
+      continue;
+    }
     if (!files.has(target) || (anchor && !files.get(target).includes(` id="${anchor}"`))) {
       throw Error(`${source}: broken link to ${href}`);
     }

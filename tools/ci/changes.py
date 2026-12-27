@@ -40,6 +40,8 @@ RULES = [
     (r"docs/tshark-versions\.md", {"site", "oracle"}),
     # `make oracle` runs the commands on this page (tools/agents/check.py).
     (r"docs/agents\.md", {"site", "oracle"}),
+    # The browser checks the rendered task commands against the native programs.
+    (r"docs/guide-.*\.md", {"site", "browser"}),
     # The HTML documentation. docs.mjs escapes raw HTML, so a page can break links, not layout.
     (r"docs/.*\.md|docs/images/.*\.(png|svg)", {"site"}),
     # A directory here without a manifest breaks every cargo command, whatever file made it.
