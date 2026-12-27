@@ -5,7 +5,7 @@ import { clearBytes, showBytes } from "./bytes.js";
 import { buildPacketCommand } from "./packet-command.mjs";
 import { csvLine } from "./csv.mjs";
 import { filterString } from "./literal.mjs";
-import { headings, sizes, summary } from "./summary.mjs";
+import { epochNs, headings, sizes, summary } from "./summary.mjs";
 import { classify } from "./legend.mjs";
 import { setupLegend } from "./legend-ui.mjs";
 import { setupRules } from "./rules-ui.mjs";
@@ -134,6 +134,37 @@ colors.addEventListener("change", () => {
 
 let field, firstEpoch, precision;
 let compact = false;
+let reference = null;
+let candidate = null;
+
+function timeTitle() {
+  return reference ? "Signed time from frame " + reference.frame : "Seconds since the first captured frame";
+}
+
+function setReference(value) {
+  reference = value;
+  $("time-reference").hidden = !value;
+  $("reference-label").textContent = value ? `Summary time from frame ${value.frame} · epoch ${value.epoch}` : "";
+  if (compact) $("headrow").children[1].title = timeTitle();
+  twoLine.reset();
+  lastKey = "";
+  scheduleDraw();
+}
+
+function offerReference(epoch) {
+  const ns = epochNs(epoch);
+  candidate = ns === null ? null : { frame: frameAt(selected) + 1, epoch, ns };
+  $("set-reference").disabled = !candidate;
+  $("set-reference").title = candidate ? "Show signed time in Summary only" : "No verified timestamp for this frame";
+}
+
+$("set-reference").addEventListener("click", () => {
+  if (candidate) setReference(candidate);
+});
+$("reset-reference").addEventListener("click", () => {
+  setReference(null);
+  $("viewport").focus({ preventScroll: true });
+});
 let displayed = [];
 function labelRow(row, cells, { proto, warning, color }) {
   // A rule of the user wins over the protocol color and the Warning color; the gutter still names the protocol.
@@ -170,7 +201,7 @@ function setColumns(names, shown = names.length, time = "raw") {
     const format = name === TIME_FIELD && time !== "raw" ? ` (-t ${TIME_FORMATS.find((f) => f.value === time)?.cli})` : "";
     const th = Object.assign(document.createElement("div"), { className: "h", textContent: name + format, title: name + format });
     if (compact && name === "Length") th.title = "Wire length in bytes. Hover over a value for captured length.";
-    if (compact && name === "Time") th.title = "Seconds since the first captured frame";
+    if (compact && name === "Time") th.title = timeTitle();
     const grip = Object.assign(document.createElement("div"), { className: "grip" });
     grip.addEventListener("pointerdown", (ev) => startResize(ev, i));
     th.appendChild(grip);
@@ -295,7 +326,7 @@ function draw() {
     tr.dataset.row = String(i);
     if (i === selected) tr.classList.add("selected");
     const label = cells && classify(cells, field);
-    const values = cells && compact ? summary(cells, field, firstEpoch, precision, { ...label, names: namesUi })
+    const values = cells && compact ? summary(cells, field, firstEpoch, precision, { ...label, names: namesUi, reference })
       : namesUi.cells(cells, displayed);
     twoLine.measure(values);
     for (let c = 0; c < displayed.length; c++) {
@@ -324,7 +355,7 @@ function request(indices, previous) {
   worker.postMessage({ type: "rows", id: ++requestSeq, indices: Uint32Array.from(indices), previous, colors: rulesUi.active(), ver: rowsVersion() });
 }
 
-function gotRows({ indices, json, colors, ver }) {
+function gotRows({ indices, json, colors, timed, ver }) {
   // Rows fetched under older coloring rules are dropped (their colors may be wrong); they are asked for again.
   if (ver !== rowsVersion()) {
     for (const f of indices) inflight.delete(f);
@@ -338,6 +369,7 @@ function gotRows({ indices, json, colors, ver }) {
     inflight.delete(f);
     if (rows[k]) {
       if (colors) rows[k].rule = colors[k]; // index of the first rule the frame passes, 255 = none
+      rows[k].timed = Boolean(timed[k]);
       cache.set(f, rows[k]);
     }
   });
@@ -352,6 +384,7 @@ let types = new Map();
 function clearDetails(keepRow = false) {
   if (!keepRow) selected = -1;
   detailsId++;
+  offerReference(null);
   $("details").hidden = true;
   dismissActions();
   clearBytes();
@@ -363,6 +396,7 @@ function clearDetails(keepRow = false) {
 function selectRow(index) {
   if (!worker || index < 0 || index >= rowCount()) return;
   selected = index;
+  offerReference(null);
   $("details").hidden = false;
   dismissActions();
   clearBytes();
@@ -429,6 +463,7 @@ function renderDetails(data) {
   const groups = new Map();
   const lines = new Map();
   const fieldList = JSON.parse(data.json);
+  offerReference(data.timed ? fieldList.find(([, name]) => name === TIME_FIELD)?.[2][0] : null);
   followUi.offer(fieldList);
   for (const [layer, name, values] of fieldList) {
     if (!groups.has(layer)) {
@@ -531,6 +566,7 @@ split.addEventListener("pointermove", event => {
 
 function resetView() {
   clearDetails();
+  if (reference) setReference(null);
   view.all = true;
   view.n = 0;
   scanId = 0;

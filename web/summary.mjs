@@ -16,6 +16,23 @@ export function relative(value, first, digits) {
   return (delta < 0n ? "-" : "") + String(abs / 1000000000n) + (frac ? "." + frac : "");
 }
 
+// Raw frame.time_epoch is integral seconds followed by nine decimal places.
+export function epochNs(value) {
+  return typeof value === "string" && /^\d{1,20}\.\d{9}$/.test(value) ? BigInt(value.replace(".", "")) : null;
+}
+
+export function referenceTime(value, origin) {
+  const ns = epochNs(value);
+  if (ns === null) return dash;
+  const delta = ns - origin;
+  if (delta === 0n) return "0 s";
+  const sign = delta < 0n ? "-" : "+";
+  const abs = delta < 0n ? -delta : delta;
+  if (abs % 60000000000n === 0n) return sign + String(abs / 60000000000n) + " min";
+  const fraction = String(abs % 1000000000n).padStart(9, "0").replace(/0+$/, "");
+  return sign + String(abs / 1000000000n) + (fraction ? "." + fraction : "") + " s";
+}
+
 // Without the "Resolve names" setting (names-ui.mjs) every value is shown as it is.
 const NUMERIC = { mac: () => undefined, host: () => undefined, port: (_, value) => value };
 
@@ -38,7 +55,7 @@ function info(get, names) {
   return dash;
 }
 
-export function summary(cells, field, first, digits, { proto, warning, names = NUMERIC }) {
+export function summary(cells, field, first, digits, { proto, warning, names = NUMERIC, reference = null }) {
   const get = name => cells[field[name]];
   // A repeated field (a tunnel, a quoted packet) is joined with "|": name each value.
   const each = (v, find) => (v ? v.split("|").map((x) => find(x) || x).join("|") : v);
@@ -46,7 +63,9 @@ export function summary(cells, field, first, digits, { proto, warning, names = N
   const mac = (name) => each(get(name), names.mac);
   const protocol = get("ntp.flags") ? "NTP" : proto || (get("ipv6.src") ? "IPv6" : get("ip.src") ? "IPv4" : dash);
   return [
-    get("frame.number"), relative(get("frame.time_epoch"), first, digits),
+    get("frame.number"),
+    reference ? referenceTime(cells.timed ? get("frame.time_epoch") : "", reference.ns)
+      : relative(get("frame.time_epoch"), first, digits),
     host("ip.src") || host("ipv6.src") || mac("eth.src") || mac("wlan.sa") || mac("wlan.ta") || mac("sll.src.eth") || dash,
     host("ip.dst") || host("ipv6.dst") || mac("eth.dst") || mac("wlan.da") || mac("wlan.ra") || dash,
     (warning ? "! " : "") + protocol, get("frame.len") || dash, info(get, names) || dash,

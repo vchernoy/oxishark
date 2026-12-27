@@ -341,6 +341,10 @@
 </nav>
 <main>
   <div id="grid">
+    <div id="time-reference" class="bar" hidden>
+      <span id="reference-label" role="status"></span>
+      <button id="reset-reference">Reset time reference</button>
+    </div>
     <div id="head"><div id="headrow"></div></div>
     <div id="viewport" aria-keyshortcuts="f" aria-label="Packets. Press F to focus the filter or Enter for details." tabindex="0"><div id="spacer"><div id="rows"></div></div></div>
   </div>
@@ -370,6 +374,7 @@
     <div class="bar inspector-title">
       <strong id="details-title" aria-live="polite"></strong>
       <span>↑ ↓ Change packet · Select a field to filter or an underlined value to locate its bytes</span>
+      <button id="set-reference" disabled>Set time reference</button>
       <button id="hide-details">Close details</button>
     </div>
     <div id="panes">
