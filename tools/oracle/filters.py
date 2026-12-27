@@ -839,6 +839,43 @@ def link_exceptions():
     print("SLL, SLL2 and Radiotap: exact malformed and short selections with both evaluators")
 
 
+def capture_exceptions():
+    """Use the default reassembly settings and original frame numbers from #726."""
+    env = our_env()
+    for name in ("dns_tcp_retrans.pcap", "edge_seed100.pcap"):
+        data = (Path(ROOT) / "corpus/synthetic" / name).read_bytes()
+        for expr in ("_ws.malformed", "_ws.short"):
+            args = ["-nr-", "-Y", expr, "-Tfields", "-eframe.number"]
+            label = f"#726 {name} {expr}"
+            selections = []
+            for cmd in (["tshark"], [OURS], [OURS, "--reference"]):
+                result = subprocess.check_output([*cmd, *args], input=data, env=env)
+                frames = list(map(int, result.split()))
+                if not frames or frames != sorted(set(frames)):
+                    FAILURES.append(f"{label}: empty, duplicate or unordered frames from {cmd}")
+                selections.append(frames)
+            expected, actual, reference = selections
+            if actual != reference:
+                diff = sorted(set(actual) ^ set(reference))
+                FAILURES.append(f"{label}: optimized and reference differ at {diff}")
+            if actual == expected:
+                print(f"{label}: {len(actual)} frames match tshark")
+                continue
+            missing = sorted(set(expected) - set(actual))
+            extra = sorted(set(actual) - set(expected))
+            counts = f"tshark={len(expected)}, oxishark={len(actual)}"
+            detail = f"{label} ({counts}): missing {missing}, extra {extra}"
+            # The edge corpus still has open dissector gaps. Keep its frame lists visible
+            # outside the fixed metric. DNS over TCP must agree exactly, including order.
+            if name == "edge_seed100.pcap":
+                print(f"Open comparison {detail}")
+                controls = {79, 83, 85, 87, 89, 91, 99}
+                if expr == "_ws.malformed" and controls.intersection(missing + extra):
+                    FAILURES.append(f"{label}: IPv6 UDP controls differ")
+            else:
+                FAILURES.append(detail)
+
+
 def cmd_unsupported():
     with tempfile.TemporaryDirectory() as tmp:
         path = merge("u", corpus_files("synthetic"), tmp)
@@ -993,6 +1030,7 @@ def main():
     elif cmd == "all":  # everything, threshold 100: what `make oracle` calls
         fieldless_headers()
         link_exceptions()
+        capture_exceptions()
         cmd_unsupported()
         for sub in ("synthetic", "loopback", "generated"):
             if sub == "generated" and not os.path.isdir(f"{ROOT}/corpus/generated"):
