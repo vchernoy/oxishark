@@ -288,6 +288,51 @@ const WITH_ARG: &str = "abBcCdeEfFGHijJKMmNoOrRsStTuwWXyYz";
 /// Short options without an argument in tshark 4.2 (besides `n`, `q`, `Q`, `l`, `h`, `v`).
 const FLAGS: &str = "2AdGJKPSUVx";
 
+/// Every long option. One that is missing here is refused, and the help must name each
+/// (`help.rs` has the test), so a new option cannot be left out of the help.
+pub(crate) const LONG: &[&str] = &[
+    "autostop",
+    "buffer-size",
+    "capture-comment",
+    "color",
+    "compress",
+    "disable-heuristic",
+    "disable-protocol",
+    "enable-heuristic",
+    "enable-protocol",
+    "export-objects",
+    "flush-interval",
+    "flush-lines",
+    "help",
+    "hexdump",
+    "index-offset",
+    "interface",
+    "linktype",
+    "list-data-link-types",
+    "list-interfaces",
+    "log-domains",
+    "log-file",
+    "log-level",
+    "monitor-mode",
+    "no-duplicate-keys",
+    "no-optimize",
+    "no-promiscuous-mode",
+    "ox-fingerprints",
+    "ox-log",
+    "ox-log-dir",
+    "ox-log-format",
+    "ox-log-strict",
+    "ox-rules",
+    "ox-strict",
+    "reference",
+    "ring-buffer",
+    "snapshot-length",
+    "stats-file",
+    "stats-interval",
+    "temp-dir",
+    "version",
+];
+
 /// `-T` formats tshark 4.2 knows.
 const FORMATS: &[&str] = &[
     "fields", "ek", "json", "jsonraw", "pdml", "ps", "psml", "tabs", "text",
@@ -1667,6 +1712,16 @@ fn name_flags(opts: &mut Options, arg: &str) -> Result<bool, CliError> {
     Ok(network && !opts.capture_dns)
 }
 
+/// Refuses a long option that is not in [`LONG`].
+fn listed(arg: &str) -> Result<(), CliError> {
+    match arg.strip_prefix("--") {
+        Some(long) if !LONG.contains(&long.split('=').next().unwrap_or_default()) => {
+            Err(bad(format!("unrecognized option: {long}")))
+        }
+        _ => Ok(()),
+    }
+}
+
 /// Parses everything after the program name.
 ///
 /// # Errors
@@ -1693,6 +1748,7 @@ pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError
             live.words.extend(it.map(String::as_str));
             break;
         }
+        listed(a)?;
         if live.long_option(a, &mut it, compat)? {
             continue;
         }

@@ -2,6 +2,7 @@
 
 For an introduction, browser quick start and release installation, see the [README](../README.md). This reference describes the source tree; released binaries can be behind it. Commands containing repository-relative capture paths are intended to be run from the repository root.
 
+- `oxishark -h` explains every option in a line or two, `oxishark summary -h` the capture overview; without arguments `oxishark` shows examples and exits with 2
 - [Build and run from a checkout](#run-from-a-checkout)
 - [Shell completion](#shell-completion)
 - [Known gaps](#known-gaps) and [recorded comparisons](#comparison-results-against-tshark)
