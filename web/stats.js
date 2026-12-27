@@ -155,6 +155,7 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
   let shown = null; // {key, data}: the result on screen
   let stale = true; // what is on screen is not for the current filter / capture
   let open = false; // a capture is open
+  let incomplete = false; // warnings or lost state preclude a whole-input CLI comparison
   let sort = { col: -1, dir: 1 };
   let limit = SHOW;
   let metric = "frames";
@@ -260,6 +261,7 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
     clearTimeout(timer);
     if (!open || tab === "packets") return;
     const id = ++seq;
+    $("log-cli")?.remove();
     shown = shown && { ...shown, pending: true };
     note.textContent = "counting...";
     note.className = "";
@@ -286,12 +288,14 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
     } else {
       stale = true;
     }
+    $("log-cli")?.remove();
     clearTimeout(timer);
     timer = setTimeout(start, 250);
   }
 
-  function reset(isOpen) {
+  function reset(isOpen, partial = false) {
     open = isOpen;
+    incomplete = partial;
     range = null;
     resetRange.hidden = true;
     $("stats-scope").textContent = "";
@@ -364,10 +368,29 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
     }
   }
 
-  /** What a downloaded log is made of: the same text the command writes, unless the frames were narrowed. */
-  const downloadTitle = (command) => (shown.filter.trim() && !shown.whole
-    ? `Writes the logs for the frames matching the display filter, not for the whole input (${command})`
-    : `The same text ${command} writes for the whole input`);
+  /** Only a finished whole-input pass can be repeated directly. No user text goes into the command. */
+  function logCliHint(name) {
+    const hint = el("span", { id: "log-cli", className: "hint" });
+    if (shown.pending || shown.key !== key()) return hint;
+    if (incomplete) {
+      hint.textContent = "The capture or analysis may be incomplete. A CLI run could give different results.";
+    } else if (shown.filter) {
+      hint.textContent = "For matching frames, save the filtered capture first. A display filter alone does not restrict CLI logs.";
+    } else if (name === "notice" && (rulesOff.length || rulesOn.length || customRules.trim())) {
+      hint.textContent = "To reproduce these alerts, supply the same enabled rules and lists to OxiWatch.";
+    } else if (/^[a-z][a-z0-9_]*$/.test(name)) {
+      const flags = name === "notice" ? " --rules crates/oxiwatch/rules/builtin.rules"
+        : fingerprints && (name === "ssl" || name === "ssh") ? " --fingerprints" : "";
+      const command = `oxiwatch -r CAPTURE.pcap${flags} --stdout --log ${name}`;
+      hint.append("Run on the whole capture ", el("code", { textContent: command }),
+        name === "notice" ? " (replace CAPTURE.pcap and use the built-in rules from the same version of OxiShark)" : " (replace CAPTURE.pcap)");
+    }
+    return hint;
+  }
+
+  const downloadTitle = () => shown.filter
+    ? "Download the log for frames matching the display filter"
+    : "Download the log for the whole input read by the browser";
 
   function draw() {
     const { data, ms } = shown;
@@ -574,7 +597,7 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
       draw();
       $("conn-log")?.focus();
     });
-    const download = el("button", { type: "button", id: "conn-download", textContent: `Download ${name}.log`, title: downloadTitle("the oxiwatch command") });
+    const download = el("button", { type: "button", id: "conn-download", textContent: `Download ${name}.log`, title: downloadTitle() });
     download.disabled = !count;
     download.addEventListener("click", () => {
       const url = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
@@ -593,7 +616,7 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
       });
       bar.append(el("label", { title: "Adds the columns that oxiwatch --fingerprints adds; the capture is read again" }, box, name === "ssl" ? " JA3, JA3S and JA4" : " HASSH"), " ");
     }
-    bar.append(el("span", { className: "hint", textContent: hint }));
+    bar.append(el("span", { className: "hint", textContent: hint }), logCliHint(name));
     return bar;
   }
 
@@ -633,6 +656,7 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
 
   /** Asks the worker for the notices of the rules that are on (the pass is finished). */
   function askNotices() {
+    $("log-cli")?.remove();
     shown.notices = null;
     send({ type: "stats-notices", id: ++noticeSeq, off: rulesOff.join("\n"), on: rulesOn.join("\n"), custom: customRules, lists: listFiles.filter((f) => customRules.includes(f.name)), library: !shown.library });
   }
@@ -725,7 +749,7 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
     const title = "Alerts (Zeek notice.log)";
     const caption = el("caption", { textContent: `${title}${shown.filter.trim() ? ` (filter: ${shown.filter.trim()})` : ""}` });
     const table = el("table", { className: "stats zeek", id: "stats-table" }, caption, header(view.columns, true, view.keys[0]?.map((k) => k === null) ?? []), tbody);
-    const download = el("button", { type: "button", id: "notice-download", textContent: "Download notice.log", title: downloadTitle("oxiwatch --rules") });
+    const download = el("button", { type: "button", id: "notice-download", textContent: "Download notice.log", title: downloadTitle() });
     download.disabled = !result.rows.length;
     download.addEventListener("click", () => {
       const url = URL.createObjectURL(new Blob([result.log], { type: "text/plain" }));
@@ -735,7 +759,7 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     });
-    const bar = el("p", { className: "bar" }, download, " ", el("span", { className: "hint", textContent: "Rules run on the logs of the frames chosen under Frames used (crates/oxiwatch/rules/builtin.rules, the same file oxiwatch --rules reads). Click an alert to show the packets it counted." }));
+    const bar = el("p", { className: "bar" }, download, " ", el("span", { className: "hint", textContent: "Rules use the logs for the selected scope. Click an alert to show the packets it counted." }), logCliHint("notice"));
     const wrap = el("div", { className: "scroll", tabIndex: 0, role: "region", "aria-label": title }, table);
     body.replaceChildren(head, bar, wrap, more(idx.length, upto, draw) ?? "");
   }

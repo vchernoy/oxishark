@@ -468,6 +468,15 @@ async function checkLostState(page) {
   assert.ok(await warning.isVisible());
   const message = await warning.textContent();
   assert.match(message, /discarded state for 1 unfinished IP datagram\.$/);
+  // Both whole-input hints must honor the counters from the real opened message.
+  const checkHint = async (tab) => {
+    await page.click(tab);
+    await page.waitForSelector("#log-cli");
+    assert.match(await page.textContent("#log-cli"), /incomplete/);
+    assert.equal(await page.$("#log-cli code"), null);
+    await page.click("#tab-packets");
+  };
+  await checkHint("#tab-alerts");
   await setFilter(page, "frame.number == 1", 1, 30000, "1");
   assert.equal(await warning.textContent(), message);
   await page.click("#close");
@@ -477,6 +486,7 @@ async function checkLostState(page) {
   await openStoredFirst(page, capture.name);
   assert.ok(await warning.isVisible());
   assert.equal(await warning.textContent(), message);
+  await checkHint("#tab-connections");
   await page.click("#forget");
   await page.waitForFunction(() => document.getElementById("filter").disabled);
   assert.ok(await warning.isHidden());
