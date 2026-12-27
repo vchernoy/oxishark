@@ -726,12 +726,15 @@ self.onmessage = async ({ data }) => {
         readSpool(off, len);
         bytes = readBuf.subarray(0, len);
       }
-      self.postMessage({ type: "details", id: data.id, preview: session.frame_bytes(data.index, bytes), json: session.details(data.index, bytes) });
+      self.postMessage({ type: "details", id: data.id, timed: session.has_timestamp(data.index),
+        preview: session.frame_bytes(data.index, bytes), json: session.details(data.index, bytes) });
     }
     else if (data.type === "rows" && session) {
       session.set_previous_frames(data.previous ?? new Uint32Array(0));
       const { json, colors } = rowsOf(data.indices, data.colors);
-      self.postMessage({ type: "rows", id: data.id, indices: data.indices, json, colors, ver: data.ver });
+      // Only viewport rows need timing provenance. Exports keep the raw cells.
+      const timed = data.id >= 0 ? Uint8Array.from(data.indices, i => Number(session.has_timestamp(i))) : null;
+      self.postMessage({ type: "rows", id: data.id, indices: data.indices, json, colors, timed, ver: data.ver });
     }
   } catch (e) {
     self.postMessage({ type: "error", message: String(e?.message ?? e) });

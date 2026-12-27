@@ -9,6 +9,8 @@ import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { csvLine } from "../../web/csv.mjs";
 import { download } from "./export.mjs";
+import { checkSave } from "./save.mjs";
+import { epochNs, referenceTime, summary } from "../../web/summary.mjs";
 
 const root = resolve(fileURLToPath(import.meta.url), "../../..");
 const { CHIPS, classify } = await import(pathToFileURL(join(root, "web/legend.mjs")).href);
@@ -268,8 +270,85 @@ export async function checkColumns(page, file, tag) {
   console.log(`[${tag}] columns: short list, search, add, reorder, remove, ${TIME_FORMATS.length} time formats, exports, reload, details action, limit ${MAX_COLUMNS} and reset as -T fields and -t`);
 }
 
+async function checkTimeReference(browser, base) {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  const errors = [];
+  page.on("pageerror", e => errors.push(String(e)));
+  const times = expected => page.waitForFunction(want => {
+    const cells = document.querySelectorAll("#grid.summary #rows .r .c:nth-child(2)");
+    return want.every((t, i) => cells[i]?.textContent === t);
+  }, expected);
+  const anchor = async index => {
+    await page.click(`#rows [data-row="${index}"] .c:first-child`);
+    await page.waitForSelector("#set-reference:enabled");
+    await page.press("#set-reference", "Enter");
+    await page.click("#hide-details");
+  };
+  try {
+    await page.goto(base);
+    await page.click('[data-example="nxdomain.pcap"]');
+    await times(["0.000000", "0.012000"]);
+    await page.press("#viewport", "Enter");
+    for (let i = 0; i < 3; i++) await page.press("#viewport", "ArrowDown");
+    await page.waitForSelector("#set-reference:enabled");
+    await page.press("#set-reference", "Enter");
+    await times(["-1.027 s", "-1.015 s", "-0.015 s", "0 s", "+1 s"]);
+    assert.match(await page.textContent("#reference-label"), /frame 4 .*1700000001\.027000000/);
+    await page.click("#hide-details");
+
+    await page.click("#view > summary");
+    await page.click("#columns summary");
+    await page.selectOption("#preset", "all");
+    await page.waitForSelector("#grid:not(.summary) #rows .r");
+    await page.selectOption("#preset", "summary");
+    await times(["-1.027 s"]);
+    await page.click("#view > summary");
+
+    // Hide the reference. Both native saves must match the unadjusted CLI output byte for byte.
+    await checkSave(page, {
+      cli, file: join(root, "web/examples/nxdomain.pcap"), tag: "reference", total: 16,
+      formats: ["pcap", "pcapng"], filters: ["frame.number <= 2"],
+    });
+    await times(["-1.027 s", "-1.015 s"]);
+    assert.equal(await page.textContent("#displayed"), "2 of 16 displayed");
+    const rows = JSON.parse(await download(page, "json"));
+    assert.deepEqual(rows.map(r => r[TIME_FIELD]), ["1700000000.000000000", "1700000000.012000000"]);
+    await page.press("#reset-reference", "Enter");
+    await times(["0.000000", "0.012000"]);
+    await anchor(1);
+    await times(["-0.012 s", "0 s"]);
+
+    await page.setInputFiles("#file", join(root, "web/examples/retransmission.pcap"));
+    await times(["0.000000", "0.020000"]);
+    assert.ok(await page.isHidden("#time-reference"));
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.waitForSelector("#grid.two-line");
+    await anchor(5);
+    await times(["-0.0565 s", "-0.0365 s", "-0.0165 s", "-0.0155 s", "-0.0005 s", "0 s", "+0.0005 s"]);
+    assert.ok(await page.$eval("#time-reference", e => e.scrollWidth <= e.clientWidth));
+    assert.ok(await page.$eval("#viewport", e => e.scrollWidth <= e.clientWidth));
+    await page.click("#reset-reference");
+    await times(["0.000000", "0.020000"]);
+    assert.deepEqual(errors, []);
+  } finally {
+    await page.close();
+  }
+}
+
 /** Fresh profile: the summary is a projection of the table, not a new export schema. */
 export async function checkSummary(browser, base) {
+  const origin = epochNs("1700000000.000000001");
+  // In frame order, time can go backwards or repeat.
+  const epochs = ["1700000780.000000001", "1700000000.000000000", "1700000000.000000001",
+    "1700000000.000000002", "", "invalid"];
+  assert.deepEqual(epochs.map(t => referenceTime(t, origin)),
+    ["+13 min", "-0.000000001 s", "0 s", "+0.000000001 s", "—", "—"]);
+  const zero = "0.000000000";
+  const project = timed => summary(Object.assign([zero], { timed }), { [TIME_FIELD]: 0 }, zero, 6,
+    { reference: { ns: epochNs(zero) } })[1];
+  assert.equal(project(true), "0 s");
+  assert.equal(project(false), "—");
+  await checkTimeReference(browser, base);
   const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
   const errors = [];
   page.on("pageerror", e => errors.push(String(e)));

@@ -387,6 +387,9 @@ body:not(.viewer) #session { justify-content:center; }
   .resources { gap:6px; }
 }
 
+#time-reference { flex:none; gap:4px 12px; padding:4px 8px; background:var(--wash); }
+#reference-label { overflow-wrap:anywhere; }
+#set-reference, #reset-reference { cursor:pointer; }
 #grid.summary { --protocol-width: 0px; }
 #grid.summary #headrow::before, #grid.summary .r::before { display:none; }
 #grid.summary .c:nth-child(5) { font-weight: bold; }

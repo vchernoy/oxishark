@@ -1315,6 +1315,16 @@ impl Session {
             .map_or_else(|| "null".into(), crate::bytes::preview)
     }
 
+    /// True only for a known, valid packet timestamp. A zero epoch can be valid,
+    /// even when untimed records and legacy indexes also contain zeros.
+    #[must_use]
+    pub fn has_timestamp(&self, index: u32) -> bool {
+        let Some(meta) = self.store.metas.get(index as usize) else {
+            return false;
+        };
+        matches!(meta.precision, Some(0..=9)) && meta.ts_nsec < 1_000_000_000
+    }
+
     /// Present fields of one zero-based frame as [layer, name, values] triples.
     /// In spooled mode pass its captured bytes from the range given by locate.
     #[must_use]
@@ -1386,6 +1396,28 @@ mod tests {
             v.extend(f);
         }
         v
+    }
+
+    #[test]
+    fn reference_timestamp_requires_known_timing() {
+        let s = Session::from_bytes(&capture()).unwrap();
+        assert!(s.has_timestamp(0)); // Epoch zero in the fixture.
+        assert!(!s.has_timestamp(2));
+
+        let mut restored = Session::spooled();
+        let mut header = [0u8; SPOOL_HDR];
+        restored.restore(&header).unwrap(); // Legacy, unknown precision.
+        header[20..].copy_from_slice(&EXTRA_PRECISION.to_le_bytes());
+        restored.restore(&header).unwrap();
+        restored.restore(&[NO_TIME]).unwrap();
+        header[8..12].copy_from_slice(&1_000_000_000u32.to_le_bytes());
+        restored.restore(&header).unwrap();
+        restored.restore(&[9]).unwrap();
+        restored.finish_restore(None).unwrap();
+        assert_eq!(restored.store.len(), 3);
+        assert!(!restored.has_timestamp(0));
+        assert!(!restored.has_timestamp(1));
+        assert!(!restored.has_timestamp(2));
     }
 
     #[test]
