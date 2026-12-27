@@ -308,6 +308,25 @@ mod tests {
     }
 
     #[test]
+    fn short_icmp_quotes_match_in_the_index_and_full_scan() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus/synthetic/edge_seed100.pcap");
+        let bytes = std::fs::read(path).unwrap();
+        let mut s = Session::from_bytes(&bytes).unwrap();
+        let scope = "(frame.number >= 918 && frame.number <= 945) || \
+                     (frame.number >= 994 && frame.number <= 1041)";
+        let filter = format!("({scope}) && _ws.short");
+        let cuts: Vec<u32> = (917..945).chain(993..1041).collect();
+        for indexed in [true, false] {
+            s.set_summary(indexed);
+            assert!(s.set_filter(&filter).contains("\"ok\":true"));
+            assert_eq!(s.scan(0, s.frames()), cuts);
+        }
+        let result = problems(&mut s, scope);
+        assert!(result.contains("\"filter\":\"_ws.short\",\"count\":76}"));
+    }
+
+    #[test]
     fn radiotap_exceptions_match_in_the_index_and_full_scan() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../corpus/synthetic/radiotap.pcap");

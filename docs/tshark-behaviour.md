@@ -1660,6 +1660,14 @@ dissects them). 4.4.19 is a mix (issue #68): in flags it behaves like 4.6 (`fiel
 `-T fields`), but it dissects like 4.2 and exits with 2 on a truncated file. This is the `V44` profile; before it,
 `OXISHARK_COMPAT=4.4` selected the 4.2 profile and about 9% of the flag runs differed from 4.4.19.
 
+## Capture cuts inside ICMP error quotes (#726)
+
+On `corpus/synthetic/edge_seed100.pcap`, [TShark 4.6.4](https://github.com/vchernoy/oxishark/actions/runs/52126025853/job/161181751713)
+selects frames 918–945 and 994–1041 with `-nr- -Y _ws.short -Tfields -eframe.number`.
+These destination-unreachable messages have a complete eight-byte ICMP or ICMPv6 header.
+The snapshot contains 0–27 bytes of the quoted IPv4/UDP packet or 0–47 bytes of
+the quoted IPv6/UDP packet. Run `python3 tools/oracle/icmp.py` to compare both ranges.
+
 ## Malformed expert items in display filters (#726)
 
 The [4.2.2 observations in #726](https://github.com/vchernoy/oxishark/issues/726) include

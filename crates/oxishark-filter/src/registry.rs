@@ -353,8 +353,9 @@ pub fn protocol_present(name: &str, fields: &Fields) -> bool {
         "tls" => fields.chain().contains(&"tls") || has_prefix(fields, "tls"),
         "x509af" | "x509ce" | "x509if" | "x509sat" | "pkix1explicit" | "pkix1implicit"
         | "pkcs-1" => false,
-        "_ws.malformed" => fields.fieldless_protocol(name) || fields.chain().contains(&name),
-        "_ws.short" => fields.chain().contains(&name),
+        "_ws.malformed" | "_ws.short" => {
+            fields.fieldless_protocol(name) || fields.chain().contains(&name)
+        }
         _ => fields.fieldless_protocol(name) || has_prefix(fields, name),
     }
 }
@@ -5882,6 +5883,54 @@ mod presence_tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn short_icmp_quote_requires_a_capture_cut() {
+        let mut fields = Fields::default();
+        let mut data = [0u8; 56];
+        data[0] = 0x45;
+        data[9] = 1;
+        data[20] = 3; // Destination unreachable quoting IPv4 and UDP.
+        data[28] = 0x45;
+        data[31] = 28;
+        data[37] = 17;
+        data[53] = 8;
+        for taps in [false, true] {
+            for cap in 28..=56 {
+                // The same prefix can be the entire wire packet or a snapshot of a longer one.
+                for wire in [56, cap] {
+                    data[3] = wire as u8;
+                    let frame = Frame {
+                        number: 1,
+                        ts_sec: 0,
+                        ts_nsec: 0,
+                        orig_len: wire as u32,
+                        linktype: 228,
+                        data: &data[..cap],
+                    };
+                    dissect_into(&frame, Compat::V46, &mut fields, taps);
+                    assert_eq!(protocol_present("_ws.short", &fields), cap < wire);
+                    assert_eq!(fields.io_tap_skipped(), taps && cap < wire);
+                    assert!(!fields.chain().contains(&"_ws.short"));
+                }
+            }
+        }
+
+        // A redirect without a quote misses the tap even though it is fully captured.
+        data[3] = 28;
+        data[20] = 5;
+        let redirect = Frame {
+            number: 1,
+            ts_sec: 0,
+            ts_nsec: 0,
+            orig_len: 28,
+            linktype: 228,
+            data: &data[..28],
+        };
+        dissect_into(&redirect, Compat::V46, &mut fields, true);
+        assert!(fields.io_tap_skipped());
+        assert!(!protocol_present("_ws.short", &fields));
     }
 
     #[test]
