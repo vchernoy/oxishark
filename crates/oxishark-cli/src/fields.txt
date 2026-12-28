@@ -619,7 +619,9 @@
 *|P|Authentication Header|ah
 *|F|Next header|ah.next_header|FT_UINT8|ah|BASE_DEC|0x0|
 *|F|Length|ah.length|FT_UINT8|ah|BASE_DEC|0x0|
+*|F|Reserved|ah.reserved|FT_BYTES|ah||0x0|
 *|F|AH SPI|ah.spi|FT_UINT32|ah|BASE_HEX|0x0|IP Authentication Header Security Parameters Index
+*|F|AH ICV|ah.icv|FT_BYTES|ah||0x0|IP Authentication Header Integrity Check Value
 *|F|AH Sequence|ah.sequence|FT_UINT32|ah|BASE_DEC|0x0|IP Authentication Header Sequence Number
 *|P|Encapsulating Security Payload|esp
 *|F|ESP SPI|esp.spi|FT_UINT32|esp|BASE_HEX_DEC|0x0|IP Encapsulating Security Payload Security Parameters Index
