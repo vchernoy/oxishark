@@ -367,6 +367,9 @@ def details():
         packet = bytes(inside.out)[24 + 16 + 14 :]
         pcap.ip(4, packet, ttl=outer)
         pcap.ip(47, b"\0\0\x08\0" + packet, ttl=outer)
+        guard = b"\4\0\0" + struct.pack("!II", 1, 2) + bytes(12)
+        pcap.ip(51, b"\1" + guard + ping, ttl=outer)
+        pcap.ip(51, b"\4" + guard + packet, ttl=outer)
     boot = b"\x01\x01\x06\0%s" + bytes(228) + bytes.fromhex("63825363 350103 ff")
     for transaction in (0, 1, 0xABC, 0x0A1B2C3D, 0xA1B2C3D4):
         for ports in ((68, 67), (68, 4011), (4011, 68)):
