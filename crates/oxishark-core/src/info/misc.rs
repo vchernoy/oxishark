@@ -78,7 +78,7 @@ pub(super) fn ntp(out: &mut Out<'_>) {
     let _ = write!(out.info, "NTP Version {version}, {mode}");
 }
 
-pub(super) fn dhcp(_frame: &Frame<'_>, out: &mut Out<'_>) {
+pub(super) fn dhcp(out: &mut Out<'_>) {
     out.protocol = Cow::Borrowed("DHCP");
     let last = out.fields.get_all("dhcp.option.dhcp").last();
     let kind = match last.and_then(|kind| kind.parse().ok()) {
@@ -96,8 +96,16 @@ pub(super) fn dhcp(_frame: &Frame<'_>, out: &mut Out<'_>) {
         }
     };
     out.exact &= out.fields.get_all("dhcp.option.dhcp").count() == 1;
-    let id = out.field("dhcp.id");
-    let _ = write!(out.info, "DHCP {kind:<8} - Transaction ID {id}");
+    let id = out.number("dhcp.id").unwrap_or_else(|| {
+        out.exact = false;
+        0
+    });
+    // (the port of a boot server that leaves the addresses to another one)
+    let boot = ["udp.srcport", "udp.dstport"]
+        .iter()
+        .any(|port| out.fields.get(port) == Some("4011"));
+    let proxy = if boot { "proxy" } else { "" };
+    let _ = write!(out.info, "{proxy}DHCP {kind:<8} - Transaction ID 0x{id:x}");
 }
 
 /// Any other protocol: only its name.

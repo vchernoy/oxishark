@@ -2,6 +2,7 @@
 
 use super::{Out, dns, http, tls};
 use crate::dissect::{Compat, be32};
+use crate::names::Transport;
 use std::borrow::Cow;
 use std::fmt::Write as _;
 
@@ -81,17 +82,23 @@ const FLAGS: [&str; 9] = ["FIN", "SYN", "RST", "PSH", "ACK", "URG", "ECE", "CWR"
 
 /// `80 → 5000 [ACK] Seq=1 Ack=1 Win=64 Len=0` and the options.
 fn header(out: &mut Out<'_>) {
-    let (src, dst) = (out.field("tcp.srcport"), out.field("tcp.dstport"));
-    let _ = write!(out.info, "{src} → {dst}");
+    // Up to 4.2 these ports have no names, also with `-N t`.
+    let services = out.services && !out.fields.compat().is_40_or_42();
+    out.ports(Transport::Tcp, services, ["tcp.srcport", "tcp.dstport"]);
     let Some(flags) = out.number("tcp.flags") else {
         out.exact = false;
         return;
     };
+    // (the last three of them may be a counter instead)
+    let counts = out.fields.list_hint().counts_ce;
+    let counter = format!("ACE={}", flags >> 6 & 7);
     let names: Vec<_> = FLAGS
         .iter()
+        .take(if counts { 6 } else { 9 })
         .enumerate()
         .filter(|(i, _)| flags >> i & 1 != 0)
         .map(|(_, name)| *name)
+        .chain(counts.then_some(counter.as_str()))
         .collect();
     let names = if names.is_empty() {
         "<None>".to_owned()
@@ -234,6 +241,7 @@ pub(super) fn describe(frame: u64, cut: bool, top: &str, out: &mut Out<'_>) {
         "tcp.analysis.retransmission",
         "tcp.analysis.out_of_order",
         "tcp.analysis.keep_alive",
+        "tcp.analysis.zero_window_probe",
     ]
     .iter()
     .any(|name| out.fields.get(name).is_some());
@@ -262,7 +270,7 @@ pub(super) fn describe(frame: u64, cut: bool, top: &str, out: &mut Out<'_>) {
     let known = compat != Compat::V40
         && !(plain && few && !waits)
         && !(web && ports.contains(&Some(443)) && (waits || hint.joined))
-        && !(plain && waits && !web && !hint.tls && secure)
+        && !(plain && !web && secure && (waits && !hint.tls || data && again))
         && !(data && cut);
     out.exact &= known && !hint.unsure;
     let flags = out.number("tcp.flags").unwrap_or(0);

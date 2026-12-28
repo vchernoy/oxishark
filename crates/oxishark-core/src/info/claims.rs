@@ -176,6 +176,11 @@ fn typed(d: &[u8]) -> bool {
     matches!(d, [0..=0x1f, 0..=0x13, ..])
 }
 
+/// Whether the number may be a time of about now in microseconds since 1970.
+pub(super) fn is_recent(time: u64) -> bool {
+    (1_000_000_000_000_000..10_000_000_000_000_000).contains(&time)
+}
+
 /// Data that a datagram of STUN, QUIC, DTLS, RTCP, `WireGuard`, Wake-on-LAN, DNS, `BitTorrent` or
 /// another protocol with a dissector may start with, whatever its ports.
 fn udp_data(d: &[u8]) -> bool {
@@ -203,12 +208,19 @@ fn udp_data(d: &[u8]) -> bool {
     // (a datagram of the ISO transport protocol: the length of its header, and what it is)
     let transport = matches!(d, [len, 0x40..=0x4f, ..] if usize::from(*len) < d.len());
     // (what may be the time of HiPerConTracer, behind a number, a TTL, a round and a checksum)
-    let timed = d.len() >= 16 && matches!(d.get(8..12), Some([0, 0, a, b]) if (*a, *b) != (0, 0));
+    let timed = d
+        .get(8..16)
+        .and_then(|t| t.try_into().ok())
+        .is_some_and(|t| is_recent(u64::from_be_bytes(t)));
     (quic || stun || dtls || rtcp || magic || dns || timed)
         || (torrent || pathport || transport || typed(d) || text(d))
 }
 
 /// The same for the data of a TCP segment: TPKT, TLS, DCE RPC, TDS, `BitTorrent`, RPC and more.
 fn tcp_data(d: &[u8]) -> bool {
-    matches!(d, [0x13, b'B', ..] | [b'#', ..] | [0x80, 0, ..]) || typed(d) || text(d)
+    matches!(
+        d,
+        [0x13, b'B', ..] | [b'#' | 1, ..] | [0x80, 0, ..] | [0xde, 0xad, ..]
+    ) || typed(d)
+        || text(d)
 }

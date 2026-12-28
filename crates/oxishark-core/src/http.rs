@@ -1053,9 +1053,10 @@ fn headers(
     mut pos: usize,
     mut first: Option<&[u8]>,
     desegment: bool,
+    carry: Carry,
     f: &mut Fields,
 ) -> (Option<u64>, Coding, End) {
-    let (mut length, mut coding) = (None, Coding::Unsaid);
+    let (mut length, mut coding) = carry;
     let mut awaited = Awaited::default();
     loop {
         let start = pos;
@@ -1129,6 +1130,9 @@ fn headers(
             } else {
                 2
             };
+        } else if is_sign_in(name, value) {
+            // Not followed: the token has a dissector that adds to the line.
+            f.note_line("(http.odd)", String::new);
         } else if name.eq_ignore_ascii_case(b"upgrade") {
             f.7.upgrade = !value.is_empty();
         } else if name.eq_ignore_ascii_case(b"transfer-encoding") {
@@ -1141,6 +1145,23 @@ fn headers(
             }
         }
     }
+}
+
+/// Whether the header carries a token of NTLM or Kerberos.
+fn is_sign_in(name: &[u8], value: &[u8]) -> bool {
+    let starts = |word: &[u8]| {
+        value
+            .get(..word.len())
+            .is_some_and(|v| v.eq_ignore_ascii_case(word))
+    };
+    let names: [&[u8]; 4] = [
+        b"authorization",
+        b"proxy-authorization",
+        b"www-authenticate",
+        b"proxy-authenticate",
+    ];
+    names.iter().any(|n| name.eq_ignore_ascii_case(n))
+        && (starts(b"NTLM") || starts(b"Negotiate") || starts(b"Kerberos"))
 }
 
 /// What the reassembly makes of the chunks that are there.
@@ -1381,12 +1402,17 @@ pub(crate) fn first_chunk_is_empty(d: &[u8]) -> Option<bool> {
     Some(size_line(text).size == Some(0))
 }
 
+/// The content length and the transfer coding read so far in a header section.
+type Carry = (Option<u64>, Coding);
+
 /// What one step over a message found.
 enum Step {
     /// Not an HTTP message: the rest is payload.
     NotMessage,
-    /// A message start was found at the offset (a request or status line cut the headers short).
-    Next(usize),
+    /// A message start was found at the offset (a request or status line cut the headers short),
+    /// with the length and the coding the headers in front of it said: the last message of the
+    /// header section has them (observed, #1035).
+    Next(usize, Carry),
     /// Only when reassembling: see [`End::Odd`].
     Odd,
     /// The data ends before the message does and the rest is not a known length.
@@ -1418,6 +1444,7 @@ fn message(
     d: &[u8],
     pos: usize,
     (cut, desegment, reply): (bool, bool, Reply),
+    carry: Carry,
     f: &mut Fields,
 ) -> Step {
     let Some((first, after_first)) = line(d, pos) else {
@@ -1481,12 +1508,12 @@ fn message(
         });
     }
     let (length, coding, end) = if kind_request || kind_response {
-        headers(d, after_first, None, desegment, f)
+        headers(d, after_first, None, desegment, carry, f)
     } else if desegment {
         // Header lines with no request or status line before them are not waited for.
         return Step::Odd;
     } else {
-        headers(d, after_first, Some(first), desegment, f)
+        headers(d, after_first, Some(first), desegment, carry, f)
     };
     if matches!(end, End::Odd) {
         return Step::Odd;
@@ -1517,7 +1544,7 @@ fn message(
             if f.11.last() == Some(&"http") {
                 f.11.pop();
             }
-            return Step::Next(at);
+            return Step::Next(at, (length, coding));
         }
         End::Odd => return Step::Odd,
         End::Blank(body) => body,
@@ -1770,6 +1797,7 @@ fn skip_blank(d: &[u8], pos: usize) -> usize {
 /// `cut`: the capture ends before the end of the payload (snaplen).
 pub(crate) fn dissect(d: &[u8], single: bool, cut: bool, f: &mut Fields) {
     let mut pos = 0usize;
+    let mut carry: Carry = (None, Coding::Unsaid);
     while pos < d.len() {
         pos = skip_blank(d, pos);
         if d.get(pos..).is_some_and(|r| h2_start(r, f.compat())) {
@@ -1777,15 +1805,19 @@ pub(crate) fn dissect(d: &[u8], single: bool, cut: bool, f: &mut Fields) {
             f.7.read.rest |= pos <= 2; // (as behind a blank line)
             return;
         }
-        match message(d, pos, (cut, false, Reply::Plain), f) {
+        match message(d, pos, (cut, false, Reply::Plain), carry, f) {
             Step::NotMessage => {
                 // (a single captured byte is not looked at)
                 f.7.read.rest = !cut || d.len() > 1;
                 return;
             }
             Step::Rest { .. } | Step::Incomplete(_) | Step::Odd => return,
-            Step::Next(at) => pos = at,
+            Step::Next(at, said) => {
+                pos = at;
+                carry = said;
+            }
             Step::Done(end) => {
+                carry = (None, Coding::Unsaid);
                 if single {
                     return;
                 }
@@ -1830,8 +1862,9 @@ pub(crate) fn extent(d: &[u8], reply: Reply, f: &mut Fields) -> (Extent, usize, 
     }
     let (fields, layers, raw, before) = (f.0.len(), f.11.len(), f.6.len(), f.7);
     let msgs = f.5.http.len();
-    let extent = match message(d, start, (false, true, reply), f) {
-        Step::NotMessage | Step::Next(_) => Extent::NotMessage,
+    let none: Carry = (None, Coding::Unsaid);
+    let extent = match message(d, start, (false, true, reply), none, f) {
+        Step::NotMessage | Step::Next(..) => Extent::NotMessage,
         Step::Incomplete(need) => Extent::More(need),
         Step::Done(end) if end > d.len() => Extent::More(Need::Bytes(end - start)),
         Step::Done(end) => Extent::Complete(end),
@@ -1858,9 +1891,13 @@ pub(crate) fn extent(d: &[u8], reply: Reply, f: &mut Fields) -> (Extent, usize, 
             f.note_line("(http.odd)", String::new);
             f.7.differs = true;
             let mut pos = start;
+            let mut said = none;
             let end = loop {
-                match message(d, pos, (false, false, reply), f) {
-                    Step::Next(at) => pos = at,
+                match message(d, pos, (false, false, reply), said, f) {
+                    Step::Next(at, now) => {
+                        pos = at;
+                        said = now;
+                    }
                     Step::Done(end) => break end.min(d.len()),
                     _ => break d.len(),
                 }

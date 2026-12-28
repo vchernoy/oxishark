@@ -10,6 +10,8 @@ either, but 4.0 has no such limit: most of its TCP lines are marked.
   packet_list.py [name]    only captures whose name contains this
 """
 
+import base64
+import functools
 import glob
 import gzip
 import os
@@ -49,13 +51,14 @@ def checksum(data):
 class Pcap:
     """Ethernet and IPv4 packets between a client and a server, one millisecond apart."""
 
-    def __init__(self):
+    def __init__(self, snaplen=65535):
+        self.snaplen = snaplen
         self.out = bytearray(struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
         self.packets = 0
 
-    def ip(self, proto, payload, back=False):
+    def ip(self, proto, payload, back=False, ttl=64):
         ends = b"\x0a\0\0\2\x0a\0\0\1" if back else b"\x0a\0\0\1\x0a\0\0\2"
-        head = struct.pack("!BBHHHBBH", 0x45, 0, 20 + len(payload), 1, 0, 64, proto, 0) + ends
+        head = struct.pack("!BBHHHBBH", 0x45, 0, 20 + len(payload), 1, 0, ttl, proto, 0) + ends
         head = head[:10] + struct.pack("!H", checksum(head)) + head[12:]
         self.frame(bytes.fromhex("0200000000020200000000010800") + head + payload)
 
@@ -69,7 +72,8 @@ class Pcap:
 
     def frame(self, frame):
         when = divmod(self.packets, 1000)
-        self.out += struct.pack("<4I", 1 + when[0], when[1] * 1000, len(frame), len(frame)) + frame
+        kept = frame[: self.snaplen]
+        self.out += struct.pack("<4I", 1 + when[0], when[1] * 1000, len(kept), len(frame)) + kept
         self.packets += 1
 
     def udp(self, port, data, client=None, answer=True):
@@ -78,6 +82,12 @@ class Pcap:
             if back and not answer:
                 return
             self.ip(17, struct.pack("!4H", *ports, 8 + len(data), 0) + data, back)
+
+    def segment(self, client, back, flags, seq, ack, data=b"", window=8192):
+        """One segment between `client` and port 80."""
+        ports = (80, client) if back else (client, 80)
+        flags |= 0x5000
+        self.ip(6, struct.pack("!HHIIHHHH", *ports, seq, ack, flags, window, 0, 0) + data, back)
 
     def tcp(self, port, *messages, client=None):
         """A conversation: `messages` are pairs of the sender ("c" or "s") and its data."""
@@ -311,6 +321,136 @@ def neighbors():
     return bytes(pcap.out)
 
 
+def accurate_ecn(pcap):
+    """The flags AE, CWR and ECE are a counter when both ends of a conversation agree on it."""
+    client = 42000
+    for offer in (7, 6, 0):
+        for answer in range(8):
+            client += 1
+            pcap.segment(client, False, 2 | offer << 6, 100, 0)
+            pcap.segment(client, True, 0x12 | answer << 6, 900, 101)
+            for count in range(8):
+                pcap.segment(
+                    client,
+                    count % 2 == 1,
+                    0x10 | count << 6,
+                    *((901, 101), (101, 901))[count % 2 == 0],
+                )
+            pcap.segment(client, False, 0x18 | 5 << 6, 101, 901, b"GET / HTTP/1.1\r\n\r\n")
+            pcap.segment(client, True, 0x11 | 2 << 6, 901, 119)
+
+
+def closed_windows(pcap):
+    """Probes of a closed window with the first byte of a message, and with one in its middle."""
+    answer = b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nabcdefghi"
+    for client, sent in ((43001, 0), (43002, 20)):
+        pcap.segment(client, False, 2, 100, 0)
+        pcap.segment(client, True, 0x12, 900, 101)
+        pcap.segment(client, False, 0x18, 101, 901, b"GET / HTTP/1.1\r\n\r\n")
+        if sent:
+            pcap.segment(client, True, 0x18, 901, 119, answer[:sent])
+        for _ in range(4):
+            pcap.segment(client, False, 0x10, 119, 901 + sent, window=0)
+            pcap.segment(client, True, 0x10, 901 + sent, 119, answer[sent : sent + 1])
+        pcap.segment(client, False, 0x10, 119, 901 + sent)
+        pcap.segment(client, True, 0x18, 901 + sent, 119, answer[sent:])
+
+
+def details():
+    """Values that are written in another way than their fields, and layers that come twice."""
+    pcap = Pcap()
+    ping = b"\x08\0\0\0\0\x07\0\x01" + bytes(range(40))
+    ping = ping[:2] + struct.pack("!H", checksum(ping)) + ping[4:]
+    for outer, inner in ((255, 64), (64, 3)):
+        inside = Pcap()
+        inside.ip(1, ping, ttl=inner)
+        packet = bytes(inside.out)[24 + 16 + 14 :]
+        pcap.ip(4, packet, ttl=outer)
+        pcap.ip(47, b"\0\0\x08\0" + packet, ttl=outer)
+    boot = b"\x01\x01\x06\0%s" + bytes(228) + bytes.fromhex("63825363 350103 ff")
+    for transaction in (0, 1, 0xABC, 0x0A1B2C3D, 0xA1B2C3D4):
+        for ports in ((68, 67), (68, 4011), (4011, 68)):
+            data = boot % struct.pack("!I", transaction)
+            pcap.udp(ports[1], data, client=ports[0], answer=False)
+    for scheme in (b"NTLM", b"Negotiate"):
+        for kind in (1, 2):
+            token = base64.b64encode(b"NTLMSSP\0" + struct.pack("<I", kind) + bytes(40))
+            line = (
+                b"GET / HTTP/1.1\r\nAuthorization"
+                if kind == 1
+                else b"HTTP/1.1 401 No\r\nWWW-Authenticate"
+            )
+            head = b"%s: %s %s\r\nContent-Length: 0\r\n\r\n" % (line, scheme, token)
+            pcap.tcp(80, ("sc"[kind == 1], head))
+    question = struct.pack("!6H", 1, 0x8180, 1, 1, 0, 0) + b"\x01a\0\0\x1c\0\x01"
+    for address in ("ad000001", "0001", "ffffad000001"):
+        data = bytes.fromhex(address).rjust(16, b"\0")
+        pcap.udp(53, question + b"\xc0\x0c" + struct.pack("!HHIH", 28, 1, 5, 16) + data)
+    get = b"GET /x HTTP/1.1\r\nHost: h\r\n\r\n"
+    chunks = (
+        b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n"
+    )
+    chunks += b"2\r\n{}\r\n0\r\n\r\n"
+    for cut in range(1, 9):
+        pcap.tcp(80, ("c", get), ("s", chunks[:-cut]), ("s", chunks[-cut:]))
+    accurate_ecn(pcap)
+    closed_windows(pcap)
+    return bytes(pcap.out)
+
+
+def cut_packets(snaplen):
+    """A capture that keeps only the start of the packets."""
+    pcap = Pcap(snaplen)
+    raw = bytes.fromhex
+    hello = raw("0303") + bytes(range(32)) + raw("00 0002c02f 0100")
+    server = raw("0303") + bytes(range(32)) + raw("00 c02f 00")
+
+    def record(kind, data, version=0x303):
+        return struct.pack("!BHH", kind, version, len(data)) + data
+
+    def message(kind, data):
+        return bytes([kind]) + len(data).to_bytes(3, "big") + data
+
+    done = record(20, b"\1") + record(22, bytes(8) + bytes(range(100, 132)))
+    for port in (443, 8443, 50443):
+        for size in (20, 200, 900, 2000):
+            answer = record(22, message(2, server)) + record(22, message(11, bytes(size)))
+            answer = [answer[at : at + 1200] for at in range(0, len(answer), 1200)]
+            data = [("s", part) for part in answer]
+            data += [
+                ("c", done),
+                ("s", done),
+                ("c", record(23, bytes(size))),
+                ("s", record(23, b"x")),
+            ]
+            pcap.tcp(port, ("c", record(22, message(1, hello), 0x301)), *data)
+    get = b"GET /x HTTP/1.1\r\nHost: h\r\n\r\n"
+    for size in (5, 90, 900):
+        body = b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % size + b"a" * size
+        pcap.tcp(80, ("c", get), ("s", body), ("c", get), ("s", body))
+        pcap.udp(50100, b"\x99" * size)
+        ping = b"\x08\0\0\0\0\x07\0\x01" + b"a" * size
+        pcap.ip(1, ping[:2] + struct.pack("!H", checksum(ping + b"\0" * (size % 2))) + ping[4:])
+    for size in (0, 6):
+        # Padding, which can be what the capture lacks.
+        inside = Pcap()
+        inside.ip(17, struct.pack("!4H", 50100, 50101, 8 + size, 0) + b"\x99" * size)
+        pcap.frame(bytes(inside.out)[40:].ljust(60, b"\0") + b"\1\2\3\4")
+    return bytes(pcap.out)
+
+
+def shortened(path, snaplen):
+    """What `editcap -s` makes of a capture (little-endian pcap)."""
+    data = Path(f"{ROOT}/{path}").read_bytes()
+    out, at = bytearray(data[:24]), 24
+    while at < len(data):
+        seconds, part, kept, length = struct.unpack_from("<4I", data, at)
+        out += struct.pack("<4I", seconds, part, min(kept, snaplen), length)
+        out += data[at + 16 : at + 16 + min(kept, snaplen)]
+        at += 16 + kept
+    return bytes(out)
+
+
 def many_conversations():
     """More conversations at once than `FLOWS`, so that some are forgotten and come again."""
     pcap = Pcap()
@@ -445,11 +585,22 @@ def captures():
     yield "neighbors", neighbors
     yield "other protocols", other_protocols
     yield "first bytes", lambda: first_bytes(1)
+    yield "details", details
+    for snaplen in (48, 60, 100, 256, 700):
+        yield f"cut to {snaplen}", functools.partial(cut_packets, snaplen)
+        for path in ORDINARY_TCP:
+            make = functools.partial(shortened, path, snaplen)
+            yield f"{os.path.basename(path)} cut to {snaplen}", make
 
 
 def lines(exe, data, env, args):
     done = subprocess.run([exe, *args], input=data, env=env, capture_output=True, check=False)
     return done.stdout.split(b"\n")
+
+
+def quirk(line, release):
+    """4.6.4 takes many pings for those of a tool for measurements, and 4.6.10 does not."""
+    return release == "4.6.4" and b"HiPerConTracer" in line
 
 
 def compare(name, make, env):
@@ -466,6 +617,7 @@ def compare(name, make, env):
         if len(want) != len(got):
             return name, 0, 0, [(args, len(want), len(got))]
         wrong = [(args, a, b) for a, b in zip(want, got, strict=True) if a != b and MARK not in b]
+        wrong = [pair for pair in wrong if not quirk(pair[1], env["OXISHARK_COMPAT"])]
         if wrong:
             return name, 0, 0, wrong
         if args is runs[0]:
