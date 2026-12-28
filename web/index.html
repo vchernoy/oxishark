@@ -373,6 +373,17 @@
     <div id="time-reference" class="bar" hidden>
       <span id="reference-label" role="status"></span>
       <button id="reset-reference">Reset time reference</button>
+      <details id="clock">
+        <summary>Align clock</summary>
+        <form id="align-clock" class="bar">
+          <label for="clock-target">Reference frame in UTC</label>
+          <input id="clock-target" type="text" size="31" spellcheck="false" autocomplete="off"
+                 placeholder="2026-01-01T08:00:00Z" aria-describedby="clock-error">
+          <button type="submit">Apply UTC</button>
+          <span id="clock-error" role="alert"></span>
+        </form>
+      </details>
+      <button id="relative-clock" hidden>Show Δt</button>
     </div>
     <div id="head"><div id="headrow"></div></div>
     <div id="viewport" aria-keyshortcuts="f" aria-label="Packets. Press F to focus the filter or Enter for details." tabindex="0"><div id="spacer"><div id="rows"></div></div></div>

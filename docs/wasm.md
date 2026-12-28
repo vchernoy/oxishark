@@ -580,6 +580,15 @@ with a short list. Choosing a different time format in Summary opens All fields.
   and its original timestamp. A dash means the packet has no verified timestamp.
   Filtering out the reference frame keeps the same zero. **Reset time reference** or opening a
   capture clears it. The offset is display-only and never enters saved layouts, CSV, JSON or packet exports.
+- **Align clock** (optional). After setting a reference, open **Align clock** and enter the UTC
+  date and time that frame should show, for example `2026-01-01T08:00:00.123456789Z`. The final
+  `Z` is required. Omit the fraction or use one to nine digits. **Apply UTC** adds the difference
+  between the target and the original frame time to each displayed timestamp. The banner shows
+  the file, reference frame, original epoch, signed offset and target. **Aligned UTC** replaces
+  the signed display. A dash also covers results outside years 0000–9999. **Show Δt** returns to
+  offsets from the same frame. To compare two clocks, open the files in separate tabs and assign
+  the same UTC time to corresponding frames. This constant offset does not correct clock drift,
+  change filter results or alter exports. Changing your local time zone does not adjust the offset.
 - **Time format.** The time column (`frame.time_epoch`) defaults to nine fractional digits. Choose
   `e` to use each packet's recorded precision or `r` for seconds since the first timestamp.
   `d` measures time since the preceding packet, including hidden packets. `dd` uses the preceding
