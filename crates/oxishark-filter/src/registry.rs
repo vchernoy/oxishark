@@ -3312,6 +3312,16 @@ static FIELDS: &[FieldDef] = &[
         source: Source::Direct("ah.length"),
     },
     FieldDef {
+        name: "ah.reserved",
+        ty: FieldType::Str,
+        source: Source::Direct("ah.reserved"),
+    },
+    FieldDef {
+        name: "ah.icv",
+        ty: FieldType::Str,
+        source: Source::Direct("ah.icv"),
+    },
+    FieldDef {
         name: "ah.spi",
         ty: FieldType::Uint(32),
         source: Source::Direct("ah.spi"),
