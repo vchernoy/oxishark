@@ -15,7 +15,63 @@ const blobs = {
   tls: "ce1f97a6c05ab6c528db4d35be77dd9419bbafd6",
 };
 
+// Start with a fresh profile and follow the actual README link. The sample
+// must already be bundled, even when the docs and analyzer run on localhost.
+const exerciseLink = 'main a[href="../index.html?exercise=nxdomain"]';
+async function checkDnsVisit(browser, base, root) {
+  const page = await browser.newPage();
+  const errors = [];
+  page.on("pageerror", e => errors.push(e.message));
+  page.on("request", request => {
+    const url = new URL(request.url());
+    if (url.origin !== new URL(base).origin || url.pathname.endsWith(".pcap")) errors.push(url.href);
+  });
+  const frames = expected => page.waitForFunction(want => {
+    const rows = document.querySelectorAll("#rows .r");
+    return rows.length === want.length && want.every((id, i) => rows[i].firstChild.textContent === String(id));
+  }, expected);
+  try {
+    await page.goto(base + "docs/index.html");
+    await page.locator(exerciseLink).press("Enter");
+    await page.waitForURL(base + "index.html?exercise=nxdomain");
+    assert.equal(await page.locator("body.viewer").count(), 0);
+    await page.getByRole("button", { name: "Start DNS errors", exact: true }).press("Enter");
+    await page.getByRole("button", { name: "Apply · NXDOMAIN replies", exact: true }).press("Enter");
+    await frames([4, 8, 16]);
+    await page.locator("#exercise-solution > summary").press("Enter");
+    await page.waitForSelector("#exercise-cli");
+    assert.equal(await page.textContent("#exercise-file"), "nxdomain.pcap");
+
+    // Execute only fixed arguments. Never run shell text from the page.
+    const args = ["-Y", "dns.flags.rcode == 3 && dns.flags.response == 1", "-T", "fields",
+      "-E", "header=y", "-E", "separator=/t", "-E", "occurrence=a", "-E", "aggregator=|",
+      "-E", "quote=n", "-e", "frame.number"];
+    assert.equal(await page.textContent("#exercise-cli"),
+      ["oxishark", "-r", "CAPTURE.pcap", ...args].map(arg => `'${arg}'`).join(" "));
+    const output = execFileSync(join(root, "target/release/oxishark"),
+      ["-r", "web/examples/nxdomain.pcap", ...args], { cwd: root, encoding: "utf8" });
+    assert.deepEqual(output.trimEnd().split(/\r?\n/), ["frame.number", "4", "8", "16"]);
+
+    await page.locator("#exercise-solution > summary").press("Enter");
+    await page.click("#clear-filter");
+    await page.waitForFunction(() => document.querySelector("#displayed").textContent === "16 of 16 displayed");
+    await page.click("#tab-alerts");
+    await page.waitForSelector("#alert-library");
+    assert.equal(await page.inputValue("#stats-scope-choice"), "whole");
+    assert.match(await page.textContent("#alert-library > summary"), /3 built-in, 0 example/);
+    assert.equal(await page.inputValue("#alert-custom"), "");
+    const notices = page.locator("#stats-table tbody tr");
+    assert.deepEqual(await notices.locator("td:nth-child(2)").allTextContents(), ["DNS::NXDOMAIN_Storm"]);
+    await notices.press("Enter");
+    await frames([3, 4, 7, 8, 15, 16]);
+    assert.deepEqual(errors, []);
+  } finally {
+    await page.close();
+  }
+}
+
 export async function checkTaskGuides(browser, base, root) {
+  await checkDnsVisit(browser, base, root);
   const page = await browser.newPage({ javaScriptEnabled: false });
   const external = [];
   await page.route("**/*", route => {
@@ -25,6 +81,11 @@ export async function checkTaskGuides(browser, base, root) {
     return route.abort();
   });
   try {
+    for (const doc of ["index", "wasm", "guide-nxdomain"]) {
+      await page.goto(base + "docs/" + doc + ".html");
+      assert.equal(await page.locator(exerciseLink).count(), 1, doc);
+      if (doc === "index") assert.equal(await page.locator('main a[href="../examples/nxdomain.pcap"]').count(), 1);
+    }
     for (const [guide, id, rows, field] of [
       ["guide-nxdomain", "nxdomain", dns, "dns.qry.name"],
       ["guide-tls-sni", "tls", tls, "tls.handshake.extensions_server_name"],
