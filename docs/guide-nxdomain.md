@@ -1,8 +1,10 @@
 # Find DNS replies for names that do not exist
 
-Which queries failed because the name did not exist? Choose **DNS errors**
-in the analyzer or download [nxdomain.pcap](../web/examples/nxdomain.pcap).
-In **Packets**, apply `dns.flags.rcode == 3 && dns.flags.response == 1`.
+Which queries failed because the name did not exist?
+[Open the built-in DNS errors exercise](https://oxishark.org/?exercise=nxdomain).
+Choose **Start DNS errors**, then **Apply · NXDOMAIN replies**. The exercise applies
+`dns.flags.rcode == 3 && dns.flags.response == 1` to the 16 packets.
+Open **Explain the answer** to jump to a reply or see the CLI command for its selection.
 
 | Reply frame | Query frame | Requested name |
 | --- | --- | --- |
@@ -16,8 +18,9 @@ with no answers, a server failure and a refusal have different codes.
 
 ## Reproduce the packet list
 
-From the repository root with the tools on PATH, print the reply frame
-and name. For a separate download, replace the capture path in each command.
+The exercise command prints frame numbers. To include the names too, run the command
+below from the repository root with the tools on PATH. For a separate download, save
+[nxdomain.pcap](../web/examples/nxdomain.pcap) and replace the capture path in each command.
 
 ```sh
 oxishark -r web/examples/nxdomain.pcap -Y 'dns.flags.rcode == 3 && dns.flags.response == 1' -T fields -E separator=, -e frame.number -e dns.qry.name
@@ -40,6 +43,7 @@ Try `dns.flags.response == 0`. **Whole input** still counts the replies.
 **Frames matching the filter** recomputes the logs from requests alone,
 so the notice disappears. The command above uses the whole capture.
 The low threshold helps demonstrate the rule on a short trace. A typo
-or a misconfigured search domain can also trigger it.
+or a misconfigured search domain can also trigger it. Check the names and the client’s
+configuration before treating this as an incident.
 
 Next, [export the three replies as JSON](guide-json.md).

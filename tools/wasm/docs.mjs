@@ -1,7 +1,7 @@
 // Build static pages only. No Markdown renderer or external resources in the browser.
 import { copyFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path/posix";
-import { getExercise } from "../../web/exercises.mjs";
+import { exerciseFromSearch, getExercise } from "../../web/exercises.mjs";
 import { Marked } from "marked";
 import { escape, navigation } from "./docs-navigation.mjs";
 import { topicIndex } from "./docs-topic-index.mjs";
@@ -20,6 +20,15 @@ const contents = navigation([...pages].slice(1).map(([path, output]) => [output,
 // capture URL is passed to the analyzer.
 const downloads = new Set();
 function link(source, href) {
+  // GitHub needs a public URL. A generated guide should open its own build,
+  // including when the whole site is served locally without Internet access.
+  if (href.startsWith("https://oxishark.org/?exercise=")) {
+    const lesson = exerciseFromSearch(href.slice("https://oxishark.org/".length));
+    if (!lesson) throw Error(`${source}: invalid exercise URL ${href}`);
+    return "../index.html?exercise=" + lesson.id;
+  }
+  const rawExamples = "https://raw.githubusercontent.com/vchernoy/oxishark/main/web/examples/";
+  if (href.startsWith(rawExamples)) href = "../web/examples/" + href.slice(rawExamples.length);
   if (href.startsWith("../web/examples/")) {
     const id = /^\.\.\/web\/examples\/([a-z]+)\.pcap$/.exec(href)?.[1];
     const example = getExercise(id);
@@ -115,6 +124,7 @@ for (const [source, html] of files) {
   for (const [, href] of html.matchAll(/<a [^>]*href="([^"]+)"/g)) {
     if (/^https?:/.test(href) || href.startsWith("pkg/")) continue;
     const [relative, anchor] = href.split("#");
+    if (href.startsWith("../index.html?") && exerciseFromSearch(href.slice("../index.html".length))) continue;
     const target = relative ? join(dirname(source), relative) : source;
     if (downloads.has(target) && !anchor) {
       if (!readFileSync("web/" + target).length) throw Error(`empty example: ${target}`);
