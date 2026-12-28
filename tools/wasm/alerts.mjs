@@ -360,6 +360,53 @@ async function checkLibrary(page, file) {
   console.log(`[${browserName}] library: 3 built-in + 16 example rules, hints first, Edit copies and the original stays`);
 }
 
+async function checkListReplacement(page) {
+  // Replace a matching list twice. Control both reads so the first
+  // replacement must not publish a temporary result or a stale download.
+  const pick = (net) => page.setInputFiles("#alert-lists", { name: "nets.txt", mimeType: "text/plain", buffer: Buffer.from(net + "\n") });
+  await page.evaluate(() => {
+    const input = document.getElementById("alert-lists");
+    function delay() {
+      const file = input.files[0];
+      const read = file.arrayBuffer.bind(file);
+      file.arrayBuffer = async () => {
+        const bytes = await read();
+        await new Promise(resolve => { window.finishList = resolve; });
+        return bytes;
+      };
+    }
+    input.addEventListener("change", delay, { capture: true });
+  });
+  const finish = async () => {
+    await page.waitForFunction(() => window.finishList !== undefined);
+    await page.evaluate(() => { window.finishList(); delete window.finishList; });
+  };
+  await pick("0.0.0.0/0");
+  const pending = async () => {
+    assert.equal(await page.locator("#alert-results, #notice-download, #log-cli").count(), 0, "no evidence while replacing lists");
+    assert.match(await page.textContent("#stats-note"), /Reading rule lists/);
+  };
+  await pending();
+  await pick("127.0.0.1");
+  await finish();
+  await page.waitForFunction(() => window.finishList !== undefined);
+  await pending();
+  await page.click("#tab-connections");
+  await page.waitForSelector("#log-cli code");
+  await page.click("#tab-alerts");
+  await pending();
+  await page.click("#tab-connections");
+  const command = await page.textContent("#log-cli code");
+  await finish();
+  assert.equal(await page.textContent("#log-cli code"), command, "list completion leaves Connections alone");
+  await page.click("#tab-alerts");
+  await page.waitForSelector("#notice-download");
+  assert.ok(!(await rowsOf(page)).some(([n]) => n === "My::Listed"), "only the final list is active");
+  const log = await downloaded(page);
+  assert.match(log, /Scan::Port_Scan/);
+  assert.doesNotMatch(log, /My::Listed/);
+}
+
 /** Alerts over alerts: "combined" opens what is behind them, a list file is picked, a missing rule is named. */
 async function checkCombined(page, file) {
   await open(page, file);
@@ -384,6 +431,7 @@ async function checkCombined(page, file) {
   assert.equal(await page.inputValue("#alert-custom"), over + listed, "typed text is kept");
   assert.equal(await page.$(".alert-list-errors"), null);
   assert.ok((await rowsOf(page)).some(([n]) => n === "My::Listed"), "the rule with a list fires");
+  await checkListReplacement(page);
   await page.fill("#alert-custom", over);
   await redrawn(page, () => page.click("#alert-apply"));
   const button = "#stats-table tbody .alert-parts";
