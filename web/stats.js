@@ -11,6 +11,9 @@
 
 import { MORE_STATS, drawMore, moreSpec } from "./more-stats.mjs";
 import { drawProblems } from "./problems.mjs";
+import { connectionView, logView, noticeView, HISTORY_COL, NOTE_COL, STATE_COL } from "./log-views.mjs";
+
+export { connectionView, logView, noticeView };
 
 const SVG = "http://www.w3.org/2000/svg";
 const SHOW = 500; // rows drawn at first, and added by each "show more"
@@ -32,12 +35,6 @@ const svg = (tag, attrs = {}, ...kids) => {
   e.append(...kids);
   return e;
 };
-
-// Connections tab (conn.log). Cells come from Rust in the order of Zeek's #fields line.
-const F = { ts: 0, orig_h: 2, orig_p: 3, resp_h: 4, resp_p: 5, proto: 6, service: 7, duration: 8, orig_bytes: 9, resp_bytes: 10, state: 11, history: 15, orig_pkts: 16, resp_pkts: 18 };
-const CONN_COLUMNS = ["Start (s)", "Originator", "Responder", "Proto", "Service", "Duration (s)", "Bytes →", "Bytes ←", "Packets →", "Packets ←", "State", "History"];
-const STATE_COL = 10;
-const HISTORY_COL = 11;
 
 /** What each conn_state means, from Zeek's conn.log documentation, and how it is coloured. */
 export const STATES = {
@@ -62,56 +59,6 @@ export const HISTORY = {
   c: "bad checksum", g: "content gap", t: "retransmitted payload", w: "zero window",
   i: "inconsistent packet (SYN and RST)", q: "multi-flag packet (SYN and FIN, or SYN and RST)", "^": "direction flipped",
 };
-
-const hostPort = (h, p, proto) => (proto === "tcp" || proto === "udp" ? (h.includes(":") ? `[${h}]:${p}` : `${h}:${p}`) : h);
-
-const NUMERIC = new Set(["count", "int", "port", "time", "interval", "double"]);
-
-/**
- * The table shown for a protocol log of a conn result (`data.logs[i]`): Zeek's columns and cells,
- * sort keys for the numeric columns (an unset `-` sorts first).
- */
-export function logView(log) {
-  const numeric = log.types.map((t) => NUMERIC.has(t));
-  const keys = log.rows.map((r) => r.map((v, c) => (numeric[c] ? (v === "-" ? -Infinity : Number(v)) : null)));
-  return { columns: log.fields, rows: log.rows, keys };
-}
-
-/** Columns of the Alerts table: [title, notice.log column, numeric]. */
-const NOTICE_COLUMNS = [["Time", "ts", true], ["Alert", "note", false], ["Message", "msg", false], ["Detail", "sub", false],
-  ["Source", "src", false], ["Destination", "dst", false], ["Port", "p", true], ["Count", "n", true]];
-
-/** The table shown for an Alerts result: the chosen notice.log columns and the rows counted. */
-export function noticeView(data) {
-  const at = NOTICE_COLUMNS.map(([, name]) => data.fields.indexOf(name));
-  const rows = data.rows.map((r, i) => [...at.map((c) => r[c]), String(data.triggers[i])]);
-  const keys = rows.map((r) => r.map((v, c) => (c === at.length || NOTICE_COLUMNS[c]?.[2] ? (v === "-" ? -Infinity : Number(v)) : null)));
-  return { columns: [...NOTICE_COLUMNS.map(([t]) => t), "Rows"], rows, keys };
-}
-
-/** The table shown for a conn result: columns, display rows and sort keys (null: sort as text). */
-export function connectionView(data, epoch) {
-  const origin = Number(epoch) || 0;
-  const n = (v) => (v === "-" ? null : Number(v));
-  const rows = [];
-  const keys = [];
-  for (const c of data.rows) {
-    const start = Number(c[F.ts]) - origin;
-    const kind = c[F.proto] === "icmp" ? ` (type ${c[F.orig_p]}/${c[F.resp_p]})` : "";
-    rows.push([
-      origin ? start.toFixed(6) : c[F.ts],
-      hostPort(c[F.orig_h], c[F.orig_p], c[F.proto]),
-      hostPort(c[F.resp_h], c[F.resp_p], c[F.proto]),
-      c[F.proto] + kind, c[F.service], c[F.duration], c[F.orig_bytes], c[F.resp_bytes],
-      c[F.orig_pkts], c[F.resp_pkts], c[F.state], c[F.history],
-    ]);
-    keys.push([
-      origin ? start : Number(c[F.ts]), null, null, null, null, n(c[F.duration]) ?? 0,
-      n(c[F.orig_bytes]) ?? 0, n(c[F.resp_bytes]) ?? 0, n(c[F.orig_pkts]), n(c[F.resp_pkts]), null, null,
-    ]);
-  }
-  return { columns: CONN_COLUMNS, rows, keys };
-}
 
 function stateBadge(state) {
   const [tone, meaning] = STATES[state] ?? ["info", state];
@@ -767,7 +714,6 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
       return;
     }
     const view = noticeView(result);
-    const noteAt = NOTICE_COLUMNS.findIndex(([, name]) => name === "note");
     note.textContent = result.rows.length ? `${result.rows.length.toLocaleString("en-US")} alerts from ${shown.data.rows.length.toLocaleString("en-US")} connections in ${time}` : "No alerts.";
     if (incomplete) note.textContent += " Capture or analysis may be incomplete.";
     if (result.remark) note.textContent += ` Note: ${result.remark}.`;
@@ -785,7 +731,7 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
       }
       view.rows[i].forEach((v, c) => tr.append(el("td", { textContent: v, className: view.keys[i][c] !== null ? "num" : "" })));
       tbody.append(tr);
-      if (result.parts[i]) tr.children[noteAt]?.append(" ", behind(result, view, i, tr));
+      if (result.parts[i]) tr.children[NOTE_COL]?.append(" ", behind(result, view, i, tr));
     }
     tbody.addEventListener("click", (e) => { const r = e.target.closest("tr"); if (r?.dataset.filter && !e.target.closest("button")) select(r.dataset.filter); });
     tbody.addEventListener("keydown", (e) => {
