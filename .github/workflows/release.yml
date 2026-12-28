@@ -116,7 +116,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - name: Install the musl C toolchain (bundled libzstd is C)
@@ -222,7 +222,7 @@ jobs:
           - { os: windows-2022, dependabot_lane: 1 }
           - { os: windows-11-arm, dependabot_lane: 2 }
     steps:
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - uses: actions/download-artifact@v8
