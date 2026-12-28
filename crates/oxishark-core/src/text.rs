@@ -171,6 +171,12 @@ mod tests {
         assert!(again.is_empty() && again.capacity() >= 64);
         recycle(String::with_capacity(4096));
         assert!(take_string(1).capacity() < 4096);
+        // The pool keeps 256 strings, not more.
+        for _ in 0..300 {
+            recycle(String::with_capacity(8));
+        }
+        let kept = (0..300).filter(|_| take_string(1).capacity() >= 8).count();
+        assert_eq!(kept, 256);
         assert_eq!(decimal(0), "0");
         assert_eq!(decimal(1234), "1234");
     }
