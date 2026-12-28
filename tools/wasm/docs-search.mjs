@@ -34,6 +34,17 @@ export async function checkTopicSearch(browser, page, docsBase) {
       await input.press("Tab");
       assert.ok(await visible.locator("h2 a").first().evaluate(link => link === document.activeElement), query);
     }
+    const timestamps = page.locator('a[href="cli-reference.html#relative-timestamps"]');
+    const output = page.locator('a[href="cli-reference.html#psml-summary-xml"]');
+    await input.fill("-t");
+    assert.ok(await timestamps.isVisible());
+    assert.ok(await output.isHidden());
+    await input.fill("-T");
+    assert.ok(await output.isVisible());
+    assert.ok(await timestamps.isHidden());
+    await input.fill("-2");
+    assert.ok(await page.locator('a[href="cli-reference.html#two-pass-read-filters"]').isVisible());
+
     await input.fill("no-such-topic-974");
     assert.equal(await visible.count(), 0);
     assert.match(await page.textContent("#topic-status"), /^No matches/);
