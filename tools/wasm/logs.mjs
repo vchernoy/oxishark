@@ -35,9 +35,13 @@ export async function checkLogs(browser, base, root, oxiwatch) {
         line && !line.startsWith("#") ? [[String(i + 1), ...line.split("\t")]] : []).slice(0, 25);
       assert.deepEqual(await rows(), expected(dns));
       assert.equal(await page.textContent("#logs-picker option:checked"), "dns.log");
+      await page.locator("#logs-head button").first().click();
+      await page.waitForSelector("#logs-body tr");
+      assert.equal(await page.locator("#logs-head th").first().getAttribute("aria-sort"), "descending");
       await page.selectOption("#logs-picker", { index: 1 });
       await page.waitForSelector("#logs-body tr");
       assert.deepEqual(await rows(), expected(conn));
+      assert.equal(await page.locator("#logs-head th").first().getAttribute("aria-sort"), "ascending");
 
       await page.setInputFiles("#logs-input", [input, upload("duplicate.tsv", dns)]);
       await page.waitForFunction(() => document.getElementById("logs-status").textContent.includes("duplicate log"));
@@ -56,6 +60,28 @@ export async function checkLogs(browser, base, root, oxiwatch) {
       await page.click("#logs-next");
       await page.waitForSelector("#logs-body tr");
       assert.deepEqual(await rows(), [["33", "<b>row-25</b>", "26.0"]]);
+      // Sort from page two. Check numeric order across the page boundary,
+      // stable source lines, keyboard activation and a return to file order.
+      const time = page.locator("#logs-head th").nth(2);
+      const sourceLine = page.locator("#logs-head th").first();
+      await time.locator("button").press("Enter");
+      await page.waitForSelector("#logs-body tr");
+      assert.equal(await time.getAttribute("aria-sort"), "ascending");
+      assert.deepEqual(await rows(), expected(snapshot));
+      await time.locator("button").press("Enter");
+      await page.waitForSelector("#logs-body tr");
+      assert.equal(await time.getAttribute("aria-sort"), "descending");
+      assert.deepEqual((await rows()).map(r => r[0]), Array.from({ length: 25 }, (_, i) => String(33 - i)));
+      await page.click("#logs-next");
+      await page.waitForSelector("#logs-body tr");
+      assert.deepEqual(await rows(), [["8", "<b>row-0</b>", "1.0"]]);
+      await sourceLine.locator("button").click();
+      await page.waitForSelector("#logs-body tr");
+      assert.deepEqual(await rows(), expected(snapshot));
+      assert.equal(await sourceLine.getAttribute("aria-sort"), "ascending");
+      assert.equal(await time.getAttribute("aria-sort"), null);
+      await time.locator("button").click();
+      await page.waitForSelector("#logs-body tr");
       await page.selectOption("#logs-field", { label: "ts" });
       await page.fill("#logs-query", "row-2<");
       await page.press("#logs-query", "Enter");
@@ -64,6 +90,7 @@ export async function checkLogs(browser, base, root, oxiwatch) {
       await page.press("#logs-query", "Enter");
       await page.waitForSelector("#logs-body tr");
       assert.deepEqual(await rows(), [["10", "<b>row-2</b>", "3.0"]]);
+      assert.equal(await time.getAttribute("aria-sort"), "ascending");
       if (url === base) {
         const [download] = await Promise.all([page.waitForEvent("download"), page.click("#logs-download")]);
         assert.deepEqual(readFileSync(await download.path()), snapshot);

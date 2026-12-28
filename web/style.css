@@ -176,8 +176,8 @@ main [hidden] { display: none !important; }
 #stats td.num { text-align: right; }
 #stats thead th { position: sticky; top: 0; background: #e5e7eb; z-index: 1; }
 #stats th button { font: inherit; font-weight: 600; background: none; border: 0; padding: 0; cursor: pointer; color: inherit; }
-#stats th[aria-sort=ascending] button::after { content: " \25B2"; }
-#stats th[aria-sort=descending] button::after { content: " \25BC"; }
+:is(#stats, #logs) th[aria-sort=ascending] button::after { content: " \25B2"; }
+:is(#stats, #logs) th[aria-sort=descending] button::after { content: " \25BC"; }
 #stats tbody tr { cursor: pointer; }
 #stats .hierarchy tbody tr { cursor: default; }
 #stats .hierarchy tbody th { white-space: pre; font-weight: normal; }
@@ -527,6 +527,7 @@ main { flex-direction:column; }
 #logs th, #logs td { text-align:left; vertical-align:top; padding:4px 8px; border-bottom:1px solid var(--edge);
   white-space:pre-wrap; min-width:6em; max-width:36em; }
 #logs th { position:sticky; top:0; background:var(--surface); }
+#logs th button { font:inherit; color:inherit; background:transparent; border:1px solid var(--edge); cursor:pointer; padding:4px; max-width:100%; overflow-wrap:anywhere; }
 #logs td:first-child { color:var(--muted); }
 
 /* HTTP objects dialog (objects-ui.mjs): the table scrolls inside the dialog, which fits a 390 px phone. */

@@ -36,7 +36,8 @@ export function setupLogs($, workerURL) {
     $("logs-prev").disabled = $("logs-next").disabled = true;
     $("logs-body").replaceChildren();
     $("logs-count").textContent = "Reading…";
-    job.worker.postMessage({ type: "logs-page", id: ++request, index: picker.selectedIndex, field: job.field, query: job.query, offset });
+    job.worker.postMessage({ type: "logs-page", id: ++request, index: picker.selectedIndex, offset,
+      field: job.field, query: job.query, sort: job.sort, direction: job.direction });
   }
 
   function pick() {
@@ -45,6 +46,9 @@ export function setupLogs($, workerURL) {
     $("logs-schema").open = false;
     query.value = active.query = "";
     active.field = -1;
+    active.sort = -1;
+    active.direction = 1;
+    $("logs-scroll").scrollLeft = 0;
     field.replaceChildren(new Option("Entire row"));
     for (const [name] of log.columns) field.add(new Option(name));
     status.textContent = `File ${index + 1}: ${active.names[index]} · ${log.count} rows` +
@@ -53,13 +57,26 @@ export function setupLogs($, workerURL) {
     $("logs-fields").textContent = `Missing standard fields: ${log.missing.join(", ") || "none"}. ` +
       `Extra fields shown as text: ${extra.join(", ") || "none"}.`;
     const head = document.createElement("tr");
-    for (const [name, type] of [["Source line", "1-based"], ...log.columns]) {
+    const columns = [["Source line", "1-based"], ...log.columns];
+    columns.forEach(([name, type], i) => {
       const th = document.createElement("th");
       th.scope = "col";
-      th.textContent = name;
-      th.title = type;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = name;
+      button.title = `Sort by ${name} (${type})`;
+      const column = i - 1;
+      if (column === active.sort) th.setAttribute("aria-sort", "ascending");
+      button.addEventListener("click", () => {
+        active.direction = active.sort === column ? -active.direction : 1;
+        active.sort = column;
+        head.querySelector("[aria-sort]").removeAttribute("aria-sort");
+        th.setAttribute("aria-sort", active.direction === 1 ? "ascending" : "descending");
+        page(0);
+      });
+      th.append(button);
       head.append(th);
-    }
+    });
     $("logs-head").replaceChildren(head);
     page(0);
   }
@@ -89,7 +106,7 @@ export function setupLogs($, workerURL) {
         return tr;
       });
       $("logs-body").replaceChildren(...rows);
-      $("logs-scroll").scrollTop = $("logs-scroll").scrollLeft = 0;
+      $("logs-scroll").scrollTop = 0;
     }
   }
 
