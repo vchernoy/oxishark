@@ -618,6 +618,45 @@ fn projected_fields_preserve_values_and_order() {
     assert!(skipped, "the projection never skipped a field");
 }
 
+/// A `Fields` that is reused from frame to frame (its strings, TCP segment and lists are kept for the
+/// next frame, #767) gives what a fresh one gives, also when TCP and other frames alternate.
+#[test]
+fn a_reused_fields_equals_a_fresh_one() {
+    use oxishark_core::dissect::{Compat, Fields, dissect_into};
+
+    let files = corpus_files();
+    let captures: Vec<_> = files
+        .iter()
+        .filter_map(|(_, bytes)| read_capture(bytes).ok())
+        .collect();
+    assert!(captures.len() > 20);
+    for collect_stats in [false, true] {
+        let mut reused = Fields::default();
+        // Round robin over the captures, so that neighbouring frames come from different protocols.
+        let longest = captures.iter().map(|c| c.frames.len()).max().unwrap_or(0);
+        let mut tcp = 0;
+        let mut checked = 0;
+        for at in 0..longest.min(300) {
+            for capture in &captures {
+                let Some(frame) = capture.frames.get(at) else {
+                    continue;
+                };
+                let mut fresh = Fields::default();
+                dissect_into(frame, Compat::default(), &mut fresh, collect_stats);
+                dissect_into(frame, Compat::default(), &mut reused, collect_stats);
+                assert_eq!(
+                    reused.0, fresh.0,
+                    "frame {} stats {collect_stats}",
+                    frame.number
+                );
+                tcp += usize::from(fresh.get("tcp.srcport").is_some());
+                checked += 1;
+            }
+        }
+        assert!(tcp > 50 && checked > tcp, "{tcp} of {checked}");
+    }
+}
+
 #[test]
 fn obsolete_packet_blocks_respect_offset_and_keep_good_prefix() {
     fn block(bytes: &mut Vec<u8>, kind: u32, words: &[u32]) {

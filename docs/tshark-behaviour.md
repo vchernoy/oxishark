@@ -778,6 +778,25 @@ the request, and a plan that leaves out the request's frame needs it all the sam
 The oracle used to drop these URIs from the reference (`drop_copied_uris`); it compares them now, on all versions.
 Cases: `URI_CASES` in `tools/corpus/gen_tcp_cases.py`, `crates/oxishark-core/tests/http_request_uri.rs`.
 
+### Length and coding in front of a later start line (#1035)
+
+A header section may hold several start lines (`HTTP/1.1 200 OK`, `Content-Length: 4`, `HTTP/1.1 200 OK`, a blank line).
+The `Content-Length` and `Transfer-Encoding` lines in front of the last start line count for the last message too, on 4.2.2,
+4.4.19 and 4.6.4 alike (observed with the probes of `CARRY_CASES` in `tools/corpus/gen_tcp_cases.py`, reassembly on and off):
+
+- `200`, `Content-Length: 4`, `200`, blank line, `abcd`: the body is 4 bytes, and what follows is the next message. The code
+  of the last start line does not matter: with `304` or `100` as the last line the body is the 4 bytes as well.
+- `200`, `Transfer-Encoding: chunked`, `200`, blank line, `2\r\nab\r\n0\r\n\r\n`: the body is chunked, so the export is `ab`;
+  with `304` in front and a chunk that is cut the frame is malformed and has no object; with `304` as the last line there is no
+  body to read.
+- A `Content-Length` of the last message itself replaces one in front of it (a bad value cancels a good one, as within one
+  message; observed on 4.2.2, 4.2.6, 4.4.19, 4.6.4 and 4.6.10, case `Content-Length: x` in `CARRY_SHAPES`), and a coding is
+  chunked once any line said it.
+- The same cases with the body delivered in later segments (split at the end of the header section, inside the first chunk
+  header, and in two or more pieces) are in the corpus too. A first start line that has no body (`304`) does not make the
+  reassembly wait for chunks, so a headers-only segment ending in `304`, `Transfer-Encoding: chunked`, `200`, blank line
+  exports no (empty) object, and the data that follows is read on its own.
+
 ## Export objects: `--export-objects http,<dir>` (#50)
 
 Observed with tshark 4.2.2 (`tshark -r f.pcap -q --export-objects http,<dir>`), and identical on 4.4.7, 4.6.4 and
@@ -890,7 +909,7 @@ completes it. The next segment is read as usual.
 - Never: JSON, HTML, plain text, `multipart/form-data`, `application/x-www-form-urlencoded`, PDF, ZIP, gzip, ELF.
 
 **Known differences** (each its own issue): cut or broken JPEG, MP4, TIFF, MP3 and WAV files, a broken PNG whose body is not in the segment that ends its headers, and one with
-an `application/*` type unknown to tshark (#719); a size line that is no number at the start of a chunked body. A header section with several start lines (`HTTP/1.1 304 NM`, `Transfer-Encoding: chunked`, `HTTP/1.1 200 OK`, a blank line) takes the length or coding of the lines in front of the last start line for the last message on tshark (with reassembly on, `Content-Length: 4` in front of the second start line ends the body at 4 bytes, `chunked` makes the body chunked and a cut chunk malformed); oxishark reads the last message on its own, which is the one object left of `tcp_cases.pcap` on 4.2.2 (`object604`) and shows in the fields with reassembly on (#1035). On 4.6.4 `tcp_cases.pcap` differs in more objects (a second message in the frame that completes a reassembly is also exported there, as `object2362(1)`, and the names `a(N)` shift behind it, #1036). On the repository captures and the cases
+an `application/*` type unknown to tshark (#719); a size line that is no number at the start of a chunked body. On 4.6.4 `tcp_cases.pcap` differs in more objects (a second message in the frame that completes a reassembly is also exported there, as `object2362(1)`, and the names `a(N)` shift behind it, #1036). On the repository captures and the cases
 above the files are identical, and on the seeded corpora of `gen_reasm.py` (one of 7,000 files differs), `gen_overlap.py`, `gen_detect.py`
 and `gen_http_header.py` too; the differences looked at on `gen_http.py` and `gen_http_zeek.py --random` are odd requests and cases of
 those issues.
@@ -2910,8 +2929,32 @@ the header. On 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10, `-Y ah` first
 matches with two AH bytes captured. Both `ah.next_header` and `ah.length`
 appear then. `ah.spi` appears at eight bytes as eight hexadecimal digits
 after `0x`. `ah.sequence` appears at twelve as unsigned decimal, including
-4294967295. The same bytes after protocol 253 do not match. The CLI
-reports the four numeric fields only.
+4294967295. The same bytes after protocol 253 do not match.
+
+### What the header protects (#1061)
+
+`python3 tools/oracle/ah_chain.py` puts ICMP or ICMPv6, UDP, TCP, an unknown protocol and
+nothing behind headers of 1, 2, 3, 4, 7 and 255 length units, behind two or three headers in a
+row, and cuts every frame at every byte on the snapshot and on the wire (tshark 4.2.2,
+4.6.4 and 4.0.17, 4.4.19, 4.6.10 alike). Observed:
+
+- The header is `(ah.length + 2) * 4` bytes. The next protocol, named by `ah.next_header`,
+  starts there and is dissected as if it followed the IP header: `frame.protocols` reads
+  `ip:ah:icmp`, a second header gives `ip:ah:ah:udp`.
+- `ah.reserved` (two bytes, `0000`) and `ah.icv` (bytes from offset 12 to the end of the header;
+  `<MISSING>` for a header of exactly twelve bytes) come with `ah.spi` and `ah.sequence`. The
+  twelve fixed bytes are always read, so a payload cut inside them is malformed (wire cut) or
+  short (snapshot cut) and shows only the fields already read; a cut inside the check value
+  shows no `ah.icv`.
+- Behind IPv6, an authentication header cut off by the end of the packet (IPv6 payload length
+  0) is malformed; behind IPv4 it selects nothing. A second header with no bytes left is
+  malformed on both.
+- A UDP length that does not fit the bytes left after the header makes the frame malformed as
+  without one. An unknown protocol with a snapshot cut at the end of the header is not a short
+  frame, and an ICMPv6 message with no byte at all after it still selects `icmpv6`.
+- An authentication header length below 1 (length 0 is 8 bytes, so it overlaps the sequence
+  number) is not covered.
+- Inside the quote of an ICMP error the header shows its fields without `ah.icv` and without the protocol behind it, as before; tshark shows both (#1112).
 
 ## ESP outer header (#285)
 
