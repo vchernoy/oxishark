@@ -9,6 +9,7 @@ import { gzipSync } from "node:zlib";
 import assert from "node:assert/strict";
 import { inflate, compression } from "../../web/compression.mjs";
 import { spawnSync } from "node:child_process";
+import { checkFieldCatalog } from "./field-catalog.mjs";
 import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -146,6 +147,8 @@ for cases in (r.flag_columns(), r.packet_columns()):
   console.log("pcapng packet options: 16 metadata columns and FCS bounds, indexed and full scans, spool and restore");
 }
 checkPacketMetadata();
+
+if (!args.length) checkFieldCatalog(root, cli, Session, JSON.parse(filter_fields()));
 
 
 // What the page does: chunks in, then the rows back. Returns { tsv, error, warning, frames }.
