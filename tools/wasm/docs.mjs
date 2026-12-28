@@ -107,7 +107,7 @@ ${csp}
 <div id="topic-search" hidden>
 <label for="topic-query">Find a guide, heading, flag or field</label>
 <input id="topic-query" type="search" maxlength="128" autocomplete="off" spellcheck="false" aria-describedby="topic-help">
-<span id="topic-help">Try tcp.stream or -Y. Tab to the results. Escape clears the search.</span>
+<span id="topic-help">Try tcp.stream or -Y. Short flags are case-sensitive (-t and -T differ). Tab to the results. Escape clears the search.</span>
 <p id="topic-status" role="status"></p>
 </div>
 <script defer src="../docs-search.js"></script>
