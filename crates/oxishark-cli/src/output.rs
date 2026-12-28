@@ -746,6 +746,17 @@ fn direct_tsv(spec: &FieldSpec<'_>, o: &Options) -> bool {
         })
 }
 
+/// A field whose values are written as stored: no layer, bit, name or frame number special case.
+fn direct_json(spec: &FieldSpec<'_>, o: &Options) -> bool {
+    !spec.name.is_empty()
+        && spec.nth.is_none()
+        && spec.bits.is_none()
+        && spec.name != "frame.number"
+        && !crate::args::is_output_protocol(spec.name)
+        && !o.hosts.applies(spec.name)
+        && !mac_resolved(o, spec.name)
+}
+
 pub(crate) fn resolve(o: &Options, compat: Compat) -> (Vec<Selector<'_>>, bool) {
     let mut seen = std::collections::HashSet::new();
     let mut plan: Vec<_> = o
@@ -759,6 +770,7 @@ pub(crate) fn resolve(o: &Options, compat: Compat) -> (Vec<Selector<'_>>, bool) 
             }
             let mut spec = field_spec(name, compat)?;
             spec.direct_tsv = direct_tsv(&spec, o);
+            spec.direct_json = direct_json(&spec, o);
             Some((name, spec))
         })
         .collect();
@@ -818,6 +830,21 @@ pub(crate) fn occurrences(values: &[String], occurrence: Occurrence) -> &[String
         Occurrence::Last => values.last_chunk::<1>().map_or(&[][..], |v| v.as_slice()),
         Occurrence::All => values,
     }
+}
+
+/// What `selected` gives for one selector.
+pub(crate) fn selected_one<'a>(
+    fr: &'a Frame<'_>,
+    dissected: &'a Fields,
+    entry: &'a Selector<'a>,
+    o: &'a Options,
+) -> Option<(&'a str, Vec<String>)> {
+    let (name, spec) = entry.as_ref()?;
+    if let Some(values) = flag_values(spec, fr, dissected) {
+        return Some((*name, values));
+    }
+    let values = selected_values(fr, dissected, spec, o);
+    Some((*name, values))
 }
 
 /// Preserve blank columns for duplicate selectors in TSV, omit them in JSON.

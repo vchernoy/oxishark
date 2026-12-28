@@ -1,11 +1,77 @@
 //! Streaming JSON and Elasticsearch bulk output for explicit field lists.
+use crate::args::Occurrence;
 use crate::args::Options;
-use crate::output::{Selector, selected};
+use crate::output::Selector;
 use oxishark_core::{Compat, Fields, Frame};
 use std::io::Write as _;
 
+#[cfg(test)]
 fn date(seconds: u64, offset: i32) -> String {
     crate::calendar::date(seconds, offset, false)
+}
+
+/// `1970-01-01` as `calendar::date` writes it, without building a string for each packet.
+struct Day(i128, i128, i128);
+
+impl Day {
+    fn new(seconds: u64, offset: i32) -> Self {
+        let (y, m, d, _) = crate::calendar::parts(seconds, offset);
+        Self(y, m, d)
+    }
+}
+
+impl std::fmt::Display for Day {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:04}-{:02}-{:02}", self.0, self.1, self.2)
+    }
+}
+
+/// One field of the layers object: its name and the array of its values. `false` when there is
+/// none, as then nothing is written. `any`: a field came before.
+fn field(
+    out: &mut Vec<u8>,
+    ek: bool,
+    name: &str,
+    items: &mut dyn Iterator<Item = &str>,
+    any: bool,
+) -> bool {
+    let Some(first) = items.next() else {
+        return false;
+    };
+    if any {
+        out.push(b',');
+    }
+    if ek {
+        if name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'_')
+        {
+            out.push(b'"');
+            out.extend(name.bytes().map(|b| if b == b'.' { b'_' } else { b }));
+            out.push(b'"');
+        } else {
+            string(out, &name.replace('.', "_"));
+        }
+        out.extend(b":[");
+    } else {
+        out.extend(b"\n        ");
+        string(out, name);
+        out.extend(b": [");
+    }
+    for (i, value) in std::iter::once(first).chain(items).enumerate() {
+        if i > 0 {
+            out.push(b',');
+        }
+        if !ek {
+            out.extend(b"\n          ");
+        }
+        string(out, value);
+    }
+    if !ek {
+        out.extend(b"\n        ");
+    }
+    out.push(b']');
+    true
 }
 
 pub(crate) fn string(out: &mut Vec<u8>, text: &str) {
@@ -79,7 +145,7 @@ pub(crate) fn packet(
 ) -> Result<(), std::process::ExitCode> {
     let ek = opts.format.as_deref() == Some("ek");
     let typed = matches!(compat, Compat::V40 | Compat::V42 | Compat::V44);
-    let day = date(fr.ts_sec, opts.index_offset.unwrap_or_default());
+    let day = Day::new(fr.ts_sec, opts.index_offset.unwrap_or_default());
     if ek {
         let _ = write!(out, r#"{{"index":{{"_index":"packets-{day}""#);
         if typed {
@@ -129,36 +195,33 @@ pub(crate) fn packet(
         return Ok(());
     }
     let mut any = false;
-    for (name, values) in selected(fr, fields, selectors, opts).flatten() {
-        if values.is_empty() {
+    for entry in selectors {
+        let Some((name, spec)) = entry else {
+            continue;
+        };
+        if spec.direct_json {
+            // The stored values, as they are: no copy of them.
+            let mut values = oxishark_core::table::output_values(fields, spec.name);
+            let (first, last);
+            let items: &mut dyn Iterator<Item = &str> = match opts.occurrence {
+                Occurrence::All => &mut values,
+                Occurrence::First => {
+                    first = values.next();
+                    &mut first.into_iter()
+                }
+                Occurrence::Last => {
+                    last = values.last();
+                    &mut last.into_iter()
+                }
+            };
+            any |= field(out, ek, name, items, any);
             continue;
         }
-        if any {
-            out.push(b',');
-        }
-        any = true;
-        if ek {
-            string(out, &name.replace('.', "_"));
-            out.extend(b":[");
-        } else {
-            out.extend(b"\n        ");
-            string(out, name);
-            out.extend(b": [");
-        }
+        let Some((_, values)) = crate::output::selected_one(fr, fields, entry, opts) else {
+            continue;
+        };
         let items = crate::output::occurrences(&values, opts.occurrence);
-        for (i, value) in items.iter().enumerate() {
-            if i > 0 {
-                out.push(b',');
-            }
-            if !ek {
-                out.extend(b"\n          ");
-            }
-            string(out, value);
-        }
-        if !ek {
-            out.extend(b"\n        ");
-        }
-        out.push(b']');
+        any |= field(out, ek, name, &mut items.iter().map(String::as_str), any);
     }
     if ek {
         out.extend(b"}}\n");
@@ -176,6 +239,18 @@ fn dates_and_escaping() {
     assert_eq!(date(0, 0), "1970-01-01");
     assert_eq!(date(951_782_400, 0), "2000-02-29");
     assert_eq!(date(4_107_542_400, 0), "2100-03-01");
+    for (seconds, offset) in [
+        (0, 0),
+        (0, -1),
+        (951_782_400, 3600),
+        (4_107_542_400, -86_400),
+    ] {
+        assert_eq!(
+            Day::new(seconds, offset).to_string(),
+            date(seconds, offset),
+            "{seconds} {offset}"
+        );
+    }
     let mut out = vec![];
     string(&mut out, "a\"\\\n\t\u{1}é");
     assert_eq!(out, r#""a\"\\\n\t\u0001é""#.as_bytes());

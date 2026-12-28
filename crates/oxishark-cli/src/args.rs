@@ -894,6 +894,8 @@ pub(crate) const IF_NAME: &str = "frame.interface_name";
 pub(crate) struct FieldSpec<'a> {
     /// Set by the output plan for directly stored values requiring no escaping.
     pub(crate) direct_tsv: bool,
+    /// Set by the output plan for a plain field whose values JSON and EK write as they are stored.
+    pub(crate) direct_json: bool,
     /// The field; empty for a blank column.
     pub(crate) name: &'a str,
     /// `field#N` (4.6): only the values in the Nth protocol layer, counting from 1.
@@ -920,6 +922,7 @@ pub(crate) fn field_spec(raw: &str, compat: Compat) -> Option<FieldSpec<'_>> {
             || oxishark_core::table::is_supported_field(raw))
         .then_some(FieldSpec {
             direct_tsv: false,
+            direct_json: false,
             bits,
             name: raw,
             endpoint: oxishark_core::table::is_endpoint(raw),
@@ -930,6 +933,7 @@ pub(crate) fn field_spec(raw: &str, compat: Compat) -> Option<FieldSpec<'_>> {
     if text.is_empty() {
         return Some(FieldSpec {
             direct_tsv: false,
+            direct_json: false,
             name: "",
             endpoint: false,
             bits: None,
@@ -953,6 +957,7 @@ pub(crate) fn field_spec(raw: &str, compat: Compat) -> Option<FieldSpec<'_>> {
         || oxishark_core::table::is_supported_field(name))
     .then_some(FieldSpec {
         direct_tsv: false,
+        direct_json: false,
         bits,
         name,
         nth,
