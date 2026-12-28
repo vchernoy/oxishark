@@ -90,8 +90,8 @@ PHS_MIN = {
 # The same with the default `ip.defragment` (floors set when it was added, #659; only raised). This
 # comparison is stricter than the one above, which always passed `-o ip.defragment:FALSE` and so
 # hid the fragment classes (the 4.6 floors there are 51.0 and 89.0). Measured on the CI build of
-# 4.6.4: generated 55.64%, synthetic 90.62% (a downloaded 4.6.4 reaches 56.91 and 90.48, 4.6.10
-# 63.56 and 92.55, 4.0.17 68.42 and 93.72, 4.2.2 77.64 and 94.88). What is left is not about
+# 4.6.4: generated 55.64%, synthetic 90.62% (4.6.10 reaches 65.73 and 92.66, 4.0.17 71.47 and
+# 93.85, 4.2.2 77.64 and 94.88). What is left is not about
 # fragments: sabp/nsrp heuristics, geneve and TLS/NTP malformed counts, `_ws.short` frames.
 PHS_DEFAULT_MIN = {"generated": 55.4, "synthetic": 90.3}
 PHS_DEFAULT_MIN_42 = {"generated": 77.0, "synthetic": 94.5}

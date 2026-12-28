@@ -2181,7 +2181,7 @@ fn check_defrag_with_stats(o: &Options) -> Result<(), CliError> {
         && !v6_phs
     {
         return Err(unsupported(
-            "ipv6.defragment with statistics is supported for UDP follow and for unfiltered UDP and IPv6 tables",
+            "ipv6.defragment with statistics is supported for UDP follow, for unfiltered UDP and IPv6 tables and for io,phs alone",
         ));
     }
     if o.defrag.v4 == Some(true)
