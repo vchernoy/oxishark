@@ -109,13 +109,17 @@ fn echo(out: &mut Out<'_>, context: Context) {
     // tshark may take the data for that of another tool, which has a time in it: always when there
     // are 16 bytes, and else when the time is one in microseconds.
     let data = out.area().unwrap_or_default();
-    let time = data
-        .get(8..16)
-        .and_then(|t| t.try_into().ok())
-        .map(u64::from_be_bytes);
-    let tool = data.len() == 16
-        || time.is_some_and(|t| (1_000_000_000_000_000..10_000_000_000_000_000).contains(&t));
-    out.exact &= !tool;
+    // Behind the time that ping puts in front (8 or 16 bytes) it looks again.
+    let is_tool = |data: &[u8]| {
+        let time = data
+            .get(8..16)
+            .and_then(|t| t.try_into().ok())
+            .map(u64::from_be_bytes);
+        data.len() == 16
+            || time.is_some_and(|t| (1_000_000_000_000_000..10_000_000_000_000_000).contains(&t))
+    };
+    let behind = |at| starts_with_time(data) && data.get(at..).is_some_and(is_tool);
+    out.exact &= !(is_tool(data) || behind(8) || behind(16));
     out.exact &= out.fields.get("ip.fragment.count").is_none();
     out.exact &= out.fields.get("ipv6.fragment.count").is_none();
     out.exact &= !context.forgotten;
@@ -303,4 +307,24 @@ fn links(out: &mut Out<'_>) {
         out.info.push_str(text);
         out.info.push_str(address);
     }
+}
+
+/// Whether the data may start with seconds since 1970 and a part of a second, in 8 or 16 bytes.
+fn starts_with_time(data: &[u8]) -> bool {
+    let word = |at: usize, little: bool, wide: bool| {
+        let bytes = data.get(at..at + if wide { 8 } else { 4 })?;
+        let digit = |all: u64, b: &u8| all << 8 | u64::from(*b);
+        Some(if little {
+            bytes.iter().rev().fold(0, digit)
+        } else {
+            bytes.iter().fold(0, digit)
+        })
+    };
+    [(true, true), (true, false), (false, true), (false, false)]
+        .into_iter()
+        .any(|(little, wide)| {
+            let part = word(if wide { 8 } else { 4 }, little, wide);
+            word(0, little, wide).is_some_and(|s| (1 << 28..1 << 32).contains(&s))
+                && part.is_some_and(|p| p < 1_000_000_000)
+        })
 }

@@ -580,7 +580,7 @@ impl Pending {
                     Step::Whole(walk.end)
                 }
                 Chunks::More if self.shrink(mode.0) => {
-                    out.note_head(self);
+                    out.note_head(self, mode);
                     Step::Wait
                 }
                 Chunks::More => Step::GiveUp,
@@ -591,7 +591,7 @@ impl Pending {
             };
         }
         if self.still_open() {
-            out.note_head(self);
+            out.note_head(self, mode);
             return self.wait_for_line();
         }
         let mut tmp = scratch(mode);
@@ -624,7 +624,7 @@ impl Pending {
                 self.held.drain(..body);
                 self.base = body;
                 if self.shrink(mode.0) {
-                    out.note_head(self);
+                    out.note_head(self, mode);
                     Step::Wait
                 } else {
                     Step::GiveUp
@@ -634,7 +634,7 @@ impl Pending {
                 if need == Need::OneMore {
                     self.open_line = http::OpenLine::of_headers(&self.held);
                 }
-                out.note_head(self);
+                out.note_head(self, mode);
                 self.wait_for_line()
             }
             Extent::More(Need::Nothing) => Step::GiveUp,
@@ -659,7 +659,7 @@ impl Pending {
                 // (with the FIN in the segment that completes the headers the message ends there)
                 let step = self.ends(fin);
                 if matches!(step, Step::Wait) {
-                    out.note_head(self);
+                    out.note_head(self, mode);
                 }
                 step
             }
@@ -884,7 +884,11 @@ impl Outcome {
 
     /// Notes for the packet list the start line of a message that waits for its body: tshark shows
     /// it in the segment that asks for more.
-    fn note_head(&mut self, message: &Pending) {
+    fn note_head(&mut self, message: &Pending, mode: Mode<'_>) {
+        if message.head.is_empty() && mode.1.has_lines() && !mode.0.is_40_or_42() {
+            // Not followed: how 4.4 and later name what waits for the end of a first line.
+            self.http.push(("(http.odd)", String::new()));
+        }
         self.http.extend(message.head.iter().cloned());
     }
 
@@ -924,7 +928,7 @@ fn head(fields: &Pairs) -> Pairs {
         .iter()
         .filter_map(|(name, line)| match *name {
             "(http.line)" => Some(("(http.head)", line.clone())),
-            "(odd)" => Some(("(odd)", String::new())),
+            "(http.odd)" => Some(("(http.odd)", String::new())),
             _ => None,
         })
         .collect()
@@ -1073,7 +1077,7 @@ fn scan(
                 }
                 if mode.1.has_lines() {
                     p.head = head(&tmp.0);
-                    out.note_head(&p);
+                    out.note_head(&p, mode);
                     if off + start_in_rest > 0 {
                         // tshark up to 4.2 does not say that the segment is one of a message.
                         out.http.push(("(http.later)", String::new()));
@@ -1198,7 +1202,7 @@ pub(crate) fn feed(
 ) -> Outcome {
     let mut out = take(slot, stash, done, i, mode, heads);
     if out.odd && mode.1.has_lines() {
-        out.http.push(("(odd)", String::new()));
+        out.http.push(("(http.odd)", String::new()));
     }
     out
 }

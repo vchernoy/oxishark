@@ -256,11 +256,16 @@ pub(super) fn describe(frame: u64, cut: bool, top: &str, out: &mut Out<'_>) {
     let few = out.number("tcp.len").is_some_and(|n| (8..=12).contains(&n));
     let web = matches!(top, "http" | "http2") || out.fields.get("(http.head)").is_some();
     let known = compat != Compat::V40
-        && !(plain && few && !waits && compat.is_40_or_42())
+        && !(plain && few && !waits)
         && !(web && ports.contains(&Some(443)) && (waits || hint.joined))
-        && !(plain && waits && !web && ports.contains(&Some(443)))
+        && !(plain && waits && !web && !hint.tls && ports.contains(&Some(443)))
         && !(data && cut);
     out.exact &= known && !hint.unsure;
+    // (4.6 tells a segment without an acknowledgment that came late from one sent again)
+    let acks = out
+        .number("tcp.flags")
+        .is_some_and(|flags| flags & 0x10 != 0);
+    out.exact &= acks || !again || compat.is_40_or_42();
     let fin = out.number("tcp.flags").is_some_and(|flags| flags & 1 != 0);
     out.exact &= !(fin && hint.messy);
     out.exact &= !(hidden || ssl || data && claimed && out.protocol == "TCP");

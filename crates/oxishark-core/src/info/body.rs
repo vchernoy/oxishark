@@ -73,7 +73,7 @@ impl Start {
         let bytes = self.bytes.get(..len).unwrap_or(&self.bytes);
         let mut notes = self.kind.notes(bytes, len <= self.bytes.len());
         if self.gap {
-            notes.push(("(odd)", String::new()));
+            notes.push(("(http.odd)", String::new()));
         }
         notes
     }
@@ -82,7 +82,7 @@ impl Start {
 impl Kind {
     /// The notes for a body that starts with `raw`, or is that (`whole`).
     pub(crate) fn notes(&self, raw: &[u8], whole: bool) -> Vec<(&'static str, String)> {
-        let odd = ("(odd)", String::new());
+        let odd = ("(http.odd)", String::new());
         let empty = if self.chunked {
             crate::http::first_chunk_is_empty(raw)
         } else {
@@ -122,7 +122,7 @@ impl Kind {
             return data.len() > 1 && data.starts_with(b"<");
         }
         let text = data.trim_ascii_start();
-        let picture = [&b"\xff\xd8\xff"[..], b"\x89PNG", b"GIF8"];
+        let picture = [&b"\xff\xd8\xff"[..], b"\x89PNG", b"GIF8", b"\x7fELF"];
         !text.starts_with(b"<?xml")
             && !picture.iter().any(|magic| data.starts_with(magic))
             && data.get(4..8) != Some(b"ftyp")
@@ -177,20 +177,20 @@ mod tests {
             (b"<html></html>", &["(http.type)"]),
             (
                 b"\n <?xml version='1.0'?><html/>",
-                &["(http.type)", "(odd)"],
+                &["(http.type)", "(http.odd)"],
             ),
-            (b"\xff\xd8\xff\xe0 JFIF", &["(http.type)", "(odd)"]),
-            (b"\0\0\0\x18ftypmp42", &["(http.type)", "(odd)"]),
+            (b"\xff\xd8\xff\xe0 JFIF", &["(http.type)", "(http.odd)"]),
+            (b"\0\0\0\x18ftypmp42", &["(http.type)", "(http.odd)"]),
         ] {
             assert_eq!(names(&html.notes(body, true)), want, "{body:?}");
         }
         assert_eq!(
             names(&kind("", false).notes(b"x", true)),
-            ["(http.type)", "(odd)"]
+            ["(http.type)", "(http.odd)"]
         );
         assert_eq!(
             names(&kind("a/xml", false).notes(b"<", true)),
-            ["(http.type)", "(odd)"]
+            ["(http.type)", "(http.odd)"]
         );
         assert_eq!(
             names(&kind("a/b", true).notes(b"0\r\n\r\n", true)),
@@ -206,7 +206,7 @@ mod tests {
         assert_eq!(start.bytes, b"<!DOCTYPE html>");
         assert_eq!(names(&start.notes(115)), ["(http.type)"]);
         start.add(200, b"more");
-        assert!(names(&start.notes(204)).contains(&"(odd)"));
+        assert!(names(&start.notes(204)).contains(&"(http.odd)"));
         // The start is kept, not all of it.
         let mut start = Start::new(kind("text/html", false), 0, &[b'a'; 5000]);
         start.add(5000, &[b'a'; 5000]);

@@ -170,9 +170,11 @@ const NOTES: &[&str] = &[
     "(http.later)",
     "(http.line)",
     "(http.media)",
+    "(http.odd)",
     "(http.rest)",
     "(http.type)",
     "(tls.chosen)",
+    "(tls.odd)",
     "(tls.version)",
 ];
 
@@ -294,8 +296,11 @@ pub fn line(frame: &Frame<'_>, fields: &Fields, context: Context) -> Line {
         out.exact &= ip.is_none_or(|len| frame.data.len() <= 14 + 4 * tags + len as usize);
     }
     // What is written of a packet that ends too early depends on where it ends.
-    out.exact &= thrown.is_none() && fields.get("(odd)").is_none();
-    out.exact &= !(fields.io_tap_skipped() && fields.compat().is_40_or_42());
+    out.exact &= thrown.is_none();
+    out.exact &= !["(odd)", "(http.odd)", "(tls.odd)"]
+        .iter()
+        .any(|note| fields.get(note).is_some());
+    out.exact &= !fields.io_tap_skipped();
     let short = thrown == Some("_ws.short") || thrown.is_none() && fields.io_tap_skipped();
     if short {
         out.info.push_str("[Packet size limited during capture]");
