@@ -455,14 +455,17 @@ impl Out<'_> {
         let mut parsed = Parsed::new(m, self.compat);
         // The coding the lines of the start lines in front of it said is the last message's too
         // (observed, #1035).
-        // (a message that has nothing behind its headers is no chunked body: the reassembly did
-        // not wait for chunks after a first line with no body, and what comes in a later segment
-        // is read on its own)
+        // (a message that has no complete chunk size line behind its headers is no chunked body
+        // and no other: the reassembly did not wait for chunks after a first line with no body,
+        // and what comes in a later segment is read on its own)
         let said = Parsed::coding_of(ahead);
-        parsed.chunked |=
-            said.0 && !matches!(parsed.kind, Kind::Headers) && !parsed.body.is_empty();
+        let carried = said.0 && !matches!(parsed.kind, Kind::Headers);
+        parsed.chunked |= carried;
         parsed.packed |= said.1;
         Self::track(sh, m, &mut parsed, frame);
+        if carried && !parsed.body.contains(&b'\n') {
+            return;
+        }
         // A body read as chunked is an object even when it holds no data (an empty file); any
         // other body only when it is not empty. A response to HEAD and the codes with no body
         // (1xx, 204, 304) are not read as chunked.

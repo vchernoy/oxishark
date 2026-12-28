@@ -1283,6 +1283,9 @@ def _carry_splits(first, body):
         yield (first,), (body[:1],), (body[1:],)
         yield (first,), (body[:3],), (body[3:],)
         yield (first,), (body[:1],), (body[1:3],), (body[3:],)
+        # (the first segment ends in the first line of the body)
+        yield (first + body[:1],), (body[1:],)
+        yield (first + body[:2],), (body[2:],)
 
 
 CARRY_CASES = [
