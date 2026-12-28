@@ -3,6 +3,7 @@
 export function setupLogs($, workerURL) {
   const dialog = $("logs");
   const input = $("logs-input");
+  const folder = $("logs-folder");
   const picker = $("logs-picker");
   const result = $("logs-result");
   const status = $("logs-status");
@@ -14,7 +15,7 @@ export function setupLogs($, workerURL) {
   function clear() {
     active?.worker?.terminate();
     active = null;
-    input.value = query.value = status.textContent = "";
+    input.value = folder.value = query.value = status.textContent = "";
     result.hidden = true;
     $("logs-schema").open = false;
     for (const id of ["logs-picker", "logs-field", "logs-head", "logs-body", "logs-fields", "logs-count"]) $(id).replaceChildren();
@@ -28,7 +29,11 @@ export function setupLogs($, workerURL) {
   function fail(job, message) {
     if (active !== job) return;
     clear();
-    status.textContent = "Could not open logs. " + message.slice(0, 300);
+    // The reader numbers files in selection order, which a folder picker need not display.
+    const number = /^file (\d+):/.exec(message)?.[1];
+    const name = number && job.names[Number(number) - 1];
+    status.textContent = "Could not open logs. " + message.slice(0, 300) +
+      (name ? " (" + name + ")" : "");
   }
 
   function page(offset) {
@@ -110,13 +115,30 @@ export function setupLogs($, workerURL) {
     }
   }
 
-  async function open(files) {
+  async function open(source) {
+    // A directory input can enumerate a whole tree. Bound the snapshot before
+    // resetting both pickers, then validate every path before reading any bytes.
+    const limits = "Select up to 16 logs, 8 MiB each and 16 MiB total.";
+    const count = source.files.length;
+    if (!count || count > 16) {
+      clear();
+      status.textContent = count ? limits : "No files found. Use Choose logs to select individual files.";
+      return;
+    }
+    const files = Array.from(source.files);
     clear();
     const limit = 8 * 1024 * 1024;
     const total = files.reduce((sum, file) => sum + file.size, 0);
-    if (files.length > 16 || total > 2 * limit || files.some((file) => file.size > limit)) {
-      status.textContent = "Select up to 16 logs, 8 MiB each and 16 MiB total.";
+    if (total > 2 * limit || files.some((file) => file.size > limit)) {
+      status.textContent = limits;
       return;
+    }
+    if (source === folder) {
+      const root = files[0].webkitRelativePath?.split("/")[0];
+      if (!root || files.some(file => file.webkitRelativePath !== root + "/" + file.name)) {
+        status.textContent = "Select a folder without nested files or use Choose logs to select individual files.";
+        return;
+      }
     }
     const job = { names: files.map((file) => file.name), originals: [] };
     active = job;
@@ -147,7 +169,12 @@ export function setupLogs($, workerURL) {
   $("logs-close").addEventListener("click", close);
   dialog.addEventListener("close", () => { if (!dialog.open) clear(); });
   $("logs-choose").addEventListener("click", () => input.click());
-  input.addEventListener("change", () => { if (input.files.length) open([...input.files]); });
+  input.addEventListener("change", () => { if (input.files.length) open(input); });
+  if ("webkitdirectory" in folder) {
+    $("logs-choose-folder").hidden = $("logs-folder-help").hidden = false;
+    $("logs-choose-folder").addEventListener("click", () => folder.click());
+    folder.addEventListener("change", () => open(folder));
+  }
   picker.addEventListener("change", pick);
   $("logs-search").addEventListener("submit", (ev) => {
     ev.preventDefault();
