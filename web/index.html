@@ -101,6 +101,7 @@
         <strong>Saved in this browser</strong>
         <ul id="stored-list"></ul>
       </div>
+      <button id="open-eve" aria-haspopup="dialog">Open Suricata alerts (eve.json)</button>
       <div id="samples">
         <nav id="exercise-links" aria-label="Guided exercises"><strong>Guided exercises</strong></nav>
         <h3>Try a sample</h3>
@@ -445,6 +446,43 @@
   <span id="retention"></span>
   <a href="docs/wasm.html">Browser guide</a>
 </footer>
+<dialog id="eve" aria-labelledby="eve-title">
+  <div class="bar">
+    <h2 id="eve-title">Suricata EVE events</h2>
+    <button id="eve-close">Close</button>
+  </div>
+  <p>External events, not OxiWatch detections. No packet links, uploads or saved copy.
+    Missing fields appear as —. No alerts does not mean the traffic is safe.</p>
+  <div class="bar">
+    <button id="eve-choose" autofocus>Choose EVE file</button>
+    <input id="eve-file" type="file" hidden>
+    <span>UTF-8 JSON Lines · 8 MiB · 20,000 lines · 64 KiB per line</span>
+  </div>
+  <p id="eve-status" role="status"></p>
+  <section id="eve-result" hidden>
+    <form id="eve-search" class="bar" autocomplete="off" role="search" aria-label="Find EVE events">
+      <label>Contains <input id="eve-query" maxlength="256" spellcheck="false"></label>
+      <label>Show <select id="eve-kind">
+        <option value="">All lines</option>
+        <option value="alert">Alerts only</option>
+        <option value="other">Other events</option>
+        <option value="invalid">Invalid lines</option>
+      </select></label>
+      <button>Find</button>
+    </form>
+    <div class="bar">
+      <button id="eve-prev">Previous</button>
+      <button id="eve-next">Next</button>
+      <span id="eve-count" role="status"></span>
+    </div>
+    <div id="eve-scroll" role="region" aria-label="Imported events" tabindex="0">
+      <table aria-label="Suricata events by source line">
+        <thead><tr id="eve-head"></tr></thead>
+        <tbody id="eve-body"></tbody>
+      </table>
+    </div>
+  </section>
+</dialog>
 <dialog id="field-actions" aria-labelledby="field-name">
   <h3 id="field-name"></h3>
   <pre id="field-value"></pre>
