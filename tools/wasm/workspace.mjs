@@ -78,6 +78,33 @@ async function checkReplacement(page, closeFirst) {
   }
 }
 
+// Enter the chooser from each menu with a packet selected. One Escape should
+// return to Open / Samples, even when another menu was previously open.
+async function checkChooserFocus(page, mobile) {
+  const chooser = page.locator("#open-more");
+  if (mobile) await page.locator("#tools-toggle").press("Enter");
+  for (const [toggle, panel] of [
+    ["#guide > summary", "#guide > div"],
+    ["#view > summary", "#settings"],
+    ["#downloads > summary", "#export-options"],
+    ["#help-toggle", "#filter-help"],
+  ]) {
+    await page.locator(toggle).press("Enter");
+    assert.ok(await page.isVisible(panel), toggle);
+    await chooser.press("Enter");
+    assert.equal(await chooser.getAttribute("aria-expanded"), "true");
+    assert.equal(await page.evaluate(() => document.activeElement.id), "pick");
+    assert.ok(await page.isHidden(panel), panel);
+    await page.keyboard.press("Escape");
+    assert.equal(await page.evaluate(() => document.activeElement.id), "open-more");
+    assert.equal(await chooser.getAttribute("aria-expanded"), "false");
+    assert.ok(await page.isHidden("#welcome"));
+    assert.ok(await page.isVisible("#details"));
+    assert.equal(await page.textContent("#details-title"), "Frame 1");
+  }
+  if (mobile) await page.locator("#tools-toggle").press("Enter");
+}
+
 export async function checkWorkspace(browser, server, root, shotDir) {
   const base = `http://127.0.0.1:${server.address().port}/`;
   const results = [];
@@ -146,6 +173,7 @@ export async function checkWorkspace(browser, server, root, shotDir) {
         assert.ok(await page.isHidden("#welcome"));
         assert.ok(await page.isVisible("#details"));
         assert.equal(await page.textContent("#details-title"), "Frame 1");
+        await checkChooserFocus(page, mobile);
         await page.locator("#viewport").press("Escape");
         assert.ok(await page.isHidden("#details"));
 
@@ -174,7 +202,9 @@ export async function checkWorkspace(browser, server, root, shotDir) {
         await page.locator("#storage-info summary").press("Enter");
         assert.ok(await page.isVisible("#storage"));
         assert.equal((await page.evaluate(measure)).pageOverflow, 0, name);
-        await page.locator("#storage-info summary").press("Enter");
+        await page.keyboard.press("Escape");
+        assert.ok(await page.isHidden("#storage"));
+        assert.ok(await page.locator("#storage-info > summary:focus").count());
         if (!offline) {
           await page.waitForSelector("#stored-list .open-stored", { state: "attached" });
           assert.ok(await page.isHidden("#stored"));

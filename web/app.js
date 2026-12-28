@@ -1031,6 +1031,10 @@ function workspace(active, lossMessage = "") {
   document.body.classList.remove("choosing");
   $("open-more").setAttribute("aria-expanded", "false");
   $("recover").hidden = true;
+  closeWorkspaceMenus();
+}
+
+function closeWorkspaceMenus() {
   $("guide").open = false;
   $("view").open = false;
   $("downloads").open = false;
@@ -1518,7 +1522,12 @@ $("forget").addEventListener("click", () => closeCapture(true));
 $("open-more").addEventListener("click", () => {
   const visible = document.body.classList.toggle("choosing");
   $("open-more").setAttribute("aria-expanded", String(visible));
-  if (visible) $("pick").focus();
+  if (visible) {
+    // A previous menu must not intercept Escape or take focus from the chooser.
+    closeWorkspaceMenus();
+    showHelp(false);
+    $("pick").focus();
+  }
 });
 document.addEventListener("keydown", ev => {
   if (ev.defaultPrevented || ev.isComposing || ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey) return;
@@ -1528,7 +1537,11 @@ document.addEventListener("keydown", ev => {
     return;
   }
   if (ev.key !== "Escape" || actions.open || $("logs").open) return;
-  if ($("guide").open) {
+  const storage = $("storage-info");
+  if (storage.open && storage.contains(ev.target)) {
+    storage.open = false;
+    storage.querySelector("summary").focus();
+  } else if ($("guide").open) {
     $("guide").open = false;
     $("guide").querySelector("summary").focus();
   } else if ($("downloads").open) {
