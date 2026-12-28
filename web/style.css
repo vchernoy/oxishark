@@ -513,6 +513,22 @@ main { flex-direction:column; }
 #field-actions pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:20vh; overflow:auto; }
 #field-actions::backdrop { background:#0007; }
 
+/* Imported log rows scroll independently of the capture workspace. */
+#open-logs { margin:6px auto; padding:6px 12px; }
+#logs { width:min(96vw, 72rem); max-width:96vw; max-height:92vh; max-height:92dvh; box-sizing:border-box;
+  background:var(--page); color:var(--ink); border:1px solid var(--edge); overflow-wrap:anywhere; }
+#logs::backdrop { background:#0007; }
+#logs h2 { margin:0; flex:1; font-size:18px; }
+#logs p, #logs details { margin:8px 0; }
+#logs .logs-controls, #logs-search { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+#logs label, #logs select, #logs input { max-width:100%; box-sizing:border-box; }
+#logs-scroll { max-height:52vh; overflow:auto; margin-top:8px; border:1px solid var(--edge); }
+#logs table { border-spacing:0; font:13px ui-monospace, monospace; }
+#logs th, #logs td { text-align:left; vertical-align:top; padding:4px 8px; border-bottom:1px solid var(--edge);
+  white-space:pre-wrap; min-width:6em; max-width:36em; }
+#logs th { position:sticky; top:0; background:var(--surface); }
+#logs td:first-child { color:var(--muted); }
+
 /* HTTP objects dialog (objects-ui.mjs): the table scrolls inside the dialog, which fits a 390 px phone. */
 #objects { width:min(96vw, 60rem); max-width:96vw; max-height:90vh; box-sizing:border-box; padding:10px 12px; background:var(--page); color:inherit; border:1px solid var(--edge); }
 #objects::backdrop { background:#0007; }

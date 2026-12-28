@@ -17,6 +17,27 @@ to inspect frame and byte counts. **Filter interval** adds timestamp bounds to t
 restores the original expression until you edit it. Counts can differ for out-of-order packets because the I/O
 counter only advances, while time filters compare actual timestamps.
 
+## Open existing Zeek logs
+
+From the start screen (or **Open / Samples**), choose **Open Zeek logs → Choose logs**.
+Select one or more default UTF-8 TSV logs from Zeek or OxiWatch. No capture is needed.
+Each file must have a distinct supported `#path`, matching `#fields` and `#types`, and
+a `ts` column. The header determines the log type even after a file is renamed.
+One invalid file rejects the entire selection. A missing `#close` marks a snapshot.
+
+Use **Log** to switch files and **Contains** to find a literal, case-sensitive substring
+of the original row or one selected field. Clear the search and choose **Find** to restore all rows.
+Pages show up to 25 rows in file order, with original line numbers and TSV escapes.
+**Source columns** lists missing standard fields and extra fields. **Download original**
+saves the complete selected file, including its header, regardless of the search.
+
+The viewer accepts up to 16 files, 8 MiB per file, 16 MiB and 50,000 rows in total,
+128 columns per file and 64 KiB per line. JSON and compressed logs are unsupported.
+Logs stay in memory until replaced or closed. Closing returns to the previous screen.
+The log viewer is independent of any open capture. It does not run rules or link rows
+to packets. Imported notices are existing results. For rule evaluation, see
+[OxiWatch](oxiwatch.md).
+
 ## Verify local processing
 
 1. Open the [hosted page](https://oxishark.org/) in a clean browser profile over HTTPS.

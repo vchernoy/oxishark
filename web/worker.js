@@ -18,12 +18,14 @@
 //               {type:"rows", id, indices, colors, ver} | {type:"close", forget} | {type:"stats", ...} | {type:"stats-cancel"} | {type:"stats-notices", ...} |
 //               {type:"follow", ...} | {type:"follow-text", ...} | {type:"follow-download", ...} | {type:"follow-cancel"} (worker-follow.js)
 //               {type:"objects", ...} | {type:"objects-cancel"} | {type:"objects-file", ...} | {type:"objects-zip", ...} (worker-objects.js)
+// Log-only worker: logs-open (bytes, sizes) → logs-ready (schemas), logs-page → logs-page.
 // Messages out: progress, opened, scan, filter-error, rows, closed, error, save-progress, saved, save-error, save-size,
 //               layout-set, rules-set, rules-checked, rule-counts (see handlers below).
 import wasm from "./pkg/oxishark_wasm_bg.wasm";
-import { initSync, Session, check_filters, filter_fields } from "./pkg/oxishark_wasm.js";
+import { initSync, Session, check_filters, filter_fields, inspect_logs } from "./pkg/oxishark_wasm.js";
 import { FORMAT, readableFormat, evict, forgetCapture, idbDelete, idbGet, idbList, idbPut, listCaptures, manifestName, openDir, openSaveDir, purgeSaves, purgeStale, readManifest, saveName, spoolName, writeManifest } from "./store.js";
 import { inflate, compression } from "./compression.mjs";
+import { logPages } from "./log-pages.mjs";
 import { createStats } from "./worker-stats.js";
 import { createFollow } from "./worker-follow.js";
 import { createObjects } from "./worker-objects.js";
@@ -676,9 +678,16 @@ function localSlices(port, size) {
   };
 }
 
+// The log dialog owns a separate instance of this worker and terminates it on close.
+let logs = null;
 self.onmessage = async ({ data }) => {
   try {
-    if (data.type === "open") {
+    if (data.type === "logs-open") {
+      logs = logPages(data.bytes, data.sizes, inspect_logs);
+      self.postMessage({ type: "logs-ready", logs: logs.logs });
+    } else if (data.type === "logs-page") {
+      self.postMessage({ type: "logs-page", id: data.id, ...logs.page(data) });
+    } else if (data.type === "open") {
       useSummary = data.summary !== false;
       const file = data.port ? localSlices(data.port, data.size) : data.blob;
       try {
