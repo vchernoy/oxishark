@@ -73,7 +73,7 @@
     </details>
     <button id="exercise-dismiss">Dismiss exercise</button>
   </details>
-  <section id="files" aria-label="Capture files">
+  <section id="files" aria-label="Capture and log files">
     <div id="session" class="bar">
       <strong id="capture-name"></strong>
       <span id="status" role="status"></span>
@@ -85,18 +85,24 @@
     <div id="lost-state" class="err" role="status" hidden></div>
     <div id="reopen" role="status" hidden></div>
     <div id="welcome">
-      <h2>Open a packet capture</h2>
-      <p class="intro">Inspect traffic in this browser. Your file stays on this device.</p>
+      <h2>Open a packet capture or logs</h2>
+      <p class="intro">Inspect traffic and Zeek/OxiWatch logs in this browser. Your files stay on this device.</p>
       <div id="dropzone">
         <svg width="44" height="44" viewBox="0 0 48 48" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"><path d="M5 35V11a3 3 0 0 1 3-3h11l5 6h15a3 3 0 0 1 3 3v3M5 37l5-14h35l-5 14a4 4 0 0 1-4 3H8a3 3 0 0 1-3-3Z"/></g></svg>
         <strong>Drop a capture file here</strong>
-        <span>PCAP, PCAPNG, gzip, LZ4 or Zstandard</span>
+        <span id="capture-formats">PCAP, PCAPNG, gzip, LZ4 or Zstandard</span>
         <!-- No accept attribute: iOS turns it into system file types and greys out captures (.pcap) it has no type for. The format is detected from the content. -->
         <input id="file" type="file" hidden>
-        <button id="pick">Open capture</button>
+        <button id="pick" aria-describedby="capture-formats">Open capture</button>
       </div>
       <label class="keep"><input id="keep" type="checkbox" autocomplete="off"> Keep a local copy for my next visit</label>
-      <button id="open-logs" aria-haspopup="dialog">Open Zeek logs</button>
+      <div id="log-option">
+        <div>
+          <strong>Zeek / OxiWatch log files</strong>
+          <span id="log-formats">UTF-8 TSV (.log), e.g. conn.log or dns.log. No capture required; logs stay in memory.</span>
+        </div>
+        <button id="open-logs" aria-haspopup="dialog" aria-describedby="log-formats">Open Zeek / OxiWatch logs</button>
+      </div>
       <div id="stored" hidden>
         <strong>Saved in this browser</strong>
         <ul id="stored-list"></ul>

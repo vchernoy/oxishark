@@ -105,6 +105,30 @@ async function checkChooserFocus(page, mobile) {
   if (mobile) await page.locator("#tools-toggle").press("Enter");
 }
 
+// The chooser is shared by the empty and active workspace. Both actions
+// advertise the supported inputs and retain their distinct controls.
+async function checkInputChoices(page) {
+  assert.match(await page.textContent("#welcome h2"), /packet capture or logs/);
+  assert.match(await page.textContent("#welcome .intro"), /Zeek\/OxiWatch logs.*files stay on this device/);
+  assert.equal(await page.textContent("#capture-formats"), "PCAP, PCAPNG, gzip, LZ4 or Zstandard");
+  assert.equal(await page.locator("#pick").getAttribute("aria-describedby"), "capture-formats");
+  assert.ok(await page.isVisible("#dropzone #pick"));
+  const openLogs = page.getByRole("button", { name: "Open Zeek / OxiWatch logs", exact: true });
+  assert.ok(await openLogs.isVisible());
+  assert.equal(await openLogs.getAttribute("aria-describedby"), "log-formats");
+  assert.match(await page.textContent("#log-formats"), /UTF-8 TSV \(\.log\).*No capture required; logs stay in memory/);
+  assert.equal(await page.locator("#dropzone #open-logs").count(), 0);
+  assert.equal(await page.$eval("#welcome", el => el.scrollWidth - el.clientWidth), 0);
+  await openLogs.press("Enter");
+  assert.ok(await page.isVisible("#logs"));
+  assert.ok(await page.isVisible("#logs-choose"));
+  assert.ok(await page.$eval("#logs-input", el => el.multiple));
+  assert.equal(await page.evaluate(() => document.activeElement.id), "logs-choose");
+  await page.keyboard.press("Escape");
+  await page.waitForSelector("#logs", { state: "hidden" });
+  assert.equal(await page.evaluate(() => document.activeElement.id), "open-logs");
+}
+
 export async function checkWorkspace(browser, server, root, shotDir) {
   const base = `http://127.0.0.1:${server.address().port}/`;
   const results = [];
@@ -133,6 +157,8 @@ export async function checkWorkspace(browser, server, root, shotDir) {
         page.context().on("request", request => {
           if (!request.url().startsWith("blob:")) requests.push(request.url());
         });
+        assert.ok(await page.isHidden("#grid"));
+        await checkInputChoices(page);
         assert.ok(await page.isHidden("#grid"));
         await page.locator('[data-example="varied.pcap"]').press("Enter");
         await page.waitForFunction(() => document.getElementById("displayed").textContent === "531 of 531 displayed"
@@ -168,6 +194,8 @@ export async function checkWorkspace(browser, server, root, shotDir) {
         assert.ok(await page.isVisible("#pick"));
         assert.equal(await page.evaluate(() => document.activeElement.id), "pick");
         assert.ok(await page.$eval("#welcome", el => el.clientHeight <= innerHeight / 2 && el.scrollHeight > el.clientHeight));
+        await checkInputChoices(page);
+        assert.equal(await page.locator("#open-more").getAttribute("aria-expanded"), "true");
         await page.keyboard.press("Escape");
         assert.equal(await page.evaluate(() => document.activeElement.id), "open-more");
         assert.ok(await page.isHidden("#welcome"));

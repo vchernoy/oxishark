@@ -19,8 +19,9 @@ counter only advances, while time filters compare actual timestamps.
 
 ## Open existing Zeek logs
 
-From the start screen (or **Open / Samples**), choose **Open Zeek logs → Choose logs**.
-Select one or more default UTF-8 TSV logs from Zeek or OxiWatch. No capture is needed.
+From the start screen (or **Open / Samples**), choose **Open Zeek / OxiWatch logs → Choose logs**.
+Select one or more default UTF-8 TSV logs (such as `conn.log` or `dns.log`) from Zeek or OxiWatch.
+No capture is needed. Use the separate capture drop zone only for packet captures.
 Each file must have a distinct supported `#path`, matching `#fields` and `#types`, and
 a `ts` column. The header determines the log type even after a file is renamed.
 One invalid file rejects the entire selection. A missing `#close` marks a snapshot.
