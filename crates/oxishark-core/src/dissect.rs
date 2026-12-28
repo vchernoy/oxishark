@@ -134,7 +134,12 @@ impl Compat {
 /// The fields to keep of each frame: a value no one reads is not rendered. The default keeps
 /// everything. Cheap to clone.
 #[derive(Clone, Debug, Default)]
-pub struct FieldPlan(Option<Arc<Selection>>, Unread);
+pub struct FieldPlan(
+    Option<Arc<Selection>>,
+    Unread,
+    /// Keep the texts of the packet list too (see [`Fields::note_line`]).
+    bool,
+);
 
 /// What a [`FieldPlan`] leaves out although it keeps everything else.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -225,7 +230,7 @@ impl FieldPlan {
             NameTable::new(names.chain(internal)),
             NameTable::new(protocols),
         );
-        Self(Some(Arc::new(selection)), Unread::Nothing)
+        Self(Some(Arc::new(selection)), Unread::Nothing, false)
     }
 
     /// Keeps what either plan keeps.
@@ -292,7 +297,7 @@ impl FieldPlan {
     /// same result.
     #[must_use]
     pub fn certificates_later() -> Self {
-        Self(None, Unread::Later)
+        Self(None, Unread::Later, false)
     }
 
     /// Whether a field of TLS is kept.
@@ -304,7 +309,7 @@ impl FieldPlan {
     /// [`depends_on_certificates`]), which take longer to read than all the rest of a handshake.
     #[must_use]
     pub fn without_certificates() -> Self {
-        Self(None, Unread::Certificates)
+        Self(None, Unread::Certificates, false)
     }
 
     /// The plan that keeps every field, those of TLS only when one of `readers` keeps any, and those
@@ -313,13 +318,27 @@ impl FieldPlan {
     #[must_use]
     pub fn all_but_unread(readers: impl IntoIterator<Item = Self>) -> Self {
         let unread = readers.into_iter().map(|plan| plan.unread()).min();
-        Self(None, unread.unwrap_or(Unread::Tls))
+        Self(None, unread.unwrap_or(Unread::Tls), false)
+    }
+
+    /// The same plan for a run that prints the packet list ([`crate::info`]).
+    #[must_use]
+    pub fn with_lines(mut self) -> Self {
+        self.2 = true;
+        // The list shows what the records of TLS are, and whether a certificate is broken.
+        self.1 = Unread::Nothing;
+        self
+    }
+
+    /// See [`FieldPlan::with_lines`].
+    pub(crate) fn has_lines(&self) -> bool {
+        self.2
     }
 
     /// Whether both are the same plan object (or keep everything).
     fn same(&self, other: &Self) -> bool {
         match (&self.0, &other.0) {
-            (None, None) => self.1 == other.1,
+            (None, None) => self.1 == other.1 && self.2 == other.2,
             (Some(a), Some(b)) => Arc::ptr_eq(a, b),
             _ => false,
         }
@@ -418,8 +437,8 @@ impl FieldPlan {
             matched: None,
         });
         // The plan stays in the buffer from frame to frame.
-        if collect_stats {
-            fields.8 = Self::default();
+        if collect_stats && !self.2 {
+            fields.8 = Self(None, Unread::Nothing, false);
         } else if !fields.8.same(self) {
             fields.8 = self.clone();
         }
@@ -461,7 +480,31 @@ pub struct Fields(
     pub(crate) Option<usize>,
     /// The TCP segment's allocation of the frame before, to be filled again.
     Option<Box<TcpSeg>>,
+    /// What the packet list shows of the conversation besides fields.
+    pub(crate) ListHint,
 );
+
+/// What the packet list (see [`crate::info`]) needs from the conversation that no field holds.
+#[derive(Debug, Clone, Copy, Default)]
+#[allow(clippy::struct_excessive_bools)]
+pub(crate) struct ListHint {
+    /// The shift that turns the window field into the window.
+    pub(crate) scale: u8,
+    /// The segment belongs to a message that later segments complete.
+    pub(crate) waits: bool,
+    /// Its data belongs to a message of several segments, or the segment is in a CONNECT tunnel.
+    pub(crate) joined: bool,
+    pub(crate) tunnel: bool,
+    /// The conversation is one of TLS.
+    pub(crate) tls: bool,
+    /// The conversation may be known in part only.
+    pub(crate) unsure: bool,
+    /// The message has segments that were lost, repeated or out of order.
+    pub(crate) messy: bool,
+    /// The address of the TCP options, or of what is behind the header of an ICMP echo, and their
+    /// length, while the frame is there.
+    pub(crate) options: (usize, usize),
+}
 
 /// Operation shown for a complete ARP packet, including RFC 5227 cases.
 #[derive(Clone, Copy, Debug)]
@@ -1021,6 +1064,29 @@ impl Fields {
         self.8.wants_tls()
     }
 
+    /// Notes a text for the packet list among the fields, when the plan is for one. No field has a
+    /// name like that, and it is no item of the tree.
+    pub(crate) fn note_line(&mut self, name: &'static str, render: impl FnOnce() -> String) {
+        if self.8.2 {
+            self.0.push((name, render()));
+        }
+    }
+
+    /// Whether the plan is for the packet list (see [`Self::note_line`]).
+    pub(crate) fn has_lines(&self) -> bool {
+        self.8.2
+    }
+
+    /// Notes where the data of an ICMP echo is.
+    fn note_echo(&mut self, data: &[u8]) {
+        self.18.options = (data.as_ptr() as usize, data.len());
+    }
+
+    /// See [`ListHint`].
+    pub(crate) fn list_hint(&self) -> ListHint {
+        self.18
+    }
+
     /// Counts an item of the tree whose field is not kept.
     pub(crate) fn skip_item(&mut self) {
         self.15 += 1;
@@ -1121,6 +1187,7 @@ impl Fields {
             0,
             None,
             None,
+            ListHint::default(),
         )
     }
     /// Records the TCP segment of this frame, in the allocation of the one before when there is one.
@@ -4752,6 +4819,8 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
         mark_end(f);
         return;
     }
+    let area = d.get(20..hl).unwrap_or_default();
+    f.18.options = (area.as_ptr() as usize, area.len());
     let options = tcp_options(d, hl, f);
     if options != OptionWalk::Done {
         if quote == Quote::No {

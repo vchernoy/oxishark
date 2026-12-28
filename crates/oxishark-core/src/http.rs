@@ -2,6 +2,7 @@
 //! `tcp.desegment_tcp_streams` off): request line, status code, `Host` and `Content-Length`.
 
 use crate::dissect::{Compat, Fields, bool_text};
+use crate::info::body::{Kind, Packed, Start};
 use std::num::NonZeroU32;
 
 /// The start of every HTTP/2 connection, sent in the clear (RFC 9113, section 3.4).
@@ -103,6 +104,12 @@ pub(crate) struct Switch {
     /// `Content-Encoding` keeps the dissector of the body from seeing the bytes as they are.
     media: (u32, u32),
     coded: bool,
+    /// It is packed with gzip.
+    gzip: bool,
+    /// For the packet list: where the body starts of a message that goes on behind the data (0: none
+    /// does), and whether it is in chunks.
+    open_body: u32,
+    chunked: bool,
     /// The conversation goes to the protocol of a `101`: what is behind it in the data is not read.
     pub(crate) left: bool,
     /// Whether the body of the message read last, at this offset, starts an HTTP/2 connection
@@ -125,6 +132,8 @@ pub(crate) struct Switch {
     pub(crate) lost: bool,
     /// The messages read.
     pub(crate) read: Read,
+    /// The start line to come is one among the headers of the message, not its first.
+    pub(crate) within: bool,
     /// Only when reassembling a chunked body: what is shown ends at a line with no colon, so
     /// nothing after the body is read.
     pub(crate) last: bool,
@@ -145,12 +154,17 @@ enum Media {
 /// preface as a body of each type tshark lists (`-G decodes`), on 4.2.2, 4.4.7 and 4.6.4.
 const TAKEN: &[u8] = include_bytes!("media_types.txt");
 
+/// The type in a `Content-Type` header, without what follows it.
+fn media_name(value: &[u8]) -> &[u8] {
+    let value = value.trim_ascii();
+    let end = value.iter().position(|b| matches!(b, b';' | b' ' | b'\t'));
+    value.get(..end.unwrap_or(value.len())).unwrap_or(value)
+}
+
 impl Media {
     /// (observed: the type ends at a semicolon or a space, not at a comma)
     fn of(value: &[u8], compat: Compat) -> Self {
-        let value = value.trim_ascii();
-        let end = value.iter().position(|b| matches!(b, b';' | b' ' | b'\t'));
-        let name = value.get(..end.unwrap_or(value.len())).unwrap_or(value);
+        let name = media_name(value);
         let is = |names: &[&str]| {
             names
                 .iter()
@@ -373,12 +387,44 @@ impl Switch {
         (preface, at)
     }
 
+    /// What the headers of the message read last, whose data was `d`, say of its body.
+    fn body_kind(&self, d: &[u8]) -> Kind {
+        let (at, len) = self.media;
+        let value = d.get(at as usize..).and_then(|v| v.get(..len as usize));
+        let name = value.map(|v| String::from_utf8_lossy(media_name(v)).to_ascii_lowercase());
+        Kind {
+            name: name.filter(|_| at > 0),
+            chunked: self.chunked,
+            packed: match (self.coded, self.gzip) {
+                (false, _) => Packed::No,
+                (_, true) => Packed::Gzip,
+                (_, false) => Packed::Other,
+            },
+        }
+    }
+
+    /// The start of a body that goes on behind the data `d`; the message starts at `start` in it.
+    pub(crate) fn body_start(&self, d: &[u8], start: usize) -> Option<Box<Start>> {
+        let at = self.open_body as usize;
+        let bytes = d.get(at..).unwrap_or_default();
+        (at > 0).then(|| {
+            Box::new(Start::new(
+                self.body_kind(d),
+                at.saturating_sub(start),
+                bytes,
+            ))
+        })
+    }
+
     /// A message begins: forgets what the headers of the last one said.
     fn no_headers_yet(&mut self) {
         self.upgrade = false;
         self.ctype = 0;
         self.media = (0, 0);
         self.coded = false;
+        self.gzip = false;
+        self.open_body = 0;
+        self.chunked = false;
         self.preface = (Preface::No, 0);
     }
 }
@@ -1071,6 +1117,7 @@ fn headers(
             length = parsed; // a bad value cancels an earlier good one
         } else if name.eq_ignore_ascii_case(b"content-encoding") {
             f.7.coded = !value.trim_ascii().eq_ignore_ascii_case(b"identity");
+            f.7.gzip = value.trim_ascii().eq_ignore_ascii_case(b"gzip");
         } else if name.eq_ignore_ascii_case(b"content-type") {
             let at = (value.as_ptr() as usize).wrapping_sub(d.as_ptr() as usize);
             f.7.media = (at as u32, value.len() as u32);
@@ -1328,6 +1375,12 @@ pub(crate) fn dechunk(d: &[u8]) -> Vec<u8> {
     out
 }
 
+/// Whether the chunks end at the first one, if its line is there.
+pub(crate) fn first_chunk_is_empty(d: &[u8]) -> Option<bool> {
+    let (text, _) = line(d, 0).filter(|(text, _)| !text.is_empty())?;
+    Some(size_line(text).size == Some(0))
+}
+
 /// What one step over a message found.
 enum Step {
     /// Not an HTTP message: the rest is payload.
@@ -1360,6 +1413,7 @@ pub(crate) enum Need {
 }
 
 /// One message starting at `pos`: its fields go to `f`.
+#[allow(clippy::too_many_lines)]
 fn message(
     d: &[u8],
     pos: usize,
@@ -1421,6 +1475,11 @@ fn message(
         return Step::NotMessage;
     }
     f.proto("http");
+    if (kind_request || kind_response) && !std::mem::take(&mut f.7.within) {
+        f.note_line("(http.line)", || {
+            String::from_utf8_lossy(first).into_owned()
+        });
+    }
     let (length, coding, end) = if kind_request || kind_response {
         headers(d, after_first, None, desegment, f)
     } else if desegment {
@@ -1453,6 +1512,8 @@ fn message(
         }
         End::Next(at) => {
             // One header section is one layer, however many start lines it has.
+            f.7.within = true;
+            f.note_line("(http.odd)", String::new);
             if f.11.last() == Some(&"http") {
                 f.11.pop();
             }
@@ -1478,7 +1539,48 @@ fn message(
     };
     let step = body_step(d, body, (cut, desegment), (kind, length, coding), f);
     look_into(d, body, (coding, desegment), &step, f);
+    note_body(
+        d,
+        body,
+        (coding, desegment, head_reply || no_body),
+        &step,
+        f,
+    );
     step
+}
+
+/// Notes for the packet list what the body adds, or that it is still to come.
+fn note_body(
+    d: &[u8],
+    body: usize,
+    (coding, desegment, ignored): (Coding, bool, bool),
+    step: &Step,
+    f: &mut Fields,
+) {
+    if !f.has_lines() {
+        return;
+    }
+    let chunked = coding == Coding::Chunked && !ignored;
+    let (end, whole) = match *step {
+        Step::Incomplete(Need::Chunks) => (None, false),
+        Step::Rest { response: true, .. } if desegment => (None, false),
+        Step::Done(end) if desegment && end > d.len() => (None, false),
+        Step::Done(end) => (Some(end.min(d.len())), end <= d.len()),
+        Step::Rest { .. } => (Some(d.len()), true),
+        _ => return,
+    };
+    let Some(end) = end else {
+        f.7.open_body = u32::try_from(body).unwrap_or(0);
+        f.7.chunked = chunked;
+        return;
+    };
+    let raw = d.get(body..end).unwrap_or_default();
+    f.7.chunked = chunked;
+    let kind = f.7.body_kind(d);
+    crate::info::body::add(kind.notes(raw, whole), f);
+    if ignored && !raw.is_empty() {
+        f.note_line("(http.odd)", String::new);
+    }
 }
 
 /// Looks at the body between `body` and the end of the message as the dissector that gets it does:
@@ -1533,6 +1635,9 @@ fn look_into(
         }
         Coding::Other => return,
     };
+    if picture || preface == Preface::Yes {
+        f.note_line("(http.media)", String::new);
+    }
     // (rarely, and with the PNG or the XML all there)
     let throws = throws && matches!(*step, Step::Done(end) if end <= d.len());
     if preface == Preface::No && !throws {
@@ -1747,8 +1852,10 @@ pub(crate) fn extent(d: &[u8], reply: Reply, f: &mut Fields) -> (Extent, usize, 
             let need = awaited(d, start, reply);
             if let Some((need @ (Need::OneMore | Need::Nothing), body)) = need {
                 f.7.broken = body > 0;
+                f.note_line("(http.odd)", String::new);
                 return (Extent::More(need), start, start);
             }
+            f.note_line("(http.odd)", String::new);
             f.7.differs = true;
             let mut pos = start;
             let end = loop {

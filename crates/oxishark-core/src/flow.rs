@@ -471,6 +471,12 @@ impl Marks {
     const BASE: u8 = 1 << 3;
     /// The last segment with data had the PSH flag.
     const PUSHED: u8 = 1 << 4;
+    /// The message in the making has segments that were lost, repeated or out of order.
+    const MESSY: u8 = 1 << 5;
+    /// There was such a message.
+    const WAS_MESSY: u8 = 1 << 7;
+    /// Its conversation may have been in the table before (see [`Limits`]).
+    const RESUMED: u8 = 1 << 6;
 
     fn has(self, mark: u8) -> bool {
         self.0 & mark != 0
@@ -697,13 +703,50 @@ struct Ta {
     ambiguous: bool,
 }
 
+/// Whether the conversation is one of TLS.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum TlsChain {
+    #[default]
+    Other,
+    Known,
+    /// It is, and the payload shown as `data` is TLS's.
+    Data,
+}
+
+/// Marks of a segment in one byte with what only the packet list reads: the shift that turns the
+/// window field into the window (0 when it is not known, at most 14).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct SegmentMarks(u8);
+
+impl SegmentMarks {
+    /// Bytes of its direction wait for later segments.
+    const WAITS: u8 = 1 << 4;
+    /// See [`Marks::MESSY`].
+    const MESSY: u8 = 1 << 5;
+    /// Reassembly is off: what a message lacks is in the segments that follow.
+    const OPEN: u8 = 1 << 6;
+    /// What is known of the conversation may not be all, or the preferences are unusual ones.
+    const UNSURE: u8 = 1 << 7;
+
+    fn scaled(&mut self, shift: i16) {
+        self.0 |= u8::try_from(shift).unwrap_or(0).min(15);
+    }
+
+    fn mark(&mut self, mark: u8, on: bool) {
+        self.0 |= if on { mark } else { 0 };
+    }
+
+    fn has(self, mark: u8) -> bool {
+        self.0 & mark != 0
+    }
+}
+
 /// The fields a conversation adds to a TCP frame. Small and `Copy`, so a viewer can keep one per
 /// frame and apply it whenever the frame is dissected again.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Annotation {
     analyze: bool,
-    /// Reassembly is off: what a message lacks is in the segments that follow.
-    open: bool,
+    marks: SegmentMarks,
     show_seq: bool,
     stream: u32,
     seq: u32,
@@ -738,8 +781,7 @@ pub struct Annotation {
     uris: Option<Box<[(usize, Uri)]>>,
     /// The TLS fields of the segment, read with the conversation's state.
     tls: Option<Box<crate::tls::Packed>>,
-    /// The payload shown as `data` is TLS's, as the conversation is.
-    tls_chain: bool,
+    tls_chain: TlsChain,
 }
 
 /// What the reassembly adds to the frame that ends a message.
@@ -948,6 +990,13 @@ impl Annotation {
             .map_or(f.11.len(), |s| s.chain_at)
             .min(f.11.len());
         let tunnel = reasm.is_some_and(|r| r.tunnel);
+        f.18.scale = self.marks.0 & 15;
+        f.18.tls = self.tls_chain != TlsChain::Other;
+        f.18.waits = self.marks.has(SegmentMarks::WAITS);
+        f.18.joined = self.joined || f.2.is_some() && reasm.is_some_and(|r| !r.tcp.is_empty());
+        f.18.tunnel = tunnel;
+        f.18.unsure = self.marks.has(SegmentMarks::UNSURE);
+        f.18.messy = self.marks.has(SegmentMarks::MESSY);
         self.apply_chain(f, chain_at, reasm);
         let show_flagged = reasm.is_some_and(|r| r.show_flagged);
         if self.drop_payload || tunnel {
@@ -962,7 +1011,7 @@ impl Annotation {
             let mut i = 0;
             f.0.retain(|(name, _)| {
                 i += 1;
-                i <= at || !name.starts_with("http.")
+                i <= at || !name.starts_with("http.") && !name.starts_with("(http.")
             });
         }
         f.0.splice(at..at, out.drain(..));
@@ -1013,15 +1062,16 @@ impl Annotation {
                 f.proto("data");
             }
         }
-        if self.tls_chain && !self.drop_payload {
+        if self.tls_chain == TlsChain::Data && !self.drop_payload {
             if let Some(last) = f.11.iter_mut().skip(chain_at).rfind(|p| **p == "data") {
                 *last = "tls";
             }
         }
         if self.loose == Loose::Tail && !self.drop_chain {
+            f.note_line("(http.rest)", String::new);
             add_tail(&mut f.11);
         }
-        if self.open && f.segment().is_some_and(|s| s.app) {
+        if self.marks.has(SegmentMarks::OPEN) && f.segment().is_some_and(|s| s.app) {
             f.unreassembled_from(chain_at);
         }
     }
@@ -1548,6 +1598,11 @@ impl Flows {
             fresh = true;
             Box::new(Conv::new(next_stream(), seg.compat))
         });
+        // (one that starts here is known from its start, but not whether it had another before)
+        let resumed = fresh && self.evicted > 0;
+        if resumed && flags & SYN == 0 {
+            conv.dirs[0].marks.set(Marks::RESUMED, true);
+        }
         // A SYN that cannot belong to the conversation seen so far starts a new one.
         let mut start_new = false;
         let fwd_set = conv.dirs.get(dir).is_some_and(|d| d.marks.has(Marks::BASE));
@@ -1598,6 +1653,10 @@ impl Flows {
         }
         conv.last_frame = frame;
         let mut ann = conv.segment(seg, dir, frame, ts, prefs, ta, fresh);
+        let unsure = resumed
+            || conv.dirs[0].marks.has(Marks::RESUMED)
+            || prefs != Prefs::default() && seg.payload_len > 0;
+        ann.marks.mark(SegmentMarks::UNSURE, unsure);
         let tap = if self.http_tap {
             Some(&mut self.http_last)
         } else {
@@ -1623,6 +1682,9 @@ impl Flows {
                 &mut ann,
             );
             conv.open_tunnel(seg.compat, 0);
+        }
+        if seg.payload_len > 0 && conv.tls.as_deref().is_some_and(|tls| tls.strange) {
+            ann.marks.mark(SegmentMarks::UNSURE, true);
         }
         // (observed: what the capture cut short does not count as read, nor does what is behind a
         // header that is cut or wrong, #728)
@@ -1756,8 +1818,48 @@ impl Conv {
         prefs: Prefs,
         ann: &mut Annotation,
     ) {
-        let http = self.web.as_ref().is_some_and(|w| w.tunnel.is_none()) && !self.tls_bound();
+        let tls = self.tls_bound();
+        let settled = self.tls.as_deref().is_some_and(crate::tls::State::chosen);
+        let http = self.web.as_ref().is_some_and(|w| w.tunnel.is_none()) && !tls;
         let (d, _) = self.pair(dir);
+        let waits = d.reasm.is_some()
+            || d.hart.is_some()
+            || d.dns.as_ref().is_some_and(|dns| dns.held.waiting())
+            || d.tls.as_ref().is_some_and(|tls| tls.waiting());
+        ann.marks.mark(SegmentMarks::WAITS, waits);
+        // (the server has said what it speaks, or the first part of a hello is here)
+        let held = d.tls.as_ref().is_some_and(|tls| tls.waiting());
+        let hello = payload.starts_with(&[22, 3]);
+        if (settled || held && hello) && ann.tls_chain == TlsChain::Other {
+            ann.tls_chain = TlsChain::Known;
+        }
+        ann.marks
+            .mark(SegmentMarks::UNSURE, held && !settled && !hello);
+        let odd = flag::RETRANSMISSION
+            | flag::FAST_RETRANSMISSION
+            | flag::SPURIOUS_RETRANSMISSION
+            | flag::OUT_OF_ORDER
+            | flag::LOST_PACKET
+            | flag::KEEP_ALIVE;
+        let messy = d.marks.has(Marks::MESSY) || ann.findings() & odd != 0;
+        let ends = ann.reasm.as_ref().is_some_and(|r| !r.tcp.is_empty());
+        ann.marks.mark(
+            SegmentMarks::MESSY,
+            messy && (waits || ends || d.marks.has(Marks::JOINED)),
+        );
+        // (what comes right behind the end of such a message may be read with it)
+        d.marks.set(Marks::MESSY, messy && (waits || ends));
+        if messy && (waits || ends) {
+            d.marks.set(Marks::WAS_MESSY, true);
+        }
+        // (after such a message 4.4 and later may lose the start of the TLS records for good)
+        let lost = (tls || settled) && !seg.compat.is_40_or_42();
+        let after = (seg.flags & FIN != 0 || lost) && d.marks.has(Marks::WAS_MESSY);
+        ann.marks.mark(SegmentMarks::MESSY, after);
+        // (a segment sent again may be called one of a message again)
+        let again = ann.findings() & odd != 0;
+        ann.marks
+            .mark(SegmentMarks::MESSY, again && (tls || settled));
         if ann.loose == Loose::Probe {
             // HTTP and DNS know which message has the byte; of the others only the last segment
             // with data is looked at.
@@ -2175,6 +2277,7 @@ impl Conv {
                 crate::reasm::Outcome::default()
             };
             ann.joined |= o.joined;
+            ann.marks.mark(SegmentMarks::MESSY, o.odd);
             self.http_upgraded |= o.switched;
             if ann.drop_chain && !o.touched {
                 ann.strip_http = true;
@@ -2261,6 +2364,9 @@ impl Conv {
                 });
                 let mut chain = scratch.11;
                 if scratch.7.read.rest && seen {
+                    if let Some(bound) = ann.bound.as_mut().filter(|_| plan.has_lines()) {
+                        bound.http.push(("(http.rest)", String::new()));
+                    }
                     add_tail(&mut chain);
                 }
                 if chain.is_empty() {
@@ -2417,7 +2523,7 @@ impl Conv {
                 // (without reassembly what HART-IP leaves on its port stays without a protocol)
                 let hart = !desegment && !matches!(seg.hart, crate::http::Hart::No);
                 let bound = seg.tls_data && self.tls_bound() && !text && !hart;
-                ann.tls_chain = bound;
+                ann.tls_chain = if bound { TlsChain::Data } else { ann.tls_chain };
                 if seg.tls.is_none() && !bound {
                     return;
                 }
@@ -2601,11 +2707,15 @@ impl Conv {
             };
             let o = st.held.feed(&input, seg.mdns, &mut scratch);
             ann.joined |= o.joined;
+            ann.marks.mark(SegmentMarks::MESSY, o.odd);
             if !o.touched {
                 return; // the plain dissection of the segment holds
             }
             note.tcp = o.tcp;
             note.show_flagged = ann.role == Role::Repeat;
+            if o.odd {
+                scratch.note_line("(odd)", String::new);
+            }
         }
         note.txs = std::mem::take(&mut scratch.5.dns);
         note.dns = Some(scratch.0);
@@ -2743,8 +2853,12 @@ impl Conv {
             nxtseq = Some(seq.wrapping_add(len).wrapping_add(adv));
         }
         let mut out = Annotation {
+            marks: SegmentMarks(if prefs.desegment {
+                0
+            } else {
+                SegmentMarks::OPEN
+            }),
             analyze: prefs.analyze,
-            open: !prefs.desegment,
             show_seq: !s.seq_shown,
             stream: self.stream,
             seq,
@@ -2764,7 +2878,7 @@ impl Conv {
             bound: None,
             uris: None,
             tls: None,
-            tls_chain: false,
+            tls_chain: TlsChain::Other,
         };
         if s.bogus_header {
             return out;
@@ -2785,6 +2899,7 @@ impl Conv {
         if flags & SYN != 0 {
             self.verify_window_scaling(flags & ACK != 0, dir);
         }
+        out.marks.scaled(self.pair(dir).0.scale);
         out.show_analysis = true;
         let found = if prefs.analyze {
             ta.map_or(0, |t| t.flags)

@@ -288,7 +288,7 @@ impl<'f> Dissection<'f> {
         let use_flows = if o.two_pass || lazy_filter.is_some() {
             output_flows
         } else {
-            filter.is_some() || needs_flows(o)
+            filter.is_some() || needs_flows(o) || o.text_summary()
         };
         let plan = if track_ssdp
             || o.capture_dns
@@ -311,8 +311,8 @@ impl<'f> Dissection<'f> {
         });
         // The taps read fields that no list has, but none of TLS.
         let tapped = taps.then(|| {
-            let shown = (format.is_some() && !o.text_summary() || !selectors.is_empty())
-                .then(|| field_plan(format, selectors));
+            let shown =
+                (format.is_some() || !selectors.is_empty()).then(|| field_plan(format, selectors));
             FieldPlan::all_but_unread(filters.map(filter::plan).chain(shown))
         });
         let flow_plan = tapped.clone().unwrap_or_else(|| {
@@ -320,6 +320,24 @@ impl<'f> Dissection<'f> {
                 .map_or_else(|| plan.clone(), filter::Lazy::flow_plan)
         });
         let plan = tapped.filter(|_| plan.keeps_everything()).unwrap_or(plan);
+        let (plan, flow_plan) = if o.text_summary() {
+            // Without anything else that reads the packets, only what the lines need is kept.
+            let alone = tables.is_empty()
+                && filter.is_none()
+                && !track_ssdp
+                && !o.capture_dns
+                && !o.write_names
+                && !o.udp_fragments()
+                && !o.ox_log.on();
+            let plan = if alone {
+                oxishark_core::info::plan()
+            } else {
+                FieldPlan::default().with_lines()
+            };
+            (plan.clone(), plan)
+        } else {
+            (plan, flow_plan)
+        };
         Self {
             plan,
             lazy,
@@ -973,6 +991,12 @@ fn stream_run(
     let services = o.services.then(|| reports::Services::for_profile(compat));
     let summary = o.text_summary();
     let mut echoes = summary.then(oxishark_core::stats::EchoHistory::default);
+    let tree = display_filter.is_some()
+        || tables.iter().any(|(stat, filters)| {
+            matches!(stat, Stat::Phs(_) | Stat::Io(..) | Stat::HostList)
+                || filters.iter().any(Option::is_some)
+        });
+    let mut claims = summary.then(oxishark_core::info::Claims::default);
     let mut arp = summary.then(text::ArpHistory::default);
     let mut history = json::History::default();
     // A live capture counts the frames that pass the filter, whatever else is done with them.
@@ -1003,6 +1027,9 @@ fn stream_run(
     }
     let mut resolved = (o.capture_dns || o.capture_names).then(|| o.clone());
     let mut seen = 0u64;
+    // Lines of the packet list that tshark may word differently.
+    let mut forgotten = false;
+    let (mut listed, mut marked) = (0u64, 0u64);
     // Frames of a live capture that passed the display filter: what tshark reports as captured.
     let mut accepted = 0u64;
     let live = o.live.is_some();
@@ -1100,27 +1127,28 @@ fn stream_run(
                         .map(|digits| o.time_precision.unwrap_or(digits));
                     clock.observe(&fr, precision, o.time_format.unwrap_or_default());
                 }
-                let Ok(conflict) = arp
-                    .as_mut()
-                    .map_or(Ok(None), |history| history.observe(&fr, limits.max_flows))
-                else {
-                    eprintln!("oxishark: too many ARP addresses for packet summaries");
-                    return ExitCode::from(2);
-                };
+                // (a full history starts again, and the lines say that they are not certain)
+                let conflict = arp.as_mut().and_then(|history| {
+                    history.observe(&fr, limits.max_flows).unwrap_or_else(|()| {
+                        forgotten = true;
+                        *history = text::ArpHistory::default();
+                        None
+                    })
+                });
                 // Every frame goes through the conversation table, shown or not, unless nothing
                 // asked for can depend on it.
                 if !dissection.frame(&fr, &info, o, compat, &mut dissected, &mut flows) {
                     continue;
                 }
-                let request = match echoes.as_mut().map_or(Ok(None), |h| {
-                    h.observe(fr.number, &dissected, limits.max_flows)
-                }) {
-                    Ok(n) => n,
-                    Err(reason) => {
-                        eprintln!("oxishark: {reason}");
-                        return ExitCode::from(2);
-                    }
-                };
+                let request = echoes.as_mut().and_then(|history| {
+                    let found = history.observe(fr.number, &dissected, limits.max_flows);
+                    found.unwrap_or_else(|_| {
+                        forgotten = true;
+                        *history = oxishark_core::stats::EchoHistory::default();
+                        None
+                    })
+                });
+                let claimed = claims.as_mut().is_some_and(|c| c.observe(&fr, &dissected));
                 if let Some(names) = &mut names {
                     if !names.observe(o, &dissected, limits.max_flows) {
                         eprintln!("oxishark: too many addresses for pcapng name resolution");
@@ -1211,23 +1239,24 @@ fn stream_run(
                     row.clear();
                     if summary {
                         let stamp = clock.summary_time(o, compat);
-                        if text::packet(
+                        let context = oxishark_core::info::Context {
+                            conflict,
+                            request,
+                            claimed,
+                            tree,
+                            services: o.services,
+                            forgotten,
+                        };
+                        let exact = text::packet(
                             &mut row,
                             &fr,
                             &dissected,
                             &stamp,
                             format.unwrap_or_default(),
-                            text::PacketOptions {
-                                conflict,
-                                request,
-                                mac_names: o.mac_names,
-                            },
-                        )
-                        .is_none()
-                        {
-                            eprintln!("oxishark: unsupported text summary for frame {}", fr.number);
-                            return ExitCode::from(2);
-                        }
+                            (context, o.mac_names),
+                        );
+                        listed += 1;
+                        marked += u64::from(!exact);
                         if let Some(mode) = o.hex {
                             row.push(b'\n');
                             clock.packet(&mut row, fr.data, mode, o);
@@ -1326,6 +1355,9 @@ fn stream_run(
         (compat, mentions_frame),
         reader.report(),
     );
+    if marked > 0 && !o.silent {
+        eprintln!("{}", text::note(marked, listed));
+    }
     match logs.map_or(Ok(()), ox_log::Run::finish) {
         Ok(()) => failure.unwrap_or(code),
         Err(failed) => failed.apply(failure.unwrap_or(code)),
