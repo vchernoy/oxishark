@@ -10,15 +10,21 @@ const dns = [
   ["4", "wwww.example.com"], ["8", "nosuchhost.example.org"], ["16", "_ldap._tcp.example.invalid"],
 ];
 const tls = [["4", "example.com"], ["21", "www.example.org"]];
+const guides = [
+  ["guide-nxdomain", "nxdomain", dns, "dns.qry.name"],
+  ["guide-tls-sni", "tls", tls, "tls.handshake.extensions_server_name"],
+  ["guide-json", "nxdomain", dns, "dns.qry.name"],
+];
 const blobs = {
   nxdomain: "ee48d95c88a813eae17eede0ade119c09e878311",
   tls: "ce1f97a6c05ab6c528db4d35be77dd9419bbafd6",
 };
 
-// Start with a fresh profile and follow the actual README link. The sample
-// must already be bundled, even when the docs and analyzer run on localhost.
-const exerciseLink = 'main a[href="../index.html?exercise=nxdomain"]';
-async function checkDnsVisit(browser, base, root) {
+const exerciseLink = id => `main a[href="../index.html?exercise=${id}"]`;
+
+// Follow the generated link with a fresh profile. The sample must already
+// be bundled, even when the docs and analyzer run on localhost.
+async function visitExercise(browser, base, doc, id, expected, inspect) {
   const page = await browser.newPage();
   const errors = [];
   page.on("pageerror", e => errors.push(e.message));
@@ -31,13 +37,28 @@ async function checkDnsVisit(browser, base, root) {
     return rows.length === want.length && want.every((id, i) => rows[i].firstChild.textContent === String(id));
   }, expected);
   try {
-    await page.goto(base + "docs/index.html");
-    await page.locator(exerciseLink).press("Enter");
-    await page.waitForURL(base + "index.html?exercise=nxdomain");
+    const lesson = getExercise(id);
+    await page.goto(base + "docs/" + doc + ".html");
+    const start = "Start " + lesson.title;
+    const apply = "Apply · " + lesson.selections[0].label;
+    const instructions = await page.textContent("main");
+    assert.ok(instructions.includes(start) && instructions.includes(apply), doc);
+    await page.locator(exerciseLink(id)).press("Enter");
+    await page.waitForURL(base + "index.html?exercise=" + id);
     assert.equal(await page.locator("body.viewer").count(), 0);
-    await page.getByRole("button", { name: "Start DNS errors", exact: true }).press("Enter");
-    await page.getByRole("button", { name: "Apply · NXDOMAIN replies", exact: true }).press("Enter");
-    await frames([4, 8, 16]);
+    await page.getByRole("button", { name: start, exact: true }).press("Enter");
+    await page.getByRole("button", { name: apply, exact: true }).press("Enter");
+    await frames(expected.map(([number]) => number));
+    assert.equal(await page.textContent("#capture-name"), lesson.filename);
+    await inspect(page, frames);
+    assert.deepEqual(errors, []);
+  } finally {
+    await page.close();
+  }
+}
+
+async function checkDnsVisit(browser, base, root) {
+  await visitExercise(browser, base, "index", "nxdomain", dns, async (page, frames) => {
     await page.locator("#exercise-solution > summary").press("Enter");
     await page.waitForSelector("#exercise-cli");
     assert.equal(await page.textContent("#exercise-file"), "nxdomain.pcap");
@@ -64,14 +85,24 @@ async function checkDnsVisit(browser, base, root) {
     assert.deepEqual(await notices.locator("td:nth-child(2)").allTextContents(), ["DNS::NXDOMAIN_Storm"]);
     await notices.press("Enter");
     await frames([3, 4, 7, 8, 15, 16]);
-    assert.deepEqual(errors, []);
-  } finally {
-    await page.close();
-  }
+  });
 }
 
 export async function checkTaskGuides(browser, base, root) {
   await checkDnsVisit(browser, base, root);
+  for (const [guide, id, rows, field] of guides) {
+    await visitExercise(browser, base, guide, id, rows, async page => {
+      const viewport = page.locator("#viewport");
+      for (const [index, [number, value]] of rows.entries()) {
+        await viewport.press(index === 0 ? "Enter" : "ArrowDown");
+        await page.waitForFunction(n => document.querySelector("#fields code")?.textContent === n, number);
+        const values = await page.locator("#fields div").evaluateAll((lines, field) =>
+          lines.filter(line => line.querySelector("button").textContent === field)
+            .map(line => line.querySelector("code").textContent), field);
+        assert.deepEqual(values, [value], `${guide} frame ${number}`);
+      }
+    });
+  }
   const page = await browser.newPage({ javaScriptEnabled: false });
   const external = [];
   await page.route("**/*", route => {
@@ -81,16 +112,12 @@ export async function checkTaskGuides(browser, base, root) {
     return route.abort();
   });
   try {
-    for (const doc of ["index", "wasm", "guide-nxdomain"]) {
+    for (const doc of ["index", "wasm"]) {
       await page.goto(base + "docs/" + doc + ".html");
-      assert.equal(await page.locator(exerciseLink).count(), 1, doc);
+      assert.equal(await page.locator(exerciseLink("nxdomain")).count(), 1, doc);
       if (doc === "index") assert.equal(await page.locator('main a[href="../examples/nxdomain.pcap"]').count(), 1);
     }
-    for (const [guide, id, rows, field] of [
-      ["guide-nxdomain", "nxdomain", dns, "dns.qry.name"],
-      ["guide-tls-sni", "tls", tls, "tls.handshake.extensions_server_name"],
-      ["guide-json", "nxdomain", dns, "dns.qry.name"],
-    ]) {
+    for (const [guide, id, rows, field] of guides) {
       const { filename, selections } = getExercise(id);
       const { filter, frames } = selections[0];
       assert.deepEqual(frames, rows.map(([number]) => Number(number)));
@@ -100,6 +127,7 @@ export async function checkTaskGuides(browser, base, root) {
       await page.goto(base + "docs/index.html");
       await page.locator(`a[href="${guide}.html"]`).press("Enter");
       await page.waitForURL(base + "docs/" + guide + ".html");
+      assert.equal(await page.locator(exerciseLink(id)).count(), 1, guide);
       const link = page.locator(`main a[href="../examples/${filename}"]`);
       const [download] = await Promise.all([page.waitForEvent("download"), link.press("Enter")]);
       assert.deepEqual(readFileSync(await download.path()), readFileSync(join(root, file)));
