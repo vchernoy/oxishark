@@ -706,7 +706,10 @@ mod tests {
         assert!(json.contains("\"filter\":\"tcp.stream == 0\""), "{json}");
         let sequence = s.follow_sequence();
         assert!(sequence.contains(r#""count":23,"skipped":0"#));
-        assert_eq!(sequence.matches(r#""tcp.analysis.duplicate_ack""#).count(), 3);
+        assert_eq!(
+            sequence.matches(r#""tcp.analysis.duplicate_ack""#).count(),
+            3
+        );
         // The same stream by its endpoints, in either order.
         follow(&mut s, "tcp,93.184.216.34:80,10.0.0.5:41300");
         assert_eq!(s.follow_sequence(), "null");
