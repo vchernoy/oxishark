@@ -51,10 +51,12 @@ import { forgetAny, listAll, openDir, openSaveDir, purgeSaves, purgeStale } from
 import { setupCompletion } from "./complete.js";
 import { setupStats } from "./stats.js";
 import { setupFollow } from "./follow.mjs";
+import { setupEve } from "./eve-ui.mjs";
 import { setupLogs } from "./logs-ui.mjs";
 import { setupObjects } from "./objects-ui.mjs";
 
 const $ = (id) => document.getElementById(id);
+const eve = setupEve($);
 const logs = setupLogs($, workerURL);
 // Store the preference only. System mode follows changes without restarting the worker.
 const theme = $("theme");
@@ -1403,6 +1405,7 @@ async function purgeOnLoad() {
 
 /** Starts a fresh Worker and resets the page for a capture; `message` is the first thing the worker is told. */
 async function begin(message, what, lesson = null) {
+  eve.close();
   logs.close();
   exerciseJump = null;
   exercises.loading(lesson);
@@ -1536,7 +1539,7 @@ document.addEventListener("keydown", ev => {
     $("apply-filter").click();
     return;
   }
-  if (ev.key !== "Escape" || actions.open || $("logs").open) return;
+  if (ev.key !== "Escape" || actions.open || $("eve").open || $("logs").open) return;
   const storage = $("storage-info");
   if (storage.open && storage.contains(ev.target)) {
     storage.open = false;

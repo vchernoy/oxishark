@@ -180,8 +180,8 @@ main [hidden] { display: none !important; }
 #stats td.num { text-align: right; }
 #stats thead th { position: sticky; top: 0; background: #e5e7eb; z-index: 1; }
 #stats th button { font: inherit; font-weight: 600; background: none; border: 0; padding: 0; cursor: pointer; color: inherit; }
-:is(#stats, #logs) th[aria-sort=ascending] button::after { content: " \25B2"; }
-:is(#stats, #logs) th[aria-sort=descending] button::after { content: " \25BC"; }
+:is(#stats, #logs, #eve) th[aria-sort=ascending] button::after { content: " \25B2"; }
+:is(#stats, #logs, #eve) th[aria-sort=descending] button::after { content: " \25BC"; }
 #stats tbody tr { cursor: pointer; }
 #stats .hierarchy tbody tr { cursor: default; }
 #stats .hierarchy tbody th { white-space: pre; font-weight: normal; }
@@ -529,13 +529,27 @@ main { flex-direction:column; }
 #logs p, #logs details { margin:8px 0; }
 #logs .logs-controls, #logs-search { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
 #logs label, #logs select, #logs input { max-width:100%; box-sizing:border-box; }
-#logs-scroll { max-height:52vh; overflow:auto; margin-top:8px; border:1px solid var(--edge); }
-#logs table { border-spacing:0; font:13px ui-monospace, monospace; }
-#logs th, #logs td { text-align:left; vertical-align:top; padding:4px 8px; border-bottom:1px solid var(--edge);
+#logs-scroll, #eve-scroll { max-height:52vh; overflow:auto; margin-top:8px; border:1px solid var(--edge); }
+:is(#logs, #eve) table { border-spacing:0; font:13px ui-monospace, monospace; }
+:is(#logs, #eve) th, :is(#logs, #eve) td { text-align:left; vertical-align:top; padding:4px 8px; border-bottom:1px solid var(--edge);
   white-space:pre-wrap; min-width:6em; max-width:36em; }
-#logs th { position:sticky; top:0; background:var(--surface); }
-#logs th button { font:inherit; color:inherit; background:transparent; border:1px solid var(--edge); cursor:pointer; padding:4px; max-width:100%; overflow-wrap:anywhere; }
-#logs td:first-child { color:var(--muted); }
+:is(#logs, #eve) th { position:sticky; top:0; background:var(--surface); }
+:is(#logs, #eve) th button { font:inherit; color:inherit; background:transparent; border:1px solid var(--edge); cursor:pointer; padding:4px; max-width:100%; overflow-wrap:anywhere; }
+:is(#logs, #eve) td:first-child { color:var(--muted); }
+
+#open-eve { margin:6px auto; padding:8px 14px; border:1px solid var(--sea); border-radius:8px;
+  color:var(--sea); background:var(--surface); cursor:pointer; font-weight:600; }
+#eve { width:min(96vw, 78rem); max-width:96vw; max-height:92vh; max-height:92dvh; box-sizing:border-box;
+  background:var(--page); color:var(--ink); border:1px solid var(--edge); overflow-wrap:anywhere; }
+#eve::backdrop { background:#0007; }
+#eve h2 { margin:0; flex:1; font-size:18px; }
+#eve label, #eve input { max-width:100%; box-sizing:border-box; }
+#eve button { cursor:pointer; min-height:var(--ctl); }
+#eve-search { margin-bottom:8px; }
+#eve th:first-child, #eve td:first-child { position:sticky; left:0; min-width:4em; background:var(--surface); }
+#eve th { z-index:1; }
+#eve th:first-child { z-index:2; }
+#eve td { unicode-bidi:plaintext; }
 
 /* HTTP objects dialog (objects-ui.mjs): the table scrolls inside the dialog, which fits a 390 px phone. */
 #objects { width:min(96vw, 60rem); max-width:96vw; max-height:90vh; box-sizing:border-box; padding:10px 12px; background:var(--page); color:inherit; border:1px solid var(--edge); }
