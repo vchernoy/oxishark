@@ -328,9 +328,9 @@ impl Note {
         f.splice_labels(h.labels_len, self.labels.as_deref());
         f.clear_upper_layers();
         if !self.done {
-            // An IPv6 fragment with no byte after its header shows nothing, not even a short frame
-            // (observed on 4.2.2 and 4.6.4, `ipv6_extensions.py`).
-            if !self.v6 || self.data.0 > 0 {
+            // A fragment with no byte after its header shows nothing, not even a short frame
+            // (observed on 4.2.2 and 4.6.4 for IPv6, `ipv6_extensions.py`, and on 4.2.2 for IPv4).
+            if self.data.0 > 0 {
                 f.unclaimed(self.data.0, self.data.1);
             }
             if self.reassembled_in != 0 {

@@ -3023,7 +3023,10 @@ fn ipv4_layer<'a>(
             let end = total.map_or(d.len(), |t| (t as usize).min(rem).min(d.len()));
             let cap = end.saturating_sub(hl);
             let rep = total.map_or(0, |t| (t as usize).min(rem).saturating_sub(hl));
-            f.unclaimed(cap, rep);
+            // Nothing captured after the header shows nothing, not even a short frame (4.2.2).
+            if cap > 0 {
+                f.unclaimed(cap, rep);
+            }
         }
         return None;
     }
