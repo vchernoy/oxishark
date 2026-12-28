@@ -50,7 +50,8 @@ impl ArpHistory {
         };
         let conflict = self.learn(source, sender, limit)?;
         // Ordinary replies check the target last, replacing even a sender warning.
-        if *op == 2 && source != target && unicast(recipient) {
+        let other = source != target || !unicast(sender);
+        if *op == 2 && other && !target.is_unspecified() && unicast(recipient) {
             return self.learn(target, recipient, limit);
         }
         Ok(conflict)

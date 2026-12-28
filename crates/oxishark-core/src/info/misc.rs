@@ -80,7 +80,8 @@ pub(super) fn ntp(out: &mut Out<'_>) {
 
 pub(super) fn dhcp(_frame: &Frame<'_>, out: &mut Out<'_>) {
     out.protocol = Cow::Borrowed("DHCP");
-    let kind = match out.number("dhcp.option.dhcp") {
+    let last = out.fields.get_all("dhcp.option.dhcp").last();
+    let kind = match last.and_then(|kind| kind.parse().ok()) {
         Some(1) => "Discover",
         Some(2) => "Offer",
         Some(3) => "Request",
@@ -94,6 +95,7 @@ pub(super) fn dhcp(_frame: &Frame<'_>, out: &mut Out<'_>) {
             "message"
         }
     };
+    out.exact &= out.fields.get_all("dhcp.option.dhcp").count() == 1;
     let id = out.field("dhcp.id");
     let _ = write!(out.info, "DHCP {kind:<8} - Transaction ID {id}");
 }

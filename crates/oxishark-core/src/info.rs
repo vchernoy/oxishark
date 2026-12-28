@@ -6,6 +6,7 @@
 //! option whose text is not known, odd characters) clears it. A caller must show the difference;
 //! `tools/oracle/packet_list.py` fails on any line that claims to be exact and is not.
 
+pub(crate) mod body;
 mod claims;
 mod dns;
 mod http;
@@ -30,6 +31,9 @@ pub struct Context {
     pub request: Option<u64>,
     /// Data of the packet may be that of a protocol unknown here (see [`Claims`]).
     pub claimed: bool,
+    /// Something else than the list reads the packets too, such as a display filter. tshark says
+    /// more of a body without data then.
+    pub tree: bool,
     /// There were too many packets of its kind to know the other two for certain.
     pub forgotten: bool,
 }
@@ -85,6 +89,11 @@ const FIELDS: &[&str] = &[
     "icmpv6.code",
     "icmpv6.echo.identifier",
     "icmpv6.echo.sequence_number",
+    "icmpv6.mld.nb_sources",
+    "icmpv6.mld.source_address",
+    "icmpv6.mldr.mar.nb_sources",
+    "icmpv6.mldr.mar.record_type",
+    "icmpv6.mldr.mar.source_address",
     "icmpv6.mldr.nb_mcast_records",
     "icmpv6.nd.na.flag",
     "icmpv6.nd.na.target_address",
@@ -155,16 +164,16 @@ const FIELDS: &[&str] = &[
 /// What the dissectors note for the lines beside the fields.
 const NOTES: &[&str] = &[
     "(odd)",
-    "http.(again)",
-    "http.(head)",
-    "http.(later)",
-    "http.(line)",
-    "http.(media)",
-    "http.(rest)",
-    "http.(type)",
-    "http.(type?)",
-    "tls.(chosen)",
-    "tls.(version)",
+    "(http.again)",
+    "(http.head)",
+    "(http.last)",
+    "(http.later)",
+    "(http.line)",
+    "(http.media)",
+    "(http.rest)",
+    "(http.type)",
+    "(tls.chosen)",
+    "(tls.version)",
 ];
 
 /// tshark cuts an Info text behind this many bytes.
@@ -203,6 +212,8 @@ struct Out<'a> {
     protocol: Cow<'static, str>,
     info: String,
     exact: bool,
+    /// See [`Context::tree`].
+    tree: bool,
 }
 
 impl<'a> Out<'a> {
@@ -268,6 +279,7 @@ pub fn line(frame: &Frame<'_>, fields: &Fields, context: Context) -> Line {
         protocol: Cow::Borrowed(""),
         info: String::new(),
         exact: true,
+        tree: context.tree,
     };
     describe(frame, &mut out, context);
     out.exact &= !context.claimed;
@@ -391,6 +403,7 @@ mod tests {
     fn the_plan_has_every_field_that_is_read() {
         let sources = [
             include_str!("info.rs"),
+            include_str!("info/body.rs"),
             include_str!("info/claims.rs"),
             include_str!("info/dns.rs"),
             include_str!("info/http.rs"),

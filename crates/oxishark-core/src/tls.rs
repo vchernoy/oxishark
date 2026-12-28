@@ -31,6 +31,8 @@ pub(crate) struct State {
     /// A TLS 1.2 `ServerHello` came and no `ServerHelloDone` yet: a `ChangeCipherSpec` of the
     /// server now means that the session is resumed.
     short: bool,
+    /// Data that is no record came first and may be `SSLv2`: tshark reads what follows as that.
+    pub(crate) ssl2: bool,
     /// The direction the last `ClientHello` went.
     client: Option<u8>,
     /// A segment of the conversation went to TLS by the heuristic: from then on every segment that
@@ -210,7 +212,7 @@ pub(crate) fn port_app(port: u16) -> Option<&'static str> {
 
 /// Whether TLS makes the field (certificates included).
 pub(crate) fn is_field(name: &str) -> bool {
-    name.starts_with("tls.") || crate::x509::is_field(name)
+    name.starts_with("tls.") || name.starts_with("(tls.") || crate::x509::is_field(name)
 }
 
 /// Whether a certificate can give the field: its own, and those of the certificate timestamps
@@ -497,13 +499,13 @@ pub(crate) fn dissect(d: &[u8], st: &mut State, from: Origin, out: &mut Sink<'_>
     stream(st, out);
     st.over = d.len();
     if st.server_version != 0 || st.v13 {
-        out.note_line("tls.(chosen)", || st.name(0).to_owned());
+        out.note_line("(tls.chosen)", || st.name(0).to_owned());
     }
     // Data that ends inside a field ends the dissection of the segment.
-    if records(d, st, from, out).is_err() {
+    if records(d, st, from, out).is_err() || st.ssl2 {
         out.note_line("(odd)", String::new);
     }
-    out.note_line("tls.(version)", || {
+    out.note_line("(tls.version)", || {
         // Until the server has chosen, the first record of the data tells, once it is all here.
         let whole = be16(d, 3).is_some_and(|len| d.len() >= 5 + usize::from(len));
         st.name(if whole { be16(d, 1).unwrap_or(0) } else { 0 })
@@ -521,10 +523,13 @@ fn records(d: &[u8], st: &mut State, from: Origin, out: &mut Sink<'_>) -> Result
         let ack = ty == 26 && !st.compat.is_40_or_42() && (settled || version_ok(version));
         if !(record_ok(ty, version, settled) || ack) {
             let rest = d.get(at..).unwrap_or_default();
+            st.ssl2 |= !settled && rest.first().is_some_and(|b| b & 0x80 != 0);
             if cut_ssl2(rest, settled) {
                 out.put("tls.segment.data", || hex(rest));
             } else if settled && st.server_version != 0x0300 && !is_text(rest) {
                 out.put("tls.ignored_unknown_record", || "1".to_string());
+            } else {
+                out.note_line("(odd)", String::new);
             }
             return Ok(());
         }
@@ -553,6 +558,9 @@ fn records(d: &[u8], st: &mut State, from: Origin, out: &mut Sink<'_>) -> Result
         out.put("tls.record.length", || len.to_string());
         if len == 0 && matches!(ty, 20 | 21) || len > 0x4800 {
             out.put("tls.record.length.invalid", || "1".to_string());
+        }
+        if len == 0 {
+            out.note_line("(odd)", String::new);
         }
         match ty {
             20 => {
@@ -698,6 +706,7 @@ fn handshake(
         node(out);
         let (taken, complete) = held.feed(record, from.frame);
         if !complete {
+            out.note_line("(odd)", String::new);
             st.keep(side, held);
             return Ok(());
         }
@@ -737,6 +746,7 @@ fn handshake(
         }
         first = false;
         let Some(len) = len else {
+            out.note_line("(odd)", String::new); // (named as a part of the message)
             let begun = Fragments {
                 data: rest.to_vec(),
                 frames: vec![from.frame],

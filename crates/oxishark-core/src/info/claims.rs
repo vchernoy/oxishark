@@ -8,16 +8,29 @@
 use super::ports;
 use crate::{Fields, Frame};
 use std::collections::HashSet;
+use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 
 /// The conversations whose data looked like that of a protocol that is not dissected.
 #[derive(Debug, Clone, Default)]
 pub struct Claims {
+    /// By `tcp.stream`.
     tcp: HashSet<u32>,
-    udp: HashSet<u32>,
+    /// Hashes of an address and a port: what is known of one also counts for its other
+    /// conversations, as the answers of a server that takes a new port for each.
+    udp: HashSet<u64>,
+    /// A packet told which ports a protocol will use (SDP and RTSP for RTP, FTP for its data).
+    announced: bool,
 }
 
-/// Room for this many conversations of each kind; behind them every one counts as claimed.
+/// Room for this many of each kind; behind them every one counts as claimed.
 const MOST: usize = 1 << 18;
+
+/// What is unknown of a packet: its data, if the frame has it, and whose its ports are.
+struct Unknown<'a> {
+    data: Option<&'a [u8]>,
+    owned: bool,
+    looks: fn(&[u8]) -> bool,
+}
 
 impl Claims {
     /// Looks at the next packet, shown or not. Returns whether somebody unknown may have it.
@@ -29,59 +42,118 @@ impl Claims {
             .take_while(|p| !matches!(**p, "icmp" | "icmpv6"))
             .filter(|p| !matches!(**p, "data" | "tcp.segments"))
             .last();
-        let (set, name, bytes, owned, looks) = match last {
-            Some(&"udp") => {
-                let Some(udp) = fields.5.udp.last().filter(|udp| udp.payload_len > 0) else {
-                    return false;
-                };
-                let end = udp.payload_at.saturating_add(udp.payload_len);
-                let bytes = frame.data.get(udp.payload_at..end);
-                // (the dissector of mosh leaves less than 38 bytes)
-                let owned = [udp.sport, udp.dport]
-                    .iter()
-                    .any(|p| ports::udp(*p) && (*p != 60001 || udp.payload_len >= 24));
-                (
-                    &mut self.udp,
-                    "udp.stream",
-                    bytes,
-                    owned,
-                    udp_data as fn(&[u8]) -> bool,
-                )
+        match last {
+            Some(&"udp") => self.udp(frame, fields),
+            Some(&"tcp") => self.tcp(frame, fields),
+            Some(&"http") => {
+                self.announced |= fields.get("(http.type)") == Some("application/sdp");
+                false
             }
-            Some(&"tcp") => {
-                let len = fields.get("tcp.len").and_then(|n| n.parse().ok());
-                let Some(len) = len.filter(|n| *n > 0) else {
-                    return false;
-                };
-                let (options, size) = fields.list_hint().options;
-                let bytes = part(frame.data, options.saturating_add(size), len);
-                let owned = ["tcp.srcport", "tcp.dstport"].iter().any(|name| {
-                    let port = fields.get(name).and_then(|p| p.parse().ok());
-                    port.is_some_and(ports::tcp)
-                });
-                (
-                    &mut self.tcp,
-                    "tcp.stream",
-                    bytes,
-                    owned,
-                    tcp_data as fn(&[u8]) -> bool,
-                )
+            Some(&("tls" | "http2" | "dns" | "mdns" | "llmnr" | "ntp" | "dhcp" | "ssdp")) => false,
+            // (a protocol that is known by its port only, such as FTP and SIP)
+            Some(_) if chain.contains(&"udp") => {
+                self.udp(frame, fields);
+                false
             }
-            _ => return false,
+            Some(_) if chain.contains(&"tcp") => {
+                self.tcp(frame, fields);
+                false
+            }
+            _ => false,
+        }
+    }
+
+    fn udp(&mut self, frame: &Frame<'_>, fields: &Fields) -> bool {
+        let Some(udp) = fields.5.udp.last().filter(|udp| udp.payload_len > 0) else {
+            return false;
+        };
+        let end = udp.payload_at.saturating_add(udp.payload_len);
+        let unknown = Unknown {
+            data: frame.data.get(udp.payload_at..end),
+            // (the dissector of mosh leaves less than 38 bytes)
+            owned: [udp.sport, udp.dport]
+                .iter()
+                .any(|p| ports::udp(*p) && (*p != 60001 || udp.payload_len >= 24)),
+            looks: udp_data,
+        };
+        self.announced |= unknown.announces();
+        let claimed = unknown.is_claimed();
+        let ends = [
+            (["ip.src", "ipv6.src"], udp.sport),
+            (["ip.dst", "ipv6.dst"], udp.dport),
+        ];
+        let ends = ends.map(|(names, port)| {
+            let mut hash = DefaultHasher::new();
+            for name in names {
+                fields.get_all(name).last().hash(&mut hash);
+            }
+            port.hash(&mut hash);
+            hash.finish()
+        });
+        if claimed && self.udp.len() < MOST {
+            self.udp.extend(ends);
+        }
+        claimed
+            || self.announced
+            || self.udp.len() >= MOST
+            || ends.iter().any(|end| self.udp.contains(end))
+    }
+
+    fn tcp(&mut self, frame: &Frame<'_>, fields: &Fields) -> bool {
+        let len = fields.get("tcp.len").and_then(|n| n.parse().ok());
+        let Some(len) = len.filter(|n| *n > 0) else {
+            return false;
         };
         let hint = fields.list_hint();
-        if !owned && (hint.waits || hint.joined) && bytes.is_some_and(|d| text(d) || !looks(d)) {
+        let (options, size) = hint.options;
+        let ports = ["tcp.srcport", "tcp.dstport"]
+            .map(|name| fields.get(name).and_then(|port| port.parse().ok()));
+        let unknown = Unknown {
+            data: part(frame.data, options.saturating_add(size), len),
+            owned: ports.into_iter().flatten().any(ports::tcp),
+            looks: tcp_data,
+        };
+        let ours = unknown.data.is_some_and(|d| text(d) || !tcp_data(d));
+        if !unknown.owned && (hint.waits || hint.joined && !self.announced) && ours {
             return false; // a dissector that is known has it
         }
-        // (put together from fragments, the bytes are not in the frame)
-        let looks = bytes.is_none_or(looks);
-        let stream = fields.get(name).and_then(|n| n.parse().ok());
-        if looks {
-            if let Some(stream) = stream.filter(|_| set.len() < MOST) {
-                set.insert(stream);
-            }
+        // (H.225 and Skinny announce ports in binary messages)
+        let calls = ports.iter().any(|p| matches!(p, Some(1720 | 2000)));
+        self.announced |= calls || unknown.announces();
+        let claimed = unknown.is_claimed();
+        let stream = fields.get("tcp.stream").and_then(|n| n.parse().ok());
+        if claimed && self.tcp.len() < MOST {
+            self.tcp.extend(stream);
         }
-        looks || owned || set.len() >= MOST || stream.is_some_and(|stream| set.contains(&stream))
+        claimed
+            || self.announced
+            || self.tcp.len() >= MOST
+            || stream.is_some_and(|stream| self.tcp.contains(&stream))
+    }
+}
+
+impl Unknown<'_> {
+    /// (put together from fragments, the bytes are not in the frame)
+    fn is_claimed(&self) -> bool {
+        self.owned || self.data.is_none_or(self.looks)
+    }
+
+    fn announces(&self) -> bool {
+        let Some(data) = self.data else { return false };
+        let reply = data
+            .get(..3)
+            .is_some_and(|w| w.iter().all(u8::is_ascii_digit));
+        if !(self.owned || reply || text(data)) {
+            return false;
+        }
+        let has = |words: &[&[u8]]| {
+            words
+                .iter()
+                .any(|w| memchr::memmem::find(data, w).is_some())
+        };
+        let starts = |words: &[&[u8]]| words.iter().any(|w| data.starts_with(w));
+        starts(&[b"227", b"228", b"229", b"PORT", b"EPRT", b"LPRT"])
+            || has(&[b"\nm=", b"RTP/", b"RAW/", b"client_port"])
     }
 }
 

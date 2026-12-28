@@ -224,11 +224,6 @@ pub(super) fn v6(out: &mut Out<'_>, context: Context) {
         }
     };
     out.info.push_str(name);
-    let link = |out: &mut Out<'_>, name: &str| {
-        let address = out.fields.get(name)?.to_owned();
-        out.exact &= address.len() == 17; // (others are written in another way)
-        Some(address)
-    };
     match ty {
         1 | 3 | 4 => {
             let Some(text) = error(ty).get(code as usize) else {
@@ -258,9 +253,7 @@ pub(super) fn v6(out: &mut Out<'_>, context: Context) {
                 let target = out.field("icmpv6.nd.ns.target_address");
                 let _ = write!(out.info, " for {target}");
             }
-            if let Some(mac) = link(out, "icmpv6.opt.src_linkaddr") {
-                let _ = write!(out.info, " from {mac}");
-            }
+            links(out);
         }
         136 => {
             let target = out.field("icmpv6.nd.na.target_address");
@@ -276,17 +269,38 @@ pub(super) fn v6(out: &mut Out<'_>, context: Context) {
                 names.join(", ")
             };
             let _ = write!(out.info, " {target} ({names})");
-            if let Some(mac) = link(out, "icmpv6.opt.target_linkaddr") {
-                let _ = write!(out.info, " is at {mac}");
-            }
+            links(out);
         }
-        // (one that announces no record and has one)
-        143 => out.exact &= out.number("icmpv6.mldr.nb_mcast_records") != Some(0),
-        137 => {
-            if let Some(mac) = link(out, "icmpv6.opt.target_linkaddr") {
-                let _ = write!(out.info, " is at {mac}");
-            }
+        // (a message that has not what it announces ends early)
+        130 => {
+            let sources = out.fields.get_all("icmpv6.mld.source_address").count();
+            let announced = out.number("icmpv6.mld.nb_sources").unwrap_or(0);
+            out.exact &= usize::try_from(announced) == Ok(sources);
         }
+        143 => {
+            let records = out.fields.get_all("icmpv6.mldr.mar.record_type").count();
+            let announced = out.number("icmpv6.mldr.nb_mcast_records").unwrap_or(0);
+            let sources = out.fields.get_all("icmpv6.mldr.mar.source_address").count();
+            let counts = out.fields.get_all("icmpv6.mldr.mar.nb_sources");
+            let expected: usize = counts.filter_map(|n| n.parse::<usize>().ok()).sum();
+            out.exact &= announced > 0 && usize::try_from(announced) == Ok(records);
+            out.exact &= sources == expected;
+        }
+        137 => links(out),
         _ => {}
+    }
+}
+
+/// The link-layer addresses in the options, in their order.
+fn links(out: &mut Out<'_>) {
+    for (name, address) in &out.fields.0 {
+        let text = match *name {
+            "icmpv6.opt.src_linkaddr" => " from ",
+            "icmpv6.opt.target_linkaddr" => " is at ",
+            _ => continue,
+        };
+        out.exact &= address.len() == 17; // (others are written in another way)
+        out.info.push_str(text);
+        out.info.push_str(address);
     }
 }

@@ -91,6 +91,7 @@ pub(super) fn describe(top: &str, out: &mut Out<'_>) {
     let mdns = top == "mdns";
     let fields = out.fields;
     let mut id = "";
+    let mut question = "";
     let mut first = true;
     let mut wanted: &[&str] = &[];
     // The class of a question or a record follows its type.
@@ -101,6 +102,7 @@ pub(super) fn describe(top: &str, out: &mut Out<'_>) {
     for (name, value) in &fields.0 {
         match *name {
             "dns.id" => id = value,
+            "dns.qry.name" => question = value,
             "dns.count.add_rr" => {
                 whole += 1;
                 announced += value.parse::<u32>().unwrap_or(0);
@@ -141,13 +143,8 @@ pub(super) fn describe(top: &str, out: &mut Out<'_>) {
                 out.exact &= text.is_some();
                 out.push(" ");
                 out.push(text.unwrap_or("Unknown"));
-                let question = question_name(fields, name, value);
                 out.push(" ");
-                out.push(if question == "<Root>" {
-                    "<Root>"
-                } else {
-                    question
-                });
+                out.push(question);
             }
             "dns.qry.qu" => out.push(if value == "1" || value == "True" {
                 ", \"QU\" question"
@@ -183,17 +180,4 @@ pub(super) fn describe(top: &str, out: &mut Out<'_>) {
         }
     }
     out.exact &= !first && messages == whole && announced == entries;
-}
-
-/// The name in front of this value of the type of a question.
-fn question_name<'a>(fields: &'a crate::Fields, name: &str, value: &'a String) -> &'a str {
-    let mut last = "";
-    for (n, v) in &fields.0 {
-        if *n == "dns.qry.name" {
-            last = v;
-        } else if *n == name && std::ptr::eq(v, value) {
-            break;
-        }
-    }
-    last
 }

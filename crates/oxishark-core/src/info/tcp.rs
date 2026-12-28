@@ -154,6 +154,11 @@ fn options(mut rest: &[u8], out: &mut Out<'_>) {
             (4, 2) => write!(info, " SACK_PERM"),
             (8, 10) => write!(info, " TSval={} TSecr={}", word(2), word(6)),
             (5, 10 | 18 | 26 | 34) => {
+                // (without an acknowledgment nothing says what the numbers are relative to)
+                let acks = out
+                    .number("tcp.flags")
+                    .is_some_and(|flags| flags & 0x10 != 0);
+                out.exact &= acks;
                 let ack = out.number_ack();
                 let info = &mut out.info;
                 for block in opt.get(2..).unwrap_or_default().chunks_exact(8) {
@@ -213,7 +218,7 @@ pub(super) fn describe(frame: u64, cut: bool, top: &str, out: &mut Out<'_>) {
         }
     }
     let hint = out.fields.list_hint();
-    let later = out.fields.get("http.(later)").is_some();
+    let later = out.fields.get("(http.later)").is_some();
     if waits && !later && out.protocol == "TCP" && out.fields.compat().is_40_or_42() {
         if !out.info.is_empty() {
             out.info.push(' ');
@@ -221,7 +226,7 @@ pub(super) fn describe(frame: u64, cut: bool, top: &str, out: &mut Out<'_>) {
         out.info.push_str("[TCP segment of a reassembled PDU]");
     }
     let modern = !out.fields.compat().is_40_or_42();
-    if modern && out.protocol == "TCP" && out.fields.get("http.(again)").is_some() {
+    if modern && out.protocol == "TCP" && out.fields.get("(http.again)").is_some() {
         // The segment ended what the dissector had asked for, and it asked for more.
         let _ = write!(out.info, " [TCP PDU reassembled in {frame}]");
     }
@@ -249,13 +254,15 @@ pub(super) fn describe(frame: u64, cut: bool, top: &str, out: &mut Out<'_>) {
     // for up to 4.2; HTTP on the port of TLS; and data that the capture cut.
     let plain = matches!(top, "tcp" | "");
     let few = out.number("tcp.len").is_some_and(|n| (8..=12).contains(&n));
-    let web = matches!(top, "http" | "http2") || out.fields.get("http.(head)").is_some();
+    let web = matches!(top, "http" | "http2") || out.fields.get("(http.head)").is_some();
     let known = compat != Compat::V40
         && !(plain && few && !waits && compat.is_40_or_42())
         && !(web && ports.contains(&Some(443)) && (waits || hint.joined))
         && !(plain && waits && !web && ports.contains(&Some(443)))
         && !(data && cut);
-    out.exact &= known;
+    out.exact &= known && !hint.unsure;
+    let fin = out.number("tcp.flags").is_some_and(|flags| flags & 1 != 0);
+    out.exact &= !(fin && hint.messy);
     out.exact &= !(hidden || ssl || data && claimed && out.protocol == "TCP");
     out.exact &= !(data
         && (again && (waits || hint.joined)

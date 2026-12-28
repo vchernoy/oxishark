@@ -3,6 +3,7 @@
 use super::Out;
 use crate::tls::version_name;
 use std::borrow::Cow;
+use std::fmt::Write as _;
 
 fn handshake(ty: u32) -> Option<&'static str> {
     Some(match ty {
@@ -69,7 +70,7 @@ pub(super) fn describe(out: &mut Out<'_>) {
     for (name, value) in &out.fields.0 {
         let number = value.parse::<u32>().unwrap_or(u32::MAX);
         match *name {
-            "tls.(version)" => version = value,
+            "(tls.version)" => version = value,
             "tls.record.content_type" | "tls.record.opaque_type" => match number {
                 20 => parts.push("Change Cipher Spec".into()),
                 21 => parts.push("Encrypted Alert".into()),
@@ -97,7 +98,7 @@ pub(super) fn describe(out: &mut Out<'_>) {
             }
             "tls.handshake.extensions_server_name" => {
                 if let Some(last) = parts.last_mut() {
-                    *last = format!("{last} (SNI={value})").into();
+                    let _ = write!(last.to_mut(), " (SNI={value})");
                 }
             }
             "tls.alert_message.level" => level = number,
@@ -134,9 +135,11 @@ pub(super) fn describe(out: &mut Out<'_>) {
     }
     out.exact &= known;
     if parts.first().is_some_and(|p| p.starts_with("Client Hello")) {
+        // (what is behind one that came in several segments may tell the version or not)
+        out.exact &= parts.len() == 1 || !out.has("tcp.segments");
         // What a client offers says nothing of the version, except from 4.4 on as long as the server has
         // not chosen: there the last version of the list counts.
-        let chosen = out.fields.get("tls.(chosen)");
+        let chosen = out.fields.get("(tls.chosen)");
         let last = out
             .fields
             .get_all("tls.handshake.extensions.supported_version")

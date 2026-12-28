@@ -493,6 +493,8 @@ pub(crate) struct ListHint {
     /// Its data belongs to a message of several segments, or the segment is in a CONNECT tunnel.
     pub(crate) joined: bool,
     pub(crate) tunnel: bool,
+    /// The conversation may be known in part only.
+    pub(crate) unsure: bool,
     /// The message has segments that were lost, repeated or out of order.
     pub(crate) messy: bool,
     /// The address of the TCP options, or of what is behind the header of an ICMP echo, and their

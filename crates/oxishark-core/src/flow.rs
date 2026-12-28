@@ -473,6 +473,10 @@ impl Marks {
     const PUSHED: u8 = 1 << 4;
     /// The message in the making has segments that were lost, repeated or out of order.
     const MESSY: u8 = 1 << 5;
+    /// There was such a message.
+    const WAS_MESSY: u8 = 1 << 7;
+    /// Its conversation may have been in the table before (see [`Limits`]).
+    const RESUMED: u8 = 1 << 6;
 
     fn has(self, mark: u8) -> bool {
         self.0 & mark != 0
@@ -711,6 +715,8 @@ impl SegmentMarks {
     const MESSY: u8 = 1 << 5;
     /// Reassembly is off: what a message lacks is in the segments that follow.
     const OPEN: u8 = 1 << 6;
+    /// What is known of the conversation may not be all, or the preferences are unusual ones.
+    const UNSURE: u8 = 1 << 7;
 
     fn scaled(&mut self, shift: i16) {
         self.0 |= u8::try_from(shift).unwrap_or(0).min(15);
@@ -967,6 +973,7 @@ impl Annotation {
         f.17.waits = self.marks.has(SegmentMarks::WAITS);
         f.17.joined = self.joined || f.2.is_some() && reasm.is_some_and(|r| !r.tcp.is_empty());
         f.17.tunnel = tunnel;
+        f.17.unsure = self.marks.has(SegmentMarks::UNSURE);
         f.17.messy = self.marks.has(SegmentMarks::MESSY);
         self.apply_chain(f, chain_at, reasm);
         let show_flagged = reasm.is_some_and(|r| r.show_flagged);
@@ -982,7 +989,7 @@ impl Annotation {
             let mut i = 0;
             f.0.retain(|(name, _)| {
                 i += 1;
-                i <= at || !name.starts_with("http.")
+                i <= at || !name.starts_with("http.") && !name.starts_with("(http.")
             });
         }
         f.0.splice(at..at, out);
@@ -1038,7 +1045,7 @@ impl Annotation {
             }
         }
         if self.loose == Loose::Tail && !self.drop_chain {
-            f.note_line("http.(rest)", String::new);
+            f.note_line("(http.rest)", String::new);
             add_tail(&mut f.11);
         }
         if self.marks.has(SegmentMarks::OPEN) && f.segment().is_some_and(|s| s.app) {
@@ -1568,6 +1575,11 @@ impl Flows {
             fresh = true;
             Box::new(Conv::new(next_stream(), seg.compat))
         });
+        // (one that starts here is known from its start, but not whether it had another before)
+        let resumed = fresh && self.evicted > 0;
+        if resumed && flags & SYN == 0 {
+            conv.dirs[0].marks.set(Marks::RESUMED, true);
+        }
         // A SYN that cannot belong to the conversation seen so far starts a new one.
         let mut start_new = false;
         let fwd_set = conv.dirs.get(dir).is_some_and(|d| d.marks.has(Marks::BASE));
@@ -1618,6 +1630,10 @@ impl Flows {
         }
         conv.last_frame = frame;
         let mut ann = conv.segment(seg, dir, frame, ts, prefs, ta, fresh);
+        let unsure = resumed
+            || conv.dirs[0].marks.has(Marks::RESUMED)
+            || prefs != Prefs::default() && seg.payload_len > 0;
+        ann.marks.mark(SegmentMarks::UNSURE, unsure);
         let tap = if self.http_tap {
             Some(&mut self.http_last)
         } else {
@@ -1643,6 +1659,9 @@ impl Flows {
                 &mut ann,
             );
             conv.open_tunnel(seg.compat, 0);
+        }
+        if seg.payload_len > 0 && conv.tls.as_deref().is_some_and(|tls| tls.ssl2) {
+            ann.marks.mark(SegmentMarks::UNSURE, true);
         }
         // (observed: what the capture cut short does not count as read, nor does what is behind a
         // header that is cut or wrong, #728)
@@ -1776,7 +1795,8 @@ impl Conv {
         prefs: Prefs,
         ann: &mut Annotation,
     ) {
-        let http = self.web.as_ref().is_some_and(|w| w.tunnel.is_none()) && !self.tls_bound();
+        let tls = self.tls_bound();
+        let http = self.web.as_ref().is_some_and(|w| w.tunnel.is_none()) && !tls;
         let (d, _) = self.pair(dir);
         let waits = d.reasm.is_some()
             || d.hart.is_some()
@@ -1795,7 +1815,16 @@ impl Conv {
             SegmentMarks::MESSY,
             messy && (waits || ends || d.marks.has(Marks::JOINED)),
         );
-        d.marks.set(Marks::MESSY, messy && waits);
+        // (what comes right behind the end of such a message may be read with it)
+        d.marks.set(Marks::MESSY, messy && (waits || ends));
+        if messy && (waits || ends) {
+            d.marks.set(Marks::WAS_MESSY, true);
+        }
+        let fin = seg.flags & FIN != 0 && d.marks.has(Marks::WAS_MESSY);
+        ann.marks.mark(SegmentMarks::MESSY, fin);
+        // (up to 4.2 a segment sent again may be called one of a message again)
+        let again = ann.findings() & odd != 0 && seg.compat.is_40_or_42();
+        ann.marks.mark(SegmentMarks::MESSY, again && tls);
         if ann.loose == Loose::Probe {
             // HTTP and DNS know which message has the byte; of the others only the last segment
             // with data is looked at.
@@ -2301,7 +2330,7 @@ impl Conv {
                 let mut chain = scratch.11;
                 if scratch.7.read.rest && seen {
                     if let Some(bound) = ann.bound.as_mut().filter(|_| plan.has_lines()) {
-                        bound.http.push(("http.(rest)", String::new()));
+                        bound.http.push(("(http.rest)", String::new()));
                     }
                     add_tail(&mut chain);
                 }

@@ -10,17 +10,18 @@ fn lines(out: &mut Out<'_>) -> bool {
     let fields = out.fields;
     for (name, value) in &fields.0 {
         match *name {
-            "http.(line)" | "http.(head)" => {
+            "(http.line)" | "(http.head)" => {
                 any = true;
                 out.push(value);
                 out.info.push(' ');
             }
-            "http.(rest)" => {
+            "(http.rest)" => {
                 any = true;
                 out.info.push_str("Continuation");
             }
-            "http.(media)" => out.exact = false,
-            "http.(type)" | "http.(type?)" => body(value, out),
+            "(http.media)" => out.exact = false,
+            "(http.type)" => body(value, out),
+            "(http.last)" if out.tree => out.info.push_str(" [Last Chunk]"),
             _ => {}
         }
     }
@@ -120,7 +121,7 @@ fn body(kind: &str, out: &mut Out<'_>) {
 pub(super) fn head(out: &mut Out<'_>) -> bool {
     let fields = out.fields;
     let mut any = false;
-    for (_, line) in fields.0.iter().filter(|(n, _)| *n == "http.(head)") {
+    for (_, line) in fields.0.iter().filter(|(n, _)| *n == "(http.head)") {
         any = true;
         out.push(line);
         out.info.push(' ');

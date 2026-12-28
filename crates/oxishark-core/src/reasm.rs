@@ -17,6 +17,7 @@
 
 use crate::dissect::{Compat, Fields};
 use crate::http::{self, Asked, Authority, Chunks, Extent, Need, Preface, Reply, WalkFrom};
+use crate::info::body::Start;
 use std::collections::BTreeMap;
 
 /// Field name and value pairs, as in [`Fields`].
@@ -114,8 +115,8 @@ pub(crate) struct Pending {
     head: Pairs,
     /// Bytes of it came more than once or out of order.
     odd: bool,
-    /// How much of it was here when its headers were read.
-    text_from: usize,
+    /// The start of its body, for the packet list.
+    start_of_body: Option<Box<Start>>,
 }
 
 /// The bytes of a message, repeated ones once.
@@ -233,16 +234,15 @@ impl Pending {
             body: None,
             head: Vec::new(),
             odd: false,
-            text_from: 0,
+            start_of_body: None,
         }
     }
 
-    /// For the packet list: a body whose first byte was not here with the headers has a type if the
-    /// message, `length` bytes long, has more than `none` behind them.
-    fn settle_type(&mut self, length: usize, none: usize) {
-        let more = length > self.text_from + none;
-        self.fields
-            .retain(|(name, _)| more || *name != "http.(type?)");
+    /// For the packet list: what the body adds to the line, when the message is `length` bytes long.
+    fn settle_type(&mut self, length: usize) {
+        if let Some(start) = self.start_of_body.take() {
+            self.fields.extend(start.notes(length));
+        }
     }
 
     /// Notes what the headers and the bytes behind them say of an HTTP/2 connection in the body,
@@ -390,6 +390,9 @@ impl Pending {
         if let Some(body) = &mut self.body {
             body.add(off, data);
         }
+        if let Some(start) = &mut self.start_of_body {
+            start.add(off, data);
+        }
         // A segment whose bytes differ from the ones already held (a conflicting overlap) is counted
         // but not listed in `tcp.segment`. Only the bytes still held can be compared.
         let conflict = self.keeps_bytes() && {
@@ -522,7 +525,7 @@ impl Pending {
         if tmp.7.read.rest && heads.seen {
             self.chain.push("http");
             if mode.1.has_lines() {
-                self.fields.push(("http.(rest)", String::new()));
+                self.fields.push(("(http.rest)", String::new()));
             }
         }
         self.ctype = 0;
@@ -614,7 +617,7 @@ impl Pending {
                 self.ctype = tmp.7.ctype;
                 self.chain = tmp.11;
                 self.fields = tmp.0;
-                self.text_from = self.held.len();
+                self.start_of_body = tmp.7.body_start(&self.held, 0);
                 self.events = std::mem::take(&mut tmp.5.http);
                 self.preface = tmp.7.open_preface(&self.held, mode.0).0;
                 let body = tmp.7.body.min(self.held.len());
@@ -644,7 +647,7 @@ impl Pending {
                 self.ctype = tmp.7.ctype;
                 self.chain = tmp.11;
                 self.fields = tmp.0;
-                self.text_from = self.held.len();
+                self.start_of_body = tmp.7.body_start(&self.held, 0);
                 self.events = std::mem::take(&mut tmp.5.http);
                 self.note_preface(tmp.7.open_preface(&self.held, mode.0), 0);
                 for (off, data) in std::mem::take(&mut self.early) {
@@ -888,7 +891,7 @@ impl Outcome {
     /// Notes for the packet list that the dissector read the message again and wants more.
     fn note_again(&mut self, step: &Step, mode: Mode<'_>) {
         if mode.1.has_lines() && matches!(step, Step::Wait) {
-            self.http.push(("http.(again)", String::new()));
+            self.http.push(("(http.again)", String::new()));
         }
     }
 
@@ -920,7 +923,7 @@ fn head(fields: &Pairs) -> Pairs {
     fields
         .iter()
         .filter_map(|(name, line)| match *name {
-            "http.(line)" => Some(("http.(head)", line.clone())),
+            "(http.line)" => Some(("(http.head)", line.clone())),
             "(odd)" => Some(("(odd)", String::new())),
             _ => None,
         })
@@ -987,7 +990,7 @@ fn scan(
                     out.touched = true;
                     out.chain.push("http");
                     if mode.1.has_lines() {
-                        out.http.push(("http.(rest)", String::new()));
+                        out.http.push(("(http.rest)", String::new()));
                     }
                     if tmp.7.switched {
                         out.chain.push("http2");
@@ -1000,9 +1003,9 @@ fn scan(
                 // Headers with no start line belong to nothing tshark knows of.
                 if mode.1.has_lines()
                     && heads.seen
-                    && !tmp.0.iter().any(|(n, _)| *n == "http.(line)")
+                    && !tmp.0.iter().any(|(n, _)| *n == "(http.line)")
                 {
-                    tmp.0.push(("http.(rest)", String::new()));
+                    tmp.0.push(("(http.rest)", String::new()));
                 }
                 // (what is behind chunks may be a message or not)
                 out.odd |= tmp.7.body > 0 && e < rest.len();
@@ -1032,6 +1035,9 @@ fn scan(
             }
             // A response that runs to the FIN, and the FIN is in this very segment: it ends here.
             Extent::More(Need::Fin(_)) if fin => {
+                if let Some(body) = tmp.7.body_start(rest, 0) {
+                    tmp.0.extend(body.notes(rest.len()));
+                }
                 heads.note(tmp.7.read);
                 out.chain.extend(tmp.11.iter().copied());
                 out.found |= tmp.7.found;
@@ -1070,13 +1076,13 @@ fn scan(
                     out.note_head(&p);
                     if off + start_in_rest > 0 {
                         // tshark up to 4.2 does not say that the segment is one of a message.
-                        out.http.push(("http.(later)", String::new()));
+                        out.http.push(("(http.later)", String::new()));
                     }
                 }
                 if !matches!(need, Need::OneMore | Need::Chunks) {
                     p.chain = tmp.11;
                     p.fields = tmp.0;
-                    p.text_from = p.contig;
+                    p.start_of_body = tmp.7.body_start(rest, start_in_rest);
                     p.events = std::mem::take(&mut tmp.5.http);
                     p.note_preface(tmp.7.open_preface(rest, mode.0), start_in_rest);
                 }
@@ -1395,7 +1401,7 @@ fn take(
                 }
                 out.taken.extend(p.taken(p.base + walked, out.lost));
                 out.chain.extend(p.chain.iter().copied());
-                p.settle_type(p.base + walked, 5);
+                p.settle_type(p.base + walked);
                 out.add(p.fields.clone(), p.events.clone());
                 if out.broken || p.last {
                     out.end_of_joined();
@@ -1441,7 +1447,7 @@ fn take(
         }
         heads.push(p.asked);
         out.taken.extend(p.taken(length, false));
-        p.settle_type(length, 0);
+        p.settle_type(length);
         out.http = p.fields;
         out.events = p.events;
         let off = usize::try_from(i.seq.wrapping_sub(p.start)).unwrap_or(0);

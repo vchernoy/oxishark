@@ -991,6 +991,11 @@ fn stream_run(
     let services = o.services.then(|| reports::Services::for_profile(compat));
     let summary = o.text_summary();
     let mut echoes = summary.then(oxishark_core::stats::EchoHistory::default);
+    let tree = display_filter.is_some()
+        || tables.iter().any(|(stat, filters)| {
+            matches!(stat, Stat::Phs(_) | Stat::Io(..) | Stat::HostList)
+                || filters.iter().any(Option::is_some)
+        });
     let mut claims = summary.then(oxishark_core::info::Claims::default);
     let mut arp = summary.then(text::ArpHistory::default);
     let mut history = json::History::default();
@@ -1232,6 +1237,7 @@ fn stream_run(
                             conflict,
                             request,
                             claimed,
+                            tree,
                             forgotten,
                         };
                         let exact = text::packet(
