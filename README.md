@@ -113,7 +113,8 @@ This README describes the `main` branch. The hosted analyzer and released progra
 | Transport | UDP; TCP with streams, relative numbers, `tcp.analysis.*` and reassembly |
 | Applications | DNS over UDP and TCP, mDNS and LLMNR (record contents, EDNS, DNSSEC and SVCB), HTTP/1.x main fields, TLS handshake without decryption (every message; the extensions, of which QUIC transport parameters, the values of `oid_filters` and EC-JPAKE are not read; X.509 certificates, stapled OCSP responses, JA3 and JA4), DHCPv4 |
 | First fields only | NTP, DHCPv6, SSDP, IGMP, OSPF, VRRP, SCTP, DCCP, MPLS, LLDP, AH, ESP |
-| tshark flags | `-r`, `-i` with `-f`, `-s`, `-p`, `-I`, `-B`, `-y`, `-a`, `-b`, `-D` and `-L`, `-Y`, `-T fields\|json\|ek\|pdml` with `-e` and `-E`, `-c`, `-w` and `-F`, `-x`, `-d`, `-G`, `--export-objects http`, and `-z` for conversations, endpoints, I/O, address trees, following a stream (TCP and UDP) and the protocol hierarchy (partial, [#199](../../issues/199)). Choose columns with `-e`: plain `oxishark -r file` has no summary output yet |
+| tshark flags | `-r`, `-i` with `-f`, `-s`, `-p`, `-I`, `-B`, `-y`, `-a`, `-b`, `-D` and `-L`, `-Y`, `-T fields\|json\|ek\|pdml` with `-e` and `-E`, `-c`, `-w` and `-F`, `-x`, `-d`, `-G`, `--export-objects http`, and `-z` for conversations, endpoints, I/O, address trees, following a stream (TCP and UDP) and the protocol hierarchy (partial, [#199](../../issues/199)). |
+| Packet list | plain `oxishark -r file` prints one line per packet, as tshark does. A line that tshark may word differently has the mark `[oxishark]` ([details](docs/cli-reference.md#the-packet-list)) |
 | Browser | the same dissectors and nearly all the same filters, offline, with statistics, connections and alerts |
 | Zeek-style logs | [`--ox-log`](docs/cli-reference.md#zeek-style-logs-in-the-same-run), and a second program, [`oxiwatch`](docs/oxiwatch.md), installed together with `oxishark`, also [live](docs/oxiwatch.md#live-capture--i): `oxiwatch -i eth0` writes the row of a connection soon after its end, and with `--rules` an [alert](docs/oxiwatch.md#rules-on-a-live-capture) as soon as the rows make it true. It is independent of the Zeek Project and not endorsed by it |
 
@@ -134,7 +135,7 @@ How this is checked. Every change is compared with tshark in CI, and the results
 
 - **HTTP:** `tcp.reassembled_in` ([#89](../../issues/89)).
 - **TLS:** decryption with a key log file ([#49](../../issues/49)).
-- **Output:** the default summary lines for every protocol and `-V` trees ([#61](../../issues/61)), full JSON trees ([#77](../../issues/77)).
+- **Output:** `-V` trees, and lines of the packet list for more protocols ([#61](../../issues/61)), full JSON trees ([#77](../../issues/77)).
 - **MCP server** for agents without a shell: [`oxishark-mcp`](docs/mcp.md) works from source; release archives later ([#782](../../issues/782)).
 - **WebAssembly plugins** shared by the CLI and the browser ([#613](../../issues/613), design stage).
 
@@ -275,9 +276,9 @@ For command syntax, formats, supported fields, live input, logs, statistics and 
 
 [Read this section in the CLI reference](docs/cli-reference.md#psml-summary-xml).
 
-### ARP, ICMP and UDP packet summaries
+### The packet list
 
-[Read this section in the CLI reference](docs/cli-reference.md#arp-icmp-and-udp-packet-summaries).
+[Read this section in the CLI reference](docs/cli-reference.md#the-packet-list).
 
 ### Hex dumps
 

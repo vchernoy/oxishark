@@ -34,7 +34,7 @@ bad option. In those cases the message is still printed when something was forgo
 failure, and the failure status is returned, never 20. A reader that closes the pipe early (`| head`)
 is not a failure of the run: the status stays what it is without the option (0), also never 20. A run
 that stops with one of its own fatal errors before the end of the capture (too many address
-mappings, an unsupported text summary) may omit the message. `-2` (two passes) refuses the fields
+mappings) may omit the message. `-2` (two passes) refuses the fields
 that need conversation tracking, so it cannot lose history; there is nothing to report for it. The same works for a capture read from a
 pipe (`-r -`), where a second run is not possible. To see the counts without the rows, ask
 `oxishark summary` with the same limits:

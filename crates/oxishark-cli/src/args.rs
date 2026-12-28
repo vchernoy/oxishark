@@ -1727,6 +1727,7 @@ fn listed(arg: &str) -> Result<(), CliError> {
 /// # Errors
 ///
 /// A [`CliError`] with tshark's exit code and (where we know it) its message.
+#[allow(clippy::too_many_lines)]
 pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError> {
     let mut opts = Options::default();
     let mut resolve = false;
@@ -1822,6 +1823,13 @@ pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError
         return Err(unsupported(
             "-V and -O currently require selected PDML fields",
         ));
+    }
+    if opts.format.is_none()
+        && opts.hex.is_none()
+        && opts.follow.is_none()
+        && (!opts.quiet && opts.destination.is_none() || opts.print_packets)
+    {
+        opts.format = Some("text".to_string()); // the packet list
     }
     output_codec(&mut opts, compat)?;
     check_layers(&opts, &layers, compat)?;
@@ -2041,13 +2049,15 @@ fn check_destination(o: &Options, fmt: Option<&str>) -> Result<(), CliError> {
                 "supported capture formats: pcapng, pcap, nsecpcap, modpcap, rh6_1pcap, snoop",
             ));
         }
-        if !matches!(fmt, None | Some("fields")) || !o.stats.is_empty() {
+        if !matches!(fmt, None | Some("fields" | "text" | "tabs" | "psml")) || !o.stats.is_empty() {
             return Err(unsupported(
-                "only -T fields without -z can be combined with -w",
+                "only -T fields, text, tabs or psml without -z can be combined with -w",
             ));
         }
         if fmt.is_some() && o.destination.as_deref() == Some("-") {
-            return Err(unsupported("cannot mix capture bytes and fields on stdout"));
+            return Err(unsupported(
+                "cannot mix capture bytes and packet output on stdout",
+            ));
         }
     } else if o.capture_format.is_some() {
         return Err(unsupported("-F requires -w"));
@@ -2219,7 +2229,8 @@ fn check(o: &Options, compat: Compat) -> Result<(), CliError> {
     check_session(o)?;
     o.ox_log.check(o).map_err(bad)?;
     if o.follow.is_some()
-        && (!o.stats.is_empty()
+        && (!o.quiet
+            || !o.stats.is_empty()
             || o.format.is_some()
             || o.destination.is_some()
             || o.display_filter.is_some())
@@ -2284,16 +2295,17 @@ fn check(o: &Options, compat: Compat) -> Result<(), CliError> {
         Some("json" | "ek") if !o.fields.is_empty() => {}
         Some("json" | "ek") => return Err(unsupported("JSON and EK currently require -e fields")),
         None if o.quiet || o.destination.is_some() => {}
+        Some("text" | "tabs" | "psml") if o.color => {
+            return Err(unsupported(
+                "the list of packets has no colors yet: --color needs -x or -T fields, json or ek",
+            ));
+        }
         Some(other) => {
             return Err(unsupported(format!(
                 "output format -T {other} is not supported yet"
             )));
         }
-        None => {
-            return Err(unsupported(
-                "the default text output is not supported yet; use -T fields -e <field>",
-            ));
-        }
+        None => return Err(unsupported("this combination of options has no output yet")),
     }
     if let Some(live) = &o.live {
         return check_live(o, live, compat);

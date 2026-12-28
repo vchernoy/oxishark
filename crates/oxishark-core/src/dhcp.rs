@@ -277,11 +277,13 @@ pub(crate) fn options(data: &[u8], f: &mut Fields) {
             }
             _ => {
                 let Some(len) = byte(data, pos + 1).map(usize::from) else {
+                    f.note_line("(odd)", String::new);
                     return;
                 };
                 f.set("dhcp.option.type", code);
                 f.set("dhcp.option.length", len);
                 let Some(body) = slice(data, pos + 2, len) else {
+                    f.note_line("(odd)", String::new);
                     return;
                 };
                 let whole = match joined.iter().find(|(c, _)| *c == code) {
