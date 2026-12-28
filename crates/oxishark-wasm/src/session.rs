@@ -32,6 +32,7 @@ mod objects;
 mod packet;
 mod problems;
 pub(crate) mod rules;
+mod share;
 mod stats_run;
 mod time;
 mod watch;
