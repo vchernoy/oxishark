@@ -208,7 +208,13 @@
     <span id="export-progress" role="status"></span>
     </fieldset>
     <details id="packet-cli">
-      <summary>Packet command · oxishark TSV (POSIX shell)</summary>
+      <summary>Packet command · oxishark (POSIX shell)</summary>
+      <label>Command output
+        <select id="command-output">
+          <option value="tsv">TSV</option>
+          <option value="csv">Quoted CSV</option>
+        </select>
+      </label>
       <p id="command-note"></p>
       <textarea id="packet-command" readonly hidden rows="4" aria-label="Packet command" aria-describedby="command-note" spellcheck="false"></textarea>
       <button type="button" id="copy-command" disabled>Copy command</button>
