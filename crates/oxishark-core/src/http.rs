@@ -1513,7 +1513,7 @@ fn message(
         End::Next(at) => {
             // One header section is one layer, however many start lines it has.
             f.7.within = true;
-            f.note_line("(odd)", String::new);
+            f.note_line("(http.odd)", String::new);
             if f.11.last() == Some(&"http") {
                 f.11.pop();
             }
@@ -1579,7 +1579,7 @@ fn note_body(
     let kind = f.7.body_kind(d);
     crate::info::body::add(kind.notes(raw, whole), f);
     if ignored && !raw.is_empty() {
-        f.note_line("(odd)", String::new);
+        f.note_line("(http.odd)", String::new);
     }
 }
 
@@ -1852,10 +1852,10 @@ pub(crate) fn extent(d: &[u8], reply: Reply, f: &mut Fields) -> (Extent, usize, 
             let need = awaited(d, start, reply);
             if let Some((need @ (Need::OneMore | Need::Nothing), body)) = need {
                 f.7.broken = body > 0;
-                f.note_line("(odd)", String::new);
+                f.note_line("(http.odd)", String::new);
                 return (Extent::More(need), start, start);
             }
-            f.note_line("(odd)", String::new);
+            f.note_line("(http.odd)", String::new);
             f.7.differs = true;
             let mut pos = start;
             let end = loop {

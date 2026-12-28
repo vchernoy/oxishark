@@ -136,7 +136,8 @@ pub(super) fn describe(out: &mut Out<'_>) {
     out.exact &= known;
     if parts.first().is_some_and(|p| p.starts_with("Client Hello")) {
         // (what is behind one that came in several segments may tell the version or not)
-        out.exact &= parts.len() == 1 || !out.has("tcp.segments");
+        let legacy = out.fields.compat().is_40_or_42();
+        out.exact &= parts.len() == 1 || legacy && !out.has("tcp.segments");
         // What a client offers says nothing of the version, except from 4.4 on as long as the server has
         // not chosen: there the last version of the list counts.
         let chosen = out.fields.get("(tls.chosen)");

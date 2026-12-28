@@ -73,7 +73,7 @@ impl Start {
         let bytes = self.bytes.get(..len).unwrap_or(&self.bytes);
         let mut notes = self.kind.notes(bytes, len <= self.bytes.len());
         if self.gap {
-            notes.push(("(odd)", String::new()));
+            notes.push(("(http.odd)", String::new()));
         }
         notes
     }
@@ -82,7 +82,7 @@ impl Start {
 impl Kind {
     /// The notes for a body that starts with `raw`, or is that (`whole`).
     pub(crate) fn notes(&self, raw: &[u8], whole: bool) -> Vec<(&'static str, String)> {
-        let odd = ("(odd)", String::new());
+        let odd = ("(http.odd)", String::new());
         let empty = if self.chunked {
             crate::http::first_chunk_is_empty(raw)
         } else {
@@ -122,7 +122,7 @@ impl Kind {
             return data.len() > 1 && data.starts_with(b"<");
         }
         let text = data.trim_ascii_start();
-        let picture = [&b"\xff\xd8\xff"[..], b"\x89PNG", b"GIF8"];
+        let picture = [&b"\xff\xd8\xff"[..], b"\x89PNG", b"GIF8", b"\x7fELF"];
         !text.starts_with(b"<?xml")
             && !picture.iter().any(|magic| data.starts_with(magic))
             && data.get(4..8) != Some(b"ftyp")
@@ -149,5 +149,68 @@ fn unpack(_: &[u8], _: bool) -> Option<(Vec<u8>, bool)> {
 pub(crate) fn add(notes: Vec<(&'static str, String)>, fields: &mut Fields) {
     for (name, value) in notes {
         fields.note_line(name, || value);
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::panic)]
+mod tests {
+    use super::*;
+
+    fn kind(name: &str, chunked: bool) -> Kind {
+        Kind {
+            name: Some(name.to_owned()),
+            chunked,
+            packed: Packed::No,
+        }
+    }
+
+    fn names(notes: &[(&'static str, String)]) -> Vec<&'static str> {
+        notes.iter().map(|(name, _)| *name).collect()
+    }
+
+    #[test]
+    fn the_first_bytes_can_contradict_the_type() {
+        let html = kind("text/html", false);
+        for (body, want) in [
+            (&b""[..], &[][..]),
+            (b"<html></html>", &["(http.type)"]),
+            (
+                b"\n <?xml version='1.0'?><html/>",
+                &["(http.type)", "(http.odd)"],
+            ),
+            (b"\xff\xd8\xff\xe0 JFIF", &["(http.type)", "(http.odd)"]),
+            (b"\0\0\0\x18ftypmp42", &["(http.type)", "(http.odd)"]),
+        ] {
+            assert_eq!(names(&html.notes(body, true)), want, "{body:?}");
+        }
+        assert_eq!(
+            names(&kind("", false).notes(b"x", true)),
+            ["(http.type)", "(http.odd)"]
+        );
+        assert_eq!(
+            names(&kind("a/xml", false).notes(b"<", true)),
+            ["(http.type)", "(http.odd)"]
+        );
+        assert_eq!(
+            names(&kind("a/b", true).notes(b"0\r\n\r\n", true)),
+            ["(http.last)"]
+        );
+    }
+
+    #[test]
+    fn a_body_in_several_segments_is_joined_or_not_certain() {
+        let mut start = Start::new(kind("text/html", false), 100, b"<!");
+        start.add(101, b"!DOCTYPE "); // one byte came before
+        start.add(110, b"html>");
+        assert_eq!(start.bytes, b"<!DOCTYPE html>");
+        assert_eq!(names(&start.notes(115)), ["(http.type)"]);
+        start.add(200, b"more");
+        assert!(names(&start.notes(204)).contains(&"(http.odd)"));
+        // The start is kept, not all of it.
+        let mut start = Start::new(kind("text/html", false), 0, &[b'a'; 5000]);
+        start.add(5000, &[b'a'; 5000]);
+        assert_eq!(start.bytes.len(), START);
+        assert_eq!(names(&start.notes(10_000)), ["(http.type)"]);
     }
 }

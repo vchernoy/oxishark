@@ -100,8 +100,8 @@ Output of packets:
                            the index name (default: UTC)
   -q                       no list of packets, only statistics, logs or objects;
                            with -T its rows are still printed
-  -Q                       as -q, and no messages about a live capture or the
-                           lines with [oxishark]
+  -Q                       as -q, and no messages about a live capture; with
+                           -T text no message about lines with [oxishark]
   -l                       write out each packet at once
   --flush-lines <n>      + write out after n lines
   --flush-interval <time>

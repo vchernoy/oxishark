@@ -703,6 +703,16 @@ struct Ta {
     ambiguous: bool,
 }
 
+/// Whether the conversation is one of TLS.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum TlsChain {
+    #[default]
+    Other,
+    Known,
+    /// It is, and the payload shown as `data` is TLS's.
+    Data,
+}
+
 /// Marks of a segment in one byte with what only the packet list reads: the shift that turns the
 /// window field into the window (0 when it is not known, at most 14).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -771,8 +781,7 @@ pub struct Annotation {
     uris: Option<Box<[(usize, Uri)]>>,
     /// The TLS fields of the segment, read with the conversation's state.
     tls: Option<Box<crate::tls::Packed>>,
-    /// The payload shown as `data` is TLS's, as the conversation is.
-    tls_chain: bool,
+    tls_chain: TlsChain,
 }
 
 /// What the reassembly adds to the frame that ends a message.
@@ -970,6 +979,7 @@ impl Annotation {
             .min(f.11.len());
         let tunnel = reasm.is_some_and(|r| r.tunnel);
         f.17.scale = self.marks.0 & 15;
+        f.17.tls = self.tls_chain != TlsChain::Other;
         f.17.waits = self.marks.has(SegmentMarks::WAITS);
         f.17.joined = self.joined || f.2.is_some() && reasm.is_some_and(|r| !r.tcp.is_empty());
         f.17.tunnel = tunnel;
@@ -1039,7 +1049,7 @@ impl Annotation {
                 f.proto("data");
             }
         }
-        if self.tls_chain && !self.drop_payload {
+        if self.tls_chain == TlsChain::Data && !self.drop_payload {
             if let Some(last) = f.11.iter_mut().skip(chain_at).rfind(|p| **p == "data") {
                 *last = "tls";
             }
@@ -1660,7 +1670,7 @@ impl Flows {
             );
             conv.open_tunnel(seg.compat, 0);
         }
-        if seg.payload_len > 0 && conv.tls.as_deref().is_some_and(|tls| tls.ssl2) {
+        if seg.payload_len > 0 && conv.tls.as_deref().is_some_and(|tls| tls.strange) {
             ann.marks.mark(SegmentMarks::UNSURE, true);
         }
         // (observed: what the capture cut short does not count as read, nor does what is behind a
@@ -1796,6 +1806,7 @@ impl Conv {
         ann: &mut Annotation,
     ) {
         let tls = self.tls_bound();
+        let settled = self.tls.as_deref().is_some_and(crate::tls::State::chosen);
         let http = self.web.as_ref().is_some_and(|w| w.tunnel.is_none()) && !tls;
         let (d, _) = self.pair(dir);
         let waits = d.reasm.is_some()
@@ -1803,6 +1814,14 @@ impl Conv {
             || d.dns.as_ref().is_some_and(|dns| dns.held.waiting())
             || d.tls.as_ref().is_some_and(|tls| tls.waiting());
         ann.marks.mark(SegmentMarks::WAITS, waits);
+        // (the server has said what it speaks, or the first part of a hello is here)
+        let held = d.tls.as_ref().is_some_and(|tls| tls.waiting());
+        let hello = payload.starts_with(&[22, 3]);
+        if (settled || held && hello) && ann.tls_chain == TlsChain::Other {
+            ann.tls_chain = TlsChain::Known;
+        }
+        ann.marks
+            .mark(SegmentMarks::UNSURE, held && !settled && !hello);
         let odd = flag::RETRANSMISSION
             | flag::FAST_RETRANSMISSION
             | flag::SPURIOUS_RETRANSMISSION
@@ -1824,7 +1843,8 @@ impl Conv {
         ann.marks.mark(SegmentMarks::MESSY, fin);
         // (up to 4.2 a segment sent again may be called one of a message again)
         let again = ann.findings() & odd != 0 && seg.compat.is_40_or_42();
-        ann.marks.mark(SegmentMarks::MESSY, again && tls);
+        ann.marks
+            .mark(SegmentMarks::MESSY, again && (tls || settled));
         if ann.loose == Loose::Probe {
             // HTTP and DNS know which message has the byte; of the others only the last segment
             // with data is looked at.
@@ -2488,7 +2508,7 @@ impl Conv {
                 // (without reassembly what HART-IP leaves on its port stays without a protocol)
                 let hart = !desegment && !matches!(seg.hart, crate::http::Hart::No);
                 let bound = seg.tls_data && self.tls_bound() && !text && !hart;
-                ann.tls_chain = bound;
+                ann.tls_chain = if bound { TlsChain::Data } else { ann.tls_chain };
                 if seg.tls.is_none() && !bound {
                     return;
                 }
@@ -2843,7 +2863,7 @@ impl Conv {
             bound: None,
             uris: None,
             tls: None,
-            tls_chain: false,
+            tls_chain: TlsChain::Other,
         };
         if s.bogus_header {
             return out;

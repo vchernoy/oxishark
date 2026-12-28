@@ -2236,6 +2236,11 @@ fn check(o: &Options, compat: Compat) -> Result<(), CliError> {
         Some("json" | "ek") if !o.fields.is_empty() => {}
         Some("json" | "ek") => return Err(unsupported("JSON and EK currently require -e fields")),
         None if o.quiet || o.destination.is_some() => {}
+        Some("text" | "tabs" | "psml") if o.color => {
+            return Err(unsupported(
+                "the list of packets has no colors yet: --color needs -x or -T fields, json or ek",
+            ));
+        }
         Some(other) => {
             return Err(unsupported(format!(
                 "output format -T {other} is not supported yet"
