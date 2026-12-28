@@ -16,6 +16,11 @@ pub(crate) struct Echo {
 }
 
 impl Echo {
+    /// Whether this is an echo request, and in which IP version.
+    pub(crate) fn request_of(&self) -> Option<bool> {
+        self.request.then_some(self.v6)
+    }
+
     pub(crate) fn new((a, b): (Addr, Addr), kind: u8, sum: u16, id: u16, seq: u16) -> Self {
         let v6 = kind >= 128;
         let request = matches!(kind, 8 | 128);
@@ -86,15 +91,35 @@ impl EchoHistory {
 /// `resp_in` or `no_resp` on the request.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct Reply {
+    /// The request of a reply; for [`Reply::request_side`] the frame of its reply (0: none).
     request: u32,
     /// Reply time minus request time (negative when the reply came first in the file).
     nanos: i64,
     v6: bool,
     /// Print the time with the fewest digits that read back (tshark 4.6).
     shortest: bool,
+    /// The note of a request in a two-pass run: `resp_in` or `no_resp` instead of the reply's
+    /// fields.
+    of_request: bool,
 }
 
 impl Reply {
+    /// What the second pass of `-2` adds to an echo request: the frame of its reply, or that
+    /// there is none.
+    pub(crate) fn request_side(v6: bool, reply: Option<u32>) -> Self {
+        Self {
+            request: reply.unwrap_or(0),
+            v6,
+            of_request: true,
+            ..Self::default()
+        }
+    }
+
+    /// The request that this reply answers, for the table of the first pass.
+    pub(crate) fn answered_request(&self) -> Option<u32> {
+        (!self.of_request).then_some(self.request)
+    }
+
     /// Adds the fields right after the echo identifier and sequence number.
     pub(crate) fn apply(&self, f: &mut Fields) {
         let (anchor, to, time) = if self.v6 {
@@ -110,6 +135,16 @@ impl Reply {
             f.0.iter()
                 .rposition(|(name, _)| *name == anchor)
                 .map_or(f.0.len(), |i| i + 1);
+        if self.of_request {
+            let (name, value) = match (self.request, self.v6) {
+                (0, false) => ("icmp.no_resp", "1".to_string()),
+                (0, true) => ("icmpv6.no_resp", "1".to_string()),
+                (n, false) => ("icmp.resp_in", n.to_string()),
+                (n, true) => ("icmpv6.resp_in", n.to_string()),
+            };
+            f.0.insert(at, (name, value));
+            return;
+        }
         f.0.splice(
             at..at,
             [
@@ -235,6 +270,7 @@ impl Pairs {
             nanos: time.saturating_sub(start),
             v6: echo.v6,
             shortest,
+            of_request: false,
         })
     }
 }
@@ -404,6 +440,30 @@ mod tests {
             (-1, "-1e-06"),
         ] {
             assert_eq!(milliseconds(nanos, true), text, "{nanos} ns");
+        }
+    }
+
+    #[test]
+    fn a_request_of_the_second_pass_shows_its_reply_or_none() {
+        for (v6, reply, name, value) in [
+            (false, Some(4), "icmp.resp_in", "4"),
+            (false, None, "icmp.no_resp", "1"),
+            (true, Some(9), "icmpv6.resp_in", "9"),
+            (true, None, "icmpv6.no_resp", "1"),
+        ] {
+            let mut f = Fields::default();
+            f.0.push((
+                if v6 {
+                    "icmpv6.echo.sequence_number"
+                } else {
+                    "icmp.seq_le"
+                },
+                "1".into(),
+            ));
+            f.0.push(("data", "x".into()));
+            Reply::request_side(v6, reply).apply(&mut f);
+            assert_eq!(f.0.get(1), Some(&(name, value.to_string())));
+            assert_eq!(Reply::request_side(v6, reply).answered_request(), None);
         }
     }
 
