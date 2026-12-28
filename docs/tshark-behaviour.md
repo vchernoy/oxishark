@@ -1050,6 +1050,14 @@ fragmentation compared field by field through `-T fields`). With the default pre
 `ip.reassembled_in` on the earlier fragments (`-2`), TCP over fragmented datagrams (no conversation analysis for
 them), and the statistics tables still use their own UDP fragment tracking. IPv6 is the next section.
 
+**Protocol hierarchy (`-z io,phs`, #659, #800).** With the default preference tshark shows every fragment as
+`eth:ip:data` (a first fragment too, also when it holds a whole UDP, TCP or ICMP header, and an ICMP error without a
+quoted packet that the hierarchy would skip), and the datagram under the frame that completes it, with the length of that
+frame only (`udp frames:1 bytes:42`, `data frames:3 bytes:3102` for the four fragments of `ipv4_fragments.pcap`;
+observed on 4.2.2, and on the 99 cases of `tools/oracle/udp_fragments.py` for IPv4 with the default, `TRUE` and `FALSE`).
+oxishark does this when every statistic of the run is `io,phs`, by the same defragmentation as the fields; with other
+tables in the run the hierarchy still shows the first fragments by their own protocol (#100).
+
 ## IPv6 defragmentation (`ipv6.defragment`, #689)
 
 Same method and versions as above (`tools/oracle/ip_defrag.py` with an IPv6 mode: UDP, ICMPv6 echo, TCP-like and

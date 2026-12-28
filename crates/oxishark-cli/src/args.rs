@@ -2107,6 +2107,16 @@ impl Options {
             || self.display_filter.as_deref().is_some_and(named)
     }
 
+    /// Only protocol hierarchy statistics: they follow the IP defragmentation of the frames (#659).
+    pub(crate) fn phs_only(&self) -> bool {
+        !self.stats.is_empty()
+            && self.follow.is_none()
+            && self
+                .stats
+                .iter()
+                .all(|stat| matches!(stat, StatArg::Phs(_)))
+    }
+
     /// Only conversation and endpoint tables of IPv6 and UDP without filters: the IPv6 fragments
     /// are counted as tshark does, from the frame that completes a datagram (#100).
     pub(crate) fn v6_fragments(&self) -> bool {
@@ -2178,6 +2188,32 @@ fn check_session(o: &Options) -> Result<(), CliError> {
     Ok(())
 }
 
+/// `ip.defragment` and `ipv6.defragment` with statistics: only what the statistics follow.
+fn check_defrag_with_stats(o: &Options) -> Result<(), CliError> {
+    let v6_phs = o.phs_only() && o.defrag.v6 != Some(false);
+    if o.defrag.v6.is_some()
+        && o.follow.is_none()
+        && !o.stats.is_empty()
+        && !o.v6_fragments()
+        && !v6_phs
+    {
+        return Err(unsupported(
+            "ipv6.defragment with statistics is supported for UDP follow and for unfiltered UDP and IPv6 tables",
+        ));
+    }
+    if o.defrag.v4 == Some(true)
+        && !o.stats.is_empty()
+        && o.follow.is_none()
+        && !o.udp_fragments()
+        && !o.phs_only()
+    {
+        return Err(unsupported(
+            "ip.defragment:TRUE with statistics requires UDP statistics with at most header filters",
+        ));
+    }
+    Ok(())
+}
+
 /// Cross-option validation, in the order tshark reports it.
 fn check(o: &Options, compat: Compat) -> Result<(), CliError> {
     check_session(o)?;
@@ -2190,17 +2226,7 @@ fn check(o: &Options, compat: Compat) -> Result<(), CliError> {
     {
         return Err(unsupported("follow requires standalone -q output"));
     }
-    if o.defrag.v6.is_some() && o.follow.is_none() && !o.stats.is_empty() && !o.v6_fragments() {
-        return Err(unsupported(
-            "ipv6.defragment with statistics is supported for UDP follow and for unfiltered UDP and IPv6 tables",
-        ));
-    }
-    if o.defrag.v4 == Some(true) && !o.stats.is_empty() && o.follow.is_none() && !o.udp_fragments()
-    {
-        return Err(unsupported(
-            "ip.defragment:TRUE with statistics requires UDP statistics with at most header filters",
-        ));
-    }
+    check_defrag_with_stats(o)?;
     let fmt = o.format.as_deref();
     if o.index_offset.is_some() && !matches!(fmt, Some("json" | "ek" | "jsonraw")) {
         return Err(bad("--index-offset requires -T json, -T jsonraw or -T ek"));
@@ -2520,10 +2546,48 @@ mod tests {
             ])
             .is_err()
         );
+        // The hierarchy follows the defragmentation (#659): TRUE is exact, FALSE is not.
+        for pref in ["ip.defragment:TRUE", "ipv6.defragment:TRUE"] {
+            assert!(p(&["-r", "x", "-q", "-z", "io,phs", "-o", pref]).is_ok());
+        }
+        assert!(
+            p(&[
+                "-r",
+                "x",
+                "-q",
+                "-z",
+                "conv,tcp",
+                "-o",
+                "ipv6.defragment:TRUE"
+            ])
+            .is_err()
+        );
+        assert!(
+            p(&[
+                "-r",
+                "x",
+                "-q",
+                "-z",
+                "io,phs",
+                "-z",
+                "conv,tcp",
+                "-o",
+                "ip.defragment:TRUE"
+            ])
+            .is_err()
+        );
         assert_eq!(
-            p(&["-r", "x", "-q", "-z", "io,phs", "-o", "ip.defragment:TRUE"])
-                .unwrap_err()
-                .code,
+            p(&[
+                "-r",
+                "x",
+                "-q",
+                "-z",
+                "conv,tcp",
+                "-o",
+                "ip.defragment:TRUE"
+            ])
+            .unwrap_err()
+            .code,
             2
         );
         let Ok(Command::Run(o)) = p(&[

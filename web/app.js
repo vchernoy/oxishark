@@ -6,7 +6,7 @@ import { setupExercises } from "./exercise-ui.mjs";
 import { buildPacketCommand } from "./packet-command.mjs";
 import { csvLine } from "./csv.mjs";
 import { filterString } from "./literal.mjs";
-import { epochNs, headings, sizes, summary } from "./summary.mjs";
+import { epochNs, headings, referenceTime, sizes, summary } from "./summary.mjs";
 import { classify } from "./legend.mjs";
 import { setupLegend } from "./legend-ui.mjs";
 import { setupRules } from "./rules-ui.mjs";
@@ -142,21 +142,31 @@ function timeTitle() {
   return reference ? "Signed time from frame " + reference.frame : "Seconds since the first captured frame";
 }
 
+// Keep the temporary column outside displayed/widths, named layouts and exports.
+const referenceWidth = 208;
+const extraTime = () => reference !== null && !compact;
+const needEpoch = () => extraTime() && (timeMode !== "raw" || field[TIME_FIELD] === undefined);
+
 function setReference(value) {
+  const wasActive = Boolean(reference);
   reference = value;
   $("time-reference").hidden = !value;
-  $("reference-label").textContent = value ? `Summary time from frame ${value.frame} · epoch ${value.epoch}` : "";
-  if (compact) $("headrow").children[1].title = timeTitle();
-  twoLine.reset();
-  lastKey = "";
-  scheduleDraw();
+  $("reference-label").textContent = value ? `Δt from frame ${value.frame} · epoch ${value.epoch} · display only` : "";
+  if (!wasActive && needEpoch()) {
+    // Cached rows and requests made before setting the reference lack the raw epoch.
+    layoutVer += 1;
+    cache.clear();
+    inflight.clear();
+  }
+  if (value) $("viewport").scrollLeft = 0;
+  setColumns(columns, visible, timeMode);
 }
 
 function offerReference(epoch) {
   const ns = epochNs(epoch);
   candidate = ns === null ? null : { frame: frameAt(selected) + 1, epoch, ns };
   $("set-reference").disabled = !candidate;
-  $("set-reference").title = candidate ? "Show signed time in Summary only" : "No verified timestamp for this frame";
+  $("set-reference").title = candidate ? "Show signed time from this frame in the packet table" : "No verified timestamp for this frame";
 }
 
 $("set-reference").addEventListener("click", () => {
@@ -198,11 +208,22 @@ function setColumns(names, shown = names.length, time = "raw") {
   widths = displayed.map((name, i) => widthOf.get(name) ?? (compact ? sizes[i] : defaultWidth(name)));
   const head = $("headrow");
   head.replaceChildren();
+  if (extraTime()) {
+    const th = document.createElement("div");
+    th.className = "h";
+    th.textContent = "Time from reference";
+    th.title = timeTitle();
+    th.style.width = referenceWidth + "px";
+    head.appendChild(th);
+  }
   displayed.forEach((name, i) => {
     const format = name === TIME_FIELD && time !== "raw" ? ` (-t ${TIME_FORMATS.find((f) => f.value === time)?.cli})` : "";
     const th = Object.assign(document.createElement("div"), { className: "h", textContent: name + format, title: name + format });
     if (compact && name === "Length") th.title = "Wire length in bytes. Hover over a value for captured length.";
-    if (compact && name === "Time") th.title = timeTitle();
+    if (compact && name === "Time") {
+      th.title = timeTitle();
+      if (reference) th.textContent = "Δt";
+    }
     const grip = Object.assign(document.createElement("div"), { className: "grip" });
     grip.addEventListener("pointerdown", (ev) => startResize(ev, i));
     th.appendChild(grip);
@@ -212,12 +233,13 @@ function setColumns(names, shown = names.length, time = "raw") {
 }
 
 function totalWidth() {
-  return widths.reduce((a, b) => a + b, 0);
+  return widths.reduce((a, b) => a + b, extraTime() ? referenceWidth : 0);
 }
 
 function applyWidths() {
   const cells = $("headrow").children;
-  widths.forEach((w, i) => { cells[i].style.width = `${w}px`; });
+  const offset = extraTime() ? 1 : 0;
+  widths.forEach((w, i) => { cells[i + offset].style.width = `${w}px`; });
   const width = `calc(${totalWidth()}px + var(--protocol-width))`;
   $("headrow").style.width = width;
   $("spacer").style.width = width;
@@ -330,6 +352,17 @@ function draw() {
     const values = cells && compact ? summary(cells, field, firstEpoch, precision, { ...label, names: namesUi, reference })
       : namesUi.cells(cells, displayed);
     twoLine.measure(values);
+    if (extraTime()) {
+      const td = document.createElement("div");
+      td.className = "c";
+      td.style.width = referenceWidth + "px";
+      if (cells) {
+        const epoch = needEpoch() ? cells.epoch : cells[field[TIME_FIELD]];
+        td.textContent = referenceTime(cells.timed ? epoch : "", reference.ns);
+        td.title = td.textContent;
+      }
+      tr.appendChild(td);
+    }
     for (let c = 0; c < displayed.length; c++) {
       const td = document.createElement("div");
       td.className = "c";
@@ -353,10 +386,11 @@ function scheduleDraw() {
 
 function request(indices, previous) {
   for (const f of indices) inflight.add(f);
-  worker.postMessage({ type: "rows", id: ++requestSeq, indices: Uint32Array.from(indices), previous, colors: rulesUi.active(), ver: rowsVersion() });
+  worker.postMessage({ type: "rows", id: ++requestSeq, indices: Uint32Array.from(indices), previous,
+    colors: rulesUi.active(), needEpoch: needEpoch(), ver: rowsVersion() });
 }
 
-function gotRows({ indices, json, colors, timed, ver }) {
+function gotRows({ indices, json, colors, timed, epochs, ver }) {
   // Rows fetched under older coloring rules are dropped (their colors may be wrong); they are asked for again.
   if (ver !== rowsVersion()) {
     for (const f of indices) inflight.delete(f);
@@ -371,6 +405,7 @@ function gotRows({ indices, json, colors, timed, ver }) {
     if (rows[k]) {
       if (colors) rows[k].rule = colors[k]; // index of the first rule the frame passes, 255 = none
       rows[k].timed = Boolean(timed[k]);
+      if (epochs) rows[k].epoch = epochs[k];
       cache.set(f, rows[k]);
     }
   });
@@ -1082,6 +1117,7 @@ const columnsUi = setupColumns({
   $, storage: storage ?? { getItem: () => null, setItem() {}, removeItem() {} }, send: (m) => worker?.postMessage(m),
   changed({ names, visible: shown, time }) {
     layoutVer += 1;
+    if (reference) $("viewport").scrollLeft = 0;
     setColumns(names, shown, time);
     customLayout = !columnsUi.isDefault();
     refreshCommand();

@@ -97,8 +97,39 @@ fn push_decimal(out: &mut String, mut value: u64, width: usize) {
     }
 }
 
+thread_local! {
+    /// Strings of an earlier frame's values, empty and with their room, for the next frame's.
+    static SPARE: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// An empty string with room for `cap` bytes, from the ones that [`recycle`] kept when there are any.
+pub(crate) fn take_string(cap: usize) -> String {
+    match SPARE.with(|s| s.borrow_mut().pop()) {
+        Some(mut spare) => {
+            spare.reserve(cap);
+            spare
+        }
+        None => String::with_capacity(cap),
+    }
+}
+
+/// Keeps the room of a value that is no longer needed (the shown values of the last frame).
+pub(crate) fn recycle(mut value: String) {
+    const KEEP: usize = 256;
+    if value.capacity() == 0 || value.capacity() > KEEP {
+        return;
+    }
+    value.clear();
+    let _ = SPARE.try_with(|s| {
+        let mut spare = s.borrow_mut();
+        if spare.len() < KEEP {
+            spare.push(value);
+        }
+    });
+}
+
 fn decimal(value: u64) -> String {
-    let mut out = String::with_capacity(value.checked_ilog10().map_or(1, |n| n as usize + 1));
+    let mut out = take_string(value.checked_ilog10().map_or(1, |n| n as usize + 1));
     push_decimal(&mut out, value, 1);
     out
 }
@@ -107,7 +138,7 @@ fn decimal(value: u64) -> String {
 pub(crate) fn hex_number(value: impl Into<u32>, width: u32) -> String {
     let value = value.into();
     let width = width.max(8 - value.leading_zeros() / 4);
-    let mut out = String::with_capacity(2 + width as usize);
+    let mut out = take_string(2 + width as usize);
     out.push('0');
     out.push('x');
     for place in (0..width).rev() {
@@ -120,7 +151,7 @@ pub(crate) fn hex_number(value: impl Into<u32>, width: u32) -> String {
 /// Seconds and nanoseconds since the epoch, `1700000000.000000001`.
 pub(crate) fn seconds(secs: u64, nanos: u32) -> String {
     // Ten digits of seconds, the point and nine digits.
-    let mut out = String::with_capacity(20);
+    let mut out = take_string(20);
     push_decimal(&mut out, secs, 1);
     out.push('.');
     push_decimal(&mut out, u64::from(nanos), 9);
@@ -130,6 +161,19 @@ pub(crate) fn seconds(secs: u64, nanos: u32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recycled_strings_come_back_empty_and_big_ones_are_dropped() {
+        let mut shown = String::from("10.0.0.1");
+        shown.reserve(64);
+        recycle(shown);
+        let again = take_string(4);
+        assert!(again.is_empty() && again.capacity() >= 64);
+        recycle(String::with_capacity(4096));
+        assert!(take_string(1).capacity() < 4096);
+        assert_eq!(decimal(0), "0");
+        assert_eq!(decimal(1234), "1234");
+    }
 
     #[test]
     #[allow(clippy::cast_possible_wrap)] // negative numbers are wanted
