@@ -5005,6 +5005,51 @@ mod reuse_tests {
         assert!(fields.5.ip.is_empty() && fields.5.udp.is_empty());
     }
 
+    /// The TCP segment's allocation of the frame before is filled again, not left as it was (#767).
+    #[test]
+    fn a_reused_fields_has_the_segment_of_its_frame() {
+        let tcp = |seq: u8, sport: u8, flags: u8| -> Vec<u8> {
+            let mut d = vec![
+                0x45, 0, 0, 40, 0, 0, 0, 0, 64, 6, 0, 0, 192, 0, 2, 1, 192, 0, 2, 2, 0, sport, 0,
+                80, 0, 0, 0, seq, 0, 0, 0, 0, 0x50, flags, 0x20, 0, 0, 0, 0, 0,
+            ];
+            d.truncate(40);
+            d
+        };
+        let udp = [
+            0x45, 0, 0, 28, 0, 0, 0, 0, 64, 17, 0, 0, 192, 0, 2, 1, 192, 0, 2, 2, 0, 1, 0, 2, 0, 8,
+            0, 0,
+        ];
+        let packets = [
+            tcp(1, 10, 2),
+            udp.to_vec(),
+            tcp(9, 11, 16),
+            tcp(5, 12, 24),
+            udp.to_vec(),
+        ];
+        let mut reused = Fields::default();
+        for (number, data) in packets.iter().cycle().take(20).enumerate() {
+            let frame = Frame {
+                number: number as u64 + 1,
+                ts_sec: 0,
+                ts_nsec: 0,
+                linktype: 101,
+                orig_len: data.len() as u32,
+                data,
+            };
+            let mut fresh = Fields::default();
+            dissect_into(&frame, Compat::V46, &mut fresh, true);
+            dissect_into(&frame, Compat::V46, &mut reused, true);
+            assert_eq!(reused.0, fresh.0, "frame {number}");
+            assert_eq!(
+                format!("{:?}", reused.segment()),
+                format!("{:?}", fresh.segment()),
+                "frame {number}"
+            );
+        }
+        assert!(reused.segment().is_none(), "the last frame is UDP");
+    }
+
     #[test]
     fn quotes_cut_by_the_snap_length() {
         let quote_cut_short = |data: &[u8], reported, v6, kind| {
