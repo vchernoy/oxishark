@@ -1,0 +1,21 @@
+name: packet list against other tshark versions (one-off)
+on:
+  push:
+    branches: [claude/packet-list-61-versions-check]
+permissions:
+  contents: read
+jobs:
+  refs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -q && sudo apt-get install -y -q tshark
+      - run: pip install -q -r tools/requirements.txt
+      - uses: actions/cache@v6
+        with:
+          path: target/tshark-versions
+          key: tshark-versions-${{ hashFiles('tools/oracle/fetch_tshark.py') }}
+      - run: cargo build --release -p oxishark
+      - run: make corpus || true
+      - run: bash tools/check/run.sh
