@@ -829,7 +829,9 @@ is limited to 20,000,000 displayed interval-column cells (including empty interv
 1,000,000 occupied interval-column cells. If either limit is exceeded, the CLI refuses that
 statistic before printing it, with exit status 2. Choose a larger interval, fewer columns, or
 interval `0` for the whole capture. Packet output already emitted is not undone. These cell limits
-are not a general text-size or memory limit.
+are supplemented by conservative per-statistic byte ceilings of 64 MiB for the header and
+2 GiB for the total text report. A report whose estimated size exceeds either ceiling is refused
+before writing it. These are not a global output or process-memory limit.
 
 For example, `-q -z "io,stat,0,SUM(ip.len)ip.len > 20,AVG(udp.length)udp.length"`
 sums IPv4 lengths on matching frames and averages UDP lengths over

@@ -128,6 +128,27 @@ fn io_stat_sparse_extreme_is_rejected_under_memory_limit() {
     }
 }
 
+// The header alone would exceed 1 GiB without the preflight. No giant output
+// is collected even if the regression returns: the child's pipe and deadline bound it.
+#[cfg(target_os = "linux")]
+#[test]
+fn io_stat_wide_header_is_rejected_before_output() {
+    let spec = format!("io,stat,0{}", ",udp".repeat(10_000));
+    for compat in ["4.2", "4.6"] {
+        let out = bounded_io_stat(
+            compat,
+            &spec,
+            &sample_pcap(),
+            "524288",
+            Stdio::piped(),
+            10,
+        );
+        assert_eq!(out.status.code(), Some(2), "{:?}", out.stderr);
+        assert_eq!(out.stdout, [] as [u8; 0]);
+        assert!(String::from_utf8_lossy(&out.stderr).contains("text size limit"));
+    }
+}
+
 // The existing oracle requires 3,300,945 rows for this 11-frame DHCP capture.
 // Its text is larger than the child limit, so it must be streamed instead of buffered.
 #[cfg(target_os = "linux")]

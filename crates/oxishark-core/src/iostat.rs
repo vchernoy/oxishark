@@ -332,7 +332,7 @@ impl IoStat {
     pub fn render(&self, compat: Compat) -> String {
         let mut output = Vec::new();
         // Writing into a Vec cannot return an I/O error and formatting emits UTF-8.
-        let _ = Layout::new(self, compat).render(self, &mut output);
+        let _ = Layout::new(self, compat).render(self, &mut output, false);
         String::from_utf8(output).unwrap_or_default()
     }
 
@@ -340,7 +340,7 @@ impl IoStat {
     ///
     /// # Errors
     ///
-    /// Rejects an excessive interval-column budget before writing anything, or propagates
+    /// Rejects an excessive interval-column or text-byte budget before writing anything, or propagates
     /// an error from the writer. Check [`Self::text_limit_exceeded`] while feeding to bound
     /// the occupied buckets as well.
     pub fn render_to(&self, compat: Compat, out: &mut impl std::io::Write) -> std::io::Result<()> {
@@ -350,7 +350,7 @@ impl IoStat {
                 "io,stat interval-column limit exceeded",
             ));
         }
-        Layout::new(self, compat).render(self, out)
+        Layout::new(self, compat).render(self, out, true)
     }
 }
 
@@ -464,7 +464,12 @@ impl Layout {
         widths
     }
 
-    fn render<W: std::io::Write>(mut self, io: &IoStat, out: &mut W) -> std::io::Result<()> {
+    fn render<W: std::io::Write>(
+        mut self,
+        io: &IoStat,
+        out: &mut W,
+        bounded: bool,
+    ) -> std::io::Result<()> {
         let cols = &io.spec.columns;
         let widths = self.widths(io);
         let span = |(f, b): (usize, usize)| if b == 0 { f + 3 } else { f + b + 6 };
@@ -484,17 +489,10 @@ impl Layout {
         let need = (longest + 11).min(102).max(floor);
         // A text that is just one column too wide for the table gets two.
         self.width = if need == natural + 1 { need + 1 } else { need }.max(natural);
-        // Filter texts, wrapped to fit the frame.
-        let texts: Vec<(String, Vec<String>)> = cols
-            .iter()
-            .enumerate()
-            .map(|(i, f)| {
-                let label = self.label(i);
-                let t = if f.is_empty() { "Frames and bytes" } else { f };
-                (label, wrap(t, self.width - 11))
-            })
-            .collect();
         let w = self.width;
+        if bounded {
+            self.check_text_bytes(cols)?;
+        }
         let bar = |out: &mut W, text: &str, width: usize| {
             let line = format!("| {text}");
             writeln!(out, "{line:<w1$}|", w1 = width - 1)
@@ -509,9 +507,11 @@ impl Layout {
         bar(out, &format!("Duration: {duration} secs"), dw)?;
         bar(out, &format!("Interval: {interval} secs"), iw)?;
         bar(out, "", w)?;
-        for (label, lines) in &texts {
+        for (i, f) in cols.iter().enumerate() {
+            let label = self.label(i);
             let indent = " ".repeat(label.len() + 1);
-            for (k, l) in lines.iter().enumerate() {
+            let t = if f.is_empty() { "Frames and bytes" } else { f };
+            for (k, l) in wrap(t, w - 11).enumerate() {
                 if k == 0 {
                     bar(out, &format!("{label} {l}"), w)?;
                 } else {
@@ -567,6 +567,41 @@ impl Layout {
             writeln!(out, "{line}{pad_tail}")?;
         }
         writeln!(out, "{}", "=".repeat(w))?;
+        Ok(())
+    }
+
+    /// Check a conservative upper bound before writing even the opening newline.
+    fn check_text_bytes(&self, cols: &[String]) -> std::io::Result<()> {
+        let w = self.width;
+        // Fixed headings, rules, and column titles. The extra space accounts for
+        // long timestamps and column numbers that exceed the nominal field width.
+        let fixed = w
+            .saturating_add(64)
+            .saturating_add(cols.len().saturating_mul(8))
+            .saturating_mul(12);
+        // Every filter has at least one padded line. Refuse very wide headers
+        // before visiting the labels or even wrapping their text.
+        let minimum = fixed.saturating_add(cols.len().saturating_mul(w.saturating_add(1)));
+        if text_bytes_exceeded(minimum, self.nint, w) {
+            return Err(text_size_error());
+        }
+        let mut header = fixed;
+        for (i, f) in cols.iter().enumerate() {
+            let label = self.label(i);
+            let t = if f.is_empty() { "Frames and bytes" } else { f };
+            for line in wrap(t, w - 11) {
+                // Formatting pads by characters, not bytes. Adding all UTF-8 bytes
+                // (and the label and separators) to the nominal width is safe.
+                header = header.saturating_add(
+                    w.saturating_add(label.len())
+                        .saturating_add(line.len())
+                        .saturating_add(4),
+                );
+                if text_bytes_exceeded(header, self.nint, w) {
+                    return Err(text_size_error());
+                }
+            }
+        }
         Ok(())
     }
 
@@ -685,23 +720,45 @@ impl Layout {
     }
 }
 
+// The interval-cell budgets are independent. The byte ceilings further bound padded
+// headers and the total output of a single statistic, not the whole process.
+const MAX_HEADER_BYTES: usize = 64 * 1024 * 1024;
+const MAX_TEXT_BYTES: usize = 2 * 1024 * 1024 * 1024;
+
+fn text_bytes_exceeded(header: usize, rows: u64, width: usize) -> bool {
+    // Nominal row width includes all counter widths and trailing padding. A
+    // timestamp pair can exceed its nominal column; 64 bytes covers two u64
+    // decimal labels (with at most six fractional digits) and delimiters.
+    let row = width.saturating_add(65);
+    let rows = usize::try_from(rows).unwrap_or(usize::MAX);
+    header > MAX_HEADER_BYTES
+        || header.saturating_add(rows.saturating_mul(row)) > MAX_TEXT_BYTES
+}
+
+fn text_size_error() -> std::io::Error {
+    std::io::Error::new(
+        std::io::ErrorKind::InvalidInput,
+        "io,stat text size limit exceeded (64 MiB header or 2 GiB report); choose a larger interval or fewer columns",
+    )
+}
+
 /// Breaks `text` into lines of at most `max` characters, at spaces where there is one.
-fn wrap(text: &str, max: usize) -> Vec<String> {
-    let mut lines = Vec::new();
-    let mut rest = text;
-    while rest.chars().count() > max {
-        let cut: usize = rest.char_indices().nth(max).map_or(rest.len(), |(i, _)| i);
-        let head = rest.get(..cut).unwrap_or(rest);
+fn wrap(text: &str, max: usize) -> impl Iterator<Item = &str> {
+    let mut rest = Some(text);
+    std::iter::from_fn(move || {
+        let tail = rest.take()?;
+        let Some((cut, _)) = tail.char_indices().nth(max) else {
+            return Some(tail);
+        };
+        let head = tail.get(..cut).unwrap_or(tail);
         let split = match head.rfind(' ') {
-            Some(sp) if rest.get(cut..).is_some_and(|t| !t.starts_with(' ')) || sp < cut => sp + 1,
+            Some(sp) if tail.get(cut..).is_some_and(|t| !t.starts_with(' ')) || sp < cut => sp + 1,
             _ => cut,
         };
-        let (a, b) = rest.split_at(split);
-        lines.push(a.to_string());
-        rest = b;
-    }
-    lines.push(rest.to_string());
-    lines
+        let (a, b) = tail.split_at(split);
+        rest = Some(b);
+        Some(a)
+    })
 }
 
 #[cfg(test)]
@@ -855,6 +912,52 @@ mod tests {
             (2_000_001, 1_000_000, 3),
         ] {
             assert_eq!(interval_rows(dur, iv), rows);
+        }
+    }
+
+    #[test]
+    fn text_byte_budget_boundaries_saturate() {
+        assert!(!text_bytes_exceeded(MAX_HEADER_BYTES, 0, 0));
+        assert!(text_bytes_exceeded(MAX_HEADER_BYTES + 1, 0, 0));
+        let rows = u64::try_from(MAX_TEXT_BYTES / 128).unwrap();
+        assert!(!text_bytes_exceeded(0, rows, 63));
+        assert!(text_bytes_exceeded(0, rows + 1, 63));
+        assert!(text_bytes_exceeded(0, u64::MAX, usize::MAX));
+        // The largest existing sparse oracle query still fits the total bound.
+        assert!(!text_bytes_exceeded(4096, 14_845_377, 43));
+    }
+
+    #[test]
+    fn wide_header_refused_before_output() {
+        let io = IoStat::new(IoSpec {
+            interval_us: 0,
+            columns: vec!["udp".to_owned(); 10_000],
+            written_decimals: None,
+        });
+        assert!(!io.text_limit_exceeded());
+        for compat in [Compat::V42, Compat::V46] {
+            let mut output = Vec::new();
+            let err = io.render_to(compat, &mut output).unwrap_err();
+            assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+            assert!(err.to_string().contains("text size limit"));
+            assert_eq!(output, [] as [u8; 0]);
+        }
+    }
+
+    #[test]
+    fn unicode_filter_wrapping_and_streamed_header() {
+        assert_eq!(wrap("é 界x", 2).collect::<Vec<_>>(), ["é ", "界x"]);
+        assert_eq!(wrap("", 2).collect::<Vec<_>>(), [""]);
+        let io = IoStat::new(IoSpec {
+            interval_us: 0,
+            columns: vec!["é 界x ".repeat(40), "ip".to_owned()],
+            written_decimals: None,
+        });
+        for compat in [Compat::V42, Compat::V46] {
+            let mut output = Vec::new();
+            io.render_to(compat, &mut output).unwrap();
+            assert_eq!(output.as_slice(), io.render(compat).as_bytes());
+            assert!(String::from_utf8_lossy(&output).contains("é 界x"));
         }
     }
 
