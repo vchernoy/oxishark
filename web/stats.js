@@ -239,8 +239,13 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
     $("stats-hint").hidden = name === "connections" || name === "alerts" || name === "more" || name === "problems";
     $("stats-metric-label").hidden = name !== "io";
     if (stats) {
-      if (stale || shown?.key !== key()) start();
-      else if (shown && !shown.pending) draw(); // Connections and Alerts share a pass
+      if (stale || !shown || shown.key !== key() || (tab === "alerts" && shown.pending)) start();
+      else if (!shown.pending) {
+        // Connections and Alerts can share an unfiltered pass, but not the
+        // meaning of a later filter edit. Use the receiving tab's scope.
+        if (scoped()) shown.whole = scopes[tab] === "whole";
+        draw();
+      }
     } else {
       send({ type: "stats-cancel" });
       setBusy(false);
@@ -258,10 +263,22 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
     panel.setAttribute("aria-busy", String(on));
   }
 
+  // An alert row can select packets or download a log. Retire those actions
+  // together with the old scope, including during the filter debounce.
+  function retireAlerts() {
+    noticeSeq++;
+    libraryOpen = $("alert-library")?.open ?? libraryOpen;
+    shown = null;
+    body.replaceChildren();
+    delete body.dataset.key;
+    $("stats-scope").textContent = "";
+  }
+
   function start() {
     clearTimeout(timer);
     if (!open || tab === "packets") return;
     const id = ++seq;
+    if (tab === "alerts" || $("alert-library")) retireAlerts();
     $("log-cli")?.remove();
     shown = shown && { ...shown, pending: true };
     note.textContent = "counting...";
@@ -283,11 +300,19 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
     if (tab === "packets") { stale = !shown?.whole; return; }
     // On the whole input the filter text does not change the pass: nothing to count again.
     if (scoped() && scopes[tab] === "whole") {
+      if (tab === "alerts" && !shown && pendingKey?.id === seq && pendingKey.whole && !$("stats-progress").hidden) return;
       stale = shown?.key !== key();
       draw_scope();
       if (!stale) return;
     } else {
       stale = true;
+    }
+    if (tab === "alerts") {
+      // Reject replies already on their way before the new pass starts.
+      seq++;
+      retireAlerts();
+      setBusy(false);
+      note.textContent = "Updating alerts…";
     }
     $("log-cli")?.remove();
     clearTimeout(timer);
@@ -295,6 +320,7 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
   }
 
   function reset(isOpen, partial = false) {
+    clearTimeout(timer);
     open = isOpen;
     incomplete = partial;
     libraryOpen = false;
@@ -307,6 +333,7 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
     scopes.alerts = "whole";
     if (scoped()) $("stats-scope-choice").value = scopes[tab];
     shown = null;
+    delete body.dataset.key;
     stale = true;
     seq += 1;
     body.replaceChildren();
@@ -342,8 +369,9 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
       note.textContent = `counting: ${m.done.toLocaleString("en-US")} / ${m.total.toLocaleString("en-US")} frames`;
     } else if (m.type === "stats-error") {
       setBusy(false);
-      // A filter that does not parse is already reported next to the filter box; keep the last result.
-      note.textContent = m.kind ? "The filter is not valid; showing the last valid one." : m.message;
+      // Only promise a previous result when it is still on screen.
+      note.textContent = m.message;
+      if (m.kind) note.textContent = shown ? "The filter is not valid; showing the last valid one." : "The filter is not valid.";
       note.className = m.kind ? "" : "err";
       if (!m.kind) body.replaceChildren();
     } else if (m.type === "stats-result") {
@@ -1069,6 +1097,7 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
     r.addEventListener("change", () => { metric = r.value; if (shown?.data.kind === "io") draw(); });
   }
   $("stats-cancel").addEventListener("click", () => {
+    clearTimeout(timer);
     seq += 1;
     send({ type: "stats-cancel" });
     setBusy(false);
