@@ -81,7 +81,11 @@ An alert needs `event_type` set to `alert` and an `alert` object. Other event ty
 Payloads, flow IDs, file paths in records and packet references are not displayed or searched.
 The viewer keeps the selected file in memory only during inspection. Close or choose another file to clear it.
 
-- The entire selection is rejected above 8 MiB, 20,000 lines or 64 KiB per line.
+- The entire file is rejected above 8 MiB or 20,000 lines, including invalid lines.
+- Lines over 64 KiB (excluding LF or CRLF) are marked invalid without decoding their contents.
+  Other lines remain available with their original line numbers. The invalid count includes oversized
+  lines and shows their subtotal. Choose **Invalid lines** to locate them. Alert counts exclude invalid
+  lines, which could contain additional alerts.
 - Blank, malformed or truncated records are marked by source line. Duplicate keys, more than 32 nesting
   levels or 1,024 object members per line, unsupported field types and displayed strings longer than
   1,024 UTF-16 code units also mark a line invalid. Timestamps, when present, need a date, time and

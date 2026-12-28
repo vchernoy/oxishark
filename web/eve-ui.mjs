@@ -62,7 +62,8 @@ export function setupEve($) {
       const name = document.createElement("bdi");
       name.textContent = job.name;
       status.replaceChildren(name, ` · External alerts: ${data.alerts} · Other events (common fields only): ${other} · Invalid lines: ${data.invalid}`,
-        data.invalid ? ". Incomplete results. Choose Invalid lines to see their positions." : "");
+        data.oversized ? ` (${data.oversized} over 64 KiB)` : "",
+        data.invalid ? ". Incomplete results. Alert counts exclude invalid lines. Choose Invalid lines to see their positions." : "");
       for (const th of headers) th.removeAttribute("aria-sort");
       headers[0].setAttribute("aria-sort", "ascending");
       result.hidden = false;

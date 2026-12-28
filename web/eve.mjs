@@ -73,28 +73,37 @@ export function readEve(bytes) {
   if (!bytes.length || bytes.length > MAX_EVE_BYTES) throw new Error("Choose a nonempty file up to 8 MiB.");
   const decoder = new TextDecoder("utf-8", { fatal: true });
   const rows = [];
-  let alerts = 0, invalid = 0;
+  let alerts = 0, invalid = 0, oversized = 0;
   for (let start = 0; start < bytes.length;) {
     const newline = bytes.indexOf(10, start);
-    const end = newline < 0 ? bytes.length : newline;
+    // The byte budget excludes the LF or CRLF delimiter.
+    const stop = newline < 0 ? bytes.length : newline;
+    const end = newline > start && bytes[newline - 1] === 13 ? newline - 1 : stop;
     const line = rows.length + 1;
     if (line > 20000) throw new Error("More than 20,000 lines. No events loaded.");
-    if (end - start > 65536) throw new Error(`Line ${line} exceeds 64 KiB. No events loaded.`);
-    try {
-      const row = project(line, record(decoder.decode(bytes.subarray(start, end))));
-      if (row.kind === "alert") alerts++;
-      rows.push(row);
-    } catch {
-      // Keep source positions, never echo a JSON diagnostic containing raw data.
+    const tooLong = end - start > 65536;
+    let row;
+    if (tooLong) {
+      oversized++;
+    } else {
+      try {
+        row = project(line, record(decoder.decode(bytes.subarray(start, end))));
+      } catch {
+        // Never echo a JSON diagnostic containing raw data.
+      }
+    }
+    if (!row) {
       invalid++;
       const cells = Array(EVE_COLUMNS.length).fill(null);
       cells[0] = line;
-      cells[1] = "Invalid line";
-      rows.push({ cells, time: null, kind: "invalid" });
+      cells[1] = tooLong ? "Invalid line (over 64 KiB)" : "Invalid line";
+      row = { cells, time: null, kind: "invalid" };
     }
-    start = end + 1;
+    if (row.kind === "alert") alerts++;
+    rows.push(row);
+    start = stop + 1;
   }
-  return { rows, alerts, invalid };
+  return { rows, alerts, invalid, oversized };
 }
 
 export function selectEve(rows, { query, kind, column, direction }) {
