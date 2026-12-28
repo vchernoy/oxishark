@@ -309,10 +309,40 @@ impl IoStat {
         }
     }
 
-    /// tshark's table.
+    /// Whether the text report would exceed the interval-column budget. Both implied rows
+    /// (including empty intervals) and occupied buckets count against it. Check after each
+    /// frame and before rendering; this deliberately does not change bounded row-oriented data.
+    #[must_use]
+    pub fn text_limit_exceeded(&self) -> bool {
+        const MAX_CELLS: usize = 1_000_000;
+        let columns = self.spec.columns.len().max(1);
+        let limit = MAX_CELLS / columns;
+        let dur_us = u64::try_from(self.last_us).unwrap_or(0);
+        let rows = interval_rows(dur_us, self.spec.interval_us);
+        columns > MAX_CELLS
+            || self.buckets.len() > limit
+            || !usize::try_from(rows).is_ok_and(|n| n <= limit)
+    }
+
+    /// tshark's table. Check `text_limit_exceeded` before rendering untrusted input.
     #[must_use]
     pub fn render(&self, compat: Compat) -> String {
         Layout::new(self, compat).render(self)
+    }
+}
+
+/// The number of displayed intervals, including empty ones. The whole-capture boundary
+/// rule must agree between the output budget and the layout.
+fn interval_rows(dur_us: u64, iv: u64) -> u64 {
+    if iv == 0 || iv >= dur_us {
+        let p = if dur_us < 10_000_000 { 3 } else { 1 };
+        // An explicit interval exactly as long as the capture keeps the final bucket
+        // if the displayed span rounds up (ties down).
+        let unit = 10u64.pow(6 - p);
+        let boundary = iv == dur_us && dur_us % unit > unit / 2;
+        u64::from(dur_us > 0) + u64::from(boundary)
+    } else {
+        dur_us.div_ceil(iv)
     }
 }
 
@@ -341,14 +371,11 @@ impl Layout {
         let dur_us = u64::try_from(io.last_us).unwrap_or(0);
         let iv = io.spec.interval_us;
         let whole = iv == 0 || iv >= dur_us;
-        let (p, iv_us, nint) = if whole {
+        let nint = interval_rows(dur_us, iv);
+        let (p, iv_us) = if whole {
             let p = if dur_us < 10_000_000 { 3 } else { 1 };
-            // An explicit interval exactly as long as the capture keeps
-            // the final bucket if the displayed span rounds up (ties down).
-            // The interval itself is then truncated to the display precision.
-            let unit = 10u64.pow(6 - p);
-            let boundary = iv == dur_us && dur_us % unit > unit / 2;
-            (p, dur_us, u64::from(dur_us > 0) + u64::from(boundary))
+            // The interval itself is truncated to the display precision.
+            (p, dur_us)
         } else {
             let s = format!("{:06}", iv % 1_000_000);
             let p = match io.spec.written_decimals {
@@ -358,7 +385,7 @@ impl Layout {
                 Some(_) if compat.is_40_or_42() => 6,
                 _ => u32::try_from(s.trim_end_matches('0').len()).unwrap_or(6),
             };
-            (p, iv, dur_us.div_ceil(iv))
+            (p, iv)
         };
         let dsc = round_scaled(dur_us, p, false);
         // The interval layout reserves at most five whole-second digits.
@@ -658,6 +685,59 @@ fn wrap(text: &str, max: usize) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Two sparse frames can imply arbitrarily many empty intervals.
+    #[test]
+    fn text_budget_counts_empty_rows_and_columns() {
+        for (spec, seconds, exhausted) in [
+            ("io,stat,1", 1_000_000, false),
+            ("io,stat,1", 1_000_001, true),
+            ("io,stat,1", 1_000_000_000, true),
+            ("io,stat,1,udp,ip", 500_000, false),
+            ("io,stat,1,udp,ip", 500_001, true),
+            ("io,stat,0", 1_000_000_000, false),
+        ] {
+            let spec = IoSpec::parse(spec, Compat::V46)
+                .and_then(Result::ok)
+                .unwrap_or_else(|| unreachable!());
+            let mut io = IoStat::new(spec);
+            for (number, ts_sec) in [(1, 0), (2, seconds)] {
+                io.add(
+                    &Frame {
+                        number,
+                        ts_sec,
+                        ts_nsec: 0,
+                        orig_len: 42,
+                        linktype: 1,
+                        data: &[],
+                    },
+                    &[true, true],
+                    true,
+                );
+            }
+            assert_eq!(io.text_limit_exceeded(), exhausted);
+            assert!(io.used_intervals() <= 2);
+            // No unbounded rendering: structured data still returns a bounded prefix.
+            assert!(io.data(Compat::V46, 2).rows.len() <= 2);
+        }
+    }
+
+    #[test]
+    fn interval_row_count_preserves_whole_capture_boundary() {
+        for (dur, iv, rows) in [
+            (0, 0, 0),
+            (0, 1, 0),
+            (1, 0, 1),
+            (1_000_500, 1_000_500, 1),
+            (1_000_501, 1_000_501, 2),
+            (10_050_000, 10_050_000, 1),
+            (10_050_001, 10_050_001, 2),
+            (2_000_000, 1_000_000, 2),
+            (2_000_001, 1_000_000, 3),
+        ] {
+            assert_eq!(interval_rows(dur, iv), rows);
+        }
+    }
 
     #[test]
     fn spec_parsing() {

@@ -612,6 +612,9 @@ fn select_io_columns(
     }
 }
 
+const IO_STAT_LIMIT: &str =
+    "io,stat interval-column limit (1000000 cells) exceeded; choose a larger interval or fewer columns";
+
 /// Hands one frame to every statistic.
 fn feed(
     tables: &mut [StatTable],
@@ -620,13 +623,13 @@ fn feed(
     o: &Options,
     matched: &mut Vec<bool>,
     max_flows: usize,
-) -> bool {
+) -> Result<(), &'static str> {
     for (stat, fs) in tables {
         let passes = || filter::passes(fr, fs.first().and_then(Option::as_ref), dissected, o);
         match stat {
             Stat::Icmp(s) => {
                 if !s.add_filtered(fr, dissected, max_flows, passes()) {
-                    return false;
+                    return Err("ICMP response statistics limit exceeded");
                 }
             }
             Stat::HostList => {}
@@ -652,10 +655,13 @@ fn feed(
                     }),
                 );
                 io.add_fields(fr, dissected, matched, !dissected.io_tap_skipped());
+                if io.text_limit_exceeded() {
+                    return Err(IO_STAT_LIMIT);
+                }
             }
         }
     }
-    true
+    Ok(())
 }
 
 /// Whether any filter or output field of the command line names a `frame` field: 4.2 and 4.4 then
@@ -1179,7 +1185,7 @@ fn stream_run(
                 if dissection.metadata.packet {
                     info.add_packet_fields(&mut dissected);
                 }
-                if !feed(
+                if let Err(message) = feed(
                     &mut tables,
                     &fr,
                     &dissected,
@@ -1187,7 +1193,7 @@ fn stream_run(
                     &mut matched,
                     limits.max_flows,
                 ) {
-                    eprintln!("oxishark: ICMP response statistics limit exceeded");
+                    eprintln!("oxishark: {message}");
                     return ExitCode::from(2);
                 }
                 if let Some(clock) = times.as_ref().filter(|_| filter_times) {
@@ -1422,7 +1428,13 @@ fn finish(
                     services?.get(transport, port)
                 },
             ),
-            Stat::Io(t, _) => t.render(compat),
+            Stat::Io(t, _) => {
+                if t.text_limit_exceeded() {
+                    eprintln!("oxishark: {IO_STAT_LIMIT}");
+                    return ExitCode::from(2);
+                }
+                t.render(compat)
+            }
             Stat::Phs(t) => t.render(
                 compat,
                 oxishark_core::hierarchy::shows_frame(compat, mentions_frame),

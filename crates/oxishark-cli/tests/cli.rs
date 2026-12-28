@@ -28,6 +28,88 @@ fn sample_pcap() -> Vec<u8> {
     p
 }
 
+/// The second record in sample_pcap, with its timestamp replaced and no added frames.
+fn wide_pcap(second: u32) -> Vec<u8> {
+    let mut cap = sample_pcap();
+    let start = 24 + 16 + 42;
+    cap[start..start + 4].copy_from_slice(&second.to_le_bytes());
+    cap
+}
+
+#[test]
+fn io_stat_refuses_excessive_interval_columns_but_whole_capture_works() {
+    for compat in ["4.2", "4.6"] {
+        for (second, spec) in [(1_000_002, "io,stat,1"), (500_002, "io,stat,1,udp,udp")] {
+            let (code, out, err) =
+                run_as(compat, &["-nq", "-r", "-", "-z", spec], &wide_pcap(second));
+            assert_eq!(code, Some(2), "{err}");
+            assert!(out.is_empty(), "unexpected partial statistic");
+            assert!(
+                err.contains("choose a larger interval or fewer columns"),
+                "{err}"
+            );
+        }
+        let (code, out, err) = run_as(
+            compat,
+            &["-nq", "-r", "-", "-z", "io,stat,0"],
+            &wide_pcap(1_000_000_001),
+        );
+        assert_eq!(code, Some(0), "{err}");
+        assert!(
+            out.lines().any(|line| {
+                let cells: Vec<_> = line.split('|').map(str::trim).collect();
+                cells.windows(2).any(|pair| pair == ["2", "84"])
+            }),
+            "{out}"
+        );
+    }
+}
+
+// Reproduce the original billion-row input with an address-space limit and a timeout,
+// so a regression cannot exhaust the test runner or emit its enormous table.
+#[cfg(target_os = "linux")]
+#[test]
+fn io_stat_sparse_extreme_is_rejected_under_memory_limit() {
+    use std::time::{Duration, Instant};
+    let mut child = Command::new("sh")
+        .args([
+            "-c",
+            "ulimit -v 524288 || exit 125; exec \"$@\"",
+            "sh",
+            env!("CARGO_BIN_EXE_oxishark"),
+            "-nq",
+            "-r",
+            "-",
+            "-z",
+            "io,stat,1",
+        ])
+        .env("OXISHARK_COMPAT", "4.6")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(&wide_pcap(1_000_000_001))
+        .unwrap();
+    let start = Instant::now();
+    while child.try_wait().unwrap().is_none() {
+        if start.elapsed() >= Duration::from_secs(10) {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("io,stat did not reject the oversized report");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(2), "{:?}", out.stderr);
+    assert!(out.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("choose a larger interval"));
+}
+
 #[test]
 fn tree_filters_keep_the_capture_origin_and_separate_the_tables() {
     let (code, out, err) = run(
