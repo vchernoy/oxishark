@@ -4969,6 +4969,28 @@ mod ah_tests {
     use super::{Fields, authentication_header};
 
     #[test]
+    fn the_headers_are_walked_to_the_protocol_behind_them() {
+        // Two headers (12 and 16 bytes), then a UDP header.
+        let mut data = vec![51, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 2];
+        data.extend_from_slice(&[17, 2, 0, 0, 0, 0, 0, 1, 0, 0, 0, 2, 9, 9, 9, 9]);
+        data.extend_from_slice(&[0, 53, 0, 53, 0, 8, 0, 0]);
+        let mut fields = Fields::default();
+        let rest = super::ah_chain(51, &data, Some(data.len()), false, false, &mut fields);
+        let (proto, payload, reported) = rest.expect("complete headers");
+        assert_eq!((proto, payload.len(), reported), (17, 8, Some(8)));
+        assert_eq!(fields.get_all("ah.next_header").count(), 2);
+        assert_eq!(fields.get("ah.icv"), Some("<MISSING>"));
+        // A header cut inside its check value stops the walk.
+        let mut fields = Fields::default();
+        let cut = data.get(..20).unwrap_or_default();
+        assert!(super::ah_chain(51, cut, Some(data.len()), false, false, &mut fields).is_none());
+        // A quote is not walked.
+        let mut fields = Fields::default();
+        let kept = super::ah_chain(51, &data, Some(data.len()), true, false, &mut fields);
+        assert_eq!(kept.map(|r| r.0), Some(51));
+    }
+
+    #[test]
     fn fixed_fields_appear_only_at_complete_boundaries() {
         let header = [59, 4, 0, 0, 0, 0, 0, 1, 255, 255, 255, 255];
         for end in 0..=header.len() {

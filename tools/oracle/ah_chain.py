@@ -35,7 +35,17 @@ FIELDS = [
     "tcp.srcport",
     "tcp.flags",
 ]
-FILTERS = ["ah", "icmp", "icmpv6", "udp", "tcp", "_ws.malformed", "_ws.short"]
+FILTERS = [
+    "ah",
+    "ah.icv",
+    "ah.reserved",
+    "icmp",
+    "icmpv6",
+    "udp",
+    "tcp",
+    "_ws.malformed",
+    "_ws.short",
+]
 
 
 def header(proto, length=4, spi=7):

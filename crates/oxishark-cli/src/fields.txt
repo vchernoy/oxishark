@@ -531,6 +531,8 @@
 *|F|Home Agent Preference|icmpv6.opt.home_agent_lifetime|FT_UINT16|icmpv6|BASE_DEC|0x0|The lifetime associated with the home agent in units of seconds.
 *|F|Lifetime|icmpv6.opt.rdnss.lifetime|FT_UINT32|icmpv6|BASE_DEC|0x0|
 *|F|Recursive DNS Servers|icmpv6.opt.rdnss|FT_IPv6|icmpv6||0x0|
+*|F|Lifetime|icmpv6.opt.dnssl.lifetime|FT_UINT32|icmpv6|BASE_DEC|0x0|
+*|F|Domain Names|icmpv6.opt.dnssl|FT_STRING|icmpv6||0x0|
 *|F|Captive Portal|icmpv6.opt.captive_portal|FT_STRING|icmpv6||0x0|The contact URI for the captive portal that the user should connect to
 *|F|Scaled Lifetime|icmpv6.opt.pref64.scaled_lifetime|FT_UINT16|icmpv6|BASE_DEC|0xfff8|The maximum time in units of 8 seconds over which this NAT64 prefix MAY be used
 *|F|PLC (Prefix Length Code)|icmpv6.opt.pref64.plc|FT_UINT16|icmpv6|BASE_HEX|0x7|This field encodes the NAT64 Prefix Length
