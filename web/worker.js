@@ -31,6 +31,7 @@ import { createFollow } from "./worker-follow.js";
 import { createObjects } from "./worker-objects.js";
 import { createNames } from "./names-worker.js";
 import { CHIPS } from "./legend.mjs";
+import { inspectSelection } from "./share-review.mjs";
 
 const SLICE = 4 * 1024 * 1024;
 // Memory mode: the captured bytes of every frame (about the size of the file) plus ~40 bytes of
@@ -571,6 +572,29 @@ async function discardSink(sink) {
   await sink.dir.removeEntry(sink.name).catch(() => {});
 }
 
+let reviewId = null;
+async function review({ id, indices }) {
+  const mine = session;
+  reviewId = id;
+  const current = () => reviewId === id && session === mine;
+  const empty = new Uint8Array();
+  function read(offset, length) {
+    if (mode !== "opfs") return empty;
+    readSpool(offset, length);
+    return readBuf.subarray(0, length);
+  }
+  let result = null;
+  try {
+    result = await inspectSelection(indices, mine, read, yieldToMessages, current);
+  } catch {
+    // Keep capture text and any parser diagnostics out of the reply.
+  }
+  if (current()) {
+    reviewId = null;
+    self.postMessage({ type: "review-result", id, result });
+  }
+}
+
 /**
  * Saves the frames that pass `filter` ("" = all) as `format`. The Wasm session reads the frames back
  * (from the spool in OPFS mode) and returns the output a step at a time; each piece is appended to
@@ -711,6 +735,8 @@ self.onmessage = async ({ data }) => {
     }
     else if (data.type === "rules-check") self.postMessage({ type: "rules-checked", id: data.id, results: JSON.parse(check_filters(data.text)) });
     else if (data.type === "rules") setRules(data.id, data.text, data.enabled);
+    else if (data.type === "review") await review(data);
+    else if (data.type === "review-cancel") { if (data.id === reviewId) reviewId = null; }
     else if (data.type === "save" && session) await save(data.id, data.format, data.filter, data.expected);
     else if (data.type === "save-cancel") { if (saving) saving.cancel = true; }
     else if (data.type === "save-size" && session) {

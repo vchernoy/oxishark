@@ -5,6 +5,7 @@ import { clearBytes, showBytes } from "./bytes.js";
 import { setupExercises } from "./exercise-ui.mjs";
 import { buildPacketCommand } from "./packet-command.mjs";
 import { csvLine } from "./csv.mjs";
+import { setupShareReview } from "./share-review.mjs";
 import { filterString } from "./literal.mjs";
 import { epochNs, headings, referenceTime, sizes, summary } from "./summary.mjs";
 import { classify } from "./legend.mjs";
@@ -697,6 +698,21 @@ const leftovers = new Set(); // temporary files offered for download and not yet
 const saveScope = () => ($("save-scope").value === "all" || view.all ? "all" : "filtered");
 const saveFrames = () => (saveScope() === "all" ? total : view.n);
 
+const shareReview = setupShareReview({
+  $,
+  send: (message) => worker?.postMessage(message),
+  selection: () => ({
+    count: saveFrames(),
+    ids: saveScope() === "all" ? null : view.ids,
+    partial: !commandFields,
+  }),
+  jump(frame) {
+    closeDownloads();
+    insertFilter(`frame.number == ${frame}`);
+    stats.show("packets");
+  },
+});
+
 /** Removes temporary saved files (all of them, or `name`). A file still read by a download may stay until the next try. */
 async function dropTemps(name = null) {
   let dir;
@@ -774,6 +790,7 @@ function updateSave() {
   const key = `${$("save-format").value}|${saveScope()}|${scanId}`;
   const known = saveSize?.frames === saveFrames() && saveSize.key === key;
   $("save").disabled = !(Boolean(worker) && total > 0 && !scanning && !saving && known);
+  shareReview.update(scanning ? null : key, Boolean(worker && !scanning && known && saveFrames()));
   $("save-scope").disabled = !worker || total === 0;
   $("save-format").disabled = !worker || total === 0 || Boolean(saving);
   $("cancel-save").hidden = !saving;
@@ -1049,6 +1066,8 @@ function onMessage({ data }) {
     $("status").hidden = !data.warning && !note;
     exercises.opened();
     scheduleDraw();
+  } else if (data.type === "review-result") {
+    shareReview.receive(data);
   } else if (data.type === "save-progress") {
     gotSaveProgress(data);
   } else if (data.type === "saved") {
@@ -1323,6 +1342,7 @@ function retire(w, forget = false) {
 let captureRequest = 0;
 let retiring = Promise.resolve();
 function retireCurrent(forget = false) {
+  shareReview.reset();
   if (worker) {
     retiring = retire(worker, forget);
     worker = null;

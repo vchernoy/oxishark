@@ -230,6 +230,17 @@
       <button id="save" disabled title="Write the frames as a capture file, like oxishark -r in -Y filter -w out. The file is built in this browser and downloaded from it.">Save</button>
       <button id="cancel-save" hidden>Cancel save</button>
     <span id="save-progress" role="status"></span>
+      <details id="share-review">
+        <summary>Review sensitive fields before sharing</summary>
+        <p>Check this selection locally for HTTP hosts and request URIs, DNS questions and response names.
+          Up to 4,096 frames or 8 MiB in capture order. Links show up to five frames per field and change the display filter.</p>
+        <p>Encrypted, split, truncated or unsupported messages and missing history can hide sensitive data.
+          Filtering does not anonymize packets. This check cannot establish that a file is safe to share.</p>
+        <button type="button" id="review-start" disabled>Review selection</button>
+        <button type="button" id="review-cancel" hidden>Cancel review</button>
+        <p id="review-status" role="status"></p>
+        <div id="review-evidence"></div>
+      </details>
     </fieldset>
     <fieldset id="objects-bar">
       <legend>HTTP objects</legend>

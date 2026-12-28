@@ -27,6 +27,7 @@ import { checkTopicSearch } from "./docs-search.mjs";
 import { checkExports, checkScope, download } from "./export.mjs";
 import { checkCompletion } from "./completion.mjs";
 import { checkDetails } from "./details.mjs";
+import { checkReviewLimits, checkShareReview } from "./share-review.mjs";
 import { checkSave, checkSaveCancel, checkSaveStorage } from "./save.mjs";
 import { checkComposition, checkContrast, checkLegend, chipFiltersMatchColors } from "./legend.mjs";
 import { checkScheme } from "./scheme.mjs";
@@ -768,6 +769,7 @@ async function checkPrivateStats(page, file) {
 // Watch the whole context (including workers) and the local server. A blob:
 // worker is an in-memory object, not a network request.
 async function checkPrivacy(browser, server) {
+  await checkReviewLimits();
   const base = `http://127.0.0.1:${server.address().port}/`;
   const file = join(root, "web/examples/small.pcap");
   const allowed = new Set(["", "index.html", "style.css", "pkg/app.js", "manifest.webmanifest", "icon.svg", "sw.js"]
@@ -852,9 +854,10 @@ async function checkPrivacy(browser, server) {
       await sameAsCli(page, mode, file, ["http.request.method == \"GET\"", "frame.number == 3"]);
       await checkExports(page, cli, file, tableTsv(file), setFilter);
       await checkPrivateStats(page, file);
+      await checkShareReview(page, setFilter);
       // Exercise both save paths under the same request and CSP monitors.
       // The picker stub collects bytes in memory without opening a system dialog.
-      await checkSave(page, { cli, file, tag: mode + "/download", total: 5, filters: ["", "frame.number >= 3"] });
+      await checkSave(page, { cli, file, tag: mode + "/download", total: 5, review: true, filters: ["", "frame.number >= 3"] });
       await checkSave(page, { cli, file, tag: mode + "/picker", total: 5, picker: "stub", filters: ["frame.number == 2"] });
       for (const codec of ["gzip", "zstd", "lz4"]) {
         await openFile(page, { ...compressed(file, codec), name: "no-extension" });

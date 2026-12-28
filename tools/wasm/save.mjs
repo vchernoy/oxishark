@@ -54,7 +54,7 @@ const temps = (page) => page.evaluate(async () => {
  * `picker`: "stub" gives the page a showSaveFilePicker that collects the bytes, "none" removes it (a
  * download is expected), "native" leaves the browser's own (WebKit has none).
  */
-export async function checkSave(page, { cli, file, tag, picker = "none", formats = Object.keys(EXT), filters = FILTERS, total }) {
+export async function checkSave(page, { cli, file, tag, picker = "none", formats = Object.keys(EXT), filters = FILTERS, total, review = false }) {
   if (await page.isHidden("#save")) await page.click("#downloads > summary");
   const dir = mkdtempSync(join(tmpdir(), "oxishark-save-"));
   if (picker === "stub") {
@@ -81,6 +81,14 @@ export async function checkSave(page, { cli, file, tag, picker = "none", formats
       const label = await page.textContent("#save");
       const size = Number(await page.getAttribute("#save", "data-bytes"));
       assert.equal(size, want.bytes.length, `[${tag}] ${format} "${filter}": the size shown before saving`);
+      if (review && format === "pcapng" && filter) {
+        await page.click("#share-review > summary");
+        await page.click("#review-start");
+        await page.waitForFunction((count) => document.getElementById("review-status").textContent
+          .startsWith(`${count} selected · ${count} inspected · 0 skipped.`), want.frames);
+        assert.deepEqual(await page.locator("#review-evidence button").allTextContents(), ["#4", "#4"]);
+        await page.click("#share-review > summary");
+      }
       let got;
       const hasPicker = await page.evaluate(() => typeof window.showSaveFilePicker === "function");
       if (hasPicker) {
