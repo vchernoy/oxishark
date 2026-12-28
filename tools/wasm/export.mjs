@@ -124,15 +124,27 @@ async function checkPacketCommands(page) {
     await page.click("#downloads > summary");
     await page.click("#packet-cli > summary");
     await page.waitForSelector("#packet-command");
-    const expected = buildPacketCommand({
+    const snapshot = {
       scope: "packets", complete: true, layout: "custom", columns, availableFields: columns,
-      appliedFilter: filter, time: "raw", output: "tsv", shell: "posix", cli: "oxishark",
-    });
+      appliedFilter: filter, time: "raw", shell: "posix", cli: "oxishark",
+    };
+    assert.equal(await page.inputValue("#command-output"), "tsv");
+    const expected = buildPacketCommand({ ...snapshot, output: "tsv" });
     assert.ok(expected.ok);
     assert.equal(await page.inputValue("#packet-command"), expected.command);
     assert.deepEqual(await page.evaluate(() => window.copies), []);
     await page.click("#copy-command");
     assert.deepEqual(await page.evaluate(() => window.copies), [expected.command]);
+    const csv = buildPacketCommand({ ...snapshot, output: "csv" });
+    assert.ok(csv.ok);
+    const format = await page.inputValue("#export-format");
+    await page.selectOption("#command-output", "csv");
+    assert.equal(await page.inputValue("#export-format"), format);
+    assert.equal(await page.inputValue("#packet-command"), csv.command);
+    assert.equal(await page.textContent("#command-status"), "");
+    assert.deepEqual(await page.evaluate(() => window.copies), [expected.command]);
+    await page.click("#copy-command");
+    assert.deepEqual(await page.evaluate(() => window.copies), [expected.command, csv.command]);
     assert.equal(page.url(), url);
 
     const rows = JSON.parse(await download(page, "json"));
@@ -142,9 +154,20 @@ async function checkPacketCommands(page) {
     const tsv = execFileSync(cli, args, { encoding: "utf8" });
     assert.equal(tsv, [columns, ...rows.map(row => columns.map(name => row[name]))].map(row => row.join("\t") + "\n").join(""));
 
+    // These two selections contain only present, plain cells. Compare the
+    // CLI's quoted values to the browser's ordered JSON values, including IDs.
+    const csvArgs = csv.argv.slice(1);
+    csvArgs[1] = args[1];
+    const quoted = execFileSync(cli, csvArgs, { encoding: "utf8" });
+    const lines = rows.map(row => columns.map(name => '"' + row[name].replaceAll('"', '""') + '"').join(","));
+    assert.equal(quoted, [columns.join(","), ...lines].join("\n") + "\n");
+
     await page.click("#tab-connections");
     await page.click("#downloads > summary");
     await page.waitForSelector("#command-note:text('Only the packet view')");
+    assert.ok(await page.isDisabled("#copy-command"));
+    assert.equal(await page.inputValue("#packet-command"), "");
+    await page.selectOption("#command-output", "tsv");
     assert.ok(await page.isDisabled("#copy-command"));
     assert.equal(await page.inputValue("#packet-command"), "");
   }

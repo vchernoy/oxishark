@@ -770,7 +770,7 @@ function packetCommand() {
     scope: stats.active(), complete: $("scanbar").hidden && !filterTexts.has(filterSeq),
     layout: customLayout ? "custom" : "default", columns: columns.slice(0, visible),
     availableFields: commandFields, appliedFilter, time: timeMode,
-    output: "tsv", shell: "posix", cli: "oxishark",
+    output: $("command-output").value, shell: "posix", cli: "oxishark",
   });
 }
 
@@ -784,6 +784,7 @@ function refreshCommand() {
   $("command-status").textContent = "";
 }
 $("packet-cli").addEventListener("toggle", refreshCommand);
+$("command-output").addEventListener("change", refreshCommand);
 new MutationObserver(refreshCommand).observe($("tab-packets"), { attributes: true, attributeFilter: ["aria-selected"] });
 $("copy-command").addEventListener("click", async () => {
   const preview = $("packet-command");

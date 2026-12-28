@@ -604,6 +604,15 @@ with a short list. Choosing a different time format in Summary opens All fields.
 - **Cells** come from the Wasm module (`Session.set_columns`, `set_time_format`): the same fields as the table, so a
   column costs the dissection of the rows drawn, as before. Colors still use hidden extra fields (protocol, ports, flags,
   lengths) so a short list does not change them. In Custom and All fields, JSON and CSV exports use the shown columns and time format.
+- **Packet command.** In **Packets**, choose **Custom** columns, then open **Export → Packet command**.
+  Choose **TSV** (default) or **Quoted CSV**. The POSIX command uses the last successfully applied
+  filter and the visible fields in order. A rejected edit stays out of the command. If you include
+  `frame.time_epoch`, choose raw epoch time. Review the filter for private values before copying.
+  Replace `CAPTURE.pcap` with the shell-quoted path to the same file.
+  The command writes a header and joins repeated values with `|`. Quoted CSV uses
+  `-E separator=,` and `-E quote=d`. Use the default `OXISHARK_COMPAT=4.6` for doubled quotes.
+  The CLI escapes backslashes and control characters and writes LF line endings. The separate
+  **Download table** choice still produces browser CSV or JSON.
 - **Storage: local only.** The preset, current columns and last custom list use `oxishark.preset`, `oxishark.columns` and
   `oxishark.custom` in localStorage. Reset clears the list. Clearing site data also resets the preset. See [privacy](privacy.md).
 - **Phone layout:** the controls are at least 44 x 44 px and nothing overflows (`tools/wasm/mobile.mjs`).

@@ -1,7 +1,6 @@
-// #969, first slice: prepare a terminal command from an already-applied packet
+// #969: prepare a terminal command from an already-applied packet
 // export snapshot, not from the filter editor. No I/O, clipboard or execution.
-// Intentionally limited to raw-time custom fields and the CLI's TSV field
-// output; browser CSV/JSON use different serialization (see app.js).
+// The CLI's -T fields output has its own escaping and header conventions.
 import { MAX_COLUMNS, TIME_FIELD, TIME_FORMATS } from "./columns.mjs";
 
 // Quote *every* argument, even a flag. Single quotes plus the close/escaped
@@ -36,8 +35,9 @@ export function buildPacketCommand(snapshot) {
       (time !== "raw" && columns.includes(TIME_FIELD))) {
     return refused("Formatted time is not supported in selected-field output yet; use raw epoch time.");
   }
-  if (output !== "tsv") {
-    return refused("Only CLI TSV field output is supported; browser CSV and JSON have different serialization.");
+  const csv = output === "csv";
+  if (!csv && output !== "tsv") {
+    return refused("Choose TSV or quoted CSV for CLI field output.");
   }
   if (cli !== "oxishark") return refused("Only oxishark is supported; the common TShark subset is not verified yet.");
   if (shell !== "posix") return refused("Only POSIX sh (including Bash and Zsh) is supported.");
@@ -48,14 +48,17 @@ export function buildPacketCommand(snapshot) {
   const argv = [
     "oxishark", "-r", LOCAL_CAPTURE,
     ...(appliedFilter.trim() ? ["-Y", appliedFilter] : []),
-    "-T", "fields", "-E", "header=y", "-E", "separator=/t",
-    "-E", "occurrence=a", "-E", "aggregator=|", "-E", "quote=n",
+    "-T", "fields", "-E", "header=y", "-E", csv ? "separator=," : "separator=/t",
+    "-E", "occurrence=a", "-E", "aggregator=|", "-E", csv ? "quote=d" : "quote=n",
     ...columns.flatMap(name => ["-e", name]),
   ];
   return {
     ok: true,
     argv,
     command: argv.map(quote).join(" "),
-    note: "Replace the local CAPTURE.pcap placeholder with your capture path (shell-quoted). Use the same oxishark build and settings. This selects raw fields as TSV, not a byte-for-byte browser CSV or JSON export.",
+    note: "Replace CAPTURE.pcap with your shell-quoted local path. Use the same oxishark build and settings. " +
+      (csv ? "Use the default 4.6 compatibility profile for doubled quotes. CLI CSV uses its own escaping and line endings. " +
+        "For the browser file, use Download table." :
+        "This selects raw fields as TSV, not a byte-for-byte browser CSV or JSON export."),
   };
 }
