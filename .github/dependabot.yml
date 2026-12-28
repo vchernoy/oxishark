@@ -1,13 +1,36 @@
 version: 2
+# Ordinary updates only: group patch bumps while keeping minor and major
+# updates separate (including potentially breaking Rust 0.x minor bumps).
+# Stagger the weekly checks in Pacific time to reduce runner contention.
+# Two open version PRs per ecosystem leave room for a patch group and an
+# individual update; security PRs do not count toward this limit.
 updates:
   - package-ecosystem: cargo
     directory: /
     schedule:
       interval: weekly
+      day: tuesday
+      time: "03:30"
+      timezone: America/Los_Angeles
+    open-pull-requests-limit: 2
+    groups:
+      cargo-patches:
+        applies-to: version-updates
+        patterns: ["*"]
+        update-types: [patch]
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+      day: wednesday
+      time: "03:30"
+      timezone: America/Los_Angeles
+    open-pull-requests-limit: 2
+    groups:
+      actions-patches:
+        applies-to: version-updates
+        patterns: ["*"]
+        update-types: [patch]
     ignore:
       # `@1.85` is the pinned MSRV toolchain, not an action version
       - dependency-name: dtolnay/rust-toolchain
@@ -15,3 +38,12 @@ updates:
     directory: /tools
     schedule:
       interval: weekly
+      day: thursday
+      time: "03:30"
+      timezone: America/Los_Angeles
+    open-pull-requests-limit: 2
+    groups:
+      pip-patches:
+        applies-to: version-updates
+        patterns: ["*"]
+        update-types: [patch]

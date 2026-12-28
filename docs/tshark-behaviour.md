@@ -1694,7 +1694,7 @@ oxishark imitates the chosen version.
   bounded at 64 KiB. Checksummed and subsequent blocks remain strict.
 - **Known oxishark differences:** a field we cannot handle but tshark knows is an error for us too
   (not an empty column): a silently empty column would distort the comparison. Our error message
-  texts are our own; the exit code and stdout match. Without `-T` (text output) it is still exit code 2, "not supported".
+  texts are our own; the exit code and stdout match. Without `-T` the output is the [packet list](#the-packet-list-text-tabs-and-psml-61).
 - **[4.4, 4.6] Value escaping in `-T fields`:** the backslash is doubled; with `quote=d` the quote is doubled (`""`), with `quote=s`
   `'` is doubled; without quotes a `\` is placed before the separator in a value (`a\,b`, and an aggregator equal to the separator is also escaped).
   **[4.0-4.2]** escapes nothing.
@@ -2390,7 +2390,55 @@ background attributes, and `--color -Tjsonraw -j frame` adds coloring
 rule fields. In 4.0, both formats omit this metadata. See
 `color()` in `tools/oracle/hex_dump.py`.
 
-## PSML summaries (#61)
+## The packet list: text, tabs and PSML (#61)
+
+Observed on 4.0.17, 4.2.2, 4.4.19 and 4.6.10 with `tools/oracle/packet_list.py`, which compares the lines of all corpora and of
+three generated captures (types of HTTP bodies, protocols that oxishark does not read, 12,800 first packets of a stream). **[4.x]** marks what only
+some releases do.
+
+- **TCP notes in front of the ports** stand in this order: `[TCP ZeroWindowProbe]`, `[TCP ZeroWindowProbeAck]`, `[TCP ZeroWindow]`,
+  `[TCP ACKed unseen segment]`, `[TCP Previous segment not captured]`, one of `[TCP Fast Retransmission]`,
+  `[TCP Spurious Retransmission]` and `[TCP Retransmission]`, `[TCP Out-Of-Order]`, `[TCP Port numbers reused]`, then
+  `[TCP Window Update]`, `[TCP Window Full]`, `[TCP Keep-Alive]`, `[TCP Keep-Alive ACK]`, `[TCP Dup ACK F#N]`.
+  Not every pair occurs in the captures; oxishark marks the others. `Urg=N` stands between `Win` and `Len` when the URG flag is set.
+- **A segment of a longer message.** **[4.0, 4.2]** the line of a segment that waits for more ends with ` [TCP segment of a reassembled PDU]`, but not
+  when a message begins inside the segment, after the end of another one or an empty line. **[4.4, 4.6]** there is no such text. A segment that brings
+  what was asked for, after which the reader asks for more, ends with ` [TCP PDU reassembled in N]`.
+- **HTTP.** The type of a body follows the first line after two spaces: `HTTP/1.1 200 OK  (text/html)`. JSON makes the protocol `HTTP/JSON` and adds
+  `, JSON (application/json)`; XML types make it `HTTP/XML` and add nothing. **[4.4, 4.6]** other types that end in `+json` add `, JSON (json)`. `application/octet-stream`,
+  an empty body and the answer to `HEAD` add nothing. Two messages that end in one frame stand one after the other. A body that cannot be uncompressed shows no type.
+  The bytes count more than the type: a body that starts with `<?xml` is `HTTP/XML` under `text/html` too, one with the signature of JPEG is shown as a picture whatever its type, and an MP4 file changes the protocol to `MP4`.
+- **What else the run does can change a line.** A chunked body without data adds ` [Last Chunk]`, but only when something besides the list reads the packets: a display filter,
+  `-z io,phs`, `-z io,stat`, `-z hosts`, or a statistic with a filter. With `-z conv,tcp`, `-x` or `-T psml` it is not there.
+- **TLS version in the Protocol column.** For a ClientHello **[4.4, 4.6]** take the last version in `supported_versions` unless the server has already
+  chosen one; **[4.2]** takes the version of the record. Early data makes the stream `TLSv1.3` from the next frame on.
+- **TLS messages in parts.** A handshake record that holds only the start of a message shows `[Certificate Fragment]`, with the name of the message. An encrypted record whose first bytes happen
+  to look like such a start, a known type and a length below 65,536, shows it as well.
+- **Neighbor discovery.** A source link-layer option adds ` from ` and the address, a target one ` is at `, in the order of the options and for all five message types.
+- **Names of ports.** With `-N t` the lines of UDP name both ports, `italk(12345) → 12346 Len=0`, but that of the first datagram of the run has numbers. **[4.2]** TCP
+  lines have numbers only; **[4.4, 4.6]** they have names as well: `41500 → http(80) [SYN]`.
+- **Accurate ECN.** When the last SYN has the flags AE, CWR and ECE, and the last SYN-ACK has CWR, CWR and ECE, AE, or AE and CWR, all later segments show the
+  three flags as a number behind the others: `[ACK, ACE=0]`, `[PSH, ACK, ACE=5]`. After another SYN-ACK they are names.
+- **IPv6 extension headers.** With segments left in a routing header the destination column shows its last address (types 0, 2 and 3) or its first one (type 4);
+  a home address option gives the source column. oxishark marks these lines.
+- **Pings in a tunnel** show the TTL or hop limit of the inner packet. Behind an IPv4 authentication header there is no `ttl`.
+- **DHCP.** The transaction ID has no leading zeros: `Transaction ID 0xa1b2c3d`. With port 4011 at either end the text begins with `proxyDHCP`.
+- **HTTP headers with a token.** `Authorization` and `WWW-Authenticate` with an NTLM token add ` , NTLMSSP_NEGOTIATE` and the like to the first line.
+- **Repeated probes of a closed window** with the first byte of a message have no `[TCP segment of a reassembled PDU]` from the second one on **[4.2]**.
+- **Packets cut by the capture.** The records of TLS behind a cut segment can be read with another version or from another place.
+  A packet that lacks nothing but padding or a frame check sequence ends with `[Packet size limited during capture]` too.
+- **[4.6.4]** takes the data of pings for that of HiPerConTracer more often than 4.6.10: `Echo (ping) request  id=0x4f58, seq=1/256, ttl=64 (SendTTL=104, Round=97)`.
+- **Lost and repeated data in TLS.** **[4.4, 4.6]** after a record boundary was in a segment that came late, a complete record later in that direction can be shown as
+  a plain TCP segment. oxishark marks all data in that direction from there on. **[4.6]** a late FIN without data, or a late segment without ACK, is called
+  `[TCP Retransmission]` where oxishark has `[TCP Out-Of-Order]`; it is marked as well.
+- **Long lines.** The Info text is cut behind 4,095 bytes, seen with an address of 4,100 letters in a `GET` and with a DNS response of 300 records.
+- **Bytes behind the IP packet** in an Ethernet frame, other than padding to 60 bytes, can end the line with `[Malformed Packet]` **[4.4, 4.6]**.
+- **Data on unknown ports is looked at.** Many protocols take a stream because its first data looks like theirs, and keep it. Seen with ping: 16 bytes of
+  data, or a plausible time in microseconds at bytes 8 to 15, are taken by a protocol for round-trip measurements. UDP port 60001 belongs to a protocol that takes only 38 bytes or more
+  and leaves the rest as UDP data. The ports that a protocol owns were read from `tshark -G decodes`.
+  Some conversations are announced by another one: RTP by SDP or RTSP, the data of FTP by `PORT` or the answer to `PASV`.
+
+### PSML
 
 On 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10,
 `-nr docs/samples/dns_basic.pcap -Tpsml -Y ipv6 -td` prints one
@@ -2399,7 +2447,7 @@ have no column padding. An empty selection keeps the structure
 and closing tag. In `tools/oracle/text_summary.py` only the creator
 attribute is normalized, since it identifies the producing tool.
 
-## Echo summaries (#61)
+### Echo
 
 With `-nr corpus/synthetic/arp_icmp.pcap -T text`, the last two rows
 show ICMP and ICMPv6 echo requests. The IPv4 information column has
@@ -2415,7 +2463,7 @@ reversed, replies with 0x1a34 (IPv4) or 0x1134 (IPv6) append
 Repeating the reply gives no suffix. Neither does a pair with both
 checksums set to zero. See `echo_replies` in `tools/oracle/text_summary.py`.
 
-## ARP text and tab summaries (#61)
+### ARP
 
 With `-nr corpus/synthetic/arp_icmp.pcap -Y arp -T tabs` the two MAC
 addresses flank the arrow. The info columns are `Who has 10.0.0.1?
@@ -2442,7 +2490,7 @@ even if the sender conflicts. With zero or multicast target hardware
 addresses, or when the sender and target IPv4 addresses coincide,
 the sender determines the warning.
 
-## UDP text and tab summaries (#61)
+### UDP
 
 `tshark -nr docs/samples/dns_basic.pcap -Ttabs` pads the packet
 number to five characters, relative time to ten and each IP address
@@ -2476,8 +2524,8 @@ with at least four digits. See tools/oracle/hex_dump.py for the change
 from 65536 to 65537 bytes and the full byte range.
 
 OxiShark currently has only the original frame data source. Its dumps
-do not include extra buffers created by other analyzers. Timestamp
-preambles, summary lines and verbose protocol trees remain unsupported.
+do not include extra buffers created by other analyzers. Verbose protocol
+trees remain unsupported; `-P -x` prints the summary line above the bytes.
 
 ### Packet blocks and interface offsets (#55)
 
@@ -4382,7 +4430,7 @@ Observed on tshark 4.2.2 and 4.6.10 with `tools/oracle/icmp.py`: every message o
   replaces the earlier one, a reply uses its request up (a second reply gets nothing), and a reply captured before its request
   gets a negative time. Frames are paired in file order whatever the display filter says. The time is printed as a double with fifteen
   significant digits and no trailing zeros, with an exponent below `1e-4`: `1e-06`, `1.5e-05`, `0.0001`, `123456.789012`, `-1e-06`.
-  `resp_in` and `no_resp` (on the request) appear only with `-2`; they are not produced.
+  `resp_in` and `no_resp` (on the request) appear only with `-2` (#678): `resp_in` is the number of the reply that took the request up, `no_resp` (printed `1`, `FT_NONE`) stands on every request that no reply took (a later request with the same key replaces the earlier one, which then has `no_resp`; a second reply is shown as a reply to nothing and changes no request). Both come right after the sequence number like `resp_to`. A run that does not use `-2` shows neither. A request to a multicast address (IPv4 224.0.0.0/4, IPv6 ff00::/8) or to 255.255.255.255 never shows `no_resp` (a reply to it still gives `resp_in`); every other destination does, including 0.0.0.0, 127.0.0.1, 240.0.0.0, directed broadcast addresses (10.0.0.255, 169.254.255.255), `::`, `::1` and `fe80::1` (4.0.17 to 4.6.10 alike). `-R` is not supported together with these fields (as for `tcp.reassembled_in`) and is refused with a message. `-Y icmp.no_resp == 1` is an error in tshark (a field without a value cannot be compared) and matches nothing here (#1108). The first pass costs about four times a single pass on a capture made of echo packets. The memory of the first pass is bounded: at most 4,000,000 entries for the fragments and TCP segments and as many again for the echo requests (two tables, one limit each). `tools/oracle/icmp_pairs.py` runs 98 captures (lost, repeated, reordered and cut requests and replies, fragments and IPv6 extension headers) with `-Tfields`, `json`, `ek` and `-Y icmp.resp_in`, `icmp.no_resp`, `icmp.resp_in == 2`.
   A request or reply that arrives in IP fragments takes part as well (#775): the frame that completes the datagram is the one that is
   remembered and shown (`tools/oracle/icmp_pairs.py`: either side or both fragmented, reordered pairs, IPv4 and IPv6; 4.0.17 to 4.6.10 alike).
   An IPv6 datagram whose fragmentable part starts with hop-by-hop, routing or destination options headers (the fragment header's next header 0, 43 or 60, also chained) shows those headers' fields (`ipv6.dstopts.*`, `ipv6.opt.*`, `ipv6.routing.*`) and then the upper layer of the reassembled datagram, so an echo still pairs (#1006). A routing header with segments left puts its last address in place of the destination for the ICMPv6 checksum and the pairing, as for an unfragmented packet; a routing header too short for its type, or any header that runs past the datagram, ends the walk with an exception. Tested by `tools/oracle/icmp_pairs.py` (routing types 0, 2 and 4 with and without segments left, destination, hop-by-hop and chained headers, lost, repeated, reordered, overlapping and quoted fragments) on 4.0.17, 4.2.2, 4.4.19, 4.6.4 and 4.6.10.

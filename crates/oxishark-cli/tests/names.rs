@@ -180,9 +180,17 @@ fn transport_names_in_labels_and_tables() {
         tables.contains("cadlock2") && tables.contains("cisco-sccp"),
         "{tables}"
     );
-    // Text summaries keep numeric ports in Info.
-    let text = output(&["-Nt", "-r", "-", "-c1", "-T", "text"], &data);
-    assert!(text.ends_with("UDP 42 1000 → 2000 Len=0\n"), "{text}");
+    // The list has names from the second UDP datagram on in tshark, so those lines are marked. Up to 4.2 the
+    // ports of TCP keep their numbers.
+    let args = ["-Nt", "-r", "-", "-T", "text"];
+    let text = output(&args, &data);
+    assert!(
+        text.contains("UDP 42 [oxishark] cadlock2(1000) → cisco-sccp(2000) Len=0\n"),
+        "{text}"
+    );
+    assert!(text.contains("TCP 54 40000 → 80 [SYN] "), "{text}");
+    let plain = output(&args[1..], &data);
+    assert!(plain.contains("UDP 42 1000 → 2000 Len=0\n"), "{plain}");
 }
 
 #[test]

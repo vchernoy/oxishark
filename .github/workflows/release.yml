@@ -60,6 +60,11 @@ jobs:
   version:
     name: Read the version
     runs-on: ubuntu-24.04
+    concurrency:
+      group: >-
+        ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' &&
+        'dependabot-runner-3' || format('unlimited-release-version-{0}-{1}', github.run_id, github.run_attempt) }}
+      queue: max
     outputs:
       version: ${{ steps.version.outputs.version }}
       tag: ${{ steps.version.outputs.tag }}
@@ -86,6 +91,11 @@ jobs:
     needs: version
     if: needs.version.outputs.build == 'true'
     runs-on: ${{ matrix.os }}
+    concurrency:
+      group: >-
+        ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' &&
+        format('dependabot-runner-{0}', matrix.dependabot_lane) || format('unlimited-release-build-{0}-{1}-{2}', github.run_id, github.run_attempt, strategy.job-index) }}
+      queue: max
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -93,12 +103,12 @@ jobs:
         include:
           # Each target builds on a runner of its own CPU, so the packaged binary is smoke-tested
           # natively. macOS Intel is cross-built on Apple Silicon and runs there under Rosetta 2.
-          - { target: x86_64-unknown-linux-musl, os: ubuntu-24.04 }
-          - { target: aarch64-unknown-linux-musl, os: ubuntu-24.04-arm }
-          - { target: aarch64-apple-darwin, os: macos-15 }
-          - { target: x86_64-apple-darwin, os: macos-15 }
-          - { target: x86_64-pc-windows-msvc, os: windows-2022 }
-          - { target: aarch64-pc-windows-msvc, os: windows-11-arm }
+          - { target: x86_64-unknown-linux-musl, os: ubuntu-24.04, dependabot_lane: 0 }
+          - { target: aarch64-unknown-linux-musl, os: ubuntu-24.04-arm, dependabot_lane: 1 }
+          - { target: aarch64-apple-darwin, os: macos-15, dependabot_lane: 2 }
+          - { target: x86_64-apple-darwin, os: macos-15, dependabot_lane: 3 }
+          - { target: x86_64-pc-windows-msvc, os: windows-2022, dependabot_lane: 0 }
+          - { target: aarch64-pc-windows-msvc, os: windows-11-arm, dependabot_lane: 1 }
     steps:
       - uses: actions/checkout@v4
         with:
@@ -144,6 +154,11 @@ jobs:
     name: Assemble release assets
     needs: [version, build]
     runs-on: ubuntu-24.04
+    concurrency:
+      group: >-
+        ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' &&
+        'dependabot-runner-2' || format('unlimited-release-assemble-{0}-{1}', github.run_id, github.run_attempt) }}
+      queue: max
     steps:
       - uses: actions/checkout@v4
         with:
@@ -191,11 +206,21 @@ jobs:
     name: Installer test (${{ matrix.os }})
     needs: [version, assemble]
     runs-on: ${{ matrix.os }}
+    concurrency:
+      group: >-
+        ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' &&
+        format('dependabot-runner-{0}', matrix.dependabot_lane) || format('unlimited-release-installers-{0}-{1}-{2}', github.run_id, github.run_attempt, strategy.job-index) }}
+      queue: max
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, windows-2022, windows-11-arm]
+        include:
+          - { os: ubuntu-24.04, dependabot_lane: 2 }
+          - { os: ubuntu-24.04-arm, dependabot_lane: 3 }
+          - { os: macos-15, dependabot_lane: 0 }
+          - { os: windows-2022, dependabot_lane: 1 }
+          - { os: windows-11-arm, dependabot_lane: 2 }
     steps:
       - uses: actions/setup-python@v6
         with:
@@ -363,17 +388,22 @@ jobs:
       needs.version.outputs.official == 'true' ||
       (needs.version.outputs.build == 'true' && needs.version.outputs.publish != 'true')
     runs-on: ${{ matrix.os }}
+    concurrency:
+      group: >-
+        ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' &&
+        format('dependabot-runner-{0}', matrix.dependabot_lane) || format('unlimited-release-tests-{0}-{1}-{2}', github.run_id, github.run_attempt, strategy.job-index) }}
+      queue: max
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { target: x86_64-unknown-linux-musl, os: ubuntu-24.04 }
-          - { target: aarch64-unknown-linux-musl, os: ubuntu-24.04-arm }
-          - { target: aarch64-apple-darwin, os: macos-15 }
-          - { target: x86_64-apple-darwin, os: macos-15 }
-          - { target: x86_64-pc-windows-msvc, os: windows-2022 }
-          - { target: aarch64-pc-windows-msvc, os: windows-11-arm }
+          - { target: x86_64-unknown-linux-musl, os: ubuntu-24.04, dependabot_lane: 3 }
+          - { target: aarch64-unknown-linux-musl, os: ubuntu-24.04-arm, dependabot_lane: 0 }
+          - { target: aarch64-apple-darwin, os: macos-15, dependabot_lane: 1 }
+          - { target: x86_64-apple-darwin, os: macos-15, dependabot_lane: 2 }
+          - { target: x86_64-pc-windows-msvc, os: windows-2022, dependabot_lane: 3 }
+          - { target: aarch64-pc-windows-msvc, os: windows-11-arm, dependabot_lane: 0 }
     steps:
       - uses: actions/checkout@v4
         with:

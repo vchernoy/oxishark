@@ -103,6 +103,8 @@ oracle:
 	python3 tools/oracle/dns_hierarchy.py
 	python3 tools/oracle/hex_dump.py
 	python3 tools/oracle/text_summary.py
+	@# The packet list: every line without the mark [oxishark] equals tshark's (#61).
+	python3 tools/oracle/packet_list.py
 	python3 tools/oracle/packet_blocks.py
 	python3 tools/oracle/snoop.py
 	python3 tools/oracle/read_format.py
@@ -247,7 +249,11 @@ wasm-check: wasm
 	node tools/wasm/check.mjs
 	node tools/wasm/hostile.mjs
 
-ci: markers fmt-check lint test doc deny oracle
+.PHONY: ci-checks
+ci-checks:
+	python3 -m unittest discover -s tools/ci
+
+ci: ci-checks markers fmt-check lint test doc deny oracle
 
 clean:
 	cargo clean

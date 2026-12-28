@@ -331,3 +331,31 @@ fn a_read_filter_and_tcp_reassembled_in_are_refused_together() {
         .expect("run");
     assert_eq!(out.status.code(), Some(2));
 }
+
+#[test]
+fn echo_requests_show_their_reply_or_that_there_is_none() {
+    let file = corpus("icmp_types.pcap");
+    let fields = [
+        "frame.number",
+        "icmp.type",
+        "icmp.resp_in",
+        "icmp.no_resp",
+        "icmp.resp_to",
+    ];
+    let got = rows(&file, &[], &fields);
+    // Observed with tshark 4.2.2 -2: a request has the frame of its reply, or no_resp.
+    assert_eq!(
+        got[..6],
+        ["1 8 2", "2 0   1", "3 8  1", "4 8 5", "5 0   4", "6 0"]
+    );
+    let got = rows(&file, &["-Y", "icmp.no_resp"], &fields[..1]);
+    assert_eq!(got, ["3", "9", "10"]);
+    let out = Command::new(env!("CARGO_BIN_EXE_oxishark"))
+        .env("OXISHARK_COMPAT", "4.2")
+        .args(["-n", "-2", "-R", "icmp", "-r"])
+        .arg(&file)
+        .args(["-T", "fields", "-e", "icmp.resp_in"])
+        .output()
+        .expect("run");
+    assert_eq!(out.status.code(), Some(2));
+}

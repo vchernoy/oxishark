@@ -177,6 +177,15 @@ pub struct Addr {
 }
 
 impl Addr {
+    /// An IPv4 multicast or limited broadcast address, or an IPv6 multicast one.
+    fn is_group(&self) -> bool {
+        match self.len {
+            4 => self.b[0] >> 4 == 0xe || self.b[..4] == [0xff; 4],
+            16 => self.b[0] == 0xff,
+            _ => false,
+        }
+    }
+
     /// An address from its 4 or 16 bytes (a 6-byte one is an Ethernet address); anything else gives
     /// `None`.
     #[must_use]
@@ -471,6 +480,12 @@ impl Marks {
     const BASE: u8 = 1 << 3;
     /// The last segment with data had the PSH flag.
     const PUSHED: u8 = 1 << 4;
+    /// The message in the making has segments that were lost, repeated or out of order.
+    const MESSY: u8 = 1 << 5;
+    /// There was such a message.
+    const WAS_MESSY: u8 = 1 << 7;
+    /// Its conversation may have been in the table before (see [`Limits`]).
+    const RESUMED: u8 = 1 << 6;
 
     fn has(self, mark: u8) -> bool {
         self.0 & mark != 0
@@ -569,6 +584,12 @@ struct Conv {
     /// The HTTP dissector handed the conversation to HTTP/2 or an upgraded protocol: no more
     /// HTTP fields in it.
     http_upgraded: bool,
+    /// The last SYN offered accurate ECN: it had the flags AE, CWR and ECE.
+    offers_ce: bool,
+    /// The last SYN-ACK took the offer, so these flags are a counter from there on.
+    counts_ce: bool,
+    /// The capture cut a segment with data.
+    cut: bool,
     handshake_rtt: Ns,
     last_syn_ts: Ns,
     /// [`Conv::reasm_size`] after the last segment.
@@ -697,13 +718,48 @@ struct Ta {
     ambiguous: bool,
 }
 
+/// Marks of a segment, together with what only the packet list reads: the shift that turns the
+/// window field into the window (0 when it is not known, at most 14).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct SegmentMarks(u16);
+
+impl SegmentMarks {
+    /// Bytes of its direction wait for later segments.
+    const WAITS: u16 = 1 << 4;
+    /// See [`Marks::MESSY`].
+    const MESSY: u16 = 1 << 5;
+    /// Reassembly is off: what a message lacks is in the segments that follow.
+    const OPEN: u16 = 1 << 6;
+    /// What is known of the conversation may not be all, or the preferences are unusual ones.
+    const UNSURE: u16 = 1 << 7;
+    /// See [`Conv::counts_ce`].
+    const COUNTS_CE: u16 = 1 << 8;
+    /// The conversation is one of TLS.
+    const TLS: u16 = 1 << 9;
+    /// The payload shown as `data` is TLS's.
+    const TLS_DATA: u16 = 1 << 10;
+    /// See [`Marks::WAS_MESSY`], here of either direction.
+    const WAS_MESSY: u16 = 1 << 11;
+
+    fn scaled(&mut self, shift: i16) {
+        self.0 |= u16::try_from(shift).unwrap_or(0).min(15);
+    }
+
+    fn mark(&mut self, mark: u16, on: bool) {
+        self.0 |= if on { mark } else { 0 };
+    }
+
+    fn has(self, mark: u16) -> bool {
+        self.0 & mark != 0
+    }
+}
+
 /// The fields a conversation adds to a TCP frame. Small and `Copy`, so a viewer can keep one per
 /// frame and apply it whenever the frame is dissected again.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Annotation {
     analyze: bool,
-    /// Reassembly is off: what a message lacks is in the segments that follow.
-    open: bool,
+    marks: SegmentMarks,
     show_seq: bool,
     stream: u32,
     seq: u32,
@@ -738,8 +794,6 @@ pub struct Annotation {
     uris: Option<Box<[(usize, Uri)]>>,
     /// The TLS fields of the segment, read with the conversation's state.
     tls: Option<Box<crate::tls::Packed>>,
-    /// The payload shown as `data` is TLS's, as the conversation is.
-    tls_chain: bool,
 }
 
 /// What the reassembly adds to the frame that ends a message.
@@ -953,6 +1007,15 @@ impl Annotation {
             .map_or(f.11.len(), |s| s.chain_at)
             .min(f.11.len());
         let tunnel = reasm.is_some_and(|r| r.tunnel);
+        f.18.scale = (self.marks.0 & 15) as u8;
+        f.18.was_messy = self.marks.has(SegmentMarks::WAS_MESSY);
+        f.18.counts_ce = self.marks.has(SegmentMarks::COUNTS_CE);
+        f.18.tls = self.marks.has(SegmentMarks::TLS | SegmentMarks::TLS_DATA);
+        f.18.waits = self.marks.has(SegmentMarks::WAITS);
+        f.18.joined = self.joined || f.2.is_some() && reasm.is_some_and(|r| !r.tcp.is_empty());
+        f.18.tunnel = tunnel;
+        f.18.unsure = self.marks.has(SegmentMarks::UNSURE);
+        f.18.messy = self.marks.has(SegmentMarks::MESSY);
         self.apply_chain(f, chain_at, reasm);
         let show_flagged = reasm.is_some_and(|r| r.show_flagged);
         if self.drop_payload || tunnel {
@@ -967,7 +1030,7 @@ impl Annotation {
             let mut i = 0;
             f.0.retain(|(name, _)| {
                 i += 1;
-                i <= at || !name.starts_with("http.")
+                i <= at || !name.starts_with("http.") && !name.starts_with("(http.")
             });
         }
         f.0.splice(at..at, out.drain(..));
@@ -1018,15 +1081,16 @@ impl Annotation {
                 f.proto("data");
             }
         }
-        if self.tls_chain && !self.drop_payload {
+        if self.marks.has(SegmentMarks::TLS_DATA) && !self.drop_payload {
             if let Some(last) = f.11.iter_mut().skip(chain_at).rfind(|p| **p == "data") {
                 *last = "tls";
             }
         }
         if self.loose == Loose::Tail && !self.drop_chain {
+            f.note_line("(http.rest)", String::new);
             add_tail(&mut f.11);
         }
-        if self.open && f.segment().is_some_and(|s| s.app) {
+        if self.marks.has(SegmentMarks::OPEN) && f.segment().is_some_and(|s| s.app) {
             f.unreassembled_from(chain_at);
         }
     }
@@ -1169,6 +1233,9 @@ pub struct Flows {
     map: HashMap<Key, Box<Conv>, BuildHasherDefault<Fx>>,
     /// Echo requests waiting for their replies.
     echoes: crate::stats::icmp::Pairs,
+    /// Second pass of `-2`: the frame of the reply to each echo request, as the first pass found
+    /// out (`icmp.resp_in`); `None` outside a two-pass run.
+    echo_answers: Option<std::sync::Arc<HashMap<u32, u32>>>,
     /// DNS requests waiting for their responses.
     dns: crate::dns_match::Pairs,
     /// Streams numbered so far (also those since dropped).
@@ -1218,6 +1285,7 @@ impl Flows {
             plan: FieldPlan::default(),
             limits,
             echoes: crate::stats::icmp::Pairs::new(limits.max_flows),
+            echo_answers: None,
             dns: crate::dns_match::Pairs::new(limits.max_flows),
             map: HashMap::default(),
             streams: 0,
@@ -1290,11 +1358,35 @@ impl Flows {
             .udp
             .filter(|_| note.is_done())
             .map(|h| self.udp.observe(&h, Self::nanos(fr)));
-        let echo = note
-            .echo
-            .filter(|_| note.is_done())
-            .and_then(|e| self.echoes.observe(fr, &e, f.compat().is_46()));
+        let echo = note.echo.filter(|_| note.is_done()).and_then(|e| {
+            let reply = self.echoes.observe(fr, &e, f.compat().is_46());
+            reply.or_else(|| self.answer_of(&e, number, f))
+        });
         Some(Note::fragment(note, udp, echo))
+    }
+
+    /// Second pass of `-2`: for the frame numbers of echo requests, the frame of the reply
+    /// (`icmp.resp_in`), as the first pass found out.
+    pub fn set_echo_answers(&mut self, frames: std::sync::Arc<HashMap<u32, u32>>) {
+        self.echo_answers = Some(frames);
+    }
+
+    /// What the first pass knew about the echo request `echo` in frame `number`.
+    fn answer_of(
+        &self,
+        echo: &crate::stats::icmp::Echo,
+        number: u32,
+        f: &Fields,
+    ) -> Option<crate::stats::icmp::Reply> {
+        let answers = self.echo_answers.as_ref()?;
+        let v6 = echo.request_of()?;
+        let reply = answers.get(&number).copied();
+        // A request to a multicast address (IPv4 224.0.0.0/4, IPv6 ff00::/8) or to the limited
+        // broadcast address never shows no_resp (observed on 4.0.17 to 4.6.10); a reply still shows.
+        if reply.is_none() && f.3.is_some_and(|(_, dst)| dst.is_group()) {
+            return None;
+        }
+        Some(crate::stats::icmp::Reply::request_side(v6, reply))
     }
 
     /// Second pass: for the frame numbers of fragments, the frame that completes their datagram
@@ -1425,9 +1517,10 @@ impl Flows {
             return Some(note);
         }
         if let Some(echo) = &f.5.echo {
-            return self
-                .echoes
-                .observe(fr, echo, f.compat().is_46())
+            let number = u32::try_from(fr.number).unwrap_or(u32::MAX);
+            let reply = self.echoes.observe(fr, echo, f.compat().is_46());
+            return reply
+                .or_else(|| self.answer_of(echo, number, f))
                 .map(Note::echo);
         }
         let dns_ends = f.dns_ends();
@@ -1553,6 +1646,11 @@ impl Flows {
             fresh = true;
             Box::new(Conv::new(next_stream(), seg.compat))
         });
+        // (one that starts here is known from its start, but not whether it had another before)
+        let resumed = fresh && self.evicted > 0;
+        if resumed && flags & SYN == 0 {
+            conv.dirs[0].marks.set(Marks::RESUMED, true);
+        }
         // A SYN that cannot belong to the conversation seen so far starts a new one.
         let mut start_new = false;
         let fwd_set = conv.dirs.get(dir).is_some_and(|d| d.marks.has(Marks::BASE));
@@ -1602,7 +1700,18 @@ impl Flows {
             fresh = true;
         }
         conv.last_frame = frame;
+        conv.note_ce(flags);
+        if flags & (SYN | ACK) == SYN | ACK && ta.as_ref().is_some_and(|ta| ta.flags != 0) {
+            // (messages of the conversation before may go on in this one)
+            conv.dirs[0].marks.set(Marks::RESUMED, true);
+        }
         let mut ann = conv.segment(seg, dir, frame, ts, prefs, ta, fresh);
+        let unsure = resumed
+            || conv.dirs[0].marks.has(Marks::RESUMED)
+            || prefs != Prefs::default() && seg.payload_len > 0;
+        ann.marks.mark(SegmentMarks::UNSURE, unsure);
+        let counts = conv.counts_ce && flags & SYN == 0;
+        ann.marks.mark(SegmentMarks::COUNTS_CE, counts);
         let tap = if self.http_tap {
             Some(&mut self.http_last)
         } else {
@@ -1629,6 +1738,13 @@ impl Flows {
             );
             conv.open_tunnel(seg.compat, 0);
         }
+        if seg.payload_len > 0 {
+            // (of HTTP and its messages nothing else is lost)
+            conv.cut |= seg.cut;
+            let unread = conv.cut && (conv.web.is_none() || conv.tls.is_some());
+            let strange = conv.tls.as_deref().is_some_and(|tls| tls.strange);
+            ann.marks.mark(SegmentMarks::UNSURE, strange || unread);
+        }
         // (observed: what the capture cut short does not count as read, nor does what is behind a
         // header that is cut or wrong, #728)
         let left_out = (seg.cut || !seg.app) && prefs.desegment;
@@ -1640,6 +1756,8 @@ impl Flows {
         if let Some(payload) = payload.filter(|p| prefs.desegment && !p.is_empty()) {
             conv.note_joined(seg, dir, payload, prefs, &mut ann);
         }
+        let messy = conv.dirs.iter().any(|d| d.marks.has(Marks::WAS_MESSY));
+        ann.marks.mark(SegmentMarks::WAS_MESSY, messy);
         let after = conv.dirs.iter().map(|d| d.unacked.len()).sum::<usize>();
         let after_reasm = conv.reasm_size();
         conv.held = after_reasm;
@@ -1656,6 +1774,20 @@ impl Flows {
 }
 
 impl Conv {
+    /// Follows the offer of accurate ECN (RFC 9768). Observed: the flags of the SYN-ACK take it when they
+    /// are CWR, CWR and ECE, AE, or AE and CWR.
+    fn note_ce(&mut self, flags: u16) {
+        if flags & SYN == 0 {
+            return;
+        }
+        let bits = flags >> 6 & 7;
+        if flags & ACK == 0 {
+            (self.offers_ce, self.counts_ce) = (bits == 7, false);
+        } else {
+            self.counts_ce = self.offers_ce && matches!(bits, 2 | 3 | 4 | 6);
+        }
+    }
+
     /// The request matching of tshark 4.4 and later (#64): a response shows the `http.request.uri`
     /// of the request it answers, which is the last one of the conversation that no final response
     /// has taken (a 1xx response leaves it). The messages are taken in the order of the frame, the
@@ -1761,8 +1893,47 @@ impl Conv {
         prefs: Prefs,
         ann: &mut Annotation,
     ) {
-        let http = self.web.as_ref().is_some_and(|w| w.tunnel.is_none()) && !self.tls_bound();
+        let tls = self.tls_bound();
+        let settled = self.tls.as_deref().is_some_and(crate::tls::State::chosen);
+        let http = self.web.as_ref().is_some_and(|w| w.tunnel.is_none()) && !tls;
         let (d, _) = self.pair(dir);
+        let waits = d.reasm.is_some()
+            || d.hart.is_some()
+            || d.dns.as_ref().is_some_and(|dns| dns.held.waiting())
+            || d.tls.as_ref().is_some_and(|tls| tls.waiting());
+        ann.marks.mark(SegmentMarks::WAITS, waits);
+        // (the server has said what it speaks, or the first part of a hello is here)
+        let held = d.tls.as_ref().is_some_and(|tls| tls.waiting());
+        let hello = payload.starts_with(&[22, 3]);
+        ann.marks.mark(SegmentMarks::TLS, settled || held && hello);
+        ann.marks
+            .mark(SegmentMarks::UNSURE, held && !settled && !hello);
+        let odd = flag::RETRANSMISSION
+            | flag::FAST_RETRANSMISSION
+            | flag::SPURIOUS_RETRANSMISSION
+            | flag::OUT_OF_ORDER
+            | flag::LOST_PACKET
+            | flag::KEEP_ALIVE
+            | flag::ZERO_WINDOW_PROBE;
+        let messy = d.marks.has(Marks::MESSY) || ann.findings() & odd != 0;
+        let ends = ann.reasm.as_ref().is_some_and(|r| !r.tcp.is_empty());
+        ann.marks.mark(
+            SegmentMarks::MESSY,
+            messy && (waits || ends || d.marks.has(Marks::JOINED)),
+        );
+        // (what comes right behind the end of such a message may be read with it)
+        d.marks.set(Marks::MESSY, messy && (waits || ends));
+        if messy && (waits || ends) {
+            d.marks.set(Marks::WAS_MESSY, true);
+        }
+        // (after such a message 4.4 and later may lose the start of the TLS records for good)
+        let lost = (tls || settled) && !seg.compat.is_40_or_42();
+        let after = (seg.flags & FIN != 0 || lost) && d.marks.has(Marks::WAS_MESSY);
+        ann.marks.mark(SegmentMarks::MESSY, after);
+        // (a segment sent again may be called one of a message again)
+        let again = ann.findings() & odd != 0;
+        ann.marks
+            .mark(SegmentMarks::MESSY, again && (tls || settled));
         if ann.loose == Loose::Probe {
             // HTTP and DNS know which message has the byte; of the others only the last segment
             // with data is looked at.
@@ -2180,6 +2351,7 @@ impl Conv {
                 crate::reasm::Outcome::default()
             };
             ann.joined |= o.joined;
+            ann.marks.mark(SegmentMarks::MESSY, o.odd);
             self.http_upgraded |= o.switched;
             if ann.drop_chain && !o.touched {
                 ann.strip_http = true;
@@ -2266,6 +2438,9 @@ impl Conv {
                 });
                 let mut chain = scratch.11;
                 if scratch.7.read.rest && seen {
+                    if let Some(bound) = ann.bound.as_mut().filter(|_| plan.has_lines()) {
+                        bound.http.push(("(http.rest)", String::new()));
+                    }
                     add_tail(&mut chain);
                 }
                 if chain.is_empty() {
@@ -2422,7 +2597,7 @@ impl Conv {
                 // (without reassembly what HART-IP leaves on its port stays without a protocol)
                 let hart = !desegment && !matches!(seg.hart, crate::http::Hart::No);
                 let bound = seg.tls_data && self.tls_bound() && !text && !hart;
-                ann.tls_chain = bound;
+                ann.marks.mark(SegmentMarks::TLS_DATA, bound);
                 if seg.tls.is_none() && !bound {
                     return;
                 }
@@ -2606,11 +2781,15 @@ impl Conv {
             };
             let o = st.held.feed(&input, seg.mdns, &mut scratch);
             ann.joined |= o.joined;
+            ann.marks.mark(SegmentMarks::MESSY, o.odd);
             if !o.touched {
                 return; // the plain dissection of the segment holds
             }
             note.tcp = o.tcp;
             note.show_flagged = ann.role == Role::Repeat;
+            if o.odd {
+                scratch.note_line("(odd)", String::new);
+            }
         }
         note.txs = std::mem::take(&mut scratch.5.dns);
         note.dns = Some(scratch.0);
@@ -2628,6 +2807,9 @@ impl Conv {
             tls: None,
             http_bound: false,
             http_upgraded: false,
+            offers_ce: false,
+            counts_ce: false,
+            cut: false,
             handshake_rtt: 0,
             last_syn_ts: 0,
             held: 0,
@@ -2748,8 +2930,12 @@ impl Conv {
             nxtseq = Some(seq.wrapping_add(len).wrapping_add(adv));
         }
         let mut out = Annotation {
+            marks: SegmentMarks(if prefs.desegment {
+                0
+            } else {
+                SegmentMarks::OPEN
+            }),
             analyze: prefs.analyze,
-            open: !prefs.desegment,
             show_seq: !s.seq_shown,
             stream: self.stream,
             seq,
@@ -2769,7 +2955,6 @@ impl Conv {
             bound: None,
             uris: None,
             tls: None,
-            tls_chain: false,
         };
         if s.bogus_header {
             return out;
@@ -2790,6 +2975,7 @@ impl Conv {
         if flags & SYN != 0 {
             self.verify_window_scaling(flags & ACK != 0, dir);
         }
+        out.marks.scaled(self.pair(dir).0.scale);
         out.show_analysis = true;
         let found = if prefs.analyze {
             ta.map_or(0, |t| t.flags)
