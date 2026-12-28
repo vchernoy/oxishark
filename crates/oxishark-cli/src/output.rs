@@ -753,7 +753,7 @@ fn direct_json(spec: &FieldSpec<'_>, o: &Options) -> bool {
         && spec.bits.is_none()
         && spec.name != "frame.number"
         && !crate::args::is_output_protocol(spec.name)
-        && !o.hosts.applies(spec.name)
+        && !crate::hosts::Hosts::is_name_field(spec.name)
         && !mac_resolved(o, spec.name)
 }
 
