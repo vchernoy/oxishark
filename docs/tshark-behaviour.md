@@ -2407,7 +2407,7 @@ some releases do.
   to look like such a start, a known type and a length below 65,536, shows it as well.
 - **Neighbor discovery.** A source link-layer option adds ` from ` and the address, a target one ` is at `, in the order of the options and for all five message types.
 - **Names of ports.** With `-N t` the lines of UDP name both ports, `italk(12345) → 12346 Len=0`, but that of the first datagram of the run has numbers. **[4.2]** TCP
-  lines have numbers only; **[4.6]** they have names as well: `41500 → http(80) [SYN]`.
+  lines have numbers only; **[4.4, 4.6]** they have names as well: `41500 → http(80) [SYN]`.
 - **Accurate ECN.** When the last SYN has the flags AE, CWR and ECE, and the last SYN-ACK has CWR, CWR and ECE, AE, or AE and CWR, all later segments show the
   three flags as a number behind the others: `[ACK, ACE=0]`, `[PSH, ACK, ACE=5]`. After another SYN-ACK they are names.
 - **IPv6 extension headers.** With segments left in a routing header the destination column shows its last address (types 0, 2 and 3) or its first one (type 4);
