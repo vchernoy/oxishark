@@ -865,7 +865,7 @@ fn state_message(lost: &oxishark_core::LostState) -> String {
     add(
         lost.pending_pings,
         ("ping waiting for a reply", "pings waiting for a reply"),
-        "icmp.resp_to and icmp.resptime",
+        "icmp.resp_to, icmp.resptime, icmp.resp_in and icmp.no_resp",
         "OXISHARK_MAX_FLOWS",
     );
     add(
@@ -965,6 +965,9 @@ fn stream_run(
     let mut flows = new_flows(o, limits);
     if let Some(keep) = selection {
         flows.set_reassembled_in(std::sync::Arc::clone(&keep.reassembled));
+        if let Some(echoes) = &keep.echoes {
+            flows.set_echo_answers(std::sync::Arc::clone(echoes));
+        }
     }
     let (selectors, record_fields) = output::resolve(o, compat);
     let mut rows = output::Rows::new(&selectors);

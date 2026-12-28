@@ -3887,6 +3887,11 @@ static FIELDS: &[FieldDef] = &[
         source: Source::Direct("icmp.resp_in"),
     },
     FieldDef {
+        name: "icmp.no_resp",
+        ty: FieldType::Bool,
+        source: Source::Present("icmp.no_resp"),
+    },
+    FieldDef {
         name: "icmp.resp_to",
         ty: FieldType::Uint(32),
         source: Source::Direct("icmp.resp_to"),
@@ -4140,6 +4145,11 @@ static FIELDS: &[FieldDef] = &[
         name: "icmpv6.resp_in",
         ty: FieldType::Uint(32),
         source: Source::Direct("icmpv6.resp_in"),
+    },
+    FieldDef {
+        name: "icmpv6.no_resp",
+        ty: FieldType::Bool,
+        source: Source::Present("icmpv6.no_resp"),
     },
     FieldDef {
         name: "icmpv6.resp_to",
