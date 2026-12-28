@@ -28,11 +28,13 @@ fn sample_pcap() -> Vec<u8> {
     p
 }
 
-/// The second record in sample_pcap, with its timestamp replaced and no added frames.
+/// The second record in `sample_pcap`, with its timestamp replaced and no added frames.
 fn wide_pcap(second: u32) -> Vec<u8> {
     let mut cap = sample_pcap();
     let start = 24 + 16 + 42;
-    cap[start..start + 4].copy_from_slice(&second.to_le_bytes());
+    cap.get_mut(start..start + 4)
+        .expect("second record timestamp")
+        .copy_from_slice(&second.to_le_bytes());
     cap
 }
 
