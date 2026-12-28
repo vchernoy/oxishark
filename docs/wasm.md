@@ -25,6 +25,13 @@ Each file must have a distinct supported `#path`, matching `#fields` and `#types
 a `ts` column. The header determines the log type even after a file is renamed.
 One invalid file rejects the entire selection. A missing `#close` marks a snapshot.
 
+Where supported, **Choose folder** selects all files in one folder. Use a folder
+containing only logs. The browser may list files in subfolders, but the viewer
+rejects a selection containing nested files before reading any file contents.
+It does not skip unrelated files or filter by extension. To open just a subset,
+use **Choose logs**. Both options use the same limits and replace the previous
+log view, even if the new selection fails validation.
+
 Use **Log** to switch files and **Contains** to find a literal, case-sensitive substring
 of the original row or one selected field. Clear the search and choose **Find** to restore all rows.
 Pages show up to 25 rows with original line numbers and TSV escapes. Select a column
