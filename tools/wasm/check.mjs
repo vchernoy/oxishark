@@ -3,6 +3,7 @@
 // `Session.streaming()` (the page's path: chunks in, rows out) with several chunk sizes, including
 // 1 byte, and on every truncation of the small files. Usage: node tools/wasm/check.mjs [dir-or-file ...]
 // Needs: tools/wasm/build.sh and `cargo build --release` (target/release/oxishark).
+import { checkProfileCodec, checkProfileSessions } from "./profile.mjs";
 import { lz4 } from "./lz4.mjs";
 import { gzipSync } from "node:zlib";
 import assert from "node:assert/strict";
@@ -25,6 +26,9 @@ function* files(p) {
 }
 const args = process.argv.slice(2);
 const inputs = args.length ? args : [join(root, "corpus")];
+
+checkProfileCodec();
+checkProfileSessions(Session, readFileSync(join(root, "web/examples/nxdomain.pcap")));
 
 // Mixed pcapng precision, including an untimed Simple Packet Block. A restored
 // capture should reproduce the time column without the manifest's digit count.
