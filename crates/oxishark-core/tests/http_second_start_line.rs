@@ -107,7 +107,7 @@ fn a_chunk_size_line_that_is_not_there_yet_is_no_chunked_body() {
         let one = [NM, CHUNKED, OK, b"\r\n3"].concat();
         assert_eq!(
             bodies(compat, &[&one, b"\r\nab", NEXT]),
-            [rest.clone()],
+            std::slice::from_ref(&rest),
             "{compat:?}"
         );
         let two = [NM, CHUNKED, OK, b"\r\n3\r"].concat();
