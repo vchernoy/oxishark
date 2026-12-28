@@ -246,7 +246,11 @@ wasm-check: wasm
 	node tools/wasm/check.mjs
 	node tools/wasm/hostile.mjs
 
-ci: markers fmt-check lint test doc deny oracle
+.PHONY: ci-checks
+ci-checks:
+	python3 -m unittest discover -s tools/ci
+
+ci: ci-checks markers fmt-check lint test doc deny oracle
 
 clean:
 	cargo clean
