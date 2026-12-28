@@ -39,11 +39,7 @@ async function open(page, file) {
   await page.evaluate(() => { delete document.getElementById("stats-body").dataset.key; });
 }
 
-/**
- * Opens the Alerts tab and waits for its table (or its error). A changed filter starts a new pass as
- * the tab opens, and the old table stays on screen until that pass is done: wait for the pass too,
- * or the caller works on a table that is about to go.
- */
+/** Wait for both the connection pass and the alert rule evaluation. */
 async function alerts(page) {
   if (!(await page.$eval("#tab-alerts", (t) => t.getAttribute("aria-selected") === "true"))) await page.click("#tab-alerts");
   await page.waitForFunction(() => document.getElementById("stats").getAttribute("aria-busy") !== "true"
@@ -137,6 +133,11 @@ async function checkScope(page, file) {
   const scope = () => page.textContent("#stats-scope");
   const names = async () => (await rowsOf(page)).map(([n]) => n);
   await open(page, file);
+  // Reuse an unfiltered Connections pass. Alerts must still apply its own
+  // whole-input setting when the user types a filter.
+  await page.click("#tab-connections");
+  await page.waitForSelector("#conn-log");
+  assert.equal(await page.inputValue("#stats-scope-choice"), "matching");
   await alerts(page);
   assert.equal(await page.inputValue("#stats-scope-choice"), "whole", "alerts start on the whole input");
   assert.match(await scope(), /^Scope: whole input$/);
@@ -153,7 +154,23 @@ async function checkScope(page, file) {
   assert.deepEqual(await names(), ["DNS::NXDOMAIN_Storm"]);
   assert.equal(await page.textContent("#log-cli code"), command, "the display filter alone does not change the command");
   // Matching frames: the replies are gone, so is the storm; the download is the (empty) oxiwatch result.
-  await redrawn(page, () => page.selectOption("#stats-scope-choice", "matching"));
+  // Change scope and cancel in the same task so even a fast worker cannot
+  // finish first. The previous whole-input log must never be actionable.
+  const during = await page.evaluate(() => {
+    const choice = document.getElementById("stats-scope-choice");
+    choice.value = "matching";
+    choice.dispatchEvent(new Event("change"));
+    const busy = document.getElementById("stats").getAttribute("aria-busy");
+    const old = () => Boolean(document.querySelector("#alert-results, #notice-download, #log-cli, #stats-table"));
+    const counting = old();
+    document.getElementById("stats-cancel").click();
+    return { busy, counting, cancelled: old() };
+  });
+  assert.deepEqual(during, { busy: "true", counting: false, cancelled: false });
+  assert.equal(await page.textContent("#stats-note"), "cancelled");
+  assert.equal(await scope(), "");
+  await page.click("#tab-packets");
+  await page.click("#tab-alerts");
   await settled(`conn|${requests}`);
   assert.match(await scope(), /^Scope: frames matching "dns\.flags\.response == 0"$/);
   assert.deepEqual(await names(), [], "no storm among the requests");
@@ -164,15 +181,24 @@ async function checkScope(page, file) {
   execFileSync(oxishark, ["-r", file, "-Y", requests, "-w", only]);
   assert.deepEqual(body(notices(only)), [], "oxiwatch finds none in the requests either");
   assert.ok(await page.isDisabled("#notice-download"), "nothing to download for the requests");
-  // Changing the filter recounts; a filter that keeps the replies finds the storm again, as oxiwatch does on those frames.
+  // An invalid filter must not leave the old "No alerts" verdict on screen.
+  await page.fill("#filter", "dns.flags.response ==");
+  await page.press("#filter", "Escape");
+  await page.waitForFunction(() => document.getElementById("stats-note").textContent === "The filter is not valid.");
+  assert.equal(await page.$("#alert-results"), null);
+  assert.equal(await scope(), "");
+  // A valid filter that keeps the replies finds the storm again.
   await page.fill("#filter", "dns");
   await page.press("#filter", "Escape");
-  await redrawn(page, async () => {});
   await settled("conn|dns");
   assert.deepEqual(await names(), ["DNS::NXDOMAIN_Storm"]);
   assert.deepEqual(body(await downloaded(page)), body(notices(file)), "matching scope with every frame equals oxiwatch");
   // Clearing the filter gives the whole input back, with the choice kept.
-  await page.fill("#filter", "");
+  assert.ok(await page.$eval("#filter", input => {
+    input.value = "";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    return !document.querySelector("#alert-results, #notice-download, #log-cli, #stats-table");
+  }), "a filter edit retires the previous alert during debounce");
   await page.press("#filter", "Escape");
   await settled("conn|");
   assert.match(await scope(), /^Scope: whole input \(no display filter\)$/);
