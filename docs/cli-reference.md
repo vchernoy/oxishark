@@ -826,8 +826,9 @@ defects (drafts, nothing sent): [`docs/upstream/`](upstream/).
 
 The text report is limited to 1,000,000 interval-column cells per statistic, including empty
 intervals and occupied buckets. If the limit is exceeded, the CLI refuses the oversized statistic
-with exit status 2 instead of allocating or printing an unbounded table. Choose a larger interval,
-fewer columns, or interval `0` for the whole capture. Packet output already emitted is not undone.
+with exit status 2 instead of enumerating arbitrarily many implied intervals. Choose a larger
+interval, fewer columns, or interval `0` for the whole capture. Packet output already emitted is
+not undone.
 
 For example, `-q -z "io,stat,0,SUM(ip.len)ip.len > 20,AVG(udp.length)udp.length"`
 sums IPv4 lengths on matching frames and averages UDP lengths over

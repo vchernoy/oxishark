@@ -723,6 +723,36 @@ mod tests {
     }
 
     #[test]
+    fn text_budget_counts_occupied_boundary_bucket() {
+        // One million occupied cells are allowed, but a final frame at the exact
+        // interval boundary occupies another bucket without adding a displayed row.
+        let columns = 1_000;
+        let mut io = IoStat::new(IoSpec {
+            interval_us: 1,
+            columns: vec!["udp".to_owned(); columns],
+            written_decimals: Some(6),
+        });
+        let matches = vec![true; columns];
+        for microsecond in 0_u32..=1_000 {
+            io.add(
+                &Frame {
+                    number: u64::from(microsecond) + 1,
+                    ts_sec: 0,
+                    ts_nsec: microsecond * 1_000,
+                    orig_len: 42,
+                    linktype: 1,
+                    data: &[],
+                },
+                &matches,
+                true,
+            );
+            assert_eq!(io.text_limit_exceeded(), microsecond == 1_000);
+        }
+        assert_eq!(interval_rows(1_000, 1), 1_000);
+        assert_eq!(io.used_intervals(), 1_001);
+    }
+
+    #[test]
     fn interval_row_count_preserves_whole_capture_boundary() {
         for (dur, iv, rows) in [
             (0, 0, 0),
