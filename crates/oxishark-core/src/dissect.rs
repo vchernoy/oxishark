@@ -1084,6 +1084,7 @@ impl Fields {
         self.5.udp.clear();
         self.5.echo = None;
         self.5.pending_extension = None;
+        self.5.io_skipped = false;
         self.5.fragment = None;
     }
     /// The release whose quirks this dissection follows.
