@@ -109,7 +109,7 @@ frame.number	frame.time_relative	ip.src	tcp.seq	tcp.len
 19	0.373300000	93.184.216.34	5001	1000
 ```
 
-- Always choose fields: `-T fields -e NAME ...`, or `-T json -e NAME ...`. The default one-line text and `-V` of `tshark` are not there.
+- Always choose fields: `-T fields -e NAME ...`, or `-T json -e NAME ...`. Without them the output is the [packet list](cli-reference.md#the-packet-list), one line per packet for people to read. `-V` of `tshark` is not there.
 - Look names up instead of guessing. Each line of `-G fields` has the description, the name and the type:
 
   ```bash

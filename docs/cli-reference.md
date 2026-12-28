@@ -171,9 +171,9 @@ oxishark: 1 of 14 packets has [oxishark] in the list: tshark may describe it dif
 
 **The mark `[oxishark]`.** Every packet gets a line, also when oxishark does not know the protocol or has not learned
 how tshark describes such a packet. Then `[oxishark] ` stands in front of the last column, and the line shows what
-oxishark knows: the lowest protocol it recognised and its main values. A line without the mark is the line of
-the tshark release that oxishark follows (`OXISHARK_COMPAT`, 4.6 by default), byte for byte. The check
-`tools/oracle/packet_list.py` fails when one is not. It covers about 164,000 packets and would not notice a kind of
+oxishark knows: the last protocol it recognised in the packet and its main values. A line without the mark is the line of
+the tshark release that oxishark follows (`OXISHARK_COMPAT`, 4.6 by default), byte for byte, apart from the names of vendors (below). The check
+`tools/oracle/packet_list.py` fails when one is not. It covers about 168,000 packets and would not notice a kind of
 packet that none of them has, so please [report](https://github.com/vchernoy/oxishark/issues/new?template=mismatch.yml) one that you see.
 
 At the end of the run, standard error says how many packets have the mark; `-Q -T text` prints the list without that message. To drop the marked
@@ -182,10 +182,10 @@ lines from the output, use `grep -v '\[oxishark\]'`; to drop the mark, `sed 's/\
 | Protocol | Lines like tshark's | Marked |
 | --- | --- | --- |
 | TCP | flags, numbers, options, all `tcp.analysis` notes, segments of a longer message | combinations of notes that no capture has shown; segments that repeat or replace data of a longer message; data of a protocol that oxishark does not read, such as SSH |
-| HTTP/1.x | requests, responses, the types of text, script, JSON and XML bodies | images, videos and other bodies that tshark takes apart, also when the type says something else; compressed with `br` or `zstd`; damaged headers |
-| TLS | records and handshake messages with their versions and the server name | damaged records; certificates that cannot be read |
+| HTTP/1.x | requests, responses, the types of text, script, JSON and XML bodies | images, videos and other bodies that tshark takes apart, also when the type says something else; compressed with `br` or `zstd`; damaged headers; headers with a token of NTLM or Kerberos |
+| TLS | records and handshake messages with their versions and the server name | damaged records; certificates that cannot be read; data behind a segment that the capture cut (`-s`) |
 | DNS, mDNS, LLMNR | questions and answers with the common record types | rarer types; cut or damaged messages |
-| ICMP, ICMPv6, ARP | echo with the frame of the answer, errors, neighbor discovery, ARP with duplicate addresses | MLDv2 reports and rarer types |
+| ICMP, ICMPv6, ARP | echo with the frame of the answer, errors, neighbor discovery, ARP with duplicate addresses, multicast listener reports | rarer types and codes; damaged reports |
 | DHCP, NTP, SSDP | messages of the known types; requests and answers that begin as HTTP does | other types, damaged messages |
 | UDP | data on ports that no protocol of tshark has | ports that belong to a protocol oxishark does not read; data that looks like one, such as QUIC, STUN or DTLS; everything after a packet that announces ports, as SIP, RTSP and FTP do (for TCP too) |
 | Others | | always: fragments, SCTP, OSPF, 802.11 and the rest |

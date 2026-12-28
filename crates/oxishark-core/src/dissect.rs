@@ -339,7 +339,7 @@ impl FieldPlan {
     fn same(&self, other: &Self) -> bool {
         match (&self.0, &other.0) {
             (None, None) => self.1 == other.1 && self.2 == other.2,
-            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b) && self.2 == other.2,
             _ => false,
         }
     }
@@ -490,6 +490,8 @@ pub struct Fields(
 pub(crate) struct ListHint {
     /// The shift that turns the window field into the window.
     pub(crate) scale: u8,
+    /// The flags AE, CWR and ECE are a counter (accurate ECN).
+    pub(crate) counts_ce: bool,
     /// The segment belongs to a message that later segments complete.
     pub(crate) waits: bool,
     /// Its data belongs to a message of several segments, or the segment is in a CONNECT tunnel.

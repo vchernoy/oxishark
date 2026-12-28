@@ -1,13 +1,12 @@
 //! UDP datagrams, and the protocols over UDP.
 
 use super::{Out, dns, http, misc};
-use crate::capture::Frame;
 use crate::dissect::Compat;
-use crate::names::{Transport, service_name};
+use crate::names::Transport;
 use std::borrow::Cow;
 use std::fmt::Write as _;
 
-pub(super) fn describe(frame: &Frame<'_>, top: &str, out: &mut Out<'_>) {
+pub(super) fn describe(top: &str, out: &mut Out<'_>) {
     // (a length that is not that of the datagram is named)
     let length = out.number("udp.length").map(|n| n as usize);
     let real = out.fields.5.udp.last().map(|udp| udp.payload_len + 8);
@@ -20,7 +19,7 @@ pub(super) fn describe(frame: &Frame<'_>, top: &str, out: &mut Out<'_>) {
         "dns" | "mdns" | "llmnr" => dns::describe(top, out),
         "ssdp" => http::ssdp(out),
         "ntp" => misc::ntp(out),
-        "dhcp" => misc::dhcp(frame, out),
+        "dhcp" => misc::dhcp(out),
         other => {
             header(out);
             out.protocol = Cow::Owned(other.to_uppercase());
@@ -32,26 +31,9 @@ pub(super) fn describe(frame: &Frame<'_>, top: &str, out: &mut Out<'_>) {
 /// `5000 → 5001 Len=4`
 fn header(out: &mut Out<'_>) {
     let ports = ["udp.srcport", "udp.dstport"];
-    // Observed: names only when there is no data.
-    let empty = out
-        .fields
-        .5
-        .udp
-        .last()
-        .is_some_and(|udp| udp.payload_len == 0);
-    let services = out.services && empty;
-    for (name, arrow) in ports.into_iter().zip([" → ", ""]) {
-        let port = out.field(name);
-        let service = port.parse().ok().filter(|_| services);
-        if let Some(service) = service.and_then(|port| service_name(Transport::Udp, port)) {
-            out.info.extend([service, "(", &port, ")"]);
-        } else {
-            out.info.push_str(&port);
-        }
-        out.info.push_str(arrow);
-    }
-    // (4.0 has a longer list of names)
-    out.exact &= !services || out.fields.compat() != Compat::V40;
+    out.ports(Transport::Udp, out.services, ports);
+    // (tshark begins to use the names of ports only after the first datagram)
+    out.exact &= !out.services;
     let Some(udp) = out.fields.5.udp.last().filter(|udp| !udp.error) else {
         out.exact = false;
         return;

@@ -1129,6 +1129,9 @@ fn headers(
             } else {
                 2
             };
+        } else if is_sign_in(name, value) {
+            // Not followed: the token has a dissector that adds to the line.
+            f.note_line("(http.odd)", String::new);
         } else if name.eq_ignore_ascii_case(b"upgrade") {
             f.7.upgrade = !value.is_empty();
         } else if name.eq_ignore_ascii_case(b"transfer-encoding") {
@@ -1141,6 +1144,23 @@ fn headers(
             }
         }
     }
+}
+
+/// Whether the header carries a token of NTLM or Kerberos.
+fn is_sign_in(name: &[u8], value: &[u8]) -> bool {
+    let starts = |word: &[u8]| {
+        value
+            .get(..word.len())
+            .is_some_and(|v| v.eq_ignore_ascii_case(word))
+    };
+    let names: [&[u8]; 4] = [
+        b"authorization",
+        b"proxy-authorization",
+        b"www-authenticate",
+        b"proxy-authenticate",
+    ];
+    names.iter().any(|n| name.eq_ignore_ascii_case(n))
+        && (starts(b"NTLM") || starts(b"Negotiate") || starts(b"Kerberos"))
 }
 
 /// What the reassembly makes of the chunks that are there.

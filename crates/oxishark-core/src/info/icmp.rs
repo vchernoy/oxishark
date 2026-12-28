@@ -115,8 +115,7 @@ fn echo(out: &mut Out<'_>, context: Context) {
             .get(8..16)
             .and_then(|t| t.try_into().ok())
             .map(u64::from_be_bytes);
-        data.len() == 16
-            || time.is_some_and(|t| (1_000_000_000_000_000..10_000_000_000_000_000).contains(&t))
+        data.len() == 16 || time.is_some_and(super::claims::is_recent)
     };
     let behind = |at| starts_with_time(data) && data.get(at..).is_some_and(is_tool);
     out.exact &= !(is_tool(data) || behind(8) || behind(16));
@@ -144,7 +143,7 @@ pub(super) fn v4(out: &mut Out<'_>, context: Context) {
             });
             let seq = out.number("icmp.seq").unwrap_or(0);
             let seq = u16::try_from(seq).unwrap_or(0);
-            let ttl = out.field("ip.ttl");
+            let ttl = out.own("ip.ttl", "ip");
             let _ = write!(
                 out.info,
                 "id=0x{id:04x}, seq={seq}/{}, ttl={ttl}",
@@ -248,7 +247,7 @@ pub(super) fn v6(out: &mut Out<'_>, context: Context) {
                 0
             });
             let seq = out.field("icmpv6.echo.sequence_number");
-            let limit = out.field("ipv6.hlim");
+            let limit = out.own("ipv6.hlim", "ipv6");
             let _ = write!(out.info, " id=0x{id:04x}, seq={seq}, hop limit={limit}");
             echo(out, context);
         }

@@ -575,6 +575,12 @@ struct Conv {
     /// The HTTP dissector handed the conversation to HTTP/2 or an upgraded protocol: no more
     /// HTTP fields in it.
     http_upgraded: bool,
+    /// The last SYN offered accurate ECN: it had the flags AE, CWR and ECE.
+    offers_ce: bool,
+    /// The last SYN-ACK took the offer, so these flags are a counter from there on.
+    counts_ce: bool,
+    /// The capture cut a segment with data.
+    cut: bool,
     handshake_rtt: Ns,
     last_syn_ts: Ns,
     /// [`Conv::reasm_size`] after the last segment.
@@ -703,40 +709,36 @@ struct Ta {
     ambiguous: bool,
 }
 
-/// Whether the conversation is one of TLS.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-enum TlsChain {
-    #[default]
-    Other,
-    Known,
-    /// It is, and the payload shown as `data` is TLS's.
-    Data,
-}
-
-/// Marks of a segment in one byte with what only the packet list reads: the shift that turns the
+/// Marks of a segment, together with what only the packet list reads: the shift that turns the
 /// window field into the window (0 when it is not known, at most 14).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-struct SegmentMarks(u8);
+struct SegmentMarks(u16);
 
 impl SegmentMarks {
     /// Bytes of its direction wait for later segments.
-    const WAITS: u8 = 1 << 4;
+    const WAITS: u16 = 1 << 4;
     /// See [`Marks::MESSY`].
-    const MESSY: u8 = 1 << 5;
+    const MESSY: u16 = 1 << 5;
     /// Reassembly is off: what a message lacks is in the segments that follow.
-    const OPEN: u8 = 1 << 6;
+    const OPEN: u16 = 1 << 6;
     /// What is known of the conversation may not be all, or the preferences are unusual ones.
-    const UNSURE: u8 = 1 << 7;
+    const UNSURE: u16 = 1 << 7;
+    /// See [`Conv::counts_ce`].
+    const COUNTS_CE: u16 = 1 << 8;
+    /// The conversation is one of TLS.
+    const TLS: u16 = 1 << 9;
+    /// The payload shown as `data` is TLS's.
+    const TLS_DATA: u16 = 1 << 10;
 
     fn scaled(&mut self, shift: i16) {
-        self.0 |= u8::try_from(shift).unwrap_or(0).min(15);
+        self.0 |= u16::try_from(shift).unwrap_or(0).min(15);
     }
 
-    fn mark(&mut self, mark: u8, on: bool) {
+    fn mark(&mut self, mark: u16, on: bool) {
         self.0 |= if on { mark } else { 0 };
     }
 
-    fn has(self, mark: u8) -> bool {
+    fn has(self, mark: u16) -> bool {
         self.0 & mark != 0
     }
 }
@@ -781,7 +783,6 @@ pub struct Annotation {
     uris: Option<Box<[(usize, Uri)]>>,
     /// The TLS fields of the segment, read with the conversation's state.
     tls: Option<Box<crate::tls::Packed>>,
-    tls_chain: TlsChain,
 }
 
 /// What the reassembly adds to the frame that ends a message.
@@ -990,8 +991,9 @@ impl Annotation {
             .map_or(f.11.len(), |s| s.chain_at)
             .min(f.11.len());
         let tunnel = reasm.is_some_and(|r| r.tunnel);
-        f.18.scale = self.marks.0 & 15;
-        f.18.tls = self.tls_chain != TlsChain::Other;
+        f.18.scale = (self.marks.0 & 15) as u8;
+        f.18.counts_ce = self.marks.has(SegmentMarks::COUNTS_CE);
+        f.18.tls = self.marks.has(SegmentMarks::TLS | SegmentMarks::TLS_DATA);
         f.18.waits = self.marks.has(SegmentMarks::WAITS);
         f.18.joined = self.joined || f.2.is_some() && reasm.is_some_and(|r| !r.tcp.is_empty());
         f.18.tunnel = tunnel;
@@ -1062,7 +1064,7 @@ impl Annotation {
                 f.proto("data");
             }
         }
-        if self.tls_chain == TlsChain::Data && !self.drop_payload {
+        if self.marks.has(SegmentMarks::TLS_DATA) && !self.drop_payload {
             if let Some(last) = f.11.iter_mut().skip(chain_at).rfind(|p| **p == "data") {
                 *last = "tls";
             }
@@ -1652,11 +1654,18 @@ impl Flows {
             fresh = true;
         }
         conv.last_frame = frame;
+        conv.note_ce(flags);
+        if flags & (SYN | ACK) == SYN | ACK && ta.as_ref().is_some_and(|ta| ta.flags != 0) {
+            // (messages of the conversation before may go on in this one)
+            conv.dirs[0].marks.set(Marks::RESUMED, true);
+        }
         let mut ann = conv.segment(seg, dir, frame, ts, prefs, ta, fresh);
         let unsure = resumed
             || conv.dirs[0].marks.has(Marks::RESUMED)
             || prefs != Prefs::default() && seg.payload_len > 0;
         ann.marks.mark(SegmentMarks::UNSURE, unsure);
+        let counts = conv.counts_ce && flags & SYN == 0;
+        ann.marks.mark(SegmentMarks::COUNTS_CE, counts);
         let tap = if self.http_tap {
             Some(&mut self.http_last)
         } else {
@@ -1683,8 +1692,12 @@ impl Flows {
             );
             conv.open_tunnel(seg.compat, 0);
         }
-        if seg.payload_len > 0 && conv.tls.as_deref().is_some_and(|tls| tls.strange) {
-            ann.marks.mark(SegmentMarks::UNSURE, true);
+        if seg.payload_len > 0 {
+            // (of HTTP and its messages nothing else is lost)
+            conv.cut |= seg.cut;
+            let unread = conv.cut && (conv.web.is_none() || conv.tls.is_some());
+            let strange = conv.tls.as_deref().is_some_and(|tls| tls.strange);
+            ann.marks.mark(SegmentMarks::UNSURE, strange || unread);
         }
         // (observed: what the capture cut short does not count as read, nor does what is behind a
         // header that is cut or wrong, #728)
@@ -1713,6 +1726,20 @@ impl Flows {
 }
 
 impl Conv {
+    /// Follows the offer of accurate ECN (RFC 9768). Observed: the flags of the SYN-ACK take it when they
+    /// are CWR, CWR and ECE, AE, or AE and CWR.
+    fn note_ce(&mut self, flags: u16) {
+        if flags & SYN == 0 {
+            return;
+        }
+        let bits = flags >> 6 & 7;
+        if flags & ACK == 0 {
+            (self.offers_ce, self.counts_ce) = (bits == 7, false);
+        } else {
+            self.counts_ce = self.offers_ce && matches!(bits, 2 | 3 | 4 | 6);
+        }
+    }
+
     /// The request matching of tshark 4.4 and later (#64): a response shows the `http.request.uri`
     /// of the request it answers, which is the last one of the conversation that no final response
     /// has taken (a 1xx response leaves it). The messages are taken in the order of the frame, the
@@ -1830,9 +1857,7 @@ impl Conv {
         // (the server has said what it speaks, or the first part of a hello is here)
         let held = d.tls.as_ref().is_some_and(|tls| tls.waiting());
         let hello = payload.starts_with(&[22, 3]);
-        if (settled || held && hello) && ann.tls_chain == TlsChain::Other {
-            ann.tls_chain = TlsChain::Known;
-        }
+        ann.marks.mark(SegmentMarks::TLS, settled || held && hello);
         ann.marks
             .mark(SegmentMarks::UNSURE, held && !settled && !hello);
         let odd = flag::RETRANSMISSION
@@ -1840,7 +1865,8 @@ impl Conv {
             | flag::SPURIOUS_RETRANSMISSION
             | flag::OUT_OF_ORDER
             | flag::LOST_PACKET
-            | flag::KEEP_ALIVE;
+            | flag::KEEP_ALIVE
+            | flag::ZERO_WINDOW_PROBE;
         let messy = d.marks.has(Marks::MESSY) || ann.findings() & odd != 0;
         let ends = ann.reasm.as_ref().is_some_and(|r| !r.tcp.is_empty());
         ann.marks.mark(
@@ -2523,7 +2549,7 @@ impl Conv {
                 // (without reassembly what HART-IP leaves on its port stays without a protocol)
                 let hart = !desegment && !matches!(seg.hart, crate::http::Hart::No);
                 let bound = seg.tls_data && self.tls_bound() && !text && !hart;
-                ann.tls_chain = if bound { TlsChain::Data } else { ann.tls_chain };
+                ann.marks.mark(SegmentMarks::TLS_DATA, bound);
                 if seg.tls.is_none() && !bound {
                     return;
                 }
@@ -2733,6 +2759,9 @@ impl Conv {
             tls: None,
             http_bound: false,
             http_upgraded: false,
+            offers_ce: false,
+            counts_ce: false,
+            cut: false,
             handshake_rtt: 0,
             last_syn_ts: 0,
             held: 0,
@@ -2878,7 +2907,6 @@ impl Conv {
             bound: None,
             uris: None,
             tls: None,
-            tls_chain: TlsChain::Other,
         };
         if s.bogus_header {
             return out;

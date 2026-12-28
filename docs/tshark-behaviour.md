@@ -2387,8 +2387,17 @@ some releases do.
 - **TLS messages in parts.** A handshake record that holds only the start of a message shows `[Certificate Fragment]`, with the name of the message. An encrypted record whose first bytes happen
   to look like such a start, a known type and a length below 65,536, shows it as well.
 - **Neighbor discovery.** A source link-layer option adds ` from ` and the address, a target one ` is at `, in the order of the options and for all five message types.
-- **Names of ports.** With `-N t` the line of a UDP datagram without data names them, `italk(12345) → 12346 Len=0`. One with data and
-  TCP segments keep the numbers.
+- **Names of ports.** With `-N t` the lines of UDP name both ports, `italk(12345) → 12346 Len=0`, but that of the first datagram of the run has numbers. **[4.2]** TCP
+  lines have numbers only; **[4.6]** they have names as well: `41500 → http(80) [SYN]`.
+- **Accurate ECN.** When the last SYN has the flags AE, CWR and ECE, and the last SYN-ACK has CWR, CWR and ECE, AE, or AE and CWR, all later segments show the
+  three flags as a number behind the others: `[ACK, ACE=0]`, `[PSH, ACK, ACE=5]`. After another SYN-ACK they are names.
+- **Pings in a tunnel** show the TTL or hop limit of the inner packet.
+- **DHCP.** The transaction ID has no leading zeros: `Transaction ID 0xa1b2c3d`. With port 4011 at either end the text begins with `proxyDHCP`.
+- **HTTP headers with a token.** `Authorization` and `WWW-Authenticate` with an NTLM token add ` , NTLMSSP_NEGOTIATE` and the like to the first line.
+- **Repeated probes of a closed window** with the first byte of a message have no `[TCP segment of a reassembled PDU]` from the second one on **[4.2]**.
+- **Packets cut by the capture.** The records of TLS behind a cut segment can be read with another version or from another place.
+  A packet that lacks nothing but padding or a frame check sequence ends with `[Packet size limited during capture]` too.
+- **[4.6.4]** takes the data of pings for that of HiPerConTracer more often than 4.6.10: `Echo (ping) request  id=0x4f58, seq=1/256, ttl=64 (SendTTL=104, Round=97)`.
 - **Lost and repeated data in TLS.** **[4.4, 4.6]** after a record boundary was in a segment that came late, a complete record later in that direction can be shown as
   a plain TCP segment. oxishark marks all data in that direction from there on. **[4.6]** a late FIN without data, or a late segment without ACK, is called
   `[TCP Retransmission]` where oxishark has `[TCP Out-Of-Order]`; it is marked as well.
@@ -2485,8 +2494,8 @@ with at least four digits. See tools/oracle/hex_dump.py for the change
 from 65536 to 65537 bytes and the full byte range.
 
 OxiShark currently has only the original frame data source. Its dumps
-do not include extra buffers created by other analyzers. Timestamp
-preambles, summary lines and verbose protocol trees remain unsupported.
+do not include extra buffers created by other analyzers. Verbose protocol
+trees remain unsupported; `-P -x` prints the summary line above the bytes.
 
 ### Packet blocks and interface offsets (#55)
 

@@ -132,9 +132,15 @@ fn run_as(compat: &str, args: &[&str], stdin: &[u8]) -> (Option<i32>, String, St
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    // The child may exit before reading everything (bad arguments): ignore a broken pipe.
-    let _ = child.stdin.take().unwrap().write_all(stdin);
-    let out = child.wait_with_output().unwrap();
+    let mut pipe = child.stdin.take().unwrap();
+    let out = std::thread::scope(|scope| {
+        // (beside the reading: a long input can have a long output before its end)
+        scope.spawn(move || {
+            // The child may exit before reading everything (bad arguments): ignore a broken pipe.
+            let _ = pipe.write_all(stdin);
+        });
+        child.wait_with_output().unwrap()
+    });
     (
         out.status.code(),
         String::from_utf8_lossy(&out.stdout).into_owned(),

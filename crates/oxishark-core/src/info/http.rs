@@ -18,6 +18,8 @@ fn lines(out: &mut Out<'_>) -> bool {
             "(http.rest)" => {
                 any = true;
                 out.info.push_str("Continuation");
+                // (which kind of message names the protocol is not followed)
+                out.exact &= matches!(&*out.protocol, "" | "TCP" | "HTTP");
             }
             "(http.media)" => out.exact = false,
             "(http.type)" => body(value, out),

@@ -19,6 +19,7 @@ mod udp;
 
 use crate::capture::Frame;
 use crate::dissect::{FieldPlan, Fields, mac};
+use crate::names::{Transport, service_name};
 pub use claims::Claims;
 use std::borrow::Cow;
 
@@ -32,8 +33,7 @@ pub struct Context {
     pub request: Option<u64>,
     /// Data of the packet may be that of a protocol unknown here (see [`Claims`]).
     pub claimed: bool,
-    /// The ports of a UDP datagram without data have the names of their services in front, as
-    /// `mpm(45)` (those of others and of TCP do not in tshark).
+    /// Ports have the names of their services in front, as `http(80)`.
     pub services: bool,
     /// Something else than the list reads the packets too, such as a display filter. tshark says
     /// more of a body without data then.
@@ -235,7 +235,7 @@ impl<'a> Out<'a> {
         self.exact = false;
         for c in text.chars() {
             if c.is_control()
-                || matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+                || matches!(c, '\u{ad}' | '\u{61c}' | '\u{feff}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
             {
                 self.info.extend(c.escape_unicode());
             } else {
@@ -251,6 +251,36 @@ impl<'a> Out<'a> {
         }
         self.exact = false;
         String::new()
+    }
+
+    /// The value of a field that every `layer` has once, from the innermost one of the frame's own.
+    fn own(&mut self, name: &str, layer: &str) -> String {
+        let count = self
+            .chain
+            .iter()
+            .take_while(|p| !matches!(**p, "icmp" | "icmpv6"))
+            .filter(|p| **p == layer)
+            .count();
+        let values = self.fields.get_all(name);
+        if let Some(value) = values.take(count).last() {
+            return value.to_owned();
+        }
+        self.exact = false;
+        String::new()
+    }
+
+    /// The two ports, as `80 → 5000`.
+    fn ports(&mut self, transport: Transport, named: bool, fields: [&str; 2]) {
+        for (field, arrow) in fields.into_iter().zip([" → ", ""]) {
+            let port = self.field(field);
+            let service = port.parse().ok().filter(|_| named);
+            if let Some(service) = service.and_then(|port| service_name(transport, port)) {
+                self.info.extend([service, "(", &port, ")"]);
+            } else {
+                self.info.push_str(&port);
+            }
+            self.info.push_str(arrow);
+        }
     }
 
     fn number(&self, name: &str) -> Option<u32> {
@@ -292,15 +322,30 @@ pub fn line(frame: &Frame<'_>, fields: &Fields, context: Context) -> Line {
     };
     describe(frame, &mut out, context);
     out.exact &= !context.claimed;
-    // tshark may find fault from 4.4 on with what is behind the packet in the frame.
-    if frame.linktype == 1 && !fields.compat().is_40_or_42() && frame.data.len() != 60 {
+    // Where the IP packet ends in an Ethernet frame.
+    let end = (frame.linktype == 1).then(|| {
         let tags = chain
             .iter()
             .filter(|p| matches!(**p, "vlan" | "ieee8021ad"))
             .count();
         let ip = out.number("ip.len");
         let ip = ip.or_else(|| out.number("ipv6.plen").map(|n| n + 40));
-        out.exact &= ip.is_none_or(|len| frame.data.len() <= 14 + 4 * tags + len as usize);
+        ip.map(|len| 14 + 4 * tags + len as usize)
+    });
+    let end = end.flatten();
+    // tshark may find fault from 4.4 on with what is behind the packet.
+    if !fields.compat().is_40_or_42() && frame.data.len() != 60 {
+        out.exact &= end.is_none_or(|end| frame.data.len() <= end);
+    }
+    if frame.data.len() < frame.orig_len as usize {
+        // Compared for data that was cut, not for messages or for what is behind the packet.
+        let data = match own_top(chain) {
+            "udp" | "tcp" => true,
+            "icmp" => matches!(out.number("icmp.type"), Some(0 | 8)),
+            "icmpv6" => matches!(out.number("icmpv6.type"), Some(128 | 129)),
+            _ => false,
+        };
+        out.exact &= data && end.is_none_or(|end| frame.data.len() < end);
     }
     // What is written of a packet that ends too early depends on where it ends.
     out.exact &= thrown.is_none();
@@ -332,21 +377,23 @@ pub fn line(frame: &Frame<'_>, fields: &Fields, context: Context) -> Line {
 }
 
 /// The layer that gives the line its text: the last one that is a protocol of its own.
-fn describe(frame: &Frame<'_>, out: &mut Out<'_>, context: Context) {
+fn own_top<'a>(chain: &[&'a str]) -> &'a str {
     // An error message quotes a packet: the layers behind it are not the frame's own.
-    let own = out
-        .chain
+    let own = chain
         .iter()
         .position(|p| matches!(*p, "icmp" | "icmpv6"))
-        .map_or(out.chain, |at| out.chain.get(..=at).unwrap_or(out.chain));
-    let top = own
-        .iter()
+        .map_or(chain, |at| chain.get(..=at).unwrap_or(chain));
+    own.iter()
         .rev()
         .find(|p| {
             !p.starts_with("_ws.") && !matches!(**p, "data" | "tcp.segments" | "data-text-lines")
         })
         .copied()
-        .unwrap_or("");
+        .unwrap_or("")
+}
+
+fn describe(frame: &Frame<'_>, out: &mut Out<'_>, context: Context) {
+    let top = own_top(out.chain);
     if out.has("tcp") && !matches!(top, "icmp" | "icmpv6") {
         return tcp::describe(
             frame.number,
@@ -356,7 +403,7 @@ fn describe(frame: &Frame<'_>, out: &mut Out<'_>, context: Context) {
         );
     }
     if out.has("udp") && !matches!(top, "icmp" | "icmpv6") {
-        return udp::describe(frame, top, out);
+        return udp::describe(top, out);
     }
     match top {
         "arp" => misc::arp(frame, out, context),
