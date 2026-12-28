@@ -824,6 +824,13 @@ defects (drafts, nothing sent): [`docs/upstream/`](upstream/).
 
 ## Interval statistics
 
+The CLI streams the text report rather than buffering all its rows in memory. Each statistic
+is limited to 20,000,000 displayed interval-column cells (including empty intervals) and
+1,000,000 occupied interval-column cells. If either limit is exceeded, the CLI refuses that
+statistic before printing it, with exit status 2. Choose a larger interval, fewer columns, or
+interval `0` for the whole capture. Packet output already emitted is not undone. These cell limits
+are not a general text-size or memory limit.
+
 For example, `-q -z "io,stat,0,SUM(ip.len)ip.len > 20,AVG(udp.length)udp.length"`
 sums IPv4 lengths on matching frames and averages UDP lengths over
 the whole capture. For reliable results, mention the measured field

@@ -128,6 +128,7 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
   let listErrors = [];
   /** The reading of picked files: one pick after the other, so the last one wins. */
   let listReading = Promise.resolve();
+  let pendingLists = 0;
   /** The text in the My rules box when it differs from the applied one. */
   let draft = null;
   /** The combined alerts that are open, by their cells. */
@@ -635,14 +636,16 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
 
   /** Asks the worker for the notices of the rules that are on (the pass is finished). */
   function askNotices() {
-    $("log-cli")?.remove();
-    // Keep the editors available while the worker runs, but retire old results immediately.
-    if (tab === "alerts") {
-      $("alert-results")?.remove();
-      note.textContent = "Evaluating rules…";
-    }
-    shown.notices = null;
-    send({ type: "stats-notices", id: ++noticeSeq, off: rulesOff.join("\n"), on: rulesOn.join("\n"), custom: customRules, lists: listFiles.filter((f) => customRules.includes(f.name)), library: !shown.library });
+    // Keep the editors available, but invalidate earlier replies and downloads
+    // as soon as a list is picked. Only evaluate the final queued selection.
+    const id = ++noticeSeq;
+    $("alert-results")?.remove();
+    note.className = "";
+    note.textContent = pendingLists ? "Reading rule lists…" : "Evaluating rules…";
+    // Undefined means a later visit needs to ask, null means a reply is in flight.
+    shown.notices = pendingLists ? undefined : null;
+    if (pendingLists) return;
+    send({ type: "stats-notices", id, off: rulesOff.join("\n"), on: rulesOn.join("\n"), custom: customRules, lists: listFiles.filter((f) => customRules.includes(f.name)), library: !shown.library });
   }
 
   /**
@@ -651,10 +654,10 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
    * packets of the connections it counted.
    */
   function drawAlerts(time) {
-    if (shown.notices === undefined) askNotices();
+    if (shown.notices === undefined) return askNotices();
     const result = shown.notices;
     if (!result) {
-      note.textContent = "evaluating the rules...";
+      note.textContent = "Evaluating rules…";
       return;
     }
     let builtins = 0;
@@ -834,11 +837,15 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
       const names = new Set(files.map((f) => f.name));
       listFiles = [...listFiles.filter((f) => !names.has(f.name)), ...read.filter(Boolean)];
       listErrors = errors;
-      if (shown) askNotices();
+      // Another tab may now own the pass. Leave its table and CLI hint alone.
+      pendingLists--;
+      if (!pendingLists && tab === "alerts" && shown && shown.data.ok !== false) askNotices();
     };
     input.addEventListener("change", () => {
       const files = [...input.files];
       takeDraft();
+      pendingLists++;
+      askNotices();
       listReading = listReading.then(() => take(files));
     });
     const names = listFiles.map((f) => f.name).join(", ");

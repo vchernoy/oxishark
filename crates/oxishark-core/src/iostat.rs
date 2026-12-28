@@ -309,10 +309,63 @@ impl IoStat {
         }
     }
 
-    /// tshark's table.
+    /// Whether the text report exceeds either the displayed or occupied interval-column
+    /// budget. Check after each frame to bound the accumulation of occupied cells.
+    /// This does not change bounded row-oriented data.
+    #[must_use]
+    pub fn text_limit_exceeded(&self) -> bool {
+        const MAX_DISPLAY_CELLS: usize = 20_000_000;
+        const MAX_OCCUPIED_CELLS: usize = 1_000_000;
+        let columns = self.spec.columns.len().max(1);
+        let displayed_limit = MAX_DISPLAY_CELLS / columns;
+        let occupied_limit = MAX_OCCUPIED_CELLS / columns;
+        let dur_us = u64::try_from(self.last_us).unwrap_or(0);
+        let rows = interval_rows(dur_us, self.spec.interval_us);
+        columns > MAX_OCCUPIED_CELLS
+            || self.buckets.len() > occupied_limit
+            || !usize::try_from(rows).is_ok_and(|n| n <= displayed_limit)
+    }
+
+    /// tshark's table as a string, for trusted small reports. Use [`Self::render_to`] for
+    /// untrusted or potentially large input, after checking the occupied budget while feeding.
     #[must_use]
     pub fn render(&self, compat: Compat) -> String {
-        Layout::new(self, compat).render(self)
+        let mut output = Vec::new();
+        // Writing into a Vec cannot return an I/O error and formatting emits UTF-8.
+        let _ = Layout::new(self, compat).render(self, &mut output);
+        String::from_utf8(output).unwrap_or_default()
+    }
+
+    /// Stream tshark's table to a writer, without assembling all the displayed rows.
+    ///
+    /// # Errors
+    ///
+    /// Rejects an excessive interval-column budget before writing anything, or propagates
+    /// an error from the writer. Check [`Self::text_limit_exceeded`] while feeding to bound
+    /// the occupied buckets as well.
+    pub fn render_to(&self, compat: Compat, out: &mut impl std::io::Write) -> std::io::Result<()> {
+        if self.text_limit_exceeded() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "io,stat interval-column limit exceeded",
+            ));
+        }
+        Layout::new(self, compat).render(self, out)
+    }
+}
+
+/// The number of displayed intervals, including empty ones. The whole-capture boundary
+/// rule must agree between the output budget and the layout.
+fn interval_rows(dur_us: u64, iv: u64) -> u64 {
+    if iv == 0 || iv >= dur_us {
+        let p = if dur_us < 10_000_000 { 3 } else { 1 };
+        // An explicit interval exactly as long as the capture keeps the final bucket
+        // if the displayed span rounds up (ties down).
+        let unit = 10u64.pow(6 - p);
+        let boundary = iv == dur_us && dur_us % unit > unit / 2;
+        u64::from(dur_us > 0) + u64::from(boundary)
+    } else {
+        dur_us.div_ceil(iv)
     }
 }
 
@@ -341,14 +394,11 @@ impl Layout {
         let dur_us = u64::try_from(io.last_us).unwrap_or(0);
         let iv = io.spec.interval_us;
         let whole = iv == 0 || iv >= dur_us;
-        let (p, iv_us, nint) = if whole {
+        let nint = interval_rows(dur_us, iv);
+        let (p, iv_us) = if whole {
             let p = if dur_us < 10_000_000 { 3 } else { 1 };
-            // An explicit interval exactly as long as the capture keeps
-            // the final bucket if the displayed span rounds up (ties down).
-            // The interval itself is then truncated to the display precision.
-            let unit = 10u64.pow(6 - p);
-            let boundary = iv == dur_us && dur_us % unit > unit / 2;
-            (p, dur_us, u64::from(dur_us > 0) + u64::from(boundary))
+            // The interval itself is truncated to the display precision.
+            (p, dur_us)
         } else {
             let s = format!("{:06}", iv % 1_000_000);
             let p = match io.spec.written_decimals {
@@ -358,7 +408,7 @@ impl Layout {
                 Some(_) if compat.is_40_or_42() => 6,
                 _ => u32::try_from(s.trim_end_matches('0').len()).unwrap_or(6),
             };
-            (p, iv, dur_us.div_ceil(iv))
+            (p, iv)
         };
         let dsc = round_scaled(dur_us, p, false);
         // The interval layout reserves at most five whole-second digits.
@@ -414,7 +464,7 @@ impl Layout {
         widths
     }
 
-    fn render(mut self, io: &IoStat) -> String {
+    fn render<W: std::io::Write>(mut self, io: &IoStat, out: &mut W) -> std::io::Result<()> {
         let cols = &io.spec.columns;
         let widths = self.widths(io);
         let span = |(f, b): (usize, usize)| if b == 0 { f + 3 } else { f + b + 6 };
@@ -445,32 +495,31 @@ impl Layout {
             })
             .collect();
         let w = self.width;
-        let mut s = String::new();
-        let bar = |s: &mut String, text: &str, width: usize| {
+        let bar = |out: &mut W, text: &str, width: usize| {
             let line = format!("| {text}");
-            let _ = writeln!(s, "{line:<w1$}|", w1 = width - 1);
+            writeln!(out, "{line:<w1$}|", w1 = width - 1)
         };
         let rule = |ch: char| format!("|{}|", ch.to_string().repeat(w - 2));
-        let _ = writeln!(s);
-        let _ = writeln!(s, "{}", "=".repeat(w));
-        bar(&mut s, "IO Statistics", w);
-        bar(&mut s, "", w);
+        writeln!(out)?;
+        writeln!(out, "{}", "=".repeat(w))?;
+        bar(out, "IO Statistics", w)?;
+        bar(out, "", w)?;
         let (duration, interval) = self.texts();
         let (dw, iw) = self.time_widths();
-        bar(&mut s, &format!("Duration: {duration} secs"), dw);
-        bar(&mut s, &format!("Interval: {interval} secs"), iw);
-        bar(&mut s, "", w);
+        bar(out, &format!("Duration: {duration} secs"), dw)?;
+        bar(out, &format!("Interval: {interval} secs"), iw)?;
+        bar(out, "", w)?;
         for (label, lines) in &texts {
             let indent = " ".repeat(label.len() + 1);
             for (k, l) in lines.iter().enumerate() {
                 if k == 0 {
-                    bar(&mut s, &format!("{label} {l}"), w);
+                    bar(out, &format!("{label} {l}"), w)?;
                 } else {
-                    bar(&mut s, &format!("{indent}{l}"), w);
+                    bar(out, &format!("{indent}{l}"), w)?;
                 }
             }
         }
-        let _ = writeln!(s, "{}", rule('-'));
+        writeln!(out, "{}", rule('-'))?;
         // The table can be narrower than the frame drawn around it (a long filter, or a whole
         // capture whose labels are short): the lines are then filled up to the frame.
         let inner = self.header_cell();
@@ -490,12 +539,12 @@ impl Layout {
                 let _ = write!(h2, "| {} | {} ", centre("Frames", f), centre("Bytes", b));
             }
         }
-        let _ = writeln!(s, "{h1}|{pad_tail}");
-        let _ = writeln!(s, "{h2}|{pad_tail}");
+        writeln!(out, "{h1}|{pad_tail}")?;
+        writeln!(out, "{h2}|{pad_tail}")?;
         if pad_tail.is_empty() {
-            let _ = writeln!(s, "{}", rule('-'));
+            writeln!(out, "{}", rule('-'))?;
         } else {
-            let _ = writeln!(s, "|{}|{pad_tail}", "-".repeat(natural - 2));
+            writeln!(out, "|{}|{pad_tail}", "-".repeat(natural - 2))?;
         }
         let empty = vec![[0u64; 2]; cols.len()];
         for i in 0..self.nint {
@@ -515,10 +564,10 @@ impl Layout {
                     bw = b + 1
                 );
             }
-            let _ = writeln!(s, "{line}{pad_tail}");
+            writeln!(out, "{line}{pad_tail}")?;
         }
-        let _ = writeln!(s, "{}", "=".repeat(w));
-        s
+        writeln!(out, "{}", "=".repeat(w))?;
+        Ok(())
     }
 
     /// Label of column `i` (`Col 1:`).
@@ -658,6 +707,156 @@ fn wrap(text: &str, max: usize) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Two sparse frames can imply arbitrarily many empty intervals.
+    #[test]
+    fn text_budget_counts_empty_rows_and_columns() {
+        for (spec, seconds, exhausted) in [
+            ("io,stat,1", 20_000_000, false),
+            ("io,stat,1", 20_000_001, true),
+            ("io,stat,1", 1_000_000_000, true),
+            ("io,stat,1,udp,ip", 10_000_000, false),
+            ("io,stat,1,udp,ip", 10_000_001, true),
+            ("io,stat,0", 1_000_000_000, false),
+        ] {
+            let spec = IoSpec::parse(spec, Compat::V46)
+                .and_then(Result::ok)
+                .unwrap_or_else(|| unreachable!());
+            let mut io = IoStat::new(spec);
+            for (number, ts_sec) in [(1, 0), (2, seconds)] {
+                io.add(
+                    &Frame {
+                        number,
+                        ts_sec,
+                        ts_nsec: 0,
+                        orig_len: 42,
+                        linktype: 1,
+                        data: &[],
+                    },
+                    &[true, true],
+                    true,
+                );
+            }
+            assert_eq!(io.text_limit_exceeded(), exhausted);
+            assert!(io.used_intervals() <= 2);
+            // No unbounded rendering: structured data still returns a bounded prefix.
+            assert!(io.data(Compat::V46, 2).rows.len() <= 2);
+            if exhausted {
+                let mut bytes = Vec::new();
+                let err = io.render_to(Compat::V46, &mut bytes).unwrap_err();
+                assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+                assert_eq!(bytes, [] as [u8; 0]);
+            }
+        }
+    }
+
+    #[test]
+    fn text_budget_counts_occupied_boundary_bucket() {
+        // One million occupied cells are allowed, but a final frame at the exact
+        // interval boundary occupies another bucket without adding a displayed row.
+        let columns = 1_000;
+        let mut io = IoStat::new(IoSpec {
+            interval_us: 1,
+            columns: vec!["udp".to_owned(); columns],
+            written_decimals: Some(6),
+        });
+        let matches = vec![true; columns];
+        for microsecond in 0_u32..=1_000 {
+            io.add(
+                &Frame {
+                    number: u64::from(microsecond) + 1,
+                    ts_sec: 0,
+                    ts_nsec: microsecond * 1_000,
+                    orig_len: 42,
+                    linktype: 1,
+                    data: &[],
+                },
+                &matches,
+                true,
+            );
+            assert_eq!(io.text_limit_exceeded(), microsecond == 1_000);
+        }
+        assert_eq!(interval_rows(1_000, 1), 1_000);
+        assert_eq!(io.used_intervals(), 1_001);
+    }
+
+    #[test]
+    fn streamed_text_matches_string_and_propagates_writer_error() {
+        struct ShortWriter(Vec<u8>);
+
+        impl std::io::Write for ShortWriter {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                let len = bytes.len().min(3);
+                self.0.extend_from_slice(&bytes[..len]);
+                Ok(len)
+            }
+
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        struct ClosedWriter;
+
+        impl std::io::Write for ClosedWriter {
+            fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+                Err(std::io::ErrorKind::BrokenPipe.into())
+            }
+
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        for compat in [Compat::V42, Compat::V46] {
+            for spec in [
+                "io,stat,0",
+                "io,stat,1",
+                "io,stat,0.25,udp,COUNT(frame.len)udp",
+            ] {
+                let spec = IoSpec::parse(spec, compat)
+                    .and_then(Result::ok)
+                    .unwrap_or_else(|| unreachable!());
+                let mut io = IoStat::new(spec);
+                for (number, ts_sec) in [(1, 0), (2, 2)] {
+                    io.add(
+                        &Frame {
+                            number,
+                            ts_sec,
+                            ts_nsec: 0,
+                            orig_len: 42,
+                            linktype: 1,
+                            data: &[],
+                        },
+                        &[true, true],
+                        true,
+                    );
+                }
+                let mut actual = ShortWriter(Vec::new());
+                io.render_to(compat, &mut actual).unwrap();
+                assert_eq!(actual.0.as_slice(), io.render(compat).as_bytes());
+                let err = io.render_to(compat, &mut ClosedWriter).unwrap_err();
+                assert_eq!(err.kind(), std::io::ErrorKind::BrokenPipe);
+            }
+        }
+    }
+
+    #[test]
+    fn interval_row_count_preserves_whole_capture_boundary() {
+        for (dur, iv, rows) in [
+            (0, 0, 0),
+            (0, 1, 0),
+            (1, 0, 1),
+            (1_000_500, 1_000_500, 1),
+            (1_000_501, 1_000_501, 2),
+            (10_050_000, 10_050_000, 1),
+            (10_050_001, 10_050_001, 2),
+            (2_000_000, 1_000_000, 2),
+            (2_000_001, 1_000_000, 3),
+        ] {
+            assert_eq!(interval_rows(dur, iv), rows);
+        }
+    }
 
     #[test]
     fn spec_parsing() {
