@@ -2310,6 +2310,84 @@ fn a_line_that_tshark_may_word_differently_is_marked() {
 }
 
 #[test]
+fn the_list_takes_the_same_packets_as_other_outputs() {
+    // (notes for the list are kept among the fields, and must not count as fields of HTTP)
+    let cap = include_bytes!("../../../docs/samples/tcp_eviction.pcap");
+    for filter in ["http", "!http", "tcp.analysis.flags", "tls"] {
+        let (_, list, _) = run(&["-nr", "-", "-Y", filter], cap);
+        let fields = [
+            "-nr",
+            "-",
+            "-Y",
+            filter,
+            "-T",
+            "fields",
+            "-e",
+            "frame.number",
+        ];
+        let (_, rows, _) = run(&fields, cap);
+        let listed: Vec<_> = list
+            .lines()
+            .filter_map(|l| l.split_whitespace().next())
+            .collect();
+        assert_eq!(listed, rows.lines().collect::<Vec<_>>(), "{filter}");
+    }
+}
+
+#[test]
+fn lines_of_a_forgotten_conversation_are_marked() {
+    let cap = include_bytes!("../../../web/examples/varied.pcap");
+    let count = |limit: Option<&str>| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_oxishark"));
+        cmd.args(["-nr", "-", "-Y", "tcp"]);
+        if let Some(limit) = limit {
+            cmd.env("OXISHARK_MAX_FLOWS", limit);
+        }
+        cmd.stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        let mut child = cmd.spawn().unwrap();
+        child.stdin.take().unwrap().write_all(cap).unwrap();
+        let out = child.wait_with_output().unwrap();
+        String::from_utf8(out.stdout)
+            .unwrap()
+            .matches("[oxishark]")
+            .count()
+    };
+    assert!(count(Some("1")) > count(None));
+}
+
+#[test]
+fn a_message_with_very_many_questions_is_listed_in_time() {
+    // 10,900 questions in each of 20 messages: this took seconds when each looked for its name anew.
+    let mut dns = vec![0, 1, 1, 0, 0x2a, 0x94, 0, 0, 0, 0, 0, 0];
+    dns.extend([0, 0, 1, 0, 1].repeat(10_900));
+    let len = |n: usize| u16::try_from(n).unwrap().to_be_bytes();
+    let mut frame = vec![2, 0, 0, 0, 0, 2, 2, 0, 0, 0, 0, 1, 8, 0, 0x45, 0];
+    frame.extend(len(28 + dns.len()));
+    frame.extend([
+        0, 1, 0, 0, 64, 17, 0, 0, 10, 0, 0, 1, 10, 0, 0, 2, 0x9c, 0x40, 0, 53,
+    ]);
+    frame.extend(len(8 + dns.len()));
+    frame.extend([0, 0]);
+    frame.extend(dns);
+    let mut cap = sample_pcap();
+    cap.truncate(24);
+    for _ in 0..20 {
+        let n = u32::try_from(frame.len()).unwrap().to_le_bytes();
+        cap.extend([0; 8]);
+        cap.extend(n);
+        cap.extend(n);
+        cap.extend(&frame);
+    }
+    let start = std::time::Instant::now();
+    let (code, out, _) = run(&["-nr", "-"], &cap);
+    assert_eq!((code, out.lines().count()), (Some(0), 20));
+    // (seconds even in a debug build of the quadratic version: over a minute)
+    assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
+}
+
+#[test]
 fn the_list_shows_tcp_http_and_tls() {
     // As printed by tshark 4.6.10 (`tools/oracle/packet_list.py` compares all captures).
     for (cap, number, want) in [

@@ -151,3 +151,66 @@ pub(crate) fn add(notes: Vec<(&'static str, String)>, fields: &mut Fields) {
         fields.note_line(name, || value);
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::panic)]
+mod tests {
+    use super::*;
+
+    fn kind(name: &str, chunked: bool) -> Kind {
+        Kind {
+            name: Some(name.to_owned()),
+            chunked,
+            packed: Packed::No,
+        }
+    }
+
+    fn names(notes: &[(&'static str, String)]) -> Vec<&'static str> {
+        notes.iter().map(|(name, _)| *name).collect()
+    }
+
+    #[test]
+    fn the_first_bytes_can_contradict_the_type() {
+        let html = kind("text/html", false);
+        for (body, want) in [
+            (&b""[..], &[][..]),
+            (b"<html></html>", &["(http.type)"]),
+            (
+                b"\n <?xml version='1.0'?><html/>",
+                &["(http.type)", "(odd)"],
+            ),
+            (b"\xff\xd8\xff\xe0 JFIF", &["(http.type)", "(odd)"]),
+            (b"\0\0\0\x18ftypmp42", &["(http.type)", "(odd)"]),
+        ] {
+            assert_eq!(names(&html.notes(body, true)), want, "{body:?}");
+        }
+        assert_eq!(
+            names(&kind("", false).notes(b"x", true)),
+            ["(http.type)", "(odd)"]
+        );
+        assert_eq!(
+            names(&kind("a/xml", false).notes(b"<", true)),
+            ["(http.type)", "(odd)"]
+        );
+        assert_eq!(
+            names(&kind("a/b", true).notes(b"0\r\n\r\n", true)),
+            ["(http.last)"]
+        );
+    }
+
+    #[test]
+    fn a_body_in_several_segments_is_joined_or_not_certain() {
+        let mut start = Start::new(kind("text/html", false), 100, b"<!");
+        start.add(101, b"!DOCTYPE "); // one byte came before
+        start.add(110, b"html>");
+        assert_eq!(start.bytes, b"<!DOCTYPE html>");
+        assert_eq!(names(&start.notes(115)), ["(http.type)"]);
+        start.add(200, b"more");
+        assert!(names(&start.notes(204)).contains(&"(odd)"));
+        // The start is kept, not all of it.
+        let mut start = Start::new(kind("text/html", false), 0, &[b'a'; 5000]);
+        start.add(5000, &[b'a'; 5000]);
+        assert_eq!(start.bytes.len(), START);
+        assert_eq!(names(&start.notes(10_000)), ["(http.type)"]);
+    }
+}
