@@ -202,7 +202,9 @@ fn udp_data(d: &[u8]) -> bool {
     let pathport = d.starts_with(&[0xed, 1]);
     // (a datagram of the ISO transport protocol: the length of its header, and what it is)
     let transport = matches!(d, [len, 0x40..=0x4f, ..] if usize::from(*len) < d.len());
-    (quic || stun || dtls || rtcp || magic || dns)
+    // (what may be the time of HiPerConTracer, behind a number, a TTL, a round and a checksum)
+    let timed = d.len() >= 16 && matches!(d.get(8..12), Some([0, 0, a, b]) if (*a, *b) != (0, 0));
+    (quic || stun || dtls || rtcp || magic || dns || timed)
         || (torrent || pathport || transport || typed(d) || text(d))
 }
 

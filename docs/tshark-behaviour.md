@@ -1050,6 +1050,14 @@ fragmentation compared field by field through `-T fields`). With the default pre
 `ip.reassembled_in` on the earlier fragments (`-2`), TCP over fragmented datagrams (no conversation analysis for
 them), and the statistics tables still use their own UDP fragment tracking. IPv6 is the next section.
 
+**Protocol hierarchy (`-z io,phs`, #659, #800).** With the default preference tshark shows every fragment as
+`eth:ip:data` (a first fragment too, also when it holds a whole UDP, TCP or ICMP header, and an ICMP error without a
+quoted packet that the hierarchy would skip), and the datagram under the frame that completes it, with the length of that
+frame only (`udp frames:1 bytes:42`, `data frames:3 bytes:3102` for the four fragments of `ipv4_fragments.pcap`;
+observed on 4.2.2, and on the 99 cases of `tools/oracle/udp_fragments.py` for IPv4 with the default, `TRUE` and `FALSE`).
+oxishark does this when every statistic of the run is `io,phs`, by the same defragmentation as the fields; with other
+tables in the run the hierarchy still shows the first fragments by their own protocol (#100).
+
 ## IPv6 defragmentation (`ipv6.defragment`, #689)
 
 Same method and versions as above (`tools/oracle/ip_defrag.py` with an IPv6 mode: UDP, ICMPv6 echo, TCP-like and
@@ -1061,6 +1069,20 @@ for IPv4 under the `ipv6.` names, and the preference is `ipv6.defragment` (defau
   `ipv6.fragment.count`, `ipv6.reassembled.length`, `ipv6.reassembled.data` and the upper layers dissected from the
   reassembled bytes. `-T fields` prints `ipv6.fragments` (a field without a value) as `1`, where `ip.fragments`
   prints the bytes.
+- **Statistics (#100, #800).** The IPv6 taps see a datagram only once it is whole (observed on 4.0.17, 4.2.2, 4.2.6,
+  4.4.19, 4.6.4 and 4.6.10, `tools/oracle/udp_fragments.py`: four fragments in ten orders, repeated, cut and mixed with
+  another identification, `-q -z conv,udp -z endpoints,udp -z conv,ipv6 -z endpoints,ipv6`). A fragment that does not
+  complete one is in none of these tables (IPv4 counts every fragment in the IP tables and only the datagram in the UDP
+  ones); the completing frame is counted once, with its own length and time, and its UDP table row uses the ports of the
+  reassembled datagram. oxishark does this for tables without filters when no other kind of table, display filter or
+  output format is asked for (`StatsFragments`, the same defragmentation table as the fields); `io,phs` and filtered
+  tables of IPv6 fragments still differ (#800).
+  Known gaps (#100): a fragment with an empty payload (on its own or as the completing frame) is counted by tshark and
+  treated as plain data by oxishark; an IPv6-in-IPv6 tunnel counts the completing frame twice in tshark's IPv6 tables;
+  a fragment header inside a fragmented datagram gives no UDP row. With IPv4 and IPv6 fragments mixed in `conv,udp` and
+  `conv,ipv6` the IPv4 UDP fragments are still counted one by one, and with another kind of table (`-z conv,tcp`) or
+  a display filter (`-Y`) so are the IPv6 ones. Unfinished datagrams dropped to stay within the limits are reported
+  like the other lost state (stderr line, `--ox-strict` exits 20).
 - Datagrams are told apart by source, destination and the identification of the fragment header only, not by the
   next header. The protocol of the reassembled data is the next header of the fragment that completes the datagram
   (not the first fragment's). Overlap, conflict, multiple tails and too-long fragments are flagged like IPv4's.
@@ -2365,6 +2387,11 @@ some releases do.
 - **TLS messages in parts.** A handshake record that holds only the start of a message shows `[Certificate Fragment]`, with the name of the message. An encrypted record whose first bytes happen
   to look like such a start, a known type and a length below 65,536, shows it as well.
 - **Neighbor discovery.** A source link-layer option adds ` from ` and the address, a target one ` is at `, in the order of the options and for all five message types.
+- **Names of ports.** With `-N t` the line of a UDP datagram without data names them, `italk(12345) → 12346 Len=0`. One with data and
+  TCP segments keep the numbers.
+- **Lost and repeated data in TLS.** **[4.4, 4.6]** after a record boundary was in a segment that came late, a complete record later in that direction can be shown as
+  a plain TCP segment. oxishark marks all data in that direction from there on. **[4.6]** a late FIN without data, or a late segment without ACK, is called
+  `[TCP Retransmission]` where oxishark has `[TCP Out-Of-Order]`; it is marked as well.
 - **Long lines.** The Info text is cut behind 4,095 bytes, seen with an address of 4,100 letters in a `GET` and with a DNS response of 300 records.
 - **Bytes behind the IP packet** in an Ethernet frame, other than padding to 60 bytes, can end the line with `[Malformed Packet]` **[4.4, 4.6]**.
 - **Data on unknown ports is looked at.** Many protocols take a stream because its first data looks like theirs, and keep it. Seen with ping: 16 bytes of

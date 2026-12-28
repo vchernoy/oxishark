@@ -328,7 +328,11 @@ impl Note {
         f.splice_labels(h.labels_len, self.labels.as_deref());
         f.clear_upper_layers();
         if !self.done {
-            f.unclaimed(self.data.0, self.data.1);
+            // An IPv6 fragment with no byte after its header shows nothing, not even a short frame
+            // (observed on 4.2.2 and 4.6.4, `ipv6_extensions.py`).
+            if !self.v6 || self.data.0 > 0 {
+                f.unclaimed(self.data.0, self.data.1);
+            }
             if self.reassembled_in != 0 {
                 let name = if self.v6 {
                     "ipv6.reassembled.in"
@@ -582,6 +586,55 @@ impl Note {
     }
 }
 
+/// IPv6 fragments for the statistics taps (#100). tshark queues an IPv6 packet for its taps only
+/// once the datagram is whole: a fragment that does not complete one is not counted, and the frame
+/// that completes it is, with the UDP header of the reassembled datagram.
+#[derive(Debug, Default)]
+pub struct StatsFragments {
+    table: IpDefrag,
+}
+
+impl StatsFragments {
+    /// Unfinished datagrams dropped so far to stay within the limits.
+    #[must_use]
+    pub fn dropped(&self) -> u64 {
+        self.table.dropped()
+    }
+
+    /// Takes the next frame (in file order), dissected into `f`, and sets its IPv6 and UDP taps.
+    pub fn observe(&mut self, fr: &crate::Frame<'_>, f: &mut Fields) {
+        let on = [false, true];
+        let Some(h) = outermost(f, on).filter(|h| h.v6) else {
+            return;
+        };
+        let number = u32::try_from(fr.number).unwrap_or(u32::MAX);
+        let note = self.table.observe(number, fr.data, &h, f, f.compat(), on);
+        if !note.is_done() {
+            return;
+        }
+        let taps = &mut f.5;
+        if let Some((src, dst)) = f.3 {
+            taps.ip.push(crate::dissect::TapIp {
+                ttl: 0,
+                src,
+                dst,
+                error: false,
+            });
+        }
+        if let Some(u) = note.udp {
+            taps.udp.push(crate::dissect::TapUdp {
+                payload_at: 0,
+                payload_len: 0,
+                src: u.src.0,
+                dst: u.dst.0,
+                sport: u.src.1,
+                dport: u.dst.1,
+                error: false,
+            });
+        }
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::indexing_slicing)]
 mod tests {
@@ -731,6 +784,56 @@ mod tests {
             },
             ..IpDefrag::default()
         }
+    }
+
+    /// An Ethernet frame with one IPv6 fragment of a UDP datagram.
+    fn v6_frame(id: u32, offset: usize, more: bool, data: &[u8]) -> Vec<u8> {
+        let mut f = vec![0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 0x86, 0xdd];
+        f.extend([0x60, 0, 0, 0]);
+        f.extend(u16::try_from(8 + data.len()).expect("len").to_be_bytes());
+        f.extend([44, 64]);
+        f.extend([0x20, 1, 0xd, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]);
+        f.extend([0x20, 1, 0xd, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2]);
+        let field = u16::try_from(offset).expect("offset") | u16::from(more);
+        f.extend([17, 0]);
+        f.extend(field.to_be_bytes());
+        f.extend(id.to_be_bytes());
+        f.extend(data);
+        f
+    }
+
+    fn stats_observe(table: &mut StatsFragments, number: u64, data: &[u8]) -> Fields {
+        let fr = crate::Frame {
+            number,
+            ts_sec: 0,
+            ts_nsec: 0,
+            orig_len: u32::try_from(data.len()).expect("len"),
+            linktype: 1,
+            data,
+        };
+        let mut f = Fields::scratch(Compat::V42);
+        crate::dissect::dissect_into(&fr, Compat::V42, &mut f, true);
+        table.observe(&fr, &mut f);
+        f
+    }
+
+    #[test]
+    fn stats_fragments_count_the_datagram_once_and_report_what_they_drop() {
+        let udp = [0x13, 0x88, 0x17, 0x70, 0, 16, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8];
+        let mut table = StatsFragments::default();
+        let first = stats_observe(&mut table, 1, &v6_frame(7, 0, true, &udp[..8]));
+        assert!(first.5.ip.is_empty() && first.5.udp.is_empty());
+        let last = stats_observe(&mut table, 2, &v6_frame(7, 8, false, &udp[8..]));
+        assert_eq!(last.5.ip.len(), 1);
+        assert_eq!(last.5.udp.len(), 1);
+        assert_eq!((last.5.udp[0].sport, last.5.udp[0].dport), (5000, 6000));
+        assert_eq!(table.dropped(), 0);
+        // More first fragments than the table keeps: the oldest ones are reported as dropped.
+        let mut table = StatsFragments { table: small() };
+        for id in 0..20 {
+            let _ = stats_observe(&mut table, 1, &v6_frame(id, 0, true, &udp[..8]));
+        }
+        assert_eq!(table.dropped(), 12);
     }
 
     #[test]

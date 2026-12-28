@@ -6,6 +6,16 @@ use crate::{Output, analyzers, log, rules};
 use std::io::{self, BufRead, BufReader};
 use std::path::Path;
 
+mod selected;
+pub use selected::{Imported, import};
+
+fn specs() -> Vec<&'static LogSpec> {
+    [&log::SPEC, &rules::SPEC]
+        .into_iter()
+        .chain(analyzers::specs_with_fingerprints())
+        .collect()
+}
+
 /// The columns of a file, from its `#fields` line: for each column of the log its place there.
 type Places = Vec<Option<usize>>;
 
@@ -119,10 +129,7 @@ pub struct Found<'a> {
 /// With the path: a file that cannot be read or is no log of that name.
 pub fn logs<'a>(dir: &Path, names: &[&'a str]) -> Result<Found<'a>, String> {
     let mut found = Found::default();
-    let specs: Vec<&'static LogSpec> = [&log::SPEC, &rules::SPEC]
-        .into_iter()
-        .chain(analyzers::specs_with_fingerprints())
-        .collect();
+    let specs = specs();
     for name in names {
         let path = dir.join(format!("{name}.log"));
         let Some(spec) = specs.iter().find(|s| s.path == *name) else {

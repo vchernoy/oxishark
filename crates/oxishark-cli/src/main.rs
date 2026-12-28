@@ -204,7 +204,7 @@ fn opened(path: &str, input: Result<Reader, (String, OpenFailure)>) -> Result<Re
 /// follow, which do their own.
 fn new_flows(o: &Options, limits: oxishark_core::Limits) -> oxishark_core::Flows {
     let mut flows = oxishark_core::Flows::new(o.prefs, limits);
-    let run_own = !o.stats.is_empty() || o.follow.is_some();
+    let run_own = (!o.stats.is_empty() && !o.phs_only()) || o.follow.is_some();
     // Statistics runs do not defragment here, but the hierarchy hides what defragmentation hides
     // (`first_fragments`) by the same preference, so a quoted whole first fragment agrees.
     flows.set_ip_defrag(o.defrag.v4 != Some(false) && !run_own);
@@ -1005,6 +1005,9 @@ fn stream_run(
     flows.set_plan(dissection.flow_plan.clone());
     let track_udp = o.udp_fragments();
     let mut fragments = oxishark_core::stats::UdpFragments::default();
+    let mut v6_fragments = o
+        .v6_fragments()
+        .then(oxishark_core::StatsFragments::default);
     let limit = o.count.map_or(u64::MAX, u64::from);
     // The second pass ends with the last packet that the first one kept.
     let limit = selection.map_or(limit, |keep| keep.kept);
@@ -1152,6 +1155,9 @@ fn stream_run(
                         return ExitCode::from(2);
                     }
                 }
+                if let Some(v6) = &mut v6_fragments {
+                    v6.observe(&fr, &mut dissected);
+                }
                 if track_udp && !fragments.observe(&mut dissected) {
                     eprintln!("oxishark: too many pending IPv4 UDP datagrams");
                     return ExitCode::from(2);
@@ -1238,6 +1244,7 @@ fn stream_run(
                             request,
                             claimed,
                             tree,
+                            services: o.services,
                             forgotten,
                         };
                         let exact = text::packet(
@@ -1285,6 +1292,9 @@ fn stream_run(
                 let _ = out.flush();
                 eprintln!("oxishark: {}", read_error(path, &e));
                 lost.add(&flows.lost());
+                if let Some(v6) = &v6_fragments {
+                    lost.ip_datagrams += v6.dropped();
+                }
                 // As tshark does, keep what was read so far as a complete file.
                 if let Some(mut writer) = capture {
                     writer.end_early(&reader);
@@ -1297,6 +1307,9 @@ fn stream_run(
         }
     }
     lost.add(&flows.lost());
+    if let Some(v6) = &v6_fragments {
+        lost.ip_datagrams += v6.dropped();
+    }
     stats.finish();
     if let Some(export) = &mut export {
         export.finish();

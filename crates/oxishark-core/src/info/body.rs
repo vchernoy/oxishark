@@ -122,7 +122,13 @@ impl Kind {
             return data.len() > 1 && data.starts_with(b"<");
         }
         let text = data.trim_ascii_start();
-        let picture = [&b"\xff\xd8\xff"[..], b"\x89PNG", b"GIF8", b"\x7fELF"];
+        let picture = [
+            &b"\xff\xd8\xff"[..],
+            b"\x89PNG",
+            b"GIF8",
+            b"\x7fELF",
+            b"RIFF",
+        ];
         !text.starts_with(b"<?xml")
             && !picture.iter().any(|magic| data.starts_with(magic))
             && data.get(4..8) != Some(b"ftyp")

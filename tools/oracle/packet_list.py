@@ -201,7 +201,8 @@ def telling_bodies():
             b"%PDF-1.4\n",
             bytes(range(256)),
         )
-        + (b"\0\0\0\x18ftypmp42\0\0\0\0mp42isom", b"PK\3\4" + bytes(40), page * 40),
+        + (b"\0\0\0\x18ftypmp42\0\0\0\0mp42isom", b"PK\3\4" + bytes(40), page * 40)
+        + (b"RIFF\x24\0\0\0WEBPVP8 " + bytes(28),),
         "gzip": (
             zipped,
             zipped[:-8],

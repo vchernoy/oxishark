@@ -895,12 +895,24 @@ struct Wanted<'a> {
     out: Vec<(&'static str, String)>,
 }
 
+thread_local! {
+    /// The list of the frame before, empty, so that each frame needs no new one.
+    static SPARE: std::cell::RefCell<Vec<(&'static str, String)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
 impl<'a> Wanted<'a> {
     fn new(plan: &'a Fields) -> Self {
         Self {
             plan,
-            out: Vec::with_capacity(6),
+            out: SPARE.with(|s| std::mem::take(&mut *s.borrow_mut())),
         }
+    }
+
+    /// Gives the emptied list back for the next frame.
+    fn keep(mut out: Vec<(&'static str, String)>) {
+        out.clear();
+        let _ = SPARE.try_with(|s| *s.borrow_mut() = out);
     }
 
     fn add(&mut self, name: &'static str, render: impl FnOnce() -> String) {
@@ -970,7 +982,7 @@ impl Annotation {
                 out.add(name, || value.clone());
             }
         }
-        let out = out.into_fields();
+        let mut out = out.into_fields();
         // Right after the TCP fields: where the dissector said they end.
         let at = f.segment().map_or(f.0.len(), |s| s.at).min(f.0.len());
         let chain_at = f
@@ -978,13 +990,13 @@ impl Annotation {
             .map_or(f.11.len(), |s| s.chain_at)
             .min(f.11.len());
         let tunnel = reasm.is_some_and(|r| r.tunnel);
-        f.17.scale = self.marks.0 & 15;
-        f.17.tls = self.tls_chain != TlsChain::Other;
-        f.17.waits = self.marks.has(SegmentMarks::WAITS);
-        f.17.joined = self.joined || f.2.is_some() && reasm.is_some_and(|r| !r.tcp.is_empty());
-        f.17.tunnel = tunnel;
-        f.17.unsure = self.marks.has(SegmentMarks::UNSURE);
-        f.17.messy = self.marks.has(SegmentMarks::MESSY);
+        f.18.scale = self.marks.0 & 15;
+        f.18.tls = self.tls_chain != TlsChain::Other;
+        f.18.waits = self.marks.has(SegmentMarks::WAITS);
+        f.18.joined = self.joined || f.2.is_some() && reasm.is_some_and(|r| !r.tcp.is_empty());
+        f.18.tunnel = tunnel;
+        f.18.unsure = self.marks.has(SegmentMarks::UNSURE);
+        f.18.messy = self.marks.has(SegmentMarks::MESSY);
         self.apply_chain(f, chain_at, reasm);
         let show_flagged = reasm.is_some_and(|r| r.show_flagged);
         if self.drop_payload || tunnel {
@@ -1002,7 +1014,8 @@ impl Annotation {
                 i <= at || !name.starts_with("http.") && !name.starts_with("(http.")
             });
         }
-        f.0.splice(at..at, out);
+        f.0.splice(at..at, out.drain(..));
+        Wanted::keep(out);
         if let Some(t) = self
             .tls
             .as_ref()
@@ -1839,10 +1852,12 @@ impl Conv {
         if messy && (waits || ends) {
             d.marks.set(Marks::WAS_MESSY, true);
         }
-        let fin = seg.flags & FIN != 0 && d.marks.has(Marks::WAS_MESSY);
-        ann.marks.mark(SegmentMarks::MESSY, fin);
-        // (up to 4.2 a segment sent again may be called one of a message again)
-        let again = ann.findings() & odd != 0 && seg.compat.is_40_or_42();
+        // (after such a message 4.4 and later may lose the start of the TLS records for good)
+        let lost = (tls || settled) && !seg.compat.is_40_or_42();
+        let after = (seg.flags & FIN != 0 || lost) && d.marks.has(Marks::WAS_MESSY);
+        ann.marks.mark(SegmentMarks::MESSY, after);
+        // (a segment sent again may be called one of a message again)
+        let again = ann.findings() & odd != 0;
         ann.marks
             .mark(SegmentMarks::MESSY, again && (tls || settled));
         if ann.loose == Loose::Probe {

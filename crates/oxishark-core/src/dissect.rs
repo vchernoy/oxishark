@@ -478,6 +478,8 @@ pub struct Fields(
     usize,
     /// A message that continues in later segments: how many of its bytes this one carries.
     pub(crate) Option<usize>,
+    /// The TCP segment's allocation of the frame before, to be filled again.
+    Option<Box<TcpSeg>>,
     /// What the packet list shows of the conversation besides fields.
     pub(crate) ListHint,
 );
@@ -1077,12 +1079,12 @@ impl Fields {
 
     /// Notes where the data of an ICMP echo is.
     fn note_echo(&mut self, data: &[u8]) {
-        self.17.options = (data.as_ptr() as usize, data.len());
+        self.18.options = (data.as_ptr() as usize, data.len());
     }
 
     /// See [`ListHint`].
     pub(crate) fn list_hint(&self) -> ListHint {
-        self.17
+        self.18
     }
 
     /// Counts an item of the tree whose field is not kept.
@@ -1148,6 +1150,7 @@ impl Fields {
         self.5.udp.clear();
         self.5.echo = None;
         self.5.pending_extension = None;
+        self.5.io_skipped = false;
         self.5.fragment = None;
     }
     /// The release whose quirks this dissection follows.
@@ -1183,8 +1186,19 @@ impl Fields {
             None,
             0,
             None,
+            None,
             ListHint::default(),
         )
+    }
+    /// Records the TCP segment of this frame, in the allocation of the one before when there is one.
+    pub(crate) fn put_segment(&mut self, seg: TcpSeg) {
+        self.2 = Some(match self.17.take() {
+            Some(mut spare) => {
+                *spare = seg;
+                spare
+            }
+            None => Box::new(seg),
+        });
     }
     pub(crate) fn segment(&self) -> Option<&TcpSeg> {
         self.2.as_deref()
@@ -1277,7 +1291,7 @@ pub(crate) fn mac(bytes: &[u8]) -> String {
             b'a' + (nibble - 10)
         })
     }
-    let mut out = String::with_capacity(17);
+    let mut out = crate::text::take_string(17);
     for &byte in bytes {
         if !out.is_empty() {
             out.push(':');
@@ -1289,7 +1303,7 @@ pub(crate) fn mac(bytes: &[u8]) -> String {
 }
 
 pub(crate) fn ipv4_addr(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(15);
+    let mut out = crate::text::take_string(15);
     for &byte in bytes {
         if !out.is_empty() {
             out.push('.');
@@ -1380,7 +1394,9 @@ fn prepare(fields: &mut Fields, compat: Compat, collect_stats: bool) {
     std::mem::swap(&mut next.0, &mut fields.0);
     std::mem::swap(&mut next.5, &mut fields.5);
     std::mem::swap(&mut next.8, &mut fields.8);
-    next.0.clear();
+    for (_, value) in next.0.drain(..) {
+        crate::text::recycle(value);
+    }
     next.5.ip.clear();
     next.5.udp.clear();
     next.5.echo = None;
@@ -1399,6 +1415,7 @@ fn prepare(fields: &mut Fields, compat: Compat, collect_stats: bool) {
     std::mem::swap(&mut next.11, &mut fields.11);
     next.11.clear();
     next.13 = fields.13.take();
+    next.17 = fields.2.take().or_else(|| fields.17.take());
     if let Some(labels) = &mut next.13 {
         labels.0.clear();
     }
@@ -2308,13 +2325,13 @@ enum OptionWalk {
 /// last address as another `ip.dst`.
 /// A read past the captured bytes (or an option dissector given too few bytes) throws: what was added
 /// so far stays, nothing above IP is dissected (the second value gives the outcome).
-fn ipv4_dst(d: &[u8], hl: usize, compat: Compat) -> (Vec<&[u8]>, OptionWalk, usize) {
+fn ipv4_dst(d: &[u8], hl: usize, compat: Compat) -> (Dsts<'_>, OptionWalk, usize) {
     // First pass: find the first loose/strict source route and check its pointer.
     let mut route = None;
     let mut pos = 20usize;
     while pos < hl {
         let Some(kind) = byte(d, pos) else {
-            return (Vec::new(), OptionWalk::Cut, 16);
+            return (Dsts::default(), OptionWalk::Cut, 16);
         };
         match kind {
             0 => break,
@@ -2328,14 +2345,14 @@ fn ipv4_dst(d: &[u8], hl: usize, compat: Compat) -> (Vec<&[u8]>, OptionWalk, usi
             break;
         }
         let Some(len) = byte(d, pos + 1).map(usize::from) else {
-            return (Vec::new(), OptionWalk::Cut, 16);
+            return (Dsts::default(), OptionWalk::Cut, 16);
         };
         if len < 2 || pos + len > hl {
             break;
         }
         if kind == 131 || kind == 137 {
             let Some(ptr) = byte(d, pos + 2).map(usize::from) else {
-                return (Vec::new(), OptionWalk::Cut, 16);
+                return (Dsts::default(), OptionWalk::Cut, 16);
             };
             if ptr >= 4 && ptr % 4 == 0 && ptr <= len {
                 route = Some(pos + len - 4);
@@ -2346,9 +2363,9 @@ fn ipv4_dst(d: &[u8], hl: usize, compat: Compat) -> (Vec<&[u8]>, OptionWalk, usi
     }
     let at = route.unwrap_or(16);
     let Some(addr) = slice(d, at, 4) else {
-        return (Vec::new(), OptionWalk::Cut, at);
+        return (Dsts::default(), OptionWalk::Cut, at);
     };
-    let mut out = Vec::new();
+    let mut out = Dsts::default();
     if route.is_none() {
         out.push(addr);
     }
@@ -2360,6 +2377,36 @@ fn ipv4_dst(d: &[u8], hl: usize, compat: Compat) -> (Vec<&[u8]>, OptionWalk, usi
     }
     let status = route_options(d, hl, &mut out);
     (out, status, at)
+}
+
+/// The `ip.dst` values of one header, in order. The usual one value needs no allocation.
+#[derive(Default)]
+struct Dsts<'a> {
+    first: Option<&'a [u8]>,
+    more: Vec<&'a [u8]>,
+}
+
+impl<'a> Dsts<'a> {
+    fn push(&mut self, addr: &'a [u8]) {
+        if self.first.is_none() {
+            self.first = Some(addr);
+        } else {
+            self.more.push(addr);
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.first.is_none()
+    }
+}
+
+impl<'a> IntoIterator for Dsts<'a> {
+    type Item = &'a [u8];
+    type IntoIter = std::iter::Chain<std::option::IntoIter<&'a [u8]>, std::vec::IntoIter<&'a [u8]>>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.first.into_iter().chain(self.more)
+    }
 }
 
 /// Whether tshark skips the IP statistics tap for an IPv4 header cut short inside its options.
@@ -2429,7 +2476,7 @@ fn ip_option_min_len(kind: u8, first: Option<u8>, compat: Compat) -> Option<usiz
 
 /// Second walk over the options: each route option with a valid pointer adds its last address.
 /// A complete but undersized option can fail before a later snapshot cut.
-fn route_options<'a>(d: &'a [u8], hl: usize, out: &mut Vec<&'a [u8]>) -> OptionWalk {
+fn route_options<'a>(d: &'a [u8], hl: usize, out: &mut Dsts<'a>) -> OptionWalk {
     let (mut pos, mut length) = (20usize, hl - 20);
     while length > 0 {
         let Some(opt) = byte(d, pos) else {
@@ -4712,7 +4759,7 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
         seg.compat = f.compat();
         seg.has_window = d.len() >= 16;
         seg.in_error = quote != Quote::No;
-        f.2 = Some(Box::new(seg));
+        f.put_segment(seg);
     }
     // tshark leaves the raw sequence number out of a TCP segment quoted inside an IPv4 packet.
     if let Some(v) = be32(d, 4).filter(|_| quote != Quote::InV4) {
@@ -4773,7 +4820,7 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
         return;
     }
     let area = d.get(20..hl).unwrap_or_default();
-    f.17.options = (area.as_ptr() as usize, area.len());
+    f.18.options = (area.as_ptr() as usize, area.len());
     let options = tcp_options(d, hl, f);
     if options != OptionWalk::Done {
         if quote == Quote::No {

@@ -24,6 +24,7 @@ use std::borrow::Cow;
 
 /// What frames before this one add to its line, besides what is in its fields.
 #[derive(Debug, Clone, Copy, Default)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct Context {
     /// An IPv4 address that another hardware address used before (ARP).
     pub conflict: Option<std::net::Ipv4Addr>,
@@ -31,6 +32,9 @@ pub struct Context {
     pub request: Option<u64>,
     /// Data of the packet may be that of a protocol unknown here (see [`Claims`]).
     pub claimed: bool,
+    /// The ports of a UDP datagram without data have the names of their services in front, as
+    /// `mpm(45)` (those of others and of TCP do not in tshark).
+    pub services: bool,
     /// Something else than the list reads the packets too, such as a display filter. tshark says
     /// more of a body without data then.
     pub tree: bool,
@@ -216,6 +220,8 @@ struct Out<'a> {
     exact: bool,
     /// See [`Context::tree`].
     tree: bool,
+    /// See [`Context::services`].
+    services: bool,
 }
 
 impl<'a> Out<'a> {
@@ -282,6 +288,7 @@ pub fn line(frame: &Frame<'_>, fields: &Fields, context: Context) -> Line {
         info: String::new(),
         exact: true,
         tree: context.tree,
+        services: context.services,
     };
     describe(frame, &mut out, context);
     out.exact &= !context.claimed;
