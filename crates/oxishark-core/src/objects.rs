@@ -206,9 +206,6 @@ impl HttpObjects {
         let conv = self.convs.entry(stream).or_default();
         let first = *conv.first.get_or_insert((seg.src, seg.sport));
         let d = usize::from(first != (seg.src, seg.sport));
-        if takes {
-            conv.shared.slot = None;
-        }
         if conv.shared.switched {
             return;
         }
@@ -221,6 +218,10 @@ impl HttpObjects {
             while !rest.is_empty() && !conv.shared.switched {
                 let end = out.alone(&mut conv.shared, rest, fr.number, true);
                 rest = rest.get(end.max(1)..).unwrap_or_default();
+            }
+            // (the cut response ends the frame: the messages in front of it had the request)
+            if takes {
+                conv.shared.slot = None;
             }
             return;
         }
@@ -255,6 +256,9 @@ impl HttpObjects {
                 }
             }
             shared.switched |= o.switched;
+        }
+        if takes {
+            shared.slot = None;
         }
     }
 }

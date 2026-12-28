@@ -83,3 +83,17 @@ fn a_whole_response_still_takes_the_request_name() {
         assert_eq!(names(compat, &segments), ["a"], "{compat:?}");
     }
 }
+
+#[test]
+fn a_whole_response_in_front_of_a_cut_one_keeps_the_request_name() {
+    // One frame holds a whole response and the start of a second one, which the capture cut inside
+    // a header line (20 and 25 bytes into it): the first has the request, as on every version.
+    let next: &[u8] = b"HTTP/1.1 202 C\r\nContent-Length: 0\r\n\r\n";
+    let data = [OK, next].concat();
+    for kept in [OK.len() + 20, OK.len() + 25] {
+        let segments: [(bool, &[u8], usize); 2] = [(CLIENT, GET, GET.len()), (SERVER, &data, kept)];
+        for compat in [Compat::V42, Compat::V44, Compat::V46Early, Compat::V46] {
+            assert_eq!(names(compat, &segments), ["a"], "{compat:?}, {kept}");
+        }
+    }
+}

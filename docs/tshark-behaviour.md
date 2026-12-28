@@ -796,6 +796,9 @@ The `Content-Length` and `Transfer-Encoding` lines in front of the last start li
   header, and in two or more pieces) are in the corpus too. A first start line that has no body (`304`) does not make the
   reassembly wait for chunks, so a headers-only segment ending in `304`, `Transfer-Encoding: chunked`, `200`, blank line
   exports no (empty) object, and the data that follows is read on its own.
+- A carried chunked coding needs a complete chunk size line behind the headers (observed on 4.2.2, 4.4.19, 4.6.4 and 4.6.10):
+  with the first segment ending in `3` (1 byte of the size line) the later data gives one object, `ab` plus the next message;
+  with `3\r` (2 bytes) there is no object at all.
 
 ### Object names after a response cut inside a line (#1036)
 
@@ -805,6 +808,9 @@ follows has no request, so its object is named after its frame (`object11`, and 
 frame). 4.2.2 and 4.4.19 name the same data after the request or the frame of the other message
 (`tools/corpus/gen_tcp_cases.py`, the loss cases with a segment cut at 20 bytes; the names are compared by
 `tools/oracle/export_objects.py`).
+The cut response ends its frame: a whole response in front of it in the same frame (the capture cut the second one 20 or 25
+bytes in, with or without the rest in a later segment, one or two requests before) is named after the request as usual, on
+every version.
 
 ## Export objects: `--export-objects http,<dir>` (#50)
 
