@@ -105,9 +105,8 @@ fn header(out: &mut Out<'_>) {
     } else {
         names.join(", ")
     };
-    if flags >> 9 != 0 {
-        out.exact = false; // reserved bits
-    }
+    // (reserved bits, and a counter with no name in front)
+    out.exact &= flags >> 9 == 0 && !(counts && flags.trailing_zeros() >= 6);
     let seq = out.field("tcp.seq");
     let _ = write!(out.info, " [{names}] Seq={seq}");
     if flags & 0x10 != 0 {

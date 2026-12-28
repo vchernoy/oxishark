@@ -188,16 +188,17 @@ lines from the output, use `grep -v '\[oxishark\]'`; to drop the mark, `sed 's/\
 | ICMP, ICMPv6, ARP | echo with the frame of the answer, errors, neighbor discovery, ARP with duplicate addresses, multicast listener reports | rarer types and codes; damaged reports |
 | DHCP, NTP, SSDP | messages of the known types; requests and answers that begin as HTTP does | other types, damaged messages |
 | UDP | data on ports that no protocol of tshark has | ports that belong to a protocol oxishark does not read; data that looks like one, such as QUIC, STUN or DTLS; everything after a packet that announces ports, as SIP, RTSP and FTP do (for TCP too) |
+| Any | | IPv6 with a routing header that is still in use, or a home address |
 | Others | | always: fragments, SCTP, OSPF, 802.11 and the rest |
 
-In the example captures of this repository 92% of the lines have no mark. In the corpora, made of rare and damaged packets,
+In the sample captures of this repository (`docs/samples`, `web/examples` without `bad.pcap`, and captures of loopback) 92% of the lines have no mark. In the corpora, made of rare and damaged packets,
 it is 55%. With `OXISHARK_COMPAT=4.0` nearly all TCP and HTTP lines have it, since those lines were studied on newer releases.
 
 Names of vendors in MAC addresses come from a public registry and can be spelled in another way than in tshark
 ([name resolution](name-resolution.md)); `-n` shows numbers. These lines have no mark.
 
 **Options.** `-T text` is the same list, `-T tabs` puts tabs between the columns, `-T psml` writes XML. `-Y` selects packets
-and keeps their numbers and relative times. `-t` and `-u` change the time: `-t d` is the time since the preceding
+and keeps their numbers and relative times. With `-N t` all lines of plain UDP have the mark. `-t` and `-u` change the time: `-t d` is the time since the preceding
 packet, `-t dd` since the preceding one shown, `-t e.3` the epoch time in milliseconds (from 4.2 on), `-u hms` shows hours
 and minutes. `-x` replaces the list by the bytes; `-P -x` prints both. With `-w` the list needs `-P`.
 With `-z` the list comes before the tables, so add `-q` for the tables alone.

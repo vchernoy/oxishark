@@ -2410,6 +2410,8 @@ some releases do.
   lines have numbers only; **[4.6]** they have names as well: `41500 → http(80) [SYN]`.
 - **Accurate ECN.** When the last SYN has the flags AE, CWR and ECE, and the last SYN-ACK has CWR, CWR and ECE, AE, or AE and CWR, all later segments show the
   three flags as a number behind the others: `[ACK, ACE=0]`, `[PSH, ACK, ACE=5]`. After another SYN-ACK they are names.
+- **IPv6 extension headers.** With segments left in a routing header the destination column shows its last address (types 0, 2 and 3) or its first one (type 4);
+  a home address option gives the source column. oxishark marks these lines.
 - **Pings in a tunnel** show the TTL or hop limit of the inner packet. Behind an IPv4 authentication header there is no `ttl`.
 - **DHCP.** The transaction ID has no leading zeros: `Transaction ID 0xa1b2c3d`. With port 4011 at either end the text begins with `proxyDHCP`.
 - **HTTP headers with a token.** `Authorization` and `WWW-Authenticate` with an NTLM token add ` , NTLMSSP_NEGOTIATE` and the like to the first line.

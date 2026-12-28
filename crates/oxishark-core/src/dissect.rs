@@ -503,6 +503,8 @@ pub(crate) struct ListHint {
     pub(crate) unsure: bool,
     /// The message has segments that were lost, repeated or out of order.
     pub(crate) messy: bool,
+    /// So had an earlier message of the conversation.
+    pub(crate) was_messy: bool,
     /// The address of the TCP options, or of what is behind the header of an ICMP echo, and their
     /// length, while the frame is there.
     pub(crate) options: (usize, usize),

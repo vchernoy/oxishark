@@ -729,6 +729,8 @@ impl SegmentMarks {
     const TLS: u16 = 1 << 9;
     /// The payload shown as `data` is TLS's.
     const TLS_DATA: u16 = 1 << 10;
+    /// See [`Marks::WAS_MESSY`], here of either direction.
+    const WAS_MESSY: u16 = 1 << 11;
 
     fn scaled(&mut self, shift: i16) {
         self.0 |= u16::try_from(shift).unwrap_or(0).min(15);
@@ -992,6 +994,7 @@ impl Annotation {
             .min(f.11.len());
         let tunnel = reasm.is_some_and(|r| r.tunnel);
         f.18.scale = (self.marks.0 & 15) as u8;
+        f.18.was_messy = self.marks.has(SegmentMarks::WAS_MESSY);
         f.18.counts_ce = self.marks.has(SegmentMarks::COUNTS_CE);
         f.18.tls = self.marks.has(SegmentMarks::TLS | SegmentMarks::TLS_DATA);
         f.18.waits = self.marks.has(SegmentMarks::WAITS);
@@ -1710,6 +1713,8 @@ impl Flows {
         if let Some(payload) = payload.filter(|p| prefs.desegment && !p.is_empty()) {
             conv.note_joined(seg, dir, payload, prefs, &mut ann);
         }
+        let messy = conv.dirs.iter().any(|d| d.marks.has(Marks::WAS_MESSY));
+        ann.marks.mark(SegmentMarks::WAS_MESSY, messy);
         let after = conv.dirs.iter().map(|d| d.unacked.len()).sum::<usize>();
         let after_reasm = conv.reasm_size();
         conv.held = after_reasm;

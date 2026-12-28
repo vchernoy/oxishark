@@ -174,7 +174,8 @@ pub(super) fn describe(top: &str, out: &mut Out<'_>) {
             name if wanted.first() == Some(&name) && plain_class => {
                 // (`::1.2.3.4` in tshark)
                 let rest = value.strip_prefix("::").filter(|_| name == "dns.aaaa");
-                out.exact &= rest.is_none_or(|rest| rest.matches(':').count() != 1);
+                out.exact &= rest
+                    .is_none_or(|rest| rest.matches(':').count() != 1 || rest.starts_with("ffff:"));
                 out.push(" ");
                 out.push(value);
                 wanted = wanted.get(1..).unwrap_or(&[]);

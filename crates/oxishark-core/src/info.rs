@@ -115,7 +115,9 @@ const FIELDS: &[&str] = &[
     "ipv6.fragment.count",
     "ipv6.hlim",
     "ipv6.nxt",
+    "ipv6.opt.type",
     "ipv6.plen",
+    "ipv6.routing.segleft",
     "ipv6.src",
     "ntp.flags.mode",
     "ntp.flags.vn",
@@ -433,7 +435,16 @@ fn addresses(frame: &Frame<'_>, out: &mut Out<'_>) -> (String, String, bool) {
     }
     let (count, names) = match last {
         "ip" => (v4, ("ip.src", "ip.dst")),
-        "ipv6" => (v6, ("ipv6.src", "ipv6.dst")),
+        "ipv6" => {
+            // Not followed: tshark shows an address of a routing header or of a home address option.
+            let ends = |name: &str, value: &str| out.fields.get_all(name).all(|v| v == value);
+            let homes = out
+                .fields
+                .get_all("ipv6.opt.type")
+                .any(|kind| kind == "0xc9");
+            out.exact &= ends("ipv6.routing.segleft", "0") && !homes;
+            (v6, ("ipv6.src", "ipv6.dst"))
+        }
         _ => (0, ("", "")),
     };
     let nth = |name: &'static str| {

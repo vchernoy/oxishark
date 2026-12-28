@@ -370,6 +370,14 @@ def details():
         guard = b"\4\0\0" + struct.pack("!II", 1, 2) + bytes(12)
         pcap.ip(51, b"\1" + guard + ping, ttl=outer)
         pcap.ip(51, b"\4" + guard + packet, ttl=outer)
+    # Addresses in the extension headers of IPv6.
+    hops = b"".join(bytes.fromhex("20010db80000000000000000000000") + bytes([n]) for n in (7, 8))
+    datagram = struct.pack("!4H", 50100, 50101, 10, 0) + b"hi"
+    for kind in (0, 2, 3, 4, 253):
+        for left in range(3):
+            routing = bytes([17, 4, kind, left, 1, 0, 0, 0]) + hops
+            pcap.ip6(43, routing + datagram)
+    pcap.ip6(60, b"\x11\2\1\2\0\0\xc9\x10" + hops[:16] + datagram)
     boot = b"\x01\x01\x06\0%s" + bytes(228) + bytes.fromhex("63825363 350103 ff")
     for transaction in (0, 1, 0xABC, 0x0A1B2C3D, 0xA1B2C3D4):
         for ports in ((68, 67), (68, 4011), (4011, 68)):

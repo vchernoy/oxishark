@@ -20,6 +20,8 @@ fn lines(out: &mut Out<'_>) -> bool {
                 out.info.push_str("Continuation");
                 // (which kind of message names the protocol is not followed)
                 out.exact &= matches!(&*out.protocol, "" | "TCP" | "HTTP");
+                // (nor whether tshark took a message with lost or late segments for one of HTTP)
+                out.exact &= !out.fields.list_hint().was_messy;
             }
             "(http.media)" => out.exact = false,
             "(http.type)" => body(value, out),
