@@ -27,9 +27,17 @@ One invalid file rejects the entire selection. A missing `#close` marks a snapsh
 
 Use **Log** to switch files and **Contains** to find a literal, case-sensitive substring
 of the original row or one selected field. Clear the search and choose **Find** to restore all rows.
-Pages show up to 25 rows in file order, with original line numbers and TSV escapes.
+Pages show up to 25 rows with original line numbers and TSV escapes. Select a column
+heading to sort all matching rows, then select it again to reverse the order. Equal
+values stay in file order. Select **Source line** to return to the original order.
+Switching logs resets the search and sort.
+
+Standard numeric columns sort plain decimal values without rounding timestamps or
+large counts. In ascending order, unset values (`-`) come first, then decimals,
+then other values as text. Extra fields use text order even if labeled numeric.
+Sorting and searching affect only the view.
 **Source columns** lists missing standard fields and extra fields. **Download original**
-saves the complete selected file, including its header, regardless of the search.
+saves the complete selected file, including its header, regardless of the search or sort.
 
 The viewer accepts up to 16 files, 8 MiB per file, 16 MiB and 50,000 rows in total,
 128 columns per file and 64 KiB per line. JSON and compressed logs are unsupported.
