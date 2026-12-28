@@ -564,6 +564,14 @@ applies. `tools/wasm/mobile.mjs` checks this in Chromium and WebKit at 390, 360 
 **All fields** shows the columns of `oxishark table`. **Custom** recalls your last column selection, or starts
 with a short list. Choosing a different time format in Summary opens All fields.
 
+- **Portable columns.** With a capture open, choose **Download column JSON** to save just the applied
+  preset, ordered field names and time format. This excludes packets, filters, rules, named layouts and
+  the temporary reference frame. Field names can reveal what you are investigating. Review them before sharing.
+  In a second copy of the same build, open a capture, choose **Preview column JSON** and check the settings.
+  **Replace columns and time** changes the current preferences and the layout of future CSV and JSON exports.
+  Cancel leaves them unchanged. Changing the layout or capture discards a pending preview.
+  The file must be UTF-8 JSON (at most 16 KiB) with the same application version and full commit ID.
+  These controls appear on the stamped site and its offline HTML, and stay hidden on unstamped builds.
 - **Named layouts.** Open View → Columns. Adjust the widths by dragging the edges of the headings.
   Choose Compact (20 px) or Comfortable (30 px), then enter a name and choose Save new. Load restores
   the columns, time format, widths, density, inspector split and open panes. Use Reset view to return to

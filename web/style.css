@@ -553,7 +553,8 @@ main { flex-direction:column; }
 #objects thead th { position:sticky; top:0; background:var(--wash); z-index:1; }
 #objects button.link { font:inherit; color:inherit; background:none; border:0; padding:0; text-decoration:underline; cursor:pointer; }
 
-#layouts { min-width:0; margin:6px 0; border:1px solid var(--edge); }
+#column-profile { overflow-wrap:anywhere; }
+#layouts, #column-profile { min-width:0; margin:6px 0; border:1px solid var(--edge); }
 #layouts select, #layouts input { max-width:100%; box-sizing:border-box; }
 #layout-status { overflow-wrap:anywhere; }
 

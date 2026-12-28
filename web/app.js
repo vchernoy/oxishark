@@ -1381,6 +1381,7 @@ let captureRequest = 0;
 let retiring = Promise.resolve();
 function retireCurrent(forget = false) {
   shareReview.reset();
+  columnsUi.detach(); // Invalidate profile previews and pending layout replies before retiring the worker.
   if (worker) {
     retiring = retire(worker, forget);
     worker = null;
@@ -1497,7 +1498,6 @@ async function closeCapture(forget) {
   legend.setEnabled(false);
   legend.setCounts(null);
   rulesUi.detach();
-  columnsUi.detach();
   $("filter").value = "";
   legend.refresh();
   $("filter").disabled = true;

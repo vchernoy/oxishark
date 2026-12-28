@@ -34,6 +34,7 @@ import { checkScheme } from "./scheme.mjs";
 import { checkExercises } from "./exercise-ui.mjs";
 import { checkColumns, checkSummary } from "./columns.mjs";
 import { checkRules, checkRulesBig } from "./rules.mjs";
+import { checkColumnProfile } from "./column-profile.mjs";
 import { checkWorkspace } from "./workspace.mjs";
 
 const root = resolve(fileURLToPath(import.meta.url), "../../..");
@@ -914,6 +915,7 @@ async function checkSaveFallbacks(browser, base) {
 const server = await serve(0);
 const browser = await chromium.launch();
 try {
+  if (examples) await checkColumnProfile(browser, root);
   if (examples) await checkWorkspace(browser, server, root, shotDir);
   for (const c of cases) {
     const page = await browser.newPage({ viewport: { width: 1280, height: 700 }, deviceScaleFactor: 1 });
