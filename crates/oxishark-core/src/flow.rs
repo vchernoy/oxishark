@@ -939,6 +939,11 @@ impl<'a> Wanted<'a> {
 }
 
 impl Annotation {
+    /// Whether the frame shows what it holds of HTTP as it is dissected on its own.
+    pub(crate) fn shows_plain(&self) -> bool {
+        !self.drop_payload && !self.strip_http
+    }
+
     /// The analysis flags of the segment (`flag::*`), 0 when the analysis is off.
     fn findings(&self) -> u16 {
         if self.analyze { self.ta.flags } else { 0 }

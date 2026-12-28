@@ -1283,6 +1283,9 @@ def _carry_splits(first, body):
         yield (first,), (body[:1],), (body[1:],)
         yield (first,), (body[:3],), (body[3:],)
         yield (first,), (body[:1],), (body[1:3],), (body[3:],)
+        # (the first segment ends in the first line of the body)
+        yield (first + body[:1],), (body[1:],)
+        yield (first + body[:2],), (body[2:],)
 
 
 CARRY_CASES = [
@@ -1295,6 +1298,36 @@ CARRY_CASES = [
     _sent(
         b"POST /a HTTP/1.1\r\n" + CHUNKED + b"POST /b HTTP/1.1\r\n" + END + b"2\r\nab\r\n0\r\n\r\n"
     ),
+]
+
+# A response that is whole, then one that the capture cut inside a header line, in one frame
+# (#1036):
+# the whole one has the request, the cut one takes nothing more (`export_objects.py` names).
+_WHOLE = OK + b"Content-Length: 2\r\n\r\nab"
+_NEXT = b"HTTP/1.1 202 C\r\nContent-Length: 0\r\n\r\n"
+
+
+def _cut_after(requests, whole, kept, later=False):
+    def case(c):
+        c.handshake()
+        for r in requests:
+            c.request(r)
+        data = whole + _NEXT
+        c.send(False, c.sseq, c.cseq, "PA", data, kept=len(whole) + kept)
+        if later:
+            c.send(False, c.sseq + len(whole) + kept, c.cseq, "PA", _NEXT[kept:])
+        c.sseq += len(data)
+
+    return case
+
+
+_CHUNKED_100 = b"HTTP/1.1 100 C\r\n" + CHUNKED + OK + END + b"2\r\nab\r\n0\r\n\r\n"
+CUT_LAST_CASES = [
+    _cut_after([LINE_A + HOST + END], _WHOLE, 20),
+    _cut_after([LINE_A + HOST + END], _WHOLE, 25),
+    _cut_after([LINE_A + HOST + END], _WHOLE, 20, later=True),
+    _cut_after([LINE_A + HOST + END, LINE_B + HOST + END], _WHOLE, 20),
+    _cut_after([LINE_A + HOST + END], _CHUNKED_100, 20),
 ]
 
 CASES = [
@@ -1360,6 +1393,7 @@ CASES = [
     *BODY_CASES,
     *URI_CASES,
     *CARRY_CASES,
+    *CUT_LAST_CASES,
 ]
 
 

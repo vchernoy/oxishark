@@ -796,6 +796,21 @@ The `Content-Length` and `Transfer-Encoding` lines in front of the last start li
   header, and in two or more pieces) are in the corpus too. A first start line that has no body (`304`) does not make the
   reassembly wait for chunks, so a headers-only segment ending in `304`, `Transfer-Encoding: chunked`, `200`, blank line
   exports no (empty) object, and the data that follows is read on its own.
+- A carried chunked coding needs a complete chunk size line behind the headers (observed on 4.2.2, 4.4.19, 4.6.4 and 4.6.10):
+  with the first segment ending in `3` (1 byte of the size line) the later data gives one object, `ab` plus the next message;
+  with `3\r` (2 bytes) there is no object at all.
+
+### Object names after a response cut inside a line (#1036)
+
+On 4.6 (4.6.4 and 4.6.10) a response whose headers end inside a line takes the request of its conversation without showing it,
+the rule of `http.request.uri` (#64): a segment the capture cut inside a header line is such a response. The response that
+follows has no request, so its object is named after its frame (`object11`, and `object11(1)` for a second one in the same
+frame). 4.2.2 and 4.4.19 name the same data after the request or the frame of the other message
+(`tools/corpus/gen_tcp_cases.py`, the loss cases with a segment cut at 20 bytes; the names are compared by
+`tools/oracle/export_objects.py`).
+The cut response ends its frame: a whole response in front of it in the same frame (the capture cut the second one 20 or 25
+bytes in, with or without the rest in a later segment, one or two requests before) is named after the request as usual, on
+every version.
 
 ## Export objects: `--export-objects http,<dir>` (#50)
 
@@ -909,7 +924,7 @@ completes it. The next segment is read as usual.
 - Never: JSON, HTML, plain text, `multipart/form-data`, `application/x-www-form-urlencoded`, PDF, ZIP, gzip, ELF.
 
 **Known differences** (each its own issue): cut or broken JPEG, MP4, TIFF, MP3 and WAV files, a broken PNG whose body is not in the segment that ends its headers, and one with
-an `application/*` type unknown to tshark (#719); a size line that is no number at the start of a chunked body. On 4.6.4 `tcp_cases.pcap` differs in more objects (a second message in the frame that completes a reassembly is also exported there, as `object2362(1)`, and the names `a(N)` shift behind it, #1036). On the repository captures and the cases
+an `application/*` type unknown to tshark (#719); a size line that is no number at the start of a chunked body. On the repository captures and the cases
 above the files are identical, and on the seeded corpora of `gen_reasm.py` (one of 7,000 files differs), `gen_overlap.py`, `gen_detect.py`
 and `gen_http_header.py` too; the differences looked at on `gen_http.py` and `gen_http_zeek.py --random` are odd requests and cases of
 those issues.

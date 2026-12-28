@@ -97,3 +97,24 @@ fn headers_alone_after_a_start_line_with_no_body_give_no_empty_object() {
         );
     }
 }
+
+/// The first segment ends one or two bytes into the chunk size line: not a chunk yet, so no empty
+/// chunked body either (observed on 4.2.2, 4.4.19, 4.6.4 and 4.6.10).
+#[test]
+fn a_chunk_size_line_that_is_not_there_yet_is_no_chunked_body() {
+    let rest = [b"ab".as_slice(), NEXT].concat();
+    for compat in [Compat::V42, Compat::V44, Compat::V46Early, Compat::V46] {
+        let one = [NM, CHUNKED, OK, b"\r\n3"].concat();
+        assert_eq!(
+            bodies(compat, &[&one, b"\r\nab", NEXT]),
+            std::slice::from_ref(&rest),
+            "{compat:?}"
+        );
+        let two = [NM, CHUNKED, OK, b"\r\n3\r"].concat();
+        assert_eq!(
+            bodies(compat, &[&two, b"\nab", NEXT]),
+            Vec::<Vec<u8>>::new(),
+            "{compat:?}"
+        );
+    }
+}
