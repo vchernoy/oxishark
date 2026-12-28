@@ -745,7 +745,7 @@ mod tests {
                 let mut bytes = Vec::new();
                 let err = io.render_to(Compat::V46, &mut bytes).unwrap_err();
                 assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
-                assert!(bytes.is_empty());
+                assert_eq!(bytes, [] as [u8; 0]);
             }
         }
     }
