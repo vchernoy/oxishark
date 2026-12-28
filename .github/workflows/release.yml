@@ -153,6 +153,18 @@ jobs:
           pattern: dist-*
           path: dist
           merge-multiple: true
+      - name: Test the offline HTML checksum guard without publishing
+        run: |
+          mkdir sample
+          printf '<html>sample</html>' > sample/oxishark.html
+          (cd sample && sha256sum oxishark.html > oxishark.html.sha256)
+          bash tools/release/check-standalone.sh sample
+          cp sample/oxishark.html sample/other
+          (cd sample && sha256sum other > oxishark.html.sha256)
+          if bash tools/release/check-standalone.sh sample; then echo "Accepted wrong filename"; exit 1; fi
+          (cd sample && sha256sum oxishark.html > oxishark.html.sha256)
+          echo changed >> sample/oxishark.html
+          if bash tools/release/check-standalone.sh sample; then echo "Accepted changed HTML"; exit 1; fi
       - name: SHA256SUMS, install scripts and the Homebrew formula
         env:
           TAG: ${{ needs.version.outputs.tag }}
@@ -304,6 +316,7 @@ jobs:
       contents: read
     steps:
       - name: Wait for the CI workflow on this commit
+        id: ci
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -311,16 +324,35 @@ jobs:
         run: |
           for attempt in $(seq 1 70); do
             state=$(gh api "repos/$GH_REPO/actions/workflows/ci.yml/runs?head_sha=$SHA&per_page=20" \
-              --jq '[.workflow_runs[] | select(.event == "push")] | first | if . == null then "missing" else "\(.status) \(.conclusion)" end')
+              --jq '[.workflow_runs[] | select(.event == "push" and .head_branch == "main")] | first | if . == null then "missing" else "\(.status) \(.conclusion) \(.id)" end')
             echo "CI on $SHA: $state"
             case "$state" in
-              "completed success") exit 0 ;;
+              "completed success "*) echo "run_id=${state##* }" >> "$GITHUB_OUTPUT"; exit 0 ;;
               completed*) echo "::error::CI did not pass on $SHA ($state); fix main before an official release."; exit 1 ;;
             esac
             sleep 60
           done
           echo "::error::CI on $SHA did not finish in time."
           exit 1
+      # Keep cross-run downloads in this read-only job. Forward just the verified pair.
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.ci.outputs.run_id }}
+          name: oxishark-standalone
+          path: standalone
+      - run: bash tools/release/check-standalone.sh standalone
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-standalone
+          path: |
+            standalone/oxishark.html
+            standalone/oxishark.html.sha256
+          if-no-files-found: error
+          overwrite: true
 
   tests:
     name: Full test suite on ${{ matrix.target }}
@@ -393,6 +425,11 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: release-assets
+          path: assets
+      - uses: actions/download-artifact@v8
+        if: needs.version.outputs.official == 'true'
+        with:
+          name: release-standalone
           path: assets
       - name: Create or update the release
         env:

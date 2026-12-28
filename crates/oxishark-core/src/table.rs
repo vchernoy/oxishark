@@ -500,6 +500,8 @@ pub const COLUMNS: &[&str] = &[
     "http.response",
     "ah.next_header",
     "ah.length",
+    "ah.reserved",
+    "ah.icv",
     "ah.spi",
     "ah.sequence",
     "esp.spi",

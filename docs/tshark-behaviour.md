@@ -1078,6 +1078,14 @@ fragmentation compared field by field through `-T fields`). With the default pre
 `ip.reassembled_in` on the earlier fragments (`-2`), TCP over fragmented datagrams (no conversation analysis for
 them), and the statistics tables still use their own UDP fragment tracking. IPv6 is the next section.
 
+**Protocol hierarchy (`-z io,phs`, #659, #800).** With the default preference tshark shows every fragment as
+`eth:ip:data` (a first fragment too, also when it holds a whole UDP, TCP or ICMP header, and an ICMP error without a
+quoted packet that the hierarchy would skip), and the datagram under the frame that completes it, with the length of that
+frame only (`udp frames:1 bytes:42`, `data frames:3 bytes:3102` for the four fragments of `ipv4_fragments.pcap`;
+observed on 4.2.2, and on the 99 cases of `tools/oracle/udp_fragments.py` for IPv4 with the default, `TRUE` and `FALSE`).
+oxishark does this when every statistic of the run is `io,phs`, by the same defragmentation as the fields; with other
+tables in the run the hierarchy still shows the first fragments by their own protocol (#100).
+
 ## IPv6 defragmentation (`ipv6.defragment`, #689)
 
 Same method and versions as above (`tools/oracle/ip_defrag.py` with an IPv6 mode: UDP, ICMPv6 echo, TCP-like and
@@ -2884,8 +2892,32 @@ the header. On 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10, `-Y ah` first
 matches with two AH bytes captured. Both `ah.next_header` and `ah.length`
 appear then. `ah.spi` appears at eight bytes as eight hexadecimal digits
 after `0x`. `ah.sequence` appears at twelve as unsigned decimal, including
-4294967295. The same bytes after protocol 253 do not match. The CLI
-reports the four numeric fields only.
+4294967295. The same bytes after protocol 253 do not match.
+
+### What the header protects (#1061)
+
+`python3 tools/oracle/ah_chain.py` puts ICMP or ICMPv6, UDP, TCP, an unknown protocol and
+nothing behind headers of 1, 2, 3, 4, 7 and 255 length units, behind two or three headers in a
+row, and cuts every frame at every byte on the snapshot and on the wire (tshark 4.2.2,
+4.6.4 and 4.0.17, 4.4.19, 4.6.10 alike). Observed:
+
+- The header is `(ah.length + 2) * 4` bytes. The next protocol, named by `ah.next_header`,
+  starts there and is dissected as if it followed the IP header: `frame.protocols` reads
+  `ip:ah:icmp`, a second header gives `ip:ah:ah:udp`.
+- `ah.reserved` (two bytes, `0000`) and `ah.icv` (bytes from offset 12 to the end of the header;
+  `<MISSING>` for a header of exactly twelve bytes) come with `ah.spi` and `ah.sequence`. The
+  twelve fixed bytes are always read, so a payload cut inside them is malformed (wire cut) or
+  short (snapshot cut) and shows only the fields already read; a cut inside the check value
+  shows no `ah.icv`.
+- Behind IPv6, an authentication header cut off by the end of the packet (IPv6 payload length
+  0) is malformed; behind IPv4 it selects nothing. A second header with no bytes left is
+  malformed on both.
+- A UDP length that does not fit the bytes left after the header makes the frame malformed as
+  without one. An unknown protocol with a snapshot cut at the end of the header is not a short
+  frame, and an ICMPv6 message with no byte at all after it still selects `icmpv6`.
+- An authentication header length below 1 (length 0 is 8 bytes, so it overlaps the sequence
+  number) is not covered.
+- Inside the quote of an ICMP error the header shows its fields without `ah.icv` and without the protocol behind it, as before; tshark shows both (#1112).
 
 ## ESP outer header (#285)
 
