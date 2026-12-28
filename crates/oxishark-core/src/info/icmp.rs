@@ -143,12 +143,16 @@ pub(super) fn v4(out: &mut Out<'_>, context: Context) {
             });
             let seq = out.number("icmp.seq").unwrap_or(0);
             let seq = u16::try_from(seq).unwrap_or(0);
-            let ttl = out.own("ip.ttl", "ip");
-            let _ = write!(
-                out.info,
-                "id=0x{id:04x}, seq={seq}/{}, ttl={ttl}",
-                seq.swap_bytes()
-            );
+            let _ = write!(out.info, "id=0x{id:04x}, seq={seq}/{}", seq.swap_bytes());
+            // (observed: behind an authentication header there is no TTL)
+            let at = out.chain.iter().position(|p| *p == "icmp");
+            let below = at.and_then(|at| out.chain.get(at.checked_sub(1)?));
+            if below == Some(&"ip") {
+                let ttl = out.own("ip.ttl", "ip");
+                let _ = write!(out.info, ", ttl={ttl}");
+            } else {
+                out.exact &= below == Some(&"ah");
+            }
             echo(out, context);
         }
         9 => {

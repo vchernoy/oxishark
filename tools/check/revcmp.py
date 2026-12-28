@@ -6,7 +6,7 @@ OX=os.environ["OX"]
 env=dict(os.environ,OXISHARK_COMPAT=os.environ["CV"],TZ="UTC")
 MARK=b"[oxishark] "
 def run(exe,args):
-    p=subprocess.run([exe,*args],capture_output=True,env=env)
+    p=subprocess.run([exe,'-r','-',*args[2:]],input=open(args[1],'rb').read(),capture_output=True,env=env)
     return p.stdout.split(b"\n"),p.returncode,p.stderr
 def cmp(f,args):
     a=["-r",f,*args]

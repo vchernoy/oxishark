@@ -6,7 +6,13 @@ permissions:
   contents: read
 jobs:
   refs:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-24.04, versions: '4.6.10 4.4.19 4.0.17'}
+          - {os: ubuntu-latest, versions: ''}
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
@@ -19,3 +25,5 @@ jobs:
       - run: cargo build --release -p oxishark
       - run: make corpus || true
       - run: bash tools/check/run.sh
+        env:
+          VERSIONS: ${{ matrix.versions }}
