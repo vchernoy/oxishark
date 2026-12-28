@@ -415,7 +415,10 @@ body:not(.viewer) #session { justify-content:center; }
 
 #time-reference { flex:none; gap:4px 12px; padding:4px 8px; background:var(--wash); }
 #reference-label { overflow-wrap:anywhere; }
-#set-reference, #reset-reference { cursor:pointer; }
+#set-reference, #time-reference button, #clock summary { cursor:pointer; }
+#clock, #align-clock { min-width:0; }
+#align-clock { gap:4px 8px; margin-top:4px; }
+#clock-target { min-width:0; font:inherit; }
 #grid.summary { --protocol-width: 0px; }
 #grid.summary #headrow::before, #grid.summary .r::before { display:none; }
 #grid.summary .c:nth-child(5) { font-weight: bold; }
@@ -607,6 +610,11 @@ main { flex-direction:column; }
 #grid.two-line .h:nth-child(5) { grid-column:3; }
 #grid.two-line .c:nth-child(4)::before, #grid.two-line .h:nth-child(4)::before { content:"→ "; }
 #grid.two-line .c:nth-child(6), #grid.two-line .h:nth-child(6), #grid.two-line .h:nth-child(7), #grid.two-line .grip { display:none; }
+#grid.two-line.aligned #headrow, #grid.two-line.aligned .r {
+  /* Reserve the timestamp before sharing space between addresses. Leave room for five gaps. */
+  --utc-width:clamp(0px, 100% - var(--c0) - var(--c4) - 40px, 30ch);
+  grid-template-columns:var(--c0) var(--utc-width) var(--c4) minmax(0, max-content) minmax(0, max-content) minmax(0, 1fr);
+}
 #grid.two-line #viewport { overflow-x:hidden; }
 
 /* Controls at phone width (#698): the filter box, "?" and a "More" button share one line; Clear, Apply, Highlight,

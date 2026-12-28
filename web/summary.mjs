@@ -21,10 +21,32 @@ export function epochNs(value) {
   return typeof value === "string" && /^\d{1,20}\.\d{9}$/.test(value) ? BigInt(value.replace(".", "")) : null;
 }
 
-export function referenceTime(value, origin) {
+// Only accept a complete UTC date and time. Round-trip the whole seconds to
+// reject normalized dates (e.g. February 30) and keep fractions out of Date.
+export function parseUtc(value) {
+  const match = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,9}))?Z$/.exec(value);
+  if (!match) return null;
+  const date = new Date(match[1] + "Z");
+  if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 19) !== match[1]) return null;
+  return BigInt(date.getTime()) * 1000000n + BigInt((match[2] ?? "").padEnd(9, "0"));
+}
+
+export function formatUtc(ns) {
+  // Floor to the preceding second even for times just before 1970.
+  const fraction = ((ns % 1000000000n) + 1000000000n) % 1000000000n;
+  const date = new Date(Number((ns - fraction) / 1000000n));
+  if (!Number.isFinite(date.getTime()) || date.getUTCFullYear() < 0 || date.getUTCFullYear() > 9999) return dash;
+  return date.toISOString().slice(0, 19) + "." + String(fraction).padStart(9, "0") + "Z";
+}
+
+export function referenceTime(value, origin, offset) {
   const ns = epochNs(value);
   if (ns === null) return dash;
-  const delta = ns - origin;
+  if (offset !== undefined) return formatUtc(ns + offset);
+  return signedTime(ns - origin);
+}
+
+export function signedTime(delta) {
   if (delta === 0n) return "0 s";
   const sign = delta < 0n ? "-" : "+";
   const abs = delta < 0n ? -delta : delta;
@@ -64,7 +86,7 @@ export function summary(cells, field, first, digits, { proto, warning, names = N
   const protocol = get("ntp.flags") ? "NTP" : proto || (get("ipv6.src") ? "IPv6" : get("ip.src") ? "IPv4" : dash);
   return [
     get("frame.number"),
-    reference ? referenceTime(cells.timed ? get("frame.time_epoch") : "", reference.ns)
+    reference ? referenceTime(cells.timed ? get("frame.time_epoch") : "", reference.ns, reference.offset)
       : relative(get("frame.time_epoch"), first, digits),
     host("ip.src") || host("ipv6.src") || mac("eth.src") || mac("wlan.sa") || mac("wlan.ta") || mac("sll.src.eth") || dash,
     host("ip.dst") || host("ipv6.dst") || mac("eth.dst") || mac("wlan.da") || mac("wlan.ra") || dash,
