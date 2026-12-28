@@ -612,8 +612,7 @@ fn select_io_columns(
     }
 }
 
-const IO_STAT_LIMIT: &str =
-    "io,stat interval-column limit (1000000 cells) exceeded; choose a larger interval or fewer columns";
+const IO_STAT_LIMIT: &str = "io,stat interval-column limit (20000000 displayed or 1000000 occupied cells) exceeded; choose a larger interval or fewer columns";
 
 /// Hands one frame to every statistic.
 fn feed(
@@ -1433,7 +1432,10 @@ fn finish(
                     eprintln!("oxishark: {IO_STAT_LIMIT}");
                     return ExitCode::from(2);
                 }
-                t.render(compat)
+                if let Sink::Failed(code) = sink(t.render_to(compat, out)) {
+                    return code;
+                }
+                continue;
             }
             Stat::Phs(t) => t.render(
                 compat,

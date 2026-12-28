@@ -37,18 +37,8 @@ fn wide_pcap(second: u32) -> Vec<u8> {
 }
 
 #[test]
-fn io_stat_refuses_excessive_interval_columns_but_whole_capture_works() {
+fn io_stat_whole_capture_works_with_sparse_extreme() {
     for compat in ["4.2", "4.6"] {
-        for (second, spec) in [(1_000_002, "io,stat,1"), (500_002, "io,stat,1,udp,udp")] {
-            let (code, out, err) =
-                run_as(compat, &["-nq", "-r", "-", "-z", spec], &wide_pcap(second));
-            assert_eq!(code, Some(2), "{err}");
-            assert!(out.is_empty(), "unexpected partial statistic");
-            assert!(
-                err.contains("choose a larger interval or fewer columns"),
-                "{err}"
-            );
-        }
         let (code, out, err) = run_as(
             compat,
             &["-nq", "-r", "-", "-z", "io,stat,0"],
@@ -65,49 +55,91 @@ fn io_stat_refuses_excessive_interval_columns_but_whole_capture_works() {
     }
 }
 
-// Reproduce the original billion-row input with an address-space limit and a timeout,
-// so a regression cannot exhaust the test runner or emit its enormous table.
 #[cfg(target_os = "linux")]
-#[test]
-fn io_stat_sparse_extreme_is_rejected_under_memory_limit() {
+fn bounded_io_stat(
+    compat: &str,
+    spec: &str,
+    capture: &[u8],
+    memory_kib: &str,
+    stdout: Stdio,
+    timeout_seconds: u64,
+) -> std::process::Output {
     use std::time::{Duration, Instant};
     let mut child = Command::new("sh")
         .args([
             "-c",
-            "ulimit -v 524288 || exit 125; exec \"$@\"",
+            "ulimit -v \"$1\" || exit 125; shift; exec \"$@\"",
             "sh",
+            memory_kib,
             env!("CARGO_BIN_EXE_oxishark"),
             "-nq",
             "-r",
             "-",
             "-z",
-            "io,stat,1",
+            spec,
         ])
-        .env("OXISHARK_COMPAT", "4.6")
+        .env("OXISHARK_COMPAT", compat)
         .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
+        .stdout(stdout)
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(&wide_pcap(1_000_000_001))
-        .unwrap();
+    child.stdin.take().unwrap().write_all(capture).unwrap();
     let start = Instant::now();
     while child.try_wait().unwrap().is_none() {
-        if start.elapsed() >= Duration::from_secs(10) {
+        if start.elapsed() >= Duration::from_secs(timeout_seconds) {
             let _ = child.kill();
             let _ = child.wait();
-            panic!("io,stat did not reject the oversized report");
+            panic!("io,stat deadline exceeded: {spec}");
         }
         std::thread::sleep(Duration::from_millis(10));
     }
-    let out = child.wait_with_output().unwrap();
-    assert_eq!(out.status.code(), Some(2), "{:?}", out.stderr);
-    assert!(out.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&out.stderr).contains("choose a larger interval"));
+    child.wait_with_output().unwrap()
+}
+
+// Reject oversized reports before output: a regression cannot exhaust the test runner
+// or collect the enormous table because the child has an address-space limit and deadline.
+#[cfg(target_os = "linux")]
+#[test]
+fn io_stat_sparse_extreme_is_rejected_under_memory_limit() {
+    for compat in ["4.2", "4.6"] {
+        for (second, spec) in [
+            (20_000_002, "io,stat,1"),
+            (10_000_002, "io,stat,1,udp,udp"),
+            (1_000_000_001, "io,stat,1"),
+        ] {
+            let out = bounded_io_stat(
+                compat,
+                spec,
+                &wide_pcap(second),
+                "524288",
+                Stdio::piped(),
+                10,
+            );
+            assert_eq!(out.status.code(), Some(2), "{:?}", out.stderr);
+            assert!(out.stdout.is_empty(), "unexpected partial statistic");
+            assert!(
+                String::from_utf8_lossy(&out.stderr)
+                    .contains("choose a larger interval or fewer columns")
+            );
+        }
+    }
+}
+
+// The existing oracle requires 3,300,945 rows for this 11-frame DHCP capture.
+// Its text is larger than the child limit, so it must be streamed instead of buffered.
+#[cfg(target_os = "linux")]
+#[test]
+fn io_stat_streams_existing_multi_million_row_capture_under_memory_limit() {
+    let out = bounded_io_stat(
+        "4.6",
+        "io,stat,0.001",
+        include_bytes!("../../../corpus/synthetic/dhcp_lease.pcap"),
+        "131072",
+        Stdio::null(),
+        120,
+    );
+    assert_eq!(out.status.code(), Some(0), "{:?}", out.stderr);
 }
 
 #[test]
