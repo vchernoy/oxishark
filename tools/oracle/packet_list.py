@@ -29,6 +29,13 @@ MARK = b"[oxishark] "
 # Captures of everyday traffic, whose share of equal lines is checked on its own.
 ORDINARY = ("web/examples/", "docs/samples/", "corpus/loopback/")
 DAMAGED = "web/examples/bad.pcap"
+# Preferences other than tshark's defaults change the lines of TCP.
+PREFERENCES = [
+    f"tcp.{name}"
+    for name in ("desegment_tcp_streams", "analyze_sequence_numbers", "relative_sequence_numbers")
+]
+ORDINARY_TCP = ("web/examples/tls.pcap", "web/examples/reassembly.pcap", "web/examples/varied.pcap")
+FLOWS = 5
 LEAST = {"ordinary": 90.0, "all": 50.0}
 
 
@@ -50,7 +57,17 @@ class Pcap:
         ends = b"\x0a\0\0\2\x0a\0\0\1" if back else b"\x0a\0\0\1\x0a\0\0\2"
         head = struct.pack("!BBHHHBBH", 0x45, 0, 20 + len(payload), 1, 0, 64, proto, 0) + ends
         head = head[:10] + struct.pack("!H", checksum(head)) + head[12:]
-        frame = bytes.fromhex("0200000000020200000000010800") + head + payload
+        self.frame(bytes.fromhex("0200000000020200000000010800") + head + payload)
+
+    def ip6(self, proto, payload):
+        """From 2001:db8::1 to 2001:db8::2; the checksum is that of ICMPv6."""
+        ends = bytes.fromhex("20010db8000000000000000000000001 20010db8000000000000000000000002")
+        total = ends + struct.pack("!II", len(payload), proto) + payload + bytes(len(payload) % 2)
+        payload = payload[:2] + struct.pack("!H", checksum(total)) + payload[4:]
+        head = struct.pack("!IHBB", 6 << 28, len(payload), proto, 255) + ends
+        self.frame(bytes.fromhex("02000000000202000000000186dd") + head + payload)
+
+    def frame(self, frame):
         when = divmod(self.packets, 1000)
         self.out += struct.pack("<4I", 1 + when[0], when[1] * 1000, len(frame), len(frame)) + frame
         self.packets += 1
@@ -158,6 +175,156 @@ def http_bodies():
         pcap.tcp(80, ("c", get), ("s", parts[0] + parts[1]), ("s", parts[2]))
         parts = chunks(kind, b"").partition(b"\r\n\r\n")
         pcap.tcp(80, ("c", get), ("s", parts[0] + parts[1]), ("s", parts[2]))
+    return bytes(pcap.out)
+
+
+def telling_bodies():
+    """Bodies whose bytes, and not only their type, say what is in the line."""
+    pcap = Pcap()
+    get = b"GET /x HTTP/1.1\r\nHost: h\r\n\r\n"
+    page = b'<?xml version="1.0"?>\n<!DOCTYPE html>\n<html><body>hi</body></html>\n'
+    zipped = gzip.compress(page, mtime=0)
+    bodies = {
+        "": (
+            b"<html></html>",
+            page,
+            b"  " + page,
+            b"<",
+            b"<a",
+            b"{}",
+            b"x",
+            PNG,
+            b"GIF89a\1\0\1\0\0\0\0;",
+        )
+        + (
+            b"\xff\xd8\xff\xe0\0\x10JFIF\0\1\1\0\0\1\0\1\0\0\xff\xd9",
+            b"%PDF-1.4\n",
+            bytes(range(256)),
+        )
+        + (b"\0\0\0\x18ftypmp42\0\0\0\0mp42isom", b"PK\3\4" + bytes(40), page * 40),
+        "gzip": (
+            zipped,
+            zipped[:-8],
+            zipped[:20],
+            gzip.compress(b"", mtime=0),
+            b"\x1f\x8b\x08\0broken",
+        )
+        + (gzip.compress(b"plain text", mtime=0), gzip.compress(page * 90, 0, mtime=0)),
+    }
+    kinds = ("text/html", "text/plain", "application/json", "application/octet-stream", "video/mp4")
+    kinds += ("application/xml", "application/soap+xml", "image/svg+xml", "image/jpeg", "", None)
+    for coding, datas in bodies.items():
+        for data in datas:
+            for kind in kinds:
+                head = b"HTTP/1.1 200 OK\r\n"
+                head += b"" if kind is None else b"Content-Type: %s\r\n" % kind.encode()
+                head += b"Content-Encoding: %s\r\n" % coding.encode() if coding else b""
+                whole = head + b"Content-Length: %d\r\n\r\n%s" % (len(data), data)
+                pcap.tcp(80, ("c", get), ("s", whole))
+                pcap.tcp(80, ("c", get), ("s", whole[:-3]), ("s", whole[-3:]))
+                chunks = b"%x\r\n%s\r\n0\r\n\r\n" % (len(data), data)
+                chunked = head + b"Transfer-Encoding: chunked\r\n\r\n"
+                pcap.tcp(80, ("c", get), ("s", chunked + chunks))
+                pcap.tcp(80, ("c", get), ("s", chunked), ("s", chunks[:9]), ("s", chunks[9:]))
+        pcap.tcp(80, ("c", get), ("s", chunked + b"0\r\n\r\n"))
+        pcap.tcp(80, ("c", get), ("s", chunked), ("s", b"0\r\n\r\n"))
+    return bytes(pcap.out)
+
+
+def announced_ports():
+    """Conversations that a protocol takes because another one told which ports they have."""
+    pcap = Pcap()
+    rtp = struct.pack("!BBHII", 0x80, 8, 4711, 160, 0x7F3E91AA) + b"\xd5" * 160
+    pcap.udp(17000, rtp, client=16384)
+    pcap.tcp(51210, ("s", b"some file\n"))
+    sdp = b"v=0\r\no=a 1 1 IN IP4 10.0.0.1\r\ns=-\r\nc=IN IP4 10.0.0.%d\r\nt=0 0\r\n"
+    sdp += b"m=audio %d RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\n"
+    call = b"Via: SIP/2.0/UDP 10.0.0.1:5060;branch=z9hG4bKx\r\nFrom: <sip:a@x>;tag=1\r\n"
+    call += b"To: <sip:b@x>\r\nCall-ID: 1@x\r\nCSeq: 1 INVITE\r\nContent-Type: application/sdp\r\n"
+    for line, media in (
+        (b"INVITE sip:b@10.0.0.2 SIP/2.0\r\n", sdp % (1, 16384)),
+        (b"SIP/2.0 200 OK\r\n", sdp % (2, 17000)),
+    ):
+        text = line + call + b"Content-Length: %d\r\n\r\n" % len(media) + media
+        pcap.udp(5060, text, client=5060, answer=False)
+    pcap.udp(17000, rtp, client=16384)
+    out = bytes(pcap.out)
+    pcap = Pcap()
+    pcap.tcp(21, ("s", b"220 x\r\n"), ("c", b"PASV\r\n"), ("s", b"227 Ok (10,0,0,2,200,10).\r\n"))
+    pcap.tcp(51210, ("s", b"some file\n"), ("s", b"abc"))
+    return out + bytes(pcap.out)[24:]
+
+
+def odd_records():
+    """TLS: messages over several records, records without data, and data like that of SSL 2.0."""
+    pcap = Pcap()
+    raw = bytes.fromhex
+    hello = raw("0303") + bytes(range(32)) + raw("00 0002c02f 0100")
+    server = raw("0303") + bytes(range(32)) + raw("00 c02f 00")
+
+    def record(kind, data, version=0x303):
+        return struct.pack("!BHH", kind, version, len(data)) + data
+
+    def message(kind, data):
+        return bytes([kind]) + len(data).to_bytes(3, "big") + data
+
+    start = (("c", record(22, message(1, hello), 0x301)), ("s", record(22, message(2, server))))
+    done = record(20, b"\1") + record(22, bytes(8) + bytes(range(100, 132)))
+    long = message(11, b"\0\x03\xe8\0\x03\xe5" + bytes(997))
+    for data in (
+        record(22, long[:400]) + record(22, long[400:]),
+        record(22, b""),
+        record(23, b""),
+        done,
+        done + record(23, bytes(range(200))),
+        raw("802e010301000000"),
+        b"hello",
+    ):
+        pcap.tcp(443, *start, ("s", data), ("c", done), ("s", done + record(23, b"\x99" * 90)))
+        pcap.tcp(443, *start, ("s", data[:9]), ("s", data[9:] or b"\x17"), ("c", done))
+        pcap.tcp(8443, ("s", data), *start)
+    for kind in range(30):
+        for size in (0, 36, 100, 0x3FFF, 0x10000):
+            head = bytes([kind]) + size.to_bytes(3, "big")
+            data = record(20, b"\1") + record(22, head + bytes(range(36)))
+            pcap.tcp(443, *start, ("c", data))
+    return bytes(pcap.out)
+
+
+def neighbors():
+    """The link-layer options of neighbor discovery, and messages that are cut."""
+    pcap = Pcap()
+    target = bytes.fromhex("fe800000000000000000000000000009")
+    link = [bytes([kind, 1, 2, 0, 0, 0, 0, 9 + kind]) for kind in (0, 1, 2)]
+    fixed = {133: bytes(4), 134: b"\x40" + bytes(11), 135: bytes(4) + target}
+    fixed |= {136: b"\x60\0\0\0" + target, 137: bytes(4) + target * 2}
+    for kind, data in fixed.items():
+        for options in (b"", link[1], link[2], link[1] + link[2], link[2] + link[1], link[1] * 2):
+            pcap.ip6(58, bytes([kind, 0, 0, 0]) + data + options)
+    group = bytes.fromhex("ff020000000000000000000000000016")
+    for count in (0, 1, 2):
+        pcap.ip6(58, b"\x82\0\0\0" + bytes(4) + group + bytes([2, 125, 0, count]) + target)
+        record = b"\4\0" + struct.pack("!H", count) + group + target
+        pcap.ip6(58, b"\x8f\0\0\0\0\0\0\1" + record)
+        pcap.ip6(58, b"\x8f\0\0\0\0\0" + struct.pack("!H", count) + b"\4\0\0\0" + group)
+    return bytes(pcap.out)
+
+
+def many_conversations():
+    """More conversations at once than `FLOWS`, so that some are forgotten and come again."""
+    pcap = Pcap()
+    at = {}
+    for turn in range(4):
+        for client in range(3 * FLOWS):
+            flags = (2, 0x12, 0x10, 0x18)[turn]
+            back = turn == 1
+            seq, ack = (900, 101) if back else (100 + (turn > 0), 901 if turn > 1 else 0)
+            seq += at.setdefault(client, 0)
+            ports = (80, 40000 + client) if back else (40000 + client, 80)
+            options = b"\1\3\3\7" if turn < 2 else b""
+            size = (5 + len(options) // 4) << 4
+            head = struct.pack("!HHIIBBHHH", *ports, seq, ack, size, flags, 8192, 0, 0) + options
+            pcap.ip(6, head + (b"GET / HTTP/1.1\r\n\r\n" if turn == 3 else b""), back)
     return bytes(pcap.out)
 
 
@@ -270,7 +437,11 @@ def captures():
     for path in paths:
         yield os.path.relpath(path, ROOT), Path(path).read_bytes
     yield "http bodies", http_bodies
+    yield "telling bodies", telling_bodies
     yield "long lines", long_lines
+    yield "announced ports", announced_ports
+    yield "odd records", odd_records
+    yield "neighbors", neighbors
     yield "other protocols", other_protocols
     yield "first bytes", lambda: first_bytes(1)
 
@@ -285,14 +456,36 @@ def compare(name, make, env):
     # Without any option the output is the list, with names in place of MAC addresses. The names of
     # vendors can differ from tshark's (docs/name-resolution.md), so -n where they occur.
     names = "-r" if name.startswith(ORDINARY) else "-nr"
-    for args in ([names, "-"], ["-nr", "-", "-T", "tabs"]):
+    runs = [[names, "-"], ["-nr", "-", "-T", "tabs"], ["-nr", "-", "-Y", "frame"]]
+    if name.startswith("corpus/tcp_cases") or name in ORDINARY_TCP:
+        runs += [["-nr", "-", "-o", f"{preference}:FALSE"] for preference in PREFERENCES]
+    count = marked = 0
+    for args in runs:
         want, got = lines("tshark", data, env, args), lines(CLI, data, env, args)
         if len(want) != len(got):
-            return name, 0, 0, [(len(want), len(got))]
-        wrong = [(a, b) for a, b in zip(want, got, strict=True) if a != b and MARK not in b]
+            return name, 0, 0, [(args, len(want), len(got))]
+        wrong = [(args, a, b) for a, b in zip(want, got, strict=True) if a != b and MARK not in b]
         if wrong:
-            break
-    return name, len(got) - 1, sum(MARK in b for b in got), wrong
+            return name, 0, 0, wrong
+        if args is runs[0]:
+            count, marked = len(got) - 1, sum(MARK in b for b in got)
+    # The list takes the same packets as the other outputs do.
+    for text in ("http", "!http", "tls", "dns", "tcp.analysis.flags"):
+        args = ["-nr", "-", "-Y", text]
+        listed = [line.split(None, 1)[0] for line in lines(CLI, data, env, args) if line]
+        fields = lines(CLI, data, env, [*args, "-T", "fields", "-e", "frame.number"])
+        if listed != fields[:-1]:
+            return name, 0, 0, [(args, len(fields) - 1, len(listed))]
+    return name, count, marked, []
+
+
+def forgotten(env):
+    """Lines of conversations that had to be forgotten: tshark forgets none."""
+    data = many_conversations()
+    want = lines("tshark", data, env, ["-nr", "-"])
+    got = lines(CLI, data, env | {"OXISHARK_MAX_FLOWS": str(FLOWS)}, ["-nr", "-"])
+    wrong = [("limit", a, b) for a, b in zip(want, got, strict=True) if a != b and MARK not in b]
+    return wrong or [("limit", b"no line has the mark", b"")] * all(MARK not in b for b in got)
 
 
 def main():
@@ -311,8 +504,13 @@ def main():
             failed += len(wrong)
             if wrong:
                 print(f"{name}: {len(wrong)} lines without the mark differ")
-            for a, b in wrong[:3]:
-                print(f"  tshark   {a!r}\n  oxishark {b!r}")
+            for args, a, b in wrong[:3]:
+                print(f"  {args}\n  tshark   {a!r}\n  oxishark {b!r}")
+    if not only:
+        wrong = forgotten(env)
+        failed += len(wrong)
+        for _, a, b in wrong[:3]:
+            print(f"with OXISHARK_MAX_FLOWS={FLOWS}\n  tshark   {a!r}\n  oxishark {b!r}")
     for kind, (count, marked) in totals.items():
         if not count:
             continue

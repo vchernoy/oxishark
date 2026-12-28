@@ -525,6 +525,7 @@ fn records(d: &[u8], st: &mut State, from: Origin, out: &mut Sink<'_>) -> Result
             let rest = d.get(at..).unwrap_or_default();
             st.ssl2 |= !settled && rest.first().is_some_and(|b| b & 0x80 != 0);
             if cut_ssl2(rest, settled) {
+                st.ssl2 = true;
                 out.put("tls.segment.data", || hex(rest));
             } else if settled && st.server_version != 0x0300 && !is_text(rest) {
                 out.put("tls.ignored_unknown_record", || "1".to_string());
