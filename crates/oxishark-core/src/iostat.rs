@@ -731,8 +731,7 @@ fn text_bytes_exceeded(header: usize, rows: u64, width: usize) -> bool {
     // decimal labels (with at most six fractional digits) and delimiters.
     let row = width.saturating_add(65);
     let rows = usize::try_from(rows).unwrap_or(usize::MAX);
-    header > MAX_HEADER_BYTES
-        || header.saturating_add(rows.saturating_mul(row)) > MAX_TEXT_BYTES
+    header > MAX_HEADER_BYTES || header.saturating_add(rows.saturating_mul(row)) > MAX_TEXT_BYTES
 }
 
 fn text_size_error() -> std::io::Error {

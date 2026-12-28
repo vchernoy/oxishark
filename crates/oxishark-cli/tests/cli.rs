@@ -135,14 +135,7 @@ fn io_stat_sparse_extreme_is_rejected_under_memory_limit() {
 fn io_stat_wide_header_is_rejected_before_output() {
     let spec = format!("io,stat,0{}", ",udp".repeat(10_000));
     for compat in ["4.2", "4.6"] {
-        let out = bounded_io_stat(
-            compat,
-            &spec,
-            &sample_pcap(),
-            "524288",
-            Stdio::piped(),
-            10,
-        );
+        let out = bounded_io_stat(compat, &spec, &sample_pcap(), "524288", Stdio::piped(), 10);
         assert_eq!(out.status.code(), Some(2), "{:?}", out.stderr);
         assert_eq!(out.stdout, [] as [u8; 0]);
         assert!(String::from_utf8_lossy(&out.stderr).contains("text size limit"));
