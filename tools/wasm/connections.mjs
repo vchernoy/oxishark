@@ -16,6 +16,7 @@ import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { serve } from "./serve.mjs";
+import { checkLogs as checkImportedLogs } from "./logs.mjs";
 
 const root = resolve(fileURLToPath(import.meta.url), "../../..");
 const playwright = createRequire(import.meta.url)("playwright");
@@ -289,6 +290,7 @@ try {
   await checkFingerprints(page, join(root, "crates/oxiwatch/tests/data/fingerprints.pcap"));
   await page.close();
   await checkPhone(browser, join(root, "web/examples/varied.pcap"));
+  await checkImportedLogs(browser, base, root, oxiwatch);
 } finally {
   await browser.close();
   server.close();

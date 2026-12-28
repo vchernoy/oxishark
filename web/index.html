@@ -96,6 +96,7 @@
         <button id="pick">Open capture</button>
       </div>
       <label class="keep"><input id="keep" type="checkbox" autocomplete="off"> Keep a local copy for my next visit</label>
+      <button id="open-logs" aria-haspopup="dialog">Open Zeek logs</button>
       <div id="stored" hidden>
         <strong>Saved in this browser</strong>
         <ul id="stored-list"></ul>
@@ -426,6 +427,39 @@
   <pre id="field-expression"></pre>
   <button id="field-apply">Apply as filter</button>
   <button id="field-cancel" autofocus>Cancel</button>
+</dialog>
+<dialog id="logs" aria-labelledby="logs-title">
+  <div class="logs-controls">
+    <h2 id="logs-title">Local Zeek / OxiWatch logs</h2>
+    <button id="logs-close">Close</button>
+  </div>
+  <p>View original TSV rows in memory. No uploads or saved session. Packet tools and rules are unavailable here. Imported notices are external results.</p>
+  <div class="logs-controls">
+    <button id="logs-choose" autofocus>Choose logs</button>
+    <input id="logs-input" type="file" multiple hidden>
+    <span>1–16 files · 8 MiB each · 16 MiB and 50,000 rows total</span>
+  </div>
+  <p id="logs-status" role="status"></p>
+  <section id="logs-result" hidden>
+    <div class="logs-controls">
+      <label>Log <select id="logs-picker"></select></label>
+      <form id="logs-search" autocomplete="off" role="search" aria-label="Find imported rows">
+        <label>Field <select id="logs-field"></select></label>
+        <label>Contains <input id="logs-query" maxlength="256" spellcheck="false" autocapitalize="off"></label>
+        <button>Find</button>
+      </form>
+      <button id="logs-download">Download original</button>
+    </div>
+    <details id="logs-schema"><summary>Source columns</summary><p id="logs-fields"></p></details>
+    <div class="logs-controls">
+      <button id="logs-prev">Previous</button>
+      <button id="logs-next">Next</button>
+      <span id="logs-count" role="status"></span>
+    </div>
+    <div id="logs-scroll" tabindex="0" role="region" aria-label="Imported log rows">
+      <table><thead id="logs-head"></thead><tbody id="logs-body"></tbody></table>
+    </div>
+  </section>
 </dialog>
 <dialog id="objects" aria-labelledby="objects-title">
   <div class="bar">

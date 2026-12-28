@@ -50,9 +50,11 @@ import { forgetAny, listAll, openDir, openSaveDir, purgeSaves, purgeStale } from
 import { setupCompletion } from "./complete.js";
 import { setupStats } from "./stats.js";
 import { setupFollow } from "./follow.mjs";
+import { setupLogs } from "./logs-ui.mjs";
 import { setupObjects } from "./objects-ui.mjs";
 
 const $ = (id) => document.getElementById(id);
+const logs = setupLogs($, workerURL);
 // Store the preference only. System mode follows changes without restarting the worker.
 const theme = $("theme");
 const dark = matchMedia("(prefers-color-scheme: dark)");
@@ -1343,6 +1345,7 @@ async function purgeOnLoad() {
 
 /** Starts a fresh Worker and resets the page for a capture; `message` is the first thing the worker is told. */
 async function begin(message, what, lesson = null) {
+  logs.close();
   exerciseJump = null;
   exercises.loading(lesson);
   const id = ++captureRequest;
@@ -1470,7 +1473,7 @@ document.addEventListener("keydown", ev => {
     $("apply-filter").click();
     return;
   }
-  if (ev.key !== "Escape" || actions.open) return;
+  if (ev.key !== "Escape" || actions.open || $("logs").open) return;
   if ($("guide").open) {
     $("guide").open = false;
     $("guide").querySelector("summary").focus();
