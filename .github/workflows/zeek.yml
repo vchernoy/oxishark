@@ -49,6 +49,11 @@ jobs:
   zeek:
     name: Zeek comparison (oxiwatch logs)
     runs-on: ubuntu-24.04
+    concurrency:
+      group: >-
+        ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' &&
+        'dependabot-runner-2' || format('unlimited-zeek-zeek-{0}-{1}', github.run_id, github.run_attempt) }}
+      queue: max
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
