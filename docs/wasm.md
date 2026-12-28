@@ -6,6 +6,16 @@ Choose **Start DNS errors**, then **Apply · NXDOMAIN replies**. You should see 
 The [DNS investigation guide](guide-nxdomain.md) shows how to trace one alert back to
 all six query and reply frames. In the standalone HTML, choose **Guided exercises → DNS errors**.
 
+## Choose an input
+
+Use the capture drop zone or **Open capture** for PCAP or PCAPNG, uncompressed or
+compressed with gzip, LZ4 or Zstandard. The browser indexes at most 8,388,608 frames;
+without browser storage, the uncompressed capture limit is 3 GiB. Larger captures
+may be constrained by the device or storage quota. Use the CLI for captures that exceed these limits.
+
+Use the separate **Open Zeek / OxiWatch logs** or **Open Suricata alerts (eve.json)**
+buttons for local logs, not the capture drop zone. Both log viewers are memory-only.
+
 ## Explore a capture
 
 In **Help**, choose **System**, **Light** or **Dark**. System follows changes to the device appearance.
@@ -20,7 +30,7 @@ counter only advances, while time filters compare actual timestamps.
 ## Open existing Zeek logs
 
 From the start screen (or **Open / Samples**), choose **Open Zeek / OxiWatch logs → Choose logs**.
-Select one or more default UTF-8 TSV logs (such as `conn.log` or `dns.log`) from Zeek or OxiWatch.
+Select one or more uncompressed default UTF-8 TSV logs (such as `conn.log` or `dns.log`) from Zeek or OxiWatch.
 No capture is needed. Use the separate capture drop zone only for packet captures.
 Each file must have a distinct supported `#path`, matching `#fields` and `#types`, and
 a `ts` column. The header determines the log type even after a file is renamed.
@@ -48,11 +58,34 @@ Sorting and searching affect only the view.
 saves the complete selected file, including its header, regardless of the search or sort.
 
 The viewer accepts up to 16 files, 8 MiB per file, 16 MiB and 50,000 rows in total,
-128 columns per file and 64 KiB per line. JSON and compressed logs are unsupported.
+128 columns per file and 64 KiB per line. The Zeek viewer does not accept JSON or compressed logs.
 Logs stay in memory until replaced or closed. Closing returns to the previous screen.
 The log viewer is independent of any open capture. It does not run rules or link rows
 to packets. Imported notices are existing results. For rule evaluation, see
 [OxiWatch](oxiwatch.md).
+
+## Open Suricata EVE alerts
+
+Choose **Open Suricata alerts (eve.json)** on the start screen or under **Open / Samples**.
+Select one uncompressed UTF-8 JSON Lines file. The filename can differ. No capture is needed.
+These are external results. The viewer does not run detection rules or associate events with
+packets, OxiWatch notices or Zeek records. An empty alert selection cannot establish that traffic was safe.
+
+**Show** switches between all lines, alerts, other event types and invalid lines. **Find**
+matches literal text in the displayed fields, ignoring case. Select a heading to sort all matches,
+then select it again to reverse the order. **Line** returns to source order. Times retain the original
+offset and sort by instant, including up to nine fractional digits. Missing fields sort last.
+Each page shows up to 25 rows.
+
+An alert needs `event_type` set to `alert` and an `alert` object. Other event types show common fields only.
+Payloads, flow IDs, file paths in records and packet references are not displayed or searched.
+The viewer keeps the selected file in memory only during inspection. Close or choose another file to clear it.
+
+- The entire selection is rejected above 8 MiB, 20,000 lines or 64 KiB per line.
+- Blank, malformed or truncated records are marked by source line. Duplicate keys, more than 32 nesting
+  levels or 1,024 object members per line, unsupported field types and displayed strings longer than
+  1,024 UTF-16 code units also mark a line invalid. Timestamps, when present, need a date, time and
+  explicit offset such as `2026-01-01T00:00:00.123456+0000` or `Z` in place of the offset.
 
 ## Verify local processing
 
@@ -61,7 +94,7 @@ to packets. Imported notices are existing results. For rule evaluation, see
    Disconnect Wi-Fi or choose **Offline** in DevTools → Network and reload the page.
 2. Clear the Network log, pick a capture and enter `frame.number == 1`. Try the examples too.
    Expect no network traffic. A `blob:` worker URL refers to bytes in the tab.
-   With **Keep a local copy for my next visit** checked, the browser stores a private local copy when supported.
+   With **Keep a local copy of the capture for my next visit** checked, the browser stores a private local copy when supported.
    Click **forget** to delete it. The offline app cache is separate from capture storage.
 3. Alternatively, download [oxishark.html](https://oxishark.org/pkg/oxishark.html),
    disconnect, double-click the file and repeat the test. This version runs from `file://`, uses
@@ -670,7 +703,7 @@ reads in workers opened from a local file. Progress reports expanded MiB and
 frames because the final size is unknown. The memory limit applies to
 expanded data. When OPFS runs out of space, the worker retries in memory
 without evicting older captures to accommodate an unknown size. With
-**Keep a local copy for my next visit**, OPFS stores frame records as usual. The IndexedDB
+**Keep a local copy of the capture for my next visit**, OPFS stores frame records as usual. The IndexedDB
 fallback copies the original compressed bytes and decompresses again on
 reopen. A decoder error stops the import and discards the partial spool.
 On browsers without gzip support, decompress gzip locally first or use the CLI.
@@ -761,7 +794,7 @@ the CLI and the reference evaluator).
 the scan is cancelled between steps exactly as in memory mode. Rows for the table are fetched with
 `Session.locate(indices)` (one read per visible row) and `Session.rows_bytes`.
 
-**Stored captures (reopening without uploading, issue #34).** If you select "Keep a local copy for my next visit",
+**Stored captures (reopening without uploading, issue #34).** If you select "Keep a local copy of the capture for my next visit",
 a picked capture stays in OPFS after the tab closes. This option defaults to off. Examples are never kept. The copy consists of two
 files in `oxishark-spool/`: `capture-<id>.spool` (the spooled stream above) and `capture-<id>.json`, the manifest
 (`format`, `oxishark` version, name, size and date of the picked file, frame count, spool size, reader warning, saved

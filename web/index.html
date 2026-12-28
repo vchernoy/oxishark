@@ -86,22 +86,32 @@
     <div id="reopen" role="status" hidden></div>
     <div id="welcome">
       <h2>Open a packet capture or logs</h2>
-      <p class="intro">Inspect traffic and Zeek/OxiWatch logs in this browser. Your files stay on this device.</p>
+      <p class="intro">Inspect packet captures, Zeek/OxiWatch logs and Suricata EVE events in this browser. Your files stay on this device.</p>
       <div id="dropzone">
         <svg width="44" height="44" viewBox="0 0 48 48" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"><path d="M5 35V11a3 3 0 0 1 3-3h11l5 6h15a3 3 0 0 1 3 3v3M5 37l5-14h35l-5 14a4 4 0 0 1-4 3H8a3 3 0 0 1-3-3Z"/></g></svg>
         <strong>Drop a capture file here</strong>
-        <span id="capture-formats">PCAP, PCAPNG, gzip, LZ4 or Zstandard</span>
+        <span id="capture-formats">PCAP or PCAPNG, optionally compressed with gzip, LZ4 or Zstandard.</span>
+        <span id="capture-limits">Up to 8,388,608 frames; 3 GiB uncompressed without browser storage.</span>
         <!-- No accept attribute: iOS turns it into system file types and greys out captures (.pcap) it has no type for. The format is detected from the content. -->
         <input id="file" type="file" hidden>
-        <button id="pick" aria-describedby="capture-formats">Open capture</button>
+        <button id="pick" aria-describedby="capture-formats capture-limits">Open capture</button>
       </div>
-      <label class="keep"><input id="keep" type="checkbox" autocomplete="off"> Keep a local copy for my next visit</label>
-      <div id="log-option">
+      <label class="keep"><input id="keep" type="checkbox" autocomplete="off"> Keep a local copy of the capture for my next visit</label>
+      <div id="log-option" class="log-option">
         <div>
           <strong>Zeek / OxiWatch log files</strong>
-          <span id="log-formats">UTF-8 TSV (.log), e.g. conn.log or dns.log. No capture required; logs stay in memory.</span>
+          <span id="log-formats">Uncompressed UTF-8 TSV (.log), e.g. conn.log or dns.log. No capture required; logs stay in memory.</span>
+          <span id="log-limits">1–16 files · 8 MiB each · 16 MiB and 50,000 rows total.</span>
         </div>
-        <button id="open-logs" aria-haspopup="dialog" aria-describedby="log-formats">Open Zeek / OxiWatch logs</button>
+        <button id="open-logs" aria-haspopup="dialog" aria-describedby="log-formats log-limits">Open Zeek / OxiWatch logs</button>
+      </div>
+      <div id="eve-option" class="log-option">
+        <div>
+          <strong>Suricata EVE events and alerts</strong>
+          <span id="eve-formats">Uncompressed UTF-8 JSON Lines (eve.json). External alerts; other events show common fields only. No capture required; events stay in memory.</span>
+          <span id="eve-limits">One file · 8 MiB · 20,000 lines · 64 KiB per line.</span>
+        </div>
+        <button id="open-eve" aria-haspopup="dialog" aria-describedby="eve-formats eve-limits">Open Suricata alerts (eve.json)</button>
       </div>
       <div id="stored" hidden>
         <strong>Saved in this browser</strong>
@@ -451,6 +461,43 @@
   <span id="retention"></span>
   <a href="docs/wasm.html">Browser guide</a>
 </footer>
+<dialog id="eve" aria-labelledby="eve-title">
+  <div class="bar">
+    <h2 id="eve-title">Suricata EVE events</h2>
+    <button id="eve-close">Close</button>
+  </div>
+  <p>External events, not OxiWatch detections. No packet links, uploads or saved copy.
+    Missing fields appear as —. No alerts does not mean the traffic is safe.</p>
+  <div class="bar">
+    <button id="eve-choose" autofocus>Choose EVE file</button>
+    <input id="eve-file" type="file" hidden>
+    <span>UTF-8 JSON Lines · 8 MiB · 20,000 lines · 64 KiB per line</span>
+  </div>
+  <p id="eve-status" role="status"></p>
+  <section id="eve-result" hidden>
+    <form id="eve-search" class="bar" autocomplete="off" role="search" aria-label="Find EVE events">
+      <label>Contains <input id="eve-query" maxlength="256" spellcheck="false"></label>
+      <label>Show <select id="eve-kind">
+        <option value="">All lines</option>
+        <option value="alert">Alerts only</option>
+        <option value="other">Other events</option>
+        <option value="invalid">Invalid lines</option>
+      </select></label>
+      <button>Find</button>
+    </form>
+    <div class="bar">
+      <button id="eve-prev">Previous</button>
+      <button id="eve-next">Next</button>
+      <span id="eve-count" role="status"></span>
+    </div>
+    <div id="eve-scroll" role="region" aria-label="Imported events" tabindex="0">
+      <table aria-label="Suricata events by source line">
+        <thead><tr id="eve-head"></tr></thead>
+        <tbody id="eve-body"></tbody>
+      </table>
+    </div>
+  </section>
+</dialog>
 <dialog id="field-actions" aria-labelledby="field-name">
   <h3 id="field-name"></h3>
   <pre id="field-value"></pre>

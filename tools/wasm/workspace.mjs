@@ -105,28 +105,46 @@ async function checkChooserFocus(page, mobile) {
   if (mobile) await page.locator("#tools-toggle").press("Enter");
 }
 
-// The chooser is shared by the empty and active workspace. Both actions
-// advertise the supported inputs and retain their distinct controls.
+// The chooser is shared by the empty and active workspace. All three actions
+// advertise the supported inputs, their limits and distinct controls.
 async function checkInputChoices(page) {
   assert.match(await page.textContent("#welcome h2"), /packet capture or logs/);
-  assert.match(await page.textContent("#welcome .intro"), /Zeek\/OxiWatch logs.*files stay on this device/);
-  assert.equal(await page.textContent("#capture-formats"), "PCAP, PCAPNG, gzip, LZ4 or Zstandard");
-  assert.equal(await page.locator("#pick").getAttribute("aria-describedby"), "capture-formats");
+  assert.match(await page.textContent("#welcome .intro"), /Zeek\/OxiWatch logs and Suricata EVE events.*files stay on this device/);
+  assert.equal(await page.textContent("#capture-formats"), "PCAP or PCAPNG, optionally compressed with gzip, LZ4 or Zstandard.");
+  assert.equal(await page.textContent("#capture-limits"), "Up to 8,388,608 frames; 3 GiB uncompressed without browser storage.");
+  assert.equal(await page.locator("#pick").getAttribute("aria-describedby"), "capture-formats capture-limits");
   assert.ok(await page.isVisible("#dropzone #pick"));
+  assert.ok(await page.$eval("#file", el => !el.multiple));
+  assert.match(await page.textContent(".keep"), /local copy of the capture/);
   const openLogs = page.getByRole("button", { name: "Open Zeek / OxiWatch logs", exact: true });
+  const openEve = page.getByRole("button", { name: "Open Suricata alerts (eve.json)", exact: true });
   assert.ok(await openLogs.isVisible());
-  assert.equal(await openLogs.getAttribute("aria-describedby"), "log-formats");
-  assert.match(await page.textContent("#log-formats"), /UTF-8 TSV \(\.log\).*No capture required; logs stay in memory/);
-  assert.equal(await page.locator("#dropzone #open-logs").count(), 0);
+  assert.ok(await openEve.isVisible());
+  assert.equal(await openLogs.getAttribute("aria-describedby"), "log-formats log-limits");
+  assert.equal(await openEve.getAttribute("aria-describedby"), "eve-formats eve-limits");
+  assert.match(await page.textContent("#log-formats"), /Uncompressed UTF-8 TSV \(\.log\).*No capture required; logs stay in memory/);
+  assert.match(await page.textContent("#log-limits"), /1–16 files · 8 MiB each · 16 MiB and 50,000 rows total/);
+  assert.match(await page.textContent("#eve-formats"), /Uncompressed UTF-8 JSON Lines \(eve\.json\).*other events show common fields only.*No capture required; events stay in memory/);
+  assert.match(await page.textContent("#eve-limits"), /One file · 8 MiB · 20,000 lines · 64 KiB per line/);
+  assert.equal(await page.locator("#dropzone #open-logs, #dropzone #open-eve").count(), 0);
   assert.equal(await page.$eval("#welcome", el => el.scrollWidth - el.clientWidth), 0);
   await openLogs.press("Enter");
   assert.ok(await page.isVisible("#logs"));
   assert.ok(await page.isVisible("#logs-choose"));
   assert.ok(await page.$eval("#logs-input", el => el.multiple));
+  assert.equal(await page.isVisible("#logs-choose-folder"), await page.$eval("#logs-folder", el => "webkitdirectory" in el));
   assert.equal(await page.evaluate(() => document.activeElement.id), "logs-choose");
   await page.keyboard.press("Escape");
   await page.waitForSelector("#logs", { state: "hidden" });
   assert.equal(await page.evaluate(() => document.activeElement.id), "open-logs");
+  await openEve.press("Enter");
+  assert.ok(await page.isVisible("#eve"));
+  assert.ok(await page.isVisible("#eve-choose"));
+  assert.ok(await page.$eval("#eve-file", el => !el.multiple));
+  assert.equal(await page.evaluate(() => document.activeElement.id), "eve-choose");
+  await page.keyboard.press("Escape");
+  await page.waitForSelector("#eve", { state: "hidden" });
+  assert.equal(await page.evaluate(() => document.activeElement.id), "open-eve");
 }
 
 export async function checkWorkspace(browser, server, root, shotDir) {
