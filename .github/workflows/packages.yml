@@ -16,11 +16,19 @@ jobs:
   package:
     name: Package and smoke-test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    concurrency:
+      group: >-
+        ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' &&
+        format('dependabot-runner-{0}', matrix.dependabot_lane) || format('unlimited-packages-package-{0}-{1}-{2}', github.run_id, github.run_attempt, strategy.job-index) }}
+      queue: max
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15, windows-2022]
+        include:
+          - { os: ubuntu-24.04, dependabot_lane: 0 }
+          - { os: macos-15, dependabot_lane: 1 }
+          - { os: windows-2022, dependabot_lane: 2 }
     steps:
       - uses: actions/checkout@v4
         with:
