@@ -181,7 +181,9 @@ async function checkSequence(page) {
   assert.equal(tcp.length, 23);
   assert.deepEqual(tcp[0].slice(0, 5), ["1", "0.000000000", "0 ⟶ 1", "SYN", "0"]);
   assert.deepEqual(tcp[1].slice(0, 5), ["2", "0.020000000", "0 ⟵ 1", "SYN ACK", "0"]);
-  for (const n of [11, 12, 13]) assert.match(tcp[n - 1][5], /Duplicate ACK/);
+  // Three repeats of frame 10, then frame 18 repeats the ACK from frame 15.
+  const duplicates = tcp.filter((row) => row[5].includes("Duplicate ACK"));
+  assert.deepEqual(duplicates.map((row) => Number(row[0])), [11, 12, 13, 18]);
   for (const n of [14, 19]) assert.match(tcp[n - 1][5], /retransmission/i);
   await page.getByRole("button", { name: "Filter to frame 19", exact: true }).press("Enter");
   assert.equal(await page.inputValue("#filter"), "frame.number == 19");
