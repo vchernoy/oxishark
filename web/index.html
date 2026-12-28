@@ -471,8 +471,11 @@
   <div class="logs-controls">
     <button id="logs-choose" autofocus>Choose logs</button>
     <input id="logs-input" type="file" multiple hidden>
+    <button id="logs-choose-folder" aria-describedby="logs-folder-help" hidden>Choose folder</button>
+    <input id="logs-folder" type="file" webkitdirectory hidden>
     <span>1–16 files · 8 MiB each · 16 MiB and 50,000 rows total</span>
   </div>
+  <p id="logs-folder-help" hidden>Choose a folder containing only logs. Files in subfolders prevent import.</p>
   <p id="logs-status" role="status"></p>
   <section id="logs-result" hidden>
     <div class="logs-controls">
