@@ -100,6 +100,7 @@ oracle:
 	python3 tools/oracle/lz4_input.py
 	python3 tools/oracle/first_dns.py
 	python3 tools/oracle/readme_examples.py
+	python3 tools/oracle/packet_command.py
 	python3 tools/agents/check.py
 	python3 tools/agents/packets.py
 	python3 tools/oracle/dns_hierarchy.py
