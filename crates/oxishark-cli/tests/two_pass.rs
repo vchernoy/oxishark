@@ -321,6 +321,22 @@ fn earlier_tcp_segments_show_the_frame_that_ends_their_message() {
 }
 
 #[test]
+fn a_display_filter_alone_can_require_tcp_reassembly() {
+    let file = corpus("http_reassembly.pcap");
+    let fields = ["frame.number"];
+    let filter = "tcp.reassembled_in == 7";
+    assert_eq!(rows(&file, &["-Y", filter], &fields), ["4", "5"]);
+    let reference = rows(&file, &["--reference", "-Y", filter], &fields);
+    assert_eq!(reference, ["4", "5"]);
+
+    // A time field also disables lazy dissection. Frames 4 and 5 are at 30 and 40 ms.
+    let timed = "tcp.reassembled_in == 7 && frame.time_relative > 0.035";
+    assert_eq!(rows(&file, &["-Y", timed], &fields), ["5"]);
+    let reference = rows(&file, &["--reference", "-Y", timed], &fields);
+    assert_eq!(reference, ["5"]);
+}
+
+#[test]
 fn a_read_filter_and_tcp_reassembled_in_are_refused_together() {
     let out = Command::new(env!("CARGO_BIN_EXE_oxishark"))
         .env("OXISHARK_COMPAT", "4.2")
