@@ -24,6 +24,7 @@ pub mod flow;
 pub mod follow;
 mod hart;
 pub mod hierarchy;
+pub mod investigation_report;
 mod http;
 pub mod info;
 pub mod iostat;
