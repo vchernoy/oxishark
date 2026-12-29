@@ -27,6 +27,21 @@ to inspect frame and byte counts. **Filter interval** adds timestamp bounds to t
 restores the original expression until you edit it. Counts can differ for out-of-order packets because the I/O
 counter only advances, while time filters compare actual timestamps.
 
+## Try a synthetic log
+
+On the start screen or in **Open / Samples**, choose a log under **Try a synthetic log**.
+Both examples are built into the app, including the standalone HTML. They use the same
+local readers and limits as your own files. Neither example is linked to a capture or to the other log.
+
+- **Zeek / OxiWatch · dns.log** is a UTF-8 TSV file with selected DNS columns.
+  Search for `NXDOMAIN` to find two of four lookups. Select **query** to sort by name.
+- **Suricata · eve.json** is UTF-8 JSON Lines with two alerts and a DNS event.
+  Line 3 is deliberately truncated. Choose **Invalid lines** to find it or **Alerts**
+  and sort by **Severity** to see the TLS alert first.
+
+Each **Download original** link saves the complete sample, including the invalid EVE line.
+You can reopen it in the corresponding viewer. Closing the viewer leaves any open capture intact.
+
 ## Open existing Zeek logs
 
 From the start screen (or **Open / Samples**), choose **Open Zeek / OxiWatch logs → Choose logs**.

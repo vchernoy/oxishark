@@ -1,3 +1,4 @@
+import { bindLogExample, eveLog } from "./log-examples.mjs";
 import source from "./pkg/eve.txt";
 import { EVE_COLUMNS, MAX_EVE_BYTES } from "./eve.mjs";
 
@@ -87,8 +88,7 @@ export function setupEve($) {
     status.textContent = message;
   }
 
-  input.addEventListener("change", async () => {
-    const file = input.files[0];
+  async function open(file) {
     if (!file) return;
     clear();
     if (!file.size || file.size > MAX_EVE_BYTES) {
@@ -109,7 +109,9 @@ export function setupEve($) {
     } catch {
       fail(job, "Could not read EVE file.");
     }
-  });
+  }
+  input.addEventListener("change", () => open(input.files[0]));
+  bindLogExample($, "eve", "eve.json", eveLog, open);
   $("open-eve").addEventListener("click", () => dialog.showModal());
   $("eve-choose").addEventListener("click", () => input.click());
   $("eve-close").addEventListener("click", close);

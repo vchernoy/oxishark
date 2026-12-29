@@ -371,6 +371,11 @@ body:not(.viewer) #files, .choosing #welcome { max-width:820px; margin:auto; }
 .examples [data-example="httppipe.pcap"] svg { stroke:light-dark(#8a3fb5,#d4a0f2); }
 .examples [data-example="varied.pcap"] svg { stroke:light-dark(#455bc8,#9caafb); }
 .examples [data-example="bad.pcap"] svg { stroke:light-dark(#ae5611,#ffb268); }
+.log-examples { margin-bottom:16px; }
+.log-examples > div { display:grid; grid-template-rows:1fr auto; min-width:0; }
+.log-examples button { grid-template-columns:minmax(0,1fr); overflow-wrap:anywhere; }
+.log-examples button span { grid-column:1; }
+.log-examples a { justify-self:start; padding:8px 0; font-size:13px; color:var(--sea); }
 .examples strong { font-size:15px; }
 .examples span { grid-column:1/-1; font-size:13px; color:var(--muted); align-self:start; }
 .resources { gap:10px; justify-content:center; color:var(--muted); flex-wrap:wrap; font-size:13px; }
