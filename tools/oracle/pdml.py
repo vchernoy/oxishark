@@ -86,8 +86,7 @@ def reference_full_tree(env):
     name = "docs/samples/dns_basic.pcap"
     data = (ROOT / name).read_bytes()
     print(
-        f"#61 full tree reference {env['OXISHARK_COMPAT']} {name} "
-        f"sha256={sha256(data).hexdigest()}"
+        f"#61 full tree reference {env['OXISHARK_COMPAT']} {name} sha256={sha256(data).hexdigest()}"
     )
     for flags in (["-V"], ["-O", "dns"], ["-O", "ip,dns"], ["-Tpdml"]):
         args = ["tshark", "-nr", "-", "-Y", "frame.number == 1", *flags]
