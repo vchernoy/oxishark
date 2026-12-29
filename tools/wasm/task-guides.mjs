@@ -23,7 +23,28 @@ const blobs = {
   tls: "ce1f97a6c05ab6c528db4d35be77dd9419bbafd6",
 };
 
-const exerciseLink = id => `main a[href="../index.html?exercise=${id}"]`;
+// A document may offer the same lesson in more than one intended place.
+// Check the complete named set and hrefs; navigate through the primary link.
+const exerciseLinks = {
+  index: { primary: "Open the DNS errors exercise", additional: ["a guided DNS errors exercise"] },
+  wasm: { primary: "Try DNS errors" },
+  "guide-nxdomain": { primary: "Open the built-in DNS errors exercise" },
+  "guide-tls-sni": { primary: "Open the TLS handshake exercise" },
+  "guide-json": { primary: "Preview the selection in the DNS errors exercise" },
+};
+
+async function checkExerciseLinks(page, doc, id) {
+  const { primary, additional = [] } = exerciseLinks[doc];
+  const href = "../index.html?exercise=" + id;
+  const main = page.locator("main");
+  assert.equal(await main.locator(`a[href="${href}"]`).count(), 1 + additional.length, doc);
+  for (const name of [primary, ...additional]) {
+    const link = main.getByRole("link", { name, exact: true });
+    assert.equal(await link.count(), 1, `${doc}: ${name}`);
+    assert.equal(await link.getAttribute("href"), href, `${doc}: ${name}`);
+  }
+  return main.getByRole("link", { name: primary, exact: true });
+}
 
 // Follow the generated link with a fresh profile. The sample must already
 // be bundled, even when the docs and analyzer run on localhost.
@@ -46,7 +67,7 @@ async function visitExercise(browser, base, doc, id, expected, inspect) {
     const apply = "Apply · " + lesson.selections[0].label;
     const instructions = await page.textContent("main");
     assert.ok(instructions.includes(start) && instructions.includes(apply), doc);
-    await page.locator(exerciseLink(id)).press("Enter");
+    await (await checkExerciseLinks(page, doc, id)).press("Enter");
     await page.waitForURL(base + "index.html?exercise=" + id);
     assert.equal(await page.locator("body.viewer").count(), 0);
     await page.getByRole("button", { name: start, exact: true }).press("Enter");
@@ -144,7 +165,7 @@ export async function checkTaskGuides(browser, base, root) {
   try {
     for (const doc of ["index", "wasm"]) {
       await page.goto(base + "docs/" + doc + ".html");
-      assert.equal(await page.locator(exerciseLink("nxdomain")).count(), 1, doc);
+      await checkExerciseLinks(page, doc, "nxdomain");
       if (doc === "index") assert.equal(await page.locator('main a[href="../examples/nxdomain.pcap"]').count(), 1);
     }
     for (const [guide, id, rows, field] of guides) {
@@ -157,7 +178,7 @@ export async function checkTaskGuides(browser, base, root) {
       await page.goto(base + "docs/index.html");
       await page.locator(`a[href="${guide}.html"]`).press("Enter");
       await page.waitForURL(base + "docs/" + guide + ".html");
-      assert.equal(await page.locator(exerciseLink(id)).count(), 1, guide);
+      await checkExerciseLinks(page, guide, id);
       const link = page.locator(`main a[href="../examples/${filename}"]`);
       const [download] = await Promise.all([page.waitForEvent("download"), link.press("Enter")]);
       assert.deepEqual(readFileSync(await download.path()), readFileSync(join(root, file)));
