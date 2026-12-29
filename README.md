@@ -209,7 +209,7 @@ How this is checked. The oracle compares supported behavior with tshark in CI, a
 - **MCP server** for agents without a shell: [`oxishark-mcp`](docs/mcp.md) works from source; release archives later ([#782](../../issues/782)).
 - **WebAssembly plugins** shared by the CLI and the browser ([#613](../../issues/613), design stage).
 
-The order and the finished steps are in the [roadmap](ROADMAP.md); the milestones are in [#339](../../issues/339).
+The order and the finished steps are in the [roadmap](ROADMAP.md); active milestones are in [#961](../../issues/961) (historical: [#339](../../issues/339)).
 
 ### Out of scope
 
