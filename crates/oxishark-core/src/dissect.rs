@@ -4571,14 +4571,20 @@ fn udp_app(payload: &[u8], reported: usize, cut: bool, (src, dst): (u16, u16), f
 /// authentication, acknowledgement arrays and subsequent fields are not decoded.
 fn openvpn_udp(payload: &[u8], reported: usize, f: &mut Fields) {
     let sizes = (payload.len(), reported);
-    match payload.first() {
-        None => {
-            f.layer("openvpn", sizes, 1, 1);
+    let needs = match payload.first() {
+        None => 1,
+        Some(first) if matches!(first >> 3, 7 | 16) => 9,
+        Some(_) => {
+            f.proto("openvpn");
+            return;
         }
-        Some(first) if matches!(first >> 3, 7 | 16) => {
-            f.layer("openvpn", sizes, 1, 9);
+    };
+    if !f.layer("openvpn", sizes, 1, needs) {
+        if payload.len() == reported {
+            f.9.mark(HeaderPresence::MALFORMED);
+        } else if payload.len() < reported {
+            f.9.mark(HeaderPresence::SHORT);
         }
-        Some(_) => f.proto("openvpn"),
     }
 }
 
