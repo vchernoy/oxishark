@@ -70,19 +70,26 @@ class ReproTests(unittest.TestCase):
             self.assertIn("4/5 populated cells match", notes)
             self.assertIn("eth.type 1", notes)
 
-    def report(self, build, released, trimmed=None):
+    def report(self, build, released, trimmed=None, timed=None):
+        calls = {}
+
         def run(command, path, out, env):
             name = Path(command[0]).name
             if "--disable-protocol" in command:
                 name = "trimmed"
             values = {"tshark": "80", "trimmed": trimmed, "build": build, "release": released}
-            if hasattr(out, "write"):
+            key = tuple(command)
+            repeat = calls.get(key, 0)
+            calls[key] = repeat + 1
+            value = (timed or {}).get(name, {}).get(repeat, values[name])
+            if value is not None:
                 width = command.count("-e")
-                out.write(f"1\t{values[name]}\t10".encode() + b"\t" * (width - 3) + b"\n")
+                out.write(f"1\t{value}\t10".encode() + b"\t" * (width - 3) + b"\n")
             seconds = {"tshark": 6, "trimmed": 4, "build": 2, "release": 1}[name]
             return seconds, seconds * 10
 
-        argv = ["repro", "--captures", "sample", "--released", "release", "--repeats", "1"]
+        repeats = "2" if timed else "1"
+        argv = ["repro", "--captures", "sample", "--released", "release", "--repeats", repeats]
         if trimmed is None:
             argv.append("--no-trimmed")
         output = io.StringIO()
@@ -119,4 +126,48 @@ class ReproTests(unittest.TestCase):
         self.assertIn("| 6.0x | 10.0 | yes | NO |", report)
         report = self.report("80", "80", "80")
         self.assertIn("| 3.0x | 2.0x |", report)
+        self.assertIn("| 6.0x | 10.0 | yes | yes |", report)
+
+    def test_timed_files_are_verified_then_removed(self):
+        warmup = self.root / "warmup"
+        scratch = self.root / "timed"
+        original = b"1\t80\t10\n"
+        warmup.write_bytes(original)
+        outputs = iter((original, b"", original))
+
+        def run(command, capture, out, env):
+            out.write(next(outputs))
+            return 2, 4
+
+        with patch.object(repro, "run", run):
+            runs, changed = repro.timed_repeats(["tool"], "capture", {}, warmup, scratch, 3)
+        self.assertEqual(runs, [(2, 4)] * 3)
+        self.assertEqual(changed, [2])
+        self.assertFalse(scratch.exists())
+        self.assertEqual(warmup.read_bytes(), original)
+
+    def test_unstable_build_repeat_only_invalidates_its_comparisons(self):
+        report = self.report("80", "80", "80", timed={"build": {2: "90"}})
+        self.assertIn("| n/a | n/a |", report)
+        self.assertIn("| 20.0 | n/a | unstable | yes |", report)
+        self.assertIn("| 6.0x | 10.0 | yes | unstable |", report)
+        self.assertIn("sessions-on oxishark: timed output differs from warm-up in runs 2.", report)
+        self.assertIn("sessions-off oxishark: timed output differs from warm-up in runs 2.", report)
+
+    def test_unstable_reference_invalidates_all_reference_ratios(self):
+        report = self.report("80", "80", "80", timed={"tshark": {1: "90", 2: None}})
+        self.assertNotRegex(report, r"\d+x\b")
+        self.assertIn("| 20.0 | n/a | unstable | unstable |", report)
+        self.assertIn("| n/a | 10.0 | unstable | yes |", report)
+        self.assertIn("tshark: timed output differs from warm-up in runs 1, 2.", report)
+
+    def test_empty_release_repeat_does_not_hide_valid_build(self):
+        report = self.report("80", "80", "80", timed={"release": {1: None}})
+        self.assertIn("| 3.0x | 2.0x |", report)
+        self.assertIn("| n/a | 10.0 | unstable | unstable |", report)
+
+    def test_unstable_trimmed_repeat_does_not_hide_full_reference_comparison(self):
+        report = self.report("80", "80", "80", timed={"trimmed": {2: "90"}})
+        self.assertIn("| 3.0x | n/a |", report)
+        self.assertIn("| 20.0 | 3x | yes | unstable |", report)
         self.assertIn("| 6.0x | 10.0 | yes | yes |", report)

@@ -13,16 +13,20 @@ Captures (all go to bench-data/, which is in .gitignore; nothing is committed):
                        ICMP and ARP conversations (bigflows.py); `bigflows=PATH` takes your copy
   file:PATH            any capture of yours (classic pcap or pcapng)
 
-Method: the capture is on stdin (`-r -`), output to /dev/null, `-n`, LC_ALL=C. For every capture and
-mode, three programs run: tshark, tshark "trimmed" (--disable-protocol ALL --enable-protocol
+Method: the capture is on stdin (`-r -`), `-n`, LC_ALL=C. For every capture and mode, three programs
+run: tshark, tshark "trimmed" (--disable-protocol ALL --enable-protocol
 frame,eth,ethertype,ip,ipv6,arp,icmp,tcp,udp,dns,http) and oxishark. One untimed run writes the
-output to a file (this also warms the page cache) and gives the SHA-256; then the median of
-`--repeats` timed runs (3 for captures over 200 MB) is taken. Peak RSS and times come from
-wait4() of the child, so they are those of the program alone.
+output to a local temporary file (this also warms the page cache) and defines the expected SHA-256.
+Each timed repeat also writes to a temporary file, hashed outside the measured interval and then
+removed. Allow disk space for the warm-ups plus one full fields output. The median of
+`--repeats` timed runs (3 for captures over 200 MB) is taken. Wall time includes writing to the
+local file (not fsync or hashing), unlike historical /dev/null timings. Peak RSS and times come
+from wait4() of the child, so they are those of the program alone.
 Mode ON: -o tcp.desegment_tcp_streams:TRUE -o tcp.analyze_sequence_numbers:TRUE
 -o tcp.relative_sequence_numbers:TRUE -o ip.defragment:FALSE, 38 fields. Mode OFF: the same with
-FALSE, 29 base fields. Ratios require complete, nonempty output identical to full tshark.
-The report compares each candidate independently, including the downloaded release.
+FALSE, 29 base fields. Ratios require complete, nonempty output identical to full tshark and every
+timed repeat matching its warm-up. The report compares each candidate independently, including the
+downloaded release.
 Without --oxishark the script builds this tree first, so the commit it prints is the one measured.
 --no-trimmed leaves out the trimmed tshark (a third less time).
 --released PATH also times a second oxishark binary (a downloaded release) on the same input.
@@ -120,6 +124,19 @@ def sha(path):
         while chunk := f.read(1 << 20):
             h.update(chunk)
     return h.hexdigest()
+
+
+def timed_repeats(command, path, env, warmup, scratch, reps):
+    """Measure the same local-file output for every program, then verify it outside the timer."""
+    expected = sha(warmup)
+    runs, changed = [], []
+    for number in range(1, reps + 1):
+        with open(scratch, "wb") as out:
+            runs.append(run(command, path, out, env))
+        if sha(scratch) != expected:
+            changed.append(number)
+        os.unlink(scratch)
+    return runs, changed
 
 
 def full_output(*command):
@@ -256,6 +273,22 @@ def compare_warmups(outs, fields, expected, label, notes):
     return status, same_build
 
 
+def gate_timed(status, same_build, changed, label, notes):
+    """Do not certify comparisons involving a program with unstable timed output."""
+    unstable = {prog for prog, repetitions in changed.items() if repetitions}
+    for prog, repetitions in changed.items():
+        if repetitions:
+            numbers = ", ".join(map(str, repetitions))
+            notes.append(f"- {label} {prog}: timed output differs from warm-up in runs {numbers}.")
+    status = {
+        prog: "unstable" if "tshark" in unstable or prog in unstable else value
+        for prog, value in status.items()
+    }
+    if "released" in status and unstable & {"oxishark", "released"}:
+        same_build = "unstable"
+    return status, same_build
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     ap.add_argument("--captures", default="gen10,gen100,loop20,bigflows")
@@ -290,15 +323,15 @@ def main():
             frames, evicted = capture_summary(binary, path, env)
             reps = a.repeats if mb <= 200 else min(a.repeats, 3)
             for mode in cc.MODES:
-                res, outs = {}, {}
+                res, outs, changed = {}, {}, {}
                 for prog in programs:
+                    command = cmd(prog, tools, mode)
                     outs[prog] = f"{tmp}/{prog}.out"
                     with open(outs[prog], "wb") as o:
-                        run(cmd(prog, tools, mode), path, o, env)  # warm-up and output
-                    runs = [
-                        run(cmd(prog, tools, mode), path, subprocess.DEVNULL, env)
-                        for _ in range(reps)
-                    ]
+                        run(command, path, o, env)  # warm-up and output
+                    runs, changed[prog] = timed_repeats(
+                        command, path, env, outs[prog], f"{tmp}/timed.out", reps
+                    )
                     ws = [r[0] for r in runs]
                     med = statistics.median(ws)
                     spread = max(spread, (max(ws) - min(ws)) / med)
@@ -306,6 +339,9 @@ def main():
                     print(f"# {name} {mode} {prog}: {med:.3f} s", file=sys.stderr, flush=True)
                 status, same_build = compare_warmups(
                     outs, cc.MODES[mode][1], frames, f"{name} {mode}", notes
+                )
+                status, same_build = gate_timed(
+                    status, same_build, changed, f"{name} {mode}", notes
                 )
                 eq = status["oxishark"] == "yes"
                 trimmed = "tshark-trimmed" in programs
@@ -344,7 +380,9 @@ def main():
                 for p in outs.values():
                     os.unlink(p)
     print(
-        "Wall time, median s (min-max) of the timed runs; speedup = tshark time / oxishark time.\n"
+        "Wall time, median s (min-max), including local temporary-file output, "
+        "excluding verification. Speedup = tshark time / oxishark time. "
+        "Not comparable to historical /dev/null timings.\n"
     )
     print(
         "| capture | MB | frames | mode | tshark | tshark trimmed | oxishark "
@@ -353,7 +391,8 @@ def main():
     print("|---|---:|---:|---|---|---|---|---:|---:|")
     print("\n".join(time_rows))
     print(
-        "\nPeak RSS, MiB (median; includes ~10 MiB of the measuring helper) and output identity.\n"
+        "\nPeak RSS, MiB (median; includes ~10 MiB of the measuring helper) "
+        "and warm-up/timed output identity.\n"
     )
     print(
         "| capture | mode | tshark | tshark trimmed | oxishark | memory ratio "
@@ -373,7 +412,8 @@ def main():
     if notes:
         print(
             "\nWarm-up vs full tshark (normalized cells excluding frame.number). "
-            "Ratios require complete, nonempty, byte-identical output.\n"
+            "Ratios require complete, nonempty, byte-identical output "
+            "and every timed repeat matching its warm-up.\n"
         )
         print("\n".join(notes))
 
