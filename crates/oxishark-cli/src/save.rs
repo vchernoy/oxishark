@@ -2,6 +2,7 @@
 use crate::args::Options;
 use oxishark_core::Frame;
 use oxishark_core::capture::CopyBlocks;
+use oxishark_core::compress::Encoder;
 use oxishark_core::save::{CaptureWriter, Format};
 use std::fs::OpenOptions;
 use std::io::{self, BufWriter, Write};
@@ -16,42 +17,7 @@ pub(crate) enum Codec {
 }
 
 type Handle = Box<dyn Write>;
-
-enum Output {
-    Plain(Handle),
-    Gzip(Box<flate2::write::GzEncoder<Handle>>),
-    Lz4(Box<lz4_flex::frame::FrameEncoder<Handle>>),
-}
-
-impl Output {
-    fn stream(&mut self) -> &mut dyn Write {
-        match self {
-            Self::Plain(out) => out.as_mut(),
-            Self::Gzip(out) => out.as_mut(),
-            Self::Lz4(out) => out.as_mut(),
-        }
-    }
-
-    // Propagate errors writing the last compressed block and trailer.
-    fn finish(self) -> io::Result<()> {
-        let mut handle = match self {
-            Self::Plain(out) => out,
-            Self::Gzip(out) => out.finish()?,
-            Self::Lz4(out) => out.finish().map_err(io::Error::other)?,
-        };
-        handle.flush()
-    }
-}
-
-impl Write for Output {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.stream().write(bytes)
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        self.stream().flush()
-    }
-}
+type Output = Encoder<Handle>;
 
 pub(crate) struct Writer {
     out: BufWriter<Output>,
@@ -173,12 +139,9 @@ fn destination(opts: &Options, path: &str) -> io::Result<BufWriter<Output>> {
         Box::new(file.map_err(|e| io::Error::new(e.kind(), NotOpened(e)))?)
     };
     Ok(BufWriter::new(match codec {
-        Codec::Plain => Output::Plain(handle),
-        Codec::Gzip => Output::Gzip(Box::new(flate2::write::GzEncoder::new(
-            handle,
-            flate2::Compression::default(),
-        ))),
-        Codec::Lz4 => Output::Lz4(Box::new(lz4_flex::frame::FrameEncoder::new(handle))),
+        Codec::Plain => Output::plain(handle),
+        Codec::Gzip => Output::gzip(handle),
+        Codec::Lz4 => Output::lz4(handle),
     }))
 }
 
@@ -238,10 +201,12 @@ impl Writer {
         for blocks in self.blocks.statistics.values() {
             self.out.write_all(blocks)?;
         }
-        self.out
+        let _ = self
+            .out
             .into_inner()
             .map_err(io::IntoInnerError::into_error)?
-            .finish()
+            .finish()?;
+        Ok(())
     }
 }
 
