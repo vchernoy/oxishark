@@ -188,6 +188,77 @@ fn udp_length_uses_the_reported_ip_payload_not_the_snapshot() {
 }
 
 #[test]
+fn openvpn_session_id_boundary_distinguishes_wire_and_snapshot() {
+    for compat in [Compat::V46Early, Compat::V46] {
+        for first in [0x3f, 0x83] {
+            let mut payload = [0; 30];
+            payload[0] = first;
+            let packet = |size: usize| {
+                eth(
+                    [0x86, 0xdd],
+                    &ipv6(17, &udp(30000, 1194, (8 + size) as u16, &payload[..size])),
+                )
+            };
+            let full = packet(payload.len());
+            for cap in 0..9 {
+                let wire = packet(cap);
+                let fields = run(&wire, compat);
+                assert_eq!(fields.chain().contains(&"openvpn"), cap > 0);
+                assert_eq!(fields.fieldless_protocol("_ws.malformed"), cap > 0);
+                assert!(!fields.fieldless_protocol("_ws.short"));
+
+                let snapshot = Frame {
+                    number: 1,
+                    ts_sec: 1,
+                    ts_nsec: 0,
+                    orig_len: full.len() as u32,
+                    linktype: 1,
+                    data: &full[..62 + cap],
+                };
+                let fields = dissect_as(&snapshot, compat);
+                assert_eq!(fields.chain().contains(&"openvpn"), cap > 0);
+                assert_eq!(fields.chain().last(), Some(&"_ws.short"));
+                assert!(fields.fieldless_protocol("_ws.short"));
+                assert!(!fields.fieldless_protocol("_ws.malformed"));
+            }
+            // A snapshot of an already undersized wire payload is malformed:
+            // even the uncaptured bytes cannot complete the required header.
+            for reported in 2..9 {
+                let wire = packet(reported);
+                for cap in 1..reported {
+                    let snapshot = Frame {
+                        number: 1,
+                        ts_sec: 1,
+                        ts_nsec: 0,
+                        orig_len: wire.len() as u32,
+                        linktype: 1,
+                        data: &wire[..62 + cap],
+                    };
+                    let fields = dissect_as(&snapshot, compat);
+                    assert!(fields.chain().contains(&"openvpn"));
+                    assert_eq!(fields.chain().last(), Some(&"_ws.malformed"));
+                    assert!(fields.fieldless_protocol("_ws.malformed"));
+                    assert!(!fields.fieldless_protocol("_ws.short"));
+                }
+            }
+        }
+        // A complete unknown-opcode payload past the measured boundary is
+        // not rejected; other opcodes retain their existing recognition.
+        let unknown = [0x83, 0x71, 0x85, 0x83, 0, 1, 0, 0, 0, 0];
+        for payload in [&unknown[..], &[0x30][..]] {
+            let wire = eth(
+                [0x86, 0xdd],
+                &ipv6(17, &udp(30000, 1194, (8 + payload.len()) as u16, payload)),
+            );
+            let fields = run(&wire, compat);
+            assert_eq!(fields.chain().last(), Some(&"openvpn"));
+            assert!(!fields.fieldless_protocol("_ws.malformed"));
+            assert!(!fields.fieldless_protocol("_ws.short"));
+        }
+    }
+}
+
+#[test]
 fn udp_payload_is_limited_to_udp_length() {
     // The DNS message is cut by udp.length (8 + 12): no question is read from the rest.
     let mut dns = vec![0x12, 0x34, 0x01, 0, 0, 1, 0, 0, 0, 0, 0, 0];

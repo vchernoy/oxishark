@@ -1831,6 +1831,23 @@ template has zero-filled synthetic bytes, not reconstructed original
 payload. This reference-only diagnostic does not alter the comparison gate
 or implement an OpenVPN dissector.
 
+The [actual 4.6.4 verbose and boundary output](https://github.com/vchernoy/oxishark/actions/runs/52590407632/job/162730480124)
+shows that frame 178 stops inside OpenVPN with a capture-truncation
+exception. Both artificial templates (opcode 7 and unknown opcode 16)
+enter the protocol after the first octet; 1–8 on-wire payload bytes are
+malformed, while the same captured lengths from a longer reported
+payload are short. A zero-byte snapshot of a non-empty payload throws
+short before entering OpenVPN. The UDP port-selected implementation
+checks the one-byte opcode/key ID and eight-byte session ID for these
+two opcode classes, using captured and reported lengths separately.
+The 4.6.4 oracle gates those 36 artificial boundary cases and no longer
+allows frame 178 to be missing from the short selection. The default
+4.6 profile uses the same structural boundary; other versions were not
+measured. This is not a full OpenVPN dissector: frame 155's observed
+20-byte HMAC, replay fields and claimed 60-element packet-ID array
+require further layout evidence. Later reads and other opcodes are
+outside this change.
+
 ## Display filters (`-Y`, tshark 4.2.2, found by `tools/oracle/filters.py`)
 
 Language and evaluator: `crates/oxishark-filter` (the reference evaluator walks the tree over a fully
