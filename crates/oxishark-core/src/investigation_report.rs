@@ -7,6 +7,8 @@
 
 use crate::Compat;
 
+pub mod aliases;
+
 /// Schema version for the minimal report projection and its HTML representation.
 pub const SCHEMA_VERSION: u32 = 1;
 
