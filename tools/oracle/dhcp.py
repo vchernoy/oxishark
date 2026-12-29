@@ -265,6 +265,34 @@ def options_check(env):
     print(f"DHCP options: {len(names)} fields on {env['OXISHARK_COMPAT']}", flush=True)
 
 
+def malformed_options(env):
+    """Complete wire option truncation: reference and both filter evaluators (#1145)."""
+    data = bytearray(struct.pack("<IHH4I", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
+    for options in (
+        bytes.fromhex("0c14616263"),  # declared body runs off the end
+        bytes.fromhex("0c"),  # length byte missing
+        bytes.fromhex("0c03616263ff"),  # exact body followed by end
+        bytes.fromhex("ff0c"),  # trailing bytes after end are not options
+        bytes.fromhex("0000ff"),  # pad options have no length
+    ):
+        data.extend(packet(False, 68, 67, message(options)))
+    args = ["-nr", "-", "-Y", "_ws.malformed", "-Tfields", "-eframe.number"]
+    want = subprocess.check_output(["tshark", *args], input=data, env=env)
+    print(f"DHCP option truncation on {env['OXISHARK_COMPAT']}: {want!r}", flush=True)
+    if env["OXISHARK_COMPAT"].startswith("4.2") and want != b"1\n2\n":
+        raise SystemExit(f"DHCP 4.2 reproduction changed: {want!r}")
+    for extra in ([], ["--reference"]):
+        got = subprocess.check_output([CLI, *args, *extra], input=data, env=env)
+        if want != got:
+            raise SystemExit(f"DHCP malformed selection {extra}: {want!r} vs {got!r}")
+    args = ["-nr", "-", "-q", "-z", "io,phs"]
+    want = subprocess.check_output(["tshark", *args], input=data, env=env)
+    got = subprocess.check_output([CLI, *args], input=data, env=env)
+    if want != got:
+        raise SystemExit(f"DHCP malformed hierarchy: {want!r} vs {got!r}")
+    print("DHCP malformed options: exact hierarchy and both filter selections", flush=True)
+
+
 def client_identifiers():
     """Option 61 bodies and hardware address shapes (#554)."""
     data = bytearray()
@@ -308,6 +336,7 @@ def check():
     request = fixed + bytes.fromhex("63825363350101ff")
     controls(env, request)
     options_check(env)
+    malformed_options(env)
     for v6 in (False, True):
         for src, dst in [
             (68, 67),

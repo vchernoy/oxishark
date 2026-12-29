@@ -4140,6 +4140,13 @@ Observed on all of them unless noted:
   even when its body is cut. A run of padding bytes gives one type 0, and the
   end option gives type 0 and `dhcp.option.end` 255 (not 255 as type).
   Nothing follows the end option as a field except padding.
+- The 4.2.2 observation in #1145 (synthetic complete wire datagrams) selects
+  an option code without a length byte (`0c`) and an option declaring 20
+  bytes but containing only three (`0c 14 61 62 63`) with
+  `-Y _ws.malformed -T fields -e frame.number`; the hierarchy includes the
+  malformed exception. The focused `tools/oracle/dhcp.py` comparison uses
+  those exact option tails, valid controls and both filter evaluators.
+  Capture-cut behavior is not changed by this fix.
 - Addresses in list options (router, name servers and others) give one value
   per whole four bytes, so length 9 gives two values. Single address options
   (subnet mask, swap server, broadcast address, router solicitation, requested

@@ -4360,7 +4360,7 @@ fn dhcp_header(data: &[u8], reported: usize, f: &mut Fields) {
         }
     }
     if data.get(236..240) == Some(&[99, 130, 83, 99]) {
-        crate::dhcp::options(data, f);
+        crate::dhcp::options(data, reported, f);
     }
 }
 
