@@ -110,7 +110,7 @@ class EdgeExpertEvidence(unittest.TestCase):
                 "tshark",
                 "-nr-",
                 "-Y",
-                "frame.number in {" + " ".join(map(str, frames)) + "}",
+                "frame.number in {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}",
                 "-T",
                 "json",
                 *[arg for field in filters.EDGE_EXPERT_FIELDS for arg in ("-e", field)],

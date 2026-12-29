@@ -893,7 +893,7 @@ def edge_expert_evidence(data, expr, missing, extra, env):
     label = f"#726 {expr} tshark {env['OXISHARK_COMPAT']} expert evidence"
     # A display filter on the whole input preserves original frame IDs and dissection context.
     # Do not cut out packets or reassemble a smaller capture: that can change the expert items.
-    selection = "frame.number in {" + " ".join(map(str, frames)) + "}"
+    selection = "frame.number in {" + ", ".join(map(str, frames)) + "}"
     cmd = [
         "tshark",
         "-nr-",
