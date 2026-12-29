@@ -30,18 +30,29 @@ oxishark -r web/examples/nxdomain.pcap -Y 'dns.flags.rcode == 3 && dns.flags.res
 
 Clear the packet filter. Open **Alerts**, choose **Whole input** under
 **Frames used** and use the default built-in rules with no custom rules.
-One client receives NXDOMAIN for three distinct names in 60 seconds.
-That exceeds the example threshold of two. Select the single
+One client receives NXDOMAIN for three distinct names. The built-in rule
+requires more than 2 distinct names in 60 seconds. Select the single
 `DNS::NXDOMAIN_Storm` notice to see the three query and reply pairs
-(frames 3, 4, 7, 8, 15 and 16).
+(frames 3, 4, 7, 8, 15 and 16). Reproduce it with `builtin.rules`.
 
 ```sh
 oxiwatch -r web/examples/nxdomain.pcap --rules crates/oxiwatch/rules/builtin.rules --stdout --log notice
 ```
 
+The example rule requires more than 20 distinct names in 60 seconds.
+It has the same name but produces no notice on this capture. Run it separately
+with `examples.rules`. In the browser, return to **Alerts** and expand **Rules**.
+Turn on **example / DNS::NXDOMAIN_Storm**. The built-in notice stays visible
+until you turn off **built-in / DNS::NXDOMAIN_Storm**.
+
+```sh
+oxiwatch -r web/examples/nxdomain.pcap --rules crates/oxiwatch/rules/examples.rules --stdout --log notice
+```
+
+Restore the built-in rule and turn off the example before testing the filter.
 Try `dns.flags.response == 0`. **Whole input** still counts the replies.
 **Frames matching the filter** recomputes the logs from requests alone,
-so the notice disappears. The command above uses the whole capture.
+so the notice disappears. Both OxiWatch commands use the whole capture.
 The low threshold helps demonstrate the rule on a short trace. A typo
 or a misconfigured search domain can also trigger it. Check the names and the client’s
 configuration before treating this as an incident.

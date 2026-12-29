@@ -48,12 +48,43 @@ test("invalid and truncated lines remain visible without leaking JSON diagnostic
   assert.doesNotMatch(JSON.stringify(rows), /PRIVATE/);
 });
 
-test("file, line and count limits reject the batch without a partial prefix", () => {
+test("oversized first, middle and final lines retain positions without decoding or projecting them", t => {
+  const large = alert(null).replace("Example", "PRIVATE").padEnd(65537);
+  const bytes = Buffer.from([large, alert(null), large, '{"event_type":"dns"}', large].join("\n"));
+  // The oversized lines are valid alert JSON. Do not even pass their bytes to the decoder.
+  const decode = t.mock.method(TextDecoder.prototype, "decode");
+  const { rows, alerts, invalid, oversized } = readEve(bytes);
+  assert.deepEqual(decode.mock.calls.map(call => call.arguments[0].length),
+    [alert(null).length, '{"event_type":"dns"}'.length]);
+  assert.deepEqual([rows.length, alerts, invalid, oversized], [5, 1, 3, 3]);
+  const bad = selectEve(rows, { column: 0, direction: 1, query: "", kind: "invalid" });
+  assert.deepEqual(bad.map(row => row.cells[0]), [1, 3, 5]);
+  for (const row of bad) {
+    assert.match(row.cells[1], /over 64 KiB/);
+    assert.ok(row.cells.slice(2).every(cell => cell === null));
+  }
+  assert.doesNotMatch(JSON.stringify(rows), /PRIVATE/);
+  assert.deepEqual(rows.map(row => row.kind), ["invalid", "alert", "invalid", "other", "invalid"]);
+});
+
+test("the line limit counts UTF-8 bytes without LF or CRLF and preserves strict JSON checks", () => {
+  const exact = alert(null).padEnd(65536);
+  const over = exact.replace("Example", "Éxample");
+  const duplicate = '{"event_type":"dns","nested":{"x":1,"x":2}}';
+  const many = JSON.stringify({ event_type: "dns", ...Object.fromEntries(Array.from({ length: 1024 }, (_, i) => [i, i])) });
+  const { rows, alerts, invalid, oversized } = read([exact, over, duplicate, many, exact]);
+  assert.deepEqual([alerts, invalid, oversized], [2, 3, 1]);
+  assert.deepEqual(rows.map(row => row.cells[1]), ["alert", "Invalid line (over 64 KiB)", "Invalid line", "Invalid line", "alert"]);
+});
+
+test("file and line count limits still reject the batch without a partial prefix", () => {
   assert.throws(() => readEve(Buffer.alloc(0)), /nonempty/);
-  assert.throws(() => readEve(Buffer.alloc(MAX_EVE_BYTES + 1)), /8 MiB/);
-  assert.throws(() => read([alert(null), " ".repeat(65537)]), /Line 2/);
-  assert.equal(readEve(Buffer.from(alert(null).padEnd(65536))).alerts, 1);
-  const full = Array(20000).fill('{"event_type":"dns"}');
-  assert.equal(read(full).rows.length, 20000);
-  assert.throws(() => read([...full, alert(null)]), /20,000/);
+  const full = Buffer.alloc(MAX_EVE_BYTES, 32);
+  full.write(alert(null) + "\n");
+  assert.equal(readEve(full).oversized, 1);
+  assert.throws(() => readEve(Buffer.concat([full, Buffer.from("\n")])), /8 MiB/);
+  const lines = Array(20000).fill('{"event_type":"dns"}');
+  lines[0] = " ".repeat(65537);
+  assert.equal(read(lines).rows.length, 20000);
+  assert.throws(() => read([...lines, alert(null)]), /20,000/);
 });

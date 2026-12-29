@@ -32,6 +32,21 @@ to inspect frame and byte counts. **Filter interval** adds timestamp bounds to t
 restores the original expression until you edit it. Counts can differ for out-of-order packets because the I/O
 counter only advances, while time filters compare actual timestamps.
 
+## Try a synthetic log
+
+On the start screen or in **Open / Samples**, choose a log under **Try a synthetic log**.
+Both examples are built into the app, including the standalone HTML. They use the same
+local readers and limits as your own files. Neither example is linked to a capture or to the other log.
+
+- **Zeek / OxiWatch · dns.log** is a UTF-8 TSV file with selected DNS columns.
+  Search for `NXDOMAIN` to find two of four lookups. Select **query** to sort by name.
+- **Suricata · eve.json** is UTF-8 JSON Lines with two alerts and a DNS event.
+  Line 3 is deliberately truncated. Choose **Invalid lines** to find it or **Alerts**
+  and sort by **Severity** to see the TLS alert first.
+
+Each **Download original** link saves the complete sample, including the invalid EVE line.
+You can reopen it in the corresponding viewer. Closing the viewer leaves any open capture intact.
+
 ## Open existing Zeek logs
 
 From the start screen (or **Open / Samples**), drop files or choose **Open files**.
@@ -87,7 +102,11 @@ An alert needs `event_type` set to `alert` and an `alert` object. Other event ty
 Payloads, flow IDs, file paths in records and packet references are not displayed or searched.
 The viewer keeps the selected file in memory only during inspection. Close or choose another file to clear it.
 
-- The entire selection is rejected above 8 MiB, 20,000 lines or 64 KiB per line.
+- The entire file is rejected above 8 MiB or 20,000 lines, including invalid lines.
+- Lines over 64 KiB (excluding LF or CRLF) are marked invalid without decoding their contents.
+  Other lines remain available with their original line numbers. The invalid count includes oversized
+  lines and shows their subtotal. Choose **Invalid lines** to locate them. Alert counts exclude invalid
+  lines, which could contain additional alerts.
 - Blank, malformed or truncated records are marked by source line. Duplicate keys, more than 32 nesting
   levels or 1,024 object members per line, unsupported field types and displayed strings longer than
   1,024 UTF-16 code units also mark a line invalid. Timestamps, when present, need a date, time and
@@ -385,14 +404,16 @@ the page applies to every tab, like `-z conv,tcp,<filter>`. The counting is the 
 (`docs/oxiwatch.md`): endpoints, protocol, service, duration, bytes and packets each way, the connection state
 as a coloured label (its meaning on hover) and the history letters as small chips (upper case: originator, lower
 case: responder). A click on a row sets a display filter for that connection's packets; **Download conn.log**
-saves the same text as `oxiwatch -r <capture> --stdout` (only the `#open`/`#close` times differ). The display filter
-of the page restricts the frames counted, like the other tabs.
+saves the same text as `oxiwatch -r <capture> --stdout` (only the `#open`/`#close` times differ). By default, Connections counts only
+frames that pass the display filter.
 
 **Frames used (scope).** The Connections and Alerts tabs have a *Frames used* choice and a line that states the scope:
-*Whole input* counts every frame of the input, as `oxiwatch -r` and `oxishark --ox-log` do (the display filter then only
-chooses the packets a click shows); *Frames matching the filter* counts only the frames that pass the display filter, so
-a filter can remove the evidence of an alert (`dns.flags.response == 0` leaves no NXDOMAIN reply, so `nxdomain.pcap` has
-one `DNS::NXDOMAIN_Storm` on the whole input and none on its requests). Connections default to matching frames, Alerts to
+*Whole input* counts every frame of the input, as `oxiwatch -r` and `oxishark --ox-log` do. Opening a row replaces the display
+filter with the filter for that row's packets. For example, with `dns.flags.response == 0` on `nxdomain.pcap`, the packet
+list shows eight requests. Opening the single `DNS::NXDOMAIN_Storm` alert shows frames 3, 4, 7, 8, 15 and 16, including
+the replies. *Frames matching the filter* counts only frames that pass the display filter. With the requests-only filter,
+the replies are missing and the rule finds no storm. The rule library reports counts for the selected scope and flags
+possibly incomplete results. Connections default to matching frames, Alerts to
 the whole input; each tab keeps its choice. Downloads are made from the scope on screen: the whole-input text is what
 `oxiwatch` writes for the capture, the matching-frames text is what it writes for `oxishark -r <capture> -Y <filter> -w
 <new file>` (the page marks that on the button's tooltip). The scope applies to a pass over the input the page read, so it
@@ -611,6 +632,14 @@ applies. `tools/wasm/mobile.mjs` checks this in Chromium and WebKit at 390, 360 
 **All fields** shows the columns of `oxishark table`. **Custom** recalls your last column selection, or starts
 with a short list. Choosing a different time format in Summary opens All fields.
 
+- **Portable columns.** With a capture open, choose **Download column JSON** to save just the applied
+  preset, ordered field names and time format. This excludes packets, filters, rules, named layouts and
+  the temporary reference frame. Field names can reveal what you are investigating. Review them before sharing.
+  In a second copy of the same build, open a capture, choose **Preview column JSON** and check the settings.
+  **Replace columns and time** changes the current preferences and the layout of future CSV and JSON exports.
+  Cancel leaves them unchanged. Changing the layout or capture discards a pending preview.
+  The file must be UTF-8 JSON (at most 16 KiB) with the same application version and full commit ID.
+  These controls appear on the stamped site and its offline HTML, and stay hidden on unstamped builds.
 - **Named layouts.** Open View → Columns. Adjust the widths by dragging the edges of the headings.
   Choose Compact (20 px) or Comfortable (30 px), then enter a name and choose Save new. Load restores
   the columns, time format, widths, density, inspector split and open panes. Use Reset view to return to

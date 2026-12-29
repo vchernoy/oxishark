@@ -1,7 +1,8 @@
+import { bindLogExample, eveLog } from "./log-examples.mjs";
 import source from "./pkg/eve.txt";
 import { EVE_COLUMNS, MAX_EVE_BYTES } from "./eve.mjs";
 
-export function setupEve($) {
+export function setupEve($, selectExample) {
   const url = URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
   const dialog = $("eve");
   const input = $("eve-file");
@@ -75,7 +76,8 @@ export function setupEve($) {
       const name = document.createElement("bdi");
       name.textContent = job.name;
       status.replaceChildren(name, ` · External alerts: ${data.alerts} · Other events (common fields only): ${other} · Invalid lines: ${data.invalid}`,
-        data.invalid ? ". Incomplete results. Choose Invalid lines to see their positions." : "");
+        data.oversized ? ` (${data.oversized} over 64 KiB)` : "",
+        data.invalid ? ". Incomplete results. Alert counts exclude invalid lines. Choose Invalid lines to see their positions." : "");
       for (const th of headers) th.removeAttribute("aria-sort");
       headers[0].setAttribute("aria-sort", "ascending");
       result.hidden = false;
@@ -123,6 +125,7 @@ export function setupEve($) {
     }
   }
   input.addEventListener("change", () => { void open(input.files[0]); });
+  bindLogExample($, "eve", "eve.json", eveLog, selectExample);
   $("eve-choose").addEventListener("click", () => input.click());
   $("eve-close").addEventListener("click", () => close(true));
   dialog.addEventListener("close", () => {

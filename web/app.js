@@ -57,8 +57,11 @@ import { setupLogs } from "./logs-ui.mjs";
 import { setupObjects } from "./objects-ui.mjs";
 
 const $ = (id) => document.getElementById(id);
-const eve = setupEve($);
-const logs = setupLogs($, workerURL);
+// Built-in logs are selections too: use the same classifier and cancellation
+// as files from the picker or drop target, including restoring sample focus.
+const selectExample = (file, opener) => { void selectFiles([file], opener); };
+const eve = setupEve($, selectExample);
+const logs = setupLogs($, workerURL, selectExample);
 // Store the preference only. System mode follows changes without restarting the worker.
 const theme = $("theme");
 const dark = matchMedia("(prefers-color-scheme: dark)");
@@ -1440,6 +1443,7 @@ async function selectFiles(files, opener) {
 }
 function retireCurrent(forget = false) {
   shareReview.reset();
+  columnsUi.detach(); // Invalidate profile previews and pending layout replies before retiring the worker.
   if (worker) {
     retiring = retire(worker, forget);
     worker = null;
@@ -1559,7 +1563,6 @@ async function closeCapture(forget) {
   legend.setEnabled(false);
   legend.setCounts(null);
   rulesUi.detach();
-  columnsUi.detach();
   $("filter").value = "";
   legend.refresh();
   $("filter").disabled = true;

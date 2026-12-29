@@ -2,6 +2,11 @@
 // No capture, storage path or user-supplied URL is ever added to Cache Storage.
 const prefix = "oxishark:" + self.registration.scope + ":";
 const nameForBuild = prefix + version;
+const index = new URL("index.html", self.registration.scope).href;
+const cachedAssets = new Set(assets.map(path => new URL(path, self.registration.scope).href));
+// Only canonical built-in question links may fall back to the cached page.
+const exerciseLinks = new Set(exerciseIds.flatMap(id =>
+  [self.registration.scope, index].map(page => page + "?exercise=" + id)));
 
 self.addEventListener("install", (event) => {
   event.waitUntil((async () => {
@@ -27,9 +32,11 @@ self.addEventListener("activate", (event) => {
 
 self.addEventListener("fetch", (event) => {
   if (event.request.method !== "GET") return;
-  const url = new URL(event.request.url);
-  if (url.href === self.registration.scope) url.pathname += "index.html";
-  if (!assets.some((path) => new URL(path, self.registration.scope).href === url.href)) return;
+  // Change only the cache key. Revalidate the original URL when online.
+  const url = event.request.url;
+  const exercise = event.request.mode === "navigate" && exerciseLinks.has(url);
+  const key = url === self.registration.scope || exercise ? index : url;
+  if (!cachedAssets.has(key)) return;
   event.respondWith((async () => {
     const cache = await caches.open(nameForBuild);
     if (event.request.mode === "navigate") {
@@ -37,6 +44,6 @@ self.addEventListener("fetch", (event) => {
       // newest build (and its versioned assets). The cache is only the offline fallback.
       try { return await fetch(new Request(event.request, { cache: "no-cache" })); } catch { /* offline */ }
     }
-    return await cache.match(url.href) ?? fetch(event.request);
+    return await cache.match(key) ?? fetch(event.request);
   })());
 });

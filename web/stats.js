@@ -109,7 +109,7 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
   let logName = "conn"; // the log the Connections tab shows
   // Which frames the connection pass (Connections tab and Alerts tab) works on: "whole" is every frame of
   // the input, as `oxiwatch -r` and `oxishark --ox-log` do, "matching" only those that pass the display filter.
-  // The display filter then only chooses what the packet list shows. A filter can remove the frames an alert
+  // Opening a row replaces the packet list filter. A filter can remove the frames an alert
   // is made of (the replies of an NXDOMAIN storm), so the Alerts tab starts with the whole input.
   const scopes = { connections: "matching", alerts: "whole" };
   const scoped = () => tab === "connections" || tab === "alerts";
@@ -338,8 +338,7 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
   function draw_scope() {
     if (!shown) return;
     if (scoped() && shown.whole) {
-      const f = filterText().trim();
-      $("stats-scope").textContent = "Scope: whole input" + (f ? ` (the display filter "${f}" only chooses the packets shown on a click)` : "");
+      $("stats-scope").textContent = "Scope: whole input" + (filterText().trim() ? " (opening a row replaces the display filter)" : "");
     } else if (scoped()) {
       $("stats-scope").textContent = "Scope: " + (shown.filter.trim() ? `frames matching "${shown.filter.trim()}"` : "whole input (no display filter)");
     } else {
@@ -662,6 +661,7 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
     }
     let builtins = 0;
     let examples = 0;
+    const scope = shown.filter ? "matching frames" : incomplete ? "analyzed frames" : "the whole input";
     const rules = el("fieldset", { className: "metric rules", id: "alert-rules" }, el("legend", { textContent: "Rules" }));
     for (const r of shown.library ?? []) {
       const builtin = r.source === "built-in";
@@ -688,10 +688,10 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
       const over = r.log === "notice"; // counts the alerts of other rules
       const missing = r.needs.filter((n) => !rulesOn.includes(n)).map((n) => n.replace(/^Example::/, ""));
       const hint = over ? (r.reads ? `${count} with all rules on` : "no alerts to combine")
-        : r.reads ? `${count} on this file` : `no ${r.log}.log rows in this file`;
+        : r.reads ? `${count} in ${scope}` : `no ${r.log}.log rows in ${scope}`;
       rules.append(el("div", { className: `rule${r.reads ? "" : " idle"}` },
         el("label", { title: r.about }, box, ` ${r.source} / ${r.name}`), " ",
-        el("span", { className: "hint alert-count", textContent: hint }), " ", edit,
+        el("span", { className: "hint alert-count", textContent: incomplete ? `${hint} (possibly incomplete)` : hint }), " ", edit,
         on && missing.length ? el("div", { className: "err alert-needs", textContent: `Needs the example ${missing.join(", ")}, which is off.` }) : "",
         el("div", { className: "hint alert-about", textContent: r.about }),
         el("details", {}, el("summary", { textContent: "Rule definition" }), el("pre", { textContent: r.text }))));

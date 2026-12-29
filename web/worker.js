@@ -731,7 +731,8 @@ self.onmessage = async ({ data }) => {
     else if (data.type === "filter") await filter(data.id, data.text);
     else if (data.type === "layout" && session) {
       const result = JSON.parse(session.set_columns(data.columns));
-      self.postMessage({ type: "layout-set", id: data.id, result, timeOk: session.set_time_format(data.time), digits: session.time_digits() });
+      const timeOk = result.ok && session.set_time_format(data.time);
+      self.postMessage({ type: "layout-set", id: data.id, result, timeOk, digits: session.time_digits() });
     }
     else if (data.type === "rules-check") self.postMessage({ type: "rules-checked", id: data.id, results: JSON.parse(check_filters(data.text)) });
     else if (data.type === "rules") setRules(data.id, data.text, data.enabled);

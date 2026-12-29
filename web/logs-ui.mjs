@@ -1,8 +1,9 @@
 import { MAX_LOG_FILES, LOG_LIMITS, logSizeError } from "./input-kind.mjs";
+import { bindLogExample, dnsLog } from "./log-examples.mjs";
 
 // One disposable worker per selection. No capture session, storage or packet
 // selection is shared with this dialog, even when opened over an active capture.
-export function setupLogs($, workerURL) {
+export function setupLogs($, workerURL, selectExample) {
   const dialog = $("logs");
   const input = $("logs-input");
   const folder = $("logs-folder");
@@ -211,6 +212,7 @@ export function setupLogs($, workerURL) {
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 60000);
   });
+  bindLogExample($, "logs", "dns.log", dnsLog, selectExample);
   return {
     close,
     openFiles(files, opener) { show(opener); void open({ files }); },
