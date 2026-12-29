@@ -27,8 +27,8 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(__file__))
+import openvpn_evidence
 from fields import TSHARK_OPTS_FLOWS, TSHARK_OPTS_STAGE0
-from openvpn_evidence import observe as observe_openvpn
 from tshark_table import our_env
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -845,7 +845,7 @@ def link_exceptions():
 EDGE_MISSING = {
     "4.6.4": {
         "_ws.malformed": {155},
-        "_ws.short": {178},
+        "_ws.short": set(),
     },
 }
 
@@ -925,6 +925,34 @@ def edge_expert_evidence(data, expr, missing, extra, env):
         # JSON-escape diagnostic text and keep each field's occurrences independent; they need
         # not be aligned expert records. No raw packet bytes or payload are requested.
         print(f"   frame {frame} {direction}: {json.dumps(rows[frame], sort_keys=True)}")
+
+
+def openvpn_session_boundary():
+    """Gate only the measured initial session-ID reads, not later OpenVPN fields."""
+    env = our_env()
+    if env["OXISHARK_COMPAT"] != "4.6.4":
+        return
+    data, rows = openvpn_evidence.boundary_capture()
+    boundary = {n for n, (_, cap, _) in enumerate(rows, 1) if cap < 9}
+    expectations = {
+        "_ws.malformed": {
+            n for n, (_, cap, wire) in enumerate(rows, 1) if 0 < cap < 9 and cap == wire
+        },
+        "_ws.short": {
+            n for n, (_, cap, wire) in enumerate(rows, 1) if cap < 9 and cap < wire
+        },
+    }
+    for expr, expected in expectations.items():
+        args = ["-nr-", "-Y", expr, "-Tfields", "-eframe.number"]
+        for cmd in (["tshark"], [OURS], [OURS, "--reference"]):
+            raw = subprocess.check_output([*cmd, *args], input=data, env=env)
+            actual = openvpn_evidence.selected_frames(raw, len(rows)) & boundary
+            if actual != expected:
+                FAILURES.append(
+                    f"#726 OpenVPN initial session ID: {cmd} {expr}: "
+                    f"missing {sorted(expected - actual)}, extra {sorted(actual - expected)}"
+                )
+    print("#726 OpenVPN: 36 initial session-ID boundary cases checked with both evaluators")
 
 
 def capture_exceptions():
@@ -1131,7 +1159,8 @@ def main():
         fieldless_headers()
         link_exceptions()
         capture_exceptions()
-        observe_openvpn(our_env())
+        openvpn_session_boundary()
+        openvpn_evidence.observe(our_env())
         cmd_unsupported()
         for sub in ("synthetic", "loopback", "generated"):
             if sub == "generated" and not os.path.isdir(f"{ROOT}/corpus/generated"):
