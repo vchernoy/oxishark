@@ -3,6 +3,7 @@
 import struct
 import subprocess
 import xml.etree.ElementTree as ET
+from hashlib import sha256
 
 import tshark_table
 from decode_as import capture
@@ -75,6 +76,43 @@ def normalized(tool, env, data, flags):
     return ET.canonicalize(ET.tostring(root), strip_text=True)
 
 
+# Output is deliberately limited to one frame of a tiny committed synthetic
+# capture. Do not run this diagnostic on arbitrary capture paths.
+REFERENCE_LIMIT = 32 * 1024
+
+
+def reference_full_tree(env):
+    """Record exact reference bytes before implementing the full-tree formats (#61)."""
+    name = "docs/samples/dns_basic.pcap"
+    data = (ROOT / name).read_bytes()
+    print(
+        f"#61 full tree reference {env['OXISHARK_COMPAT']} {name} sha256={sha256(data).hexdigest()}"
+    )
+    for flags in (["-V"], ["-O", "dns"], ["-O", "ip,dns"], ["-Tpdml"]):
+        args = ["tshark", "-nr", "-", "-Y", "frame.number == 1", *flags]
+        try:
+            result = subprocess.run(
+                args, input=data, env=env, capture_output=True, timeout=15, check=False
+            )
+        except (OSError, subprocess.TimeoutExpired) as error:
+            print(f"#61 reference unavailable {args!r}: {type(error).__name__}")
+            continue
+        if result.returncode or not result.stdout:
+            print(
+                f"#61 reference unavailable {args!r}: status={result.returncode}, "
+                f"stderr prefix={result.stderr[:512]!r}"
+            )
+            continue
+        # repr of bytes is lossless for the retained prefix and keeps control
+        # characters out of Actions log records. Hash even a truncated result.
+        out = result.stdout
+        print(
+            f"#61 reference {args!r}: bytes={len(out)} sha256={sha256(out).hexdigest()} "
+            f"truncated={len(out) > REFERENCE_LIMIT}"
+        )
+        print(f"#61 reference bytes: {out[:REFERENCE_LIMIT]!r}")
+
+
 def check():
     env = dict(tshark_table.our_env(), TZ="UTC", LC_ALL="C")
     for count, (data, flags) in enumerate((*cases(), *decode_cases()), 1):
@@ -117,6 +155,7 @@ def check():
             ):
                 raise SystemExit(f"PDML hex diagnostic differs for {args}")
     print(f"PDML: {count} exact trees on {env['OXISHARK_COMPAT']}")
+    reference_full_tree(env)
 
 
 if __name__ == "__main__":

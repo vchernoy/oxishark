@@ -28,6 +28,7 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(__file__))
 from fields import TSHARK_OPTS_FLOWS, TSHARK_OPTS_STAGE0
+from openvpn_evidence import observe as observe_openvpn
 from tshark_table import our_env
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -843,7 +844,7 @@ def link_exceptions():
 # See docs/tshark-behaviour.md. A fix can remove a miss but cannot trade it for another.
 EDGE_MISSING = {
     "4.6.4": {
-        "_ws.malformed": {120, 155},
+        "_ws.malformed": {155},
         "_ws.short": {178},
     },
 }
@@ -1130,6 +1131,7 @@ def main():
         fieldless_headers()
         link_exceptions()
         capture_exceptions()
+        observe_openvpn(our_env())
         cmd_unsupported()
         for sub in ("synthetic", "loopback", "generated"):
             if sub == "generated" and not os.path.isdir(f"{ROOT}/corpus/generated"):

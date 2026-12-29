@@ -1796,6 +1796,41 @@ payload sizes, not the captured size. The oracle requires all four UDP length
 frames to match the 4.6.4 malformed selection and permits no new extra frames.
 The earlier comparison table remains the historical pre-fix measurement.
 
+The [subsequent 4.6.4 reference diagnostic](https://github.com/vchernoy/oxishark/actions/runs/52542433273/job/162563843437)
+reports a short TCP header as a Malformed-group expert item on frame 120 of
+`edge_seed100.pcap`, without a hierarchy exception. The Ethernet frame has
+60 captured and original bytes. IPv4 claims 60 bytes but only 46 are on
+the wire; of those, 26 remain after the IP header. The TCP data offset
+declares 28 bytes. The option walk stops on its length checks without
+an exception. Test the original frame with
+`tshark -nr corpus/synthetic/edge_seed100.pcap -Y 'frame.number == 120 && _ws.malformed' -T fields -e frame.number`.
+The independent fieldless presence check must not change the hierarchy;
+a snapshot cut or fragment is not proof of a malformed wire header.
+The 4.6.4 frame-set regression now requires frame 120 too. Other reference
+profiles and the OpenVPN cases remain to be measured separately.
+
+The [next 4.6.4 oracle](https://github.com/vchernoy/oxishark/actions/runs/52569239873/job/162656874949)
+leaves just two edge frame-set misses (97/98 malformed, 877/878 short,
+no extras). Both reference protocol chains end in `openvpn`. Frame 155
+matches `_ws.malformed` with the expert message "Malformed Packet (Exception
+occurred)"; frame 178 matches `_ws.short` without expert fields in the
+selected-field diagnostic. The original PCAP records give the following
+captured/reported UDP payload lengths (after the eight-byte UDP header).
+
+| Frame | Captured payload | Reported payload | First payload octet |
+| --- | ---: | ---: | --- |
+| 155 | 76 | 76 | 0x3f |
+| 178 | 7 | 30 | 0x83 |
+
+Both have IPv6 UDP destination port 1194. These observations do not establish
+a general OpenVPN length rule. `tools/oracle/openvpn_evidence.py` records
+`-Y 'frame.number == N' -V` and `-q -z io,phs,frame.number==N` on the
+unchanged committed capture and separately sweeps complete-wire and
+snapshot boundaries using artificial UDP controls. The partial second
+template has zero-filled synthetic bytes, not reconstructed original
+payload. This reference-only diagnostic does not alter the comparison gate
+or implement an OpenVPN dissector.
+
 ## Display filters (`-Y`, tshark 4.2.2, found by `tools/oracle/filters.py`)
 
 Language and evaluator: `crates/oxishark-filter` (the reference evaluator walks the tree over a fully
@@ -4127,6 +4162,13 @@ Observed on all of them unless noted:
   even when its body is cut. A run of padding bytes gives one type 0, and the
   end option gives type 0 and `dhcp.option.end` 255 (not 255 as type).
   Nothing follows the end option as a field except padding.
+- The 4.2.2 observation in #1145 (synthetic complete wire datagrams) selects
+  an option code without a length byte (`0c`) and an option declaring 20
+  bytes but containing only three (`0c 14 61 62 63`) with
+  `-Y _ws.malformed -T fields -e frame.number`; the hierarchy includes the
+  malformed exception. The focused `tools/oracle/dhcp.py` comparison uses
+  those exact option tails, valid controls and both filter evaluators.
+  Capture-cut behavior is not changed by this fix.
 - Addresses in list options (router, name servers and others) give one value
   per whole four bytes, so length 9 gives two values. Single address options
   (subnet mask, swap server, broadcast address, router solicitation, requested
