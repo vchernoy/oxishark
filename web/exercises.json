@@ -57,9 +57,9 @@
   },
   "tls": {
     "title": "TLS handshake",
-    "question": "Which server names are visible in the ClientHello messages?",
-    "hint": "Filter on ClientHello and inspect the server name extension.",
-    "explanation": "Frame 4 shows example.com and frame 21 shows www.example.org. Neither name reveals an encrypted request path.",
+    "question": "Which server names do the clients send? Who offers HTTP/2, and where can you see the server select it?",
+    "hint": "Compare ClientHello and ServerHello in each TCP stream. The ALPN value h2 means HTTP/2.",
+    "explanation": "Frame 4 names example.com. The client on port 42070 offers h2 and the TLS 1.2 server on port 443 selects it in frame 6. Frame 21 names www.example.org and offers only http/1.1. In TLS 1.3 the server’s ALPN response is encrypted, so frame 23 does not reveal its choice. Neither name reveals a request path.",
     "selections": [
       {
         "label": "ClientHello messages",
@@ -67,6 +67,28 @@
         "frames": [
           4,
           21
+        ]
+      },
+      {
+        "label": "HTTP/2 offers",
+        "filter": "tls.handshake.type == 1 && tls.handshake.extensions_alpn_str == \"h2\"",
+        "frames": [
+          4
+        ]
+      },
+      {
+        "label": "Visible HTTP/2 selections",
+        "filter": "tls.handshake.type == 2 && tls.handshake.extensions_alpn_str == \"h2\"",
+        "frames": [
+          6
+        ]
+      },
+      {
+        "label": "ServerHello messages",
+        "filter": "tls.handshake.type == 2",
+        "frames": [
+          6,
+          23
         ]
       }
     ]
