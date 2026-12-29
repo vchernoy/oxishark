@@ -725,9 +725,13 @@ main { flex-direction:column; }
 #follow-sequence table { width:100%; border-spacing:0; font-size:13px; font-variant-numeric:tabular-nums; }
 #follow-sequence caption { padding:6px; text-align:left; }
 #follow-sequence th, #follow-sequence td { padding:4px 8px; border-bottom:1px solid var(--edge); text-align:left; }
-#follow-sequence th { position:sticky; top:0; background:var(--surface); }
+#follow-sequence th { position:sticky; top:0; z-index:1; background:var(--surface); }
+/* Keep the packet target next to the analysis even when scrolled to the right. */
+#follow-sequence td:first-child { position:sticky; left:0; background:var(--surface); }
+#follow-sequence th:first-child { left:0; z-index:2; }
+#follow-sequence tr:focus-within td { box-shadow:inset 0 -2px var(--sea); }
 #follow-sequence td:nth-child(3) { text-align:center; white-space:nowrap; font-size:16px; }
-#follow-sequence button { min-width:3em; cursor:pointer; }
+#follow-sequence button { min-width:3em; min-height:var(--ctl); cursor:pointer; }
 .follow-row { cursor:pointer; margin:0 6px 0 0; padding:0 6px; font-size:12px; line-height:1.4; min-height:0; }
 .follow-row::before { content:"Follow"; }
 .follow-row:disabled { cursor:default; }
