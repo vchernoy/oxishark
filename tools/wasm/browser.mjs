@@ -27,7 +27,7 @@ import { checkTopicSearch } from "./docs-search.mjs";
 import { checkExports, checkScope, download } from "./export.mjs";
 import { checkCompletion } from "./completion.mjs";
 import { checkDetails } from "./details.mjs";
-import { checkReviewLimits, checkShareReview } from "./share-review.mjs";
+import { checkReviewEvidence, checkReviewLimits, checkShareReview } from "./share-review.mjs";
 import { checkSave, checkSaveCancel, checkSaveStorage } from "./save.mjs";
 import { checkComposition, checkContrast, checkLegend, chipFiltersMatchColors } from "./legend.mjs";
 import { checkScheme } from "./scheme.mjs";
@@ -848,6 +848,7 @@ async function checkPrivacy(browser, server) {
         }
         console.log("[standalone] verified the DNS quick start and JSON exports for pcap and pcapng");
       }
+      await checkReviewEvidence(page, openFile, setFilter);
       await openFile(page, file);
       if ((await totalRows(page)) !== 5 || /error/.test(await page.textContent("#status"))) fail("cannot parse local file", mode);
       if (standalone && (await storageInfo(page)).mode !== "memory") fail("standalone used OPFS");
