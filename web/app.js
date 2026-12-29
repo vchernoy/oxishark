@@ -52,6 +52,7 @@ import { setupCompletion } from "./complete.js";
 import { setupStats } from "./stats.js";
 import { setupFollow } from "./follow.mjs";
 import { setupEve } from "./eve-ui.mjs";
+import { classifySelection, MAX_LOG_FILES } from "./input-kind.mjs";
 import { setupLogs } from "./logs-ui.mjs";
 import { setupObjects } from "./objects-ui.mjs";
 
@@ -1030,8 +1031,11 @@ function workspace(active, lossMessage = "") {
   warning.textContent = lossMessage;
   warning.hidden = !warning.textContent;
   document.body.classList.toggle("viewer", active);
-  document.body.classList.remove("choosing");
-  $("open-more").setAttribute("aria-expanded", "false");
+  // A previous capture may finish while the next selection is still being
+  // sniffed. Keep its chooser (and eventual routing error) visible.
+  const choosing = active && inputPending;
+  document.body.classList.toggle("choosing", choosing);
+  $("open-more").setAttribute("aria-expanded", String(choosing));
   $("recover").hidden = true;
   closeWorkspaceMenus();
 }
@@ -1381,6 +1385,45 @@ function retire(w, forget = false) {
 // Share its cleanup so only the latest request can start a replacement (#1072).
 let captureRequest = 0;
 let retiring = Promise.resolve();
+// Header reads are independent of the active packet worker. Any newer choice,
+// a sample/stored capture, or dismissal invalidates an outstanding read.
+let inputRequest = 0, inputPending = false;
+function inputStatus(message, error = false) {
+  $("input-status").textContent = message;
+  $("input-status").className = error ? "err" : "";
+}
+
+function cancelInput() {
+  inputRequest++;
+  inputPending = false;
+  inputStatus("");
+}
+
+async function selectFiles(files, opener) {
+  const id = ++inputRequest;
+  const current = () => id === inputRequest;
+  const keep = $("keep").checked;
+  inputPending = true;
+  inputStatus("Checking file headers…");
+  const choice = await classifySelection(files, current);
+  if (!current() || !choice) return;
+  inputPending = false;
+  if (choice.error) {
+    inputStatus(choice.error, true);
+    return; // No active capture, filter, inspector, or retention state changed.
+  }
+  inputStatus("");
+  if (choice.kind === "capture") {
+    const file = choice.files[0];
+    open(file, file.name, keep);
+  } else if (choice.kind === "logs") {
+    eve.close();
+    logs.openFiles(choice.files, opener);
+  } else {
+    logs.close();
+    eve.openFile(choice.files[0], opener);
+  }
+}
 function retireCurrent(forget = false) {
   shareReview.reset();
   if (worker) {
@@ -1405,6 +1448,7 @@ async function purgeOnLoad() {
 
 /** Starts a fresh Worker and resets the page for a capture; `message` is the first thing the worker is told. */
 async function begin(message, what, lesson = null) {
+  cancelInput();
   eve.close();
   logs.close();
   exerciseJump = null;
@@ -1475,6 +1519,7 @@ function openStored(id, backend, name) {
 }
 
 async function closeCapture(forget) {
+  cancelInput();
   if (!worker) return;
   exercises.loading(null);
   exerciseJump = null;
@@ -1530,7 +1575,7 @@ $("open-more").addEventListener("click", () => {
     closeWorkspaceMenus();
     showHelp(false);
     $("pick").focus();
-  }
+  } else cancelInput();
 });
 document.addEventListener("keydown", ev => {
   if (ev.defaultPrevented || ev.isComposing || ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey) return;
@@ -1556,17 +1601,41 @@ document.addEventListener("keydown", ev => {
     showHelp(false);
     $("help-toggle").focus();
   } else if (document.body.classList.contains("choosing")) {
+    cancelInput();
     document.body.classList.remove("choosing");
     $("open-more").setAttribute("aria-expanded", "false");
     $("open-more").focus();
+  } else if (inputPending) {
+    cancelInput();
+    $("pick").focus();
   }
 });
-function pick() {
+let pickOpener = $("pick");
+function pick(event) {
+  cancelInput();
+  pickOpener = event.currentTarget;
   $("file").value = "";
   $("file").click();
 }
 $("pick").addEventListener("click", pick);
 $("recover").addEventListener("click", pick);
+const folder = $("input-folder");
+if ("webkitdirectory" in folder) {
+  $("open-folder").hidden = $("folder-help").hidden = false;
+  $("open-folder").addEventListener("click", () => {
+    cancelInput();
+    folder.value = "";
+    folder.click();
+  });
+  folder.addEventListener("change", () => {
+    cancelInput();
+    eve.close();
+    // The existing folder reader validates count, aggregate size and nested
+    // paths before reading files. It snapshots before the input is reset.
+    logs.openFolder(folder.files, $("open-folder"));
+    folder.value = "";
+  });
+}
 const zone = $("dropzone");
 for (const type of ["dragover", "drop"]) document.addEventListener(type, ev => {
   if (ev.dataTransfer?.types.includes("Files")) ev.preventDefault();
@@ -1583,17 +1652,23 @@ zone.addEventListener("dragleave", ev => {
 zone.addEventListener("drop", ev => {
   ev.preventDefault();
   zone.classList.remove("drag");
-  const files = ev.dataTransfer?.files;
-  if (files?.length !== 1) {
-    status("Drop one capture file at a time.", true);
-    return;
+  const items = ev.dataTransfer?.items;
+  // Do not accidentally enumerate a dropped directory or interpret it as a
+  // single empty file. Folder opening is an explicit, separately checked path.
+  for (let i = 0; i < Math.min(items?.length ?? 0, MAX_LOG_FILES); i++) {
+    if (items[i]?.webkitGetAsEntry?.()?.isDirectory) {
+      cancelInput();
+      inputStatus("Drop files, not folders. Use Open Zeek folder when available.", true);
+      return;
+    }
   }
-  open(files[0], files[0].name, $("keep").checked);
+  void selectFiles(ev.dataTransfer?.files ?? [], $("pick"));
 });
 
 $("file").addEventListener("change", (ev) => {
-  const file = ev.target.files[0];
-  if (file) open(file, file.name, $("keep").checked);
+  if (ev.target.files.length) void selectFiles(ev.target.files, pickOpener);
+  ev.target.value = "";
+  pickOpener = $("pick");
 });
 
 let exerciseJump = null;

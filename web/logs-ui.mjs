@@ -1,3 +1,5 @@
+import { MAX_LOG_FILES, LOG_LIMITS, logSizeError } from "./input-kind.mjs";
+
 // One disposable worker per selection. No capture session, storage or packet
 // selection is shared with this dialog, even when opened over an active capture.
 export function setupLogs($, workerURL) {
@@ -11,6 +13,7 @@ export function setupLogs($, workerURL) {
   const field = $("logs-field");
   let active = null;
   let request = 0;
+  let returnFocus = null;
 
   function clear() {
     active?.worker?.terminate();
@@ -21,9 +24,22 @@ export function setupLogs($, workerURL) {
     for (const id of ["logs-picker", "logs-field", "logs-head", "logs-body", "logs-fields", "logs-count"]) $(id).replaceChildren();
   }
 
-  function close() {
+  function show(opener) {
+    returnFocus = opener;
+    if (!dialog.open) dialog.showModal();
+  }
+
+  function restoreFocus() {
+    const opener = returnFocus;
+    returnFocus = null;
+    if (opener?.getClientRects().length) opener.focus({ preventScroll: true });
+  }
+
+  function close(restore = false) {
     clear();
+    if (!restore) returnFocus = null;
     dialog.close();
+    if (restore) restoreFocus();
   }
 
   function fail(job, message) {
@@ -115,25 +131,24 @@ export function setupLogs($, workerURL) {
     }
   }
 
-  async function open(source) {
+  async function open(source, fromFolder = source === folder) {
     // A directory input can enumerate a whole tree. Bound the snapshot before
     // resetting both pickers, then validate every path before reading any bytes.
-    const limits = "Select up to 16 logs, 8 MiB each and 16 MiB total.";
     const count = source.files.length;
-    if (!count || count > 16) {
+    if (!count || count > MAX_LOG_FILES) {
       clear();
-      status.textContent = count ? limits : "No files found. Use Choose logs to select individual files.";
+      status.textContent = count ? LOG_LIMITS : "No files found. Use Choose logs to select individual files.";
       return;
     }
     const files = Array.from(source.files);
     clear();
-    const limit = 8 * 1024 * 1024;
-    const total = files.reduce((sum, file) => sum + file.size, 0);
-    if (total > 2 * limit || files.some((file) => file.size > limit)) {
-      status.textContent = limits;
+    const sizeError = logSizeError(files);
+    if (sizeError) {
+      status.textContent = sizeError;
       return;
     }
-    if (source === folder) {
+    const total = files.reduce((sum, file) => sum + file.size, 0);
+    if (fromFolder) {
       const root = files[0].webkitRelativePath?.split("/")[0];
       if (!root || files.some(file => file.webkitRelativePath !== root + "/" + file.name)) {
         status.textContent = "Select a folder without nested files or use Choose logs to select individual files.";
@@ -165,9 +180,13 @@ export function setupLogs($, workerURL) {
     }
   }
 
-  $("open-logs").addEventListener("click", () => dialog.showModal());
-  $("logs-close").addEventListener("click", close);
-  dialog.addEventListener("close", () => { if (!dialog.open) clear(); });
+  $("logs-close").addEventListener("click", () => close(true));
+  dialog.addEventListener("close", () => {
+    if (!dialog.open) {
+      clear();
+      restoreFocus();
+    }
+  });
   $("logs-choose").addEventListener("click", () => input.click());
   input.addEventListener("change", () => { if (input.files.length) open(input); });
   if ("webkitdirectory" in folder) {
@@ -192,5 +211,9 @@ export function setupLogs($, workerURL) {
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 60000);
   });
-  return { close };
+  return {
+    close,
+    openFiles(files, opener) { show(opener); void open({ files }); },
+    openFolder(files, opener) { show(opener); void open({ files }, true); },
+  };
 }

@@ -1,3 +1,4 @@
+import { checkInputRouting } from "./input-routing.mjs";
 // Headless Chromium check of web/: open files through the page, then compare what the page shows with
 // the CLI: the first rows of the (virtual) table, display filters (`oxishark -Y`), invalid filters,
 // scrolling, column resizing and a large file with a filter changed mid-scan; then the browser storage
@@ -914,7 +915,10 @@ async function checkSaveFallbacks(browser, base) {
 const server = await serve(0);
 const browser = await chromium.launch();
 try {
-  if (examples) await checkWorkspace(browser, server, root, shotDir);
+  if (examples) {
+    await checkWorkspace(browser, server, root, shotDir);
+    await checkInputRouting(browser, `http://127.0.0.1:${server.address().port}/`, root);
+  }
   for (const c of cases) {
     const page = await browser.newPage({ viewport: { width: 1280, height: 700 }, deviceScaleFactor: 1 });
     await page.addInitScript(() => localStorage.setItem("oxishark.preset", "all"));

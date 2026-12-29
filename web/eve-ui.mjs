@@ -12,7 +12,7 @@ export function setupEve($) {
   const kind = $("eve-kind");
   const count = $("eve-count");
   const prev = $("eve-prev"), next = $("eve-next");
-  let active, request = 0;
+  let active, request = 0, returnFocus = null;
 
   function clear() {
     active?.worker?.terminate();
@@ -23,9 +23,22 @@ export function setupEve($) {
     body.replaceChildren();
   }
 
-  function close() {
+  function show(opener) {
+    returnFocus = opener;
+    if (!dialog.open) dialog.showModal();
+  }
+
+  function restoreFocus() {
+    const opener = returnFocus;
+    returnFocus = null;
+    if (opener?.getClientRects().length) opener.focus({ preventScroll: true });
+  }
+
+  function close(restore = false) {
     clear();
+    if (!restore) returnFocus = null;
     dialog.close();
+    if (restore) restoreFocus();
   }
 
   function page(offset, refresh = false) {
@@ -87,8 +100,7 @@ export function setupEve($) {
     status.textContent = message;
   }
 
-  input.addEventListener("change", async () => {
-    const file = input.files[0];
+  async function open(file) {
     if (!file) return;
     clear();
     if (!file.size || file.size > MAX_EVE_BYTES) {
@@ -109,11 +121,16 @@ export function setupEve($) {
     } catch {
       fail(job, "Could not read EVE file.");
     }
-  });
-  $("open-eve").addEventListener("click", () => dialog.showModal());
+  }
+  input.addEventListener("change", () => { void open(input.files[0]); });
   $("eve-choose").addEventListener("click", () => input.click());
-  $("eve-close").addEventListener("click", close);
-  dialog.addEventListener("close", () => { if (!dialog.open) clear(); });
+  $("eve-close").addEventListener("click", () => close(true));
+  dialog.addEventListener("close", () => {
+    if (!dialog.open) {
+      clear();
+      restoreFocus();
+    }
+  });
   function find() {
     active.view.query = query.value;
     active.view.kind = kind.value;
@@ -126,5 +143,5 @@ export function setupEve($) {
   });
   prev.addEventListener("click", () => page(active.offset - 25));
   next.addEventListener("click", () => page(active.end));
-  return { close };
+  return { close, openFile(file, opener) { show(opener); void open(file); } };
 }

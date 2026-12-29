@@ -1,3 +1,4 @@
+import { checkInputRouting } from "./input-routing.mjs";
 // Headless WebKit check of "keep for next visit" (issue #120): pick a capture, keep it, reload, reopen it
 // from the "reopen" offer and from the stored list, and compare what the page shows with `oxishark table`.
 // Runs in three browser contexts, because WebKit differs from Chromium here:
@@ -197,6 +198,7 @@ try {
   await checkExercises(browser, base, root);
   await checkScope(browser, base);
   await checkMobile(browser, base);
+  await checkInputRouting(browser, base, root);
   await standalone();
   const probe = await browser.newContext(); // does this WebKit give an ephemeral context OPFS at all?
   const pp = await probe.newPage();
