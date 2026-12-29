@@ -1848,6 +1848,22 @@ measured. This is not a full OpenVPN dissector: frame 155's observed
 require further layout evidence. Later reads and other opcodes are
 outside this change.
 
+To distinguish possible control-message layouts, the same reference-only
+diagnostic additionally generates 127 artificial cases on separate UDP
+source ports. It varies byte 37 of frame 155's payload (the observed
+array-length location) and independently byte 9 after the session ID.
+Complete-wire cuts and snapshots use the same prefixes. Additional controls
+have an explicit count, packet-ID array and tail, with and without a
+proposed 20-byte authentication prefix and replay ID/time. These are byte
+controls, not authenticated or valid-message claims. The requested field
+names (`openvpn.hmac`, `openvpn.mpidarraylength`, `openvpn.mpidarrayelement`,
+`openvpn.rsessionid`, `openvpn.mpid`) are from the public
+[OpenVPN display-filter reference](https://www.wireshark.org/docs/dfref/o/openvpn.html).
+The diagnostic prints the exact field cells (including empty cells) and
+separate malformed/short selections for every case, or reports unavailable
+evidence. This extends the experiment, not the implementation or agreement
+gate; actual results must be observed before choosing a layout rule.
+
 ## Display filters (`-Y`, tshark 4.2.2, found by `tools/oracle/filters.py`)
 
 Language and evaluator: `crates/oxishark-filter` (the reference evaluator walks the tree over a fully

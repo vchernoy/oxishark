@@ -284,3 +284,122 @@ class OpenVpnReferenceEvidence(unittest.TestCase):
             ):
                 openvpn_evidence.boundary_evidence(env)
             self.assertFalse(any("artificial matrix:" in c.args[0] for c in printed.call_args_list))
+
+    def test_control_layout_capture_preserves_case_bytes_and_lengths(self):
+        data, rows = openvpn_evidence.control_layout_capture()
+        self.assertEqual(len(rows), 127)
+        self.assertEqual(len(set(rows)), len(rows))
+        self.assertLess(len(data), 24 * 1024)
+        self.assertEqual(data[:4], b"\xd4\xc3\xb2\xa1")
+        original = openvpn_evidence.TEMPLATES[0]
+        offset = 24
+        whole = {}
+        for i, (name, captured, reported) in enumerate(rows):
+            with self.subTest(frame=i + 1, case=name):
+                cap, wire = struct.unpack_from("<II", data, offset + 8)
+                self.assertEqual((cap, wire), (62 + captured, 62 + reported))
+                frame = data[offset + 16 : offset + 16 + cap]
+                self.assertEqual(frame[12:14], b"\x86\xdd")
+                self.assertEqual(struct.unpack_from(">H", frame, 18)[0], 8 + reported)
+                self.assertEqual(
+                    struct.unpack_from(">HHH", frame, 54), (31000 + i, 1194, 8 + reported)
+                )
+                count = int(name.split("=")[-1])
+                if name.startswith("edge-"):
+                    expected = bytearray(original)
+                    expected[37] = count
+                    if name.startswith("edge-byte9="):
+                        expected[9] = int(name.split("=")[1].split("-")[0])
+                else:
+                    expected = bytearray(original[:9])
+                    if name.startswith("auth-"):
+                        expected.extend(bytes(range(20)) + b"\x00\x00\x00\x01\x65\x53\xf1\x00")
+                    expected.append(count)
+                    for n in range(1, count + 1):
+                        expected.extend(n.to_bytes(4, "big"))
+                    if count:
+                        expected.extend(bytes(range(1, 9)))
+                    expected.extend(b"\x00\x00\x00\x03")
+                self.assertEqual(frame[62:], expected[:captured])
+                self.assertIn(reported, (captured, len(expected)))
+                whole[name] = len(expected)
+                offset += cap + 16
+        self.assertEqual(offset, len(data))
+        self.assertEqual(len(whole), 27)
+        for name, length in whole.items():
+            self.assertIn((name, length, length), rows)
+        self.assertIn(("edge-count37=60", 37, 76), rows)
+        self.assertIn(("edge-count37=60", 37, 37), rows)
+        self.assertIn(("edge-count37=255", 74, 76), rows)
+        self.assertIn(("plain-shape-count=1", 26, 26), rows)
+        self.assertIn(("auth-shape-count=1", 54, 54), rows)
+
+    @staticmethod
+    def layout_output(count):
+        return b"".join(b"%d\t0102\t1\t2\t\t4\n" % frame for frame in range(1, count + 1))
+
+    def test_layout_rows_require_all_ordered_cells(self):
+        raw = self.layout_output(3)
+        self.assertEqual(
+            openvpn_evidence.layout_rows(raw, 3), [[b"0102", b"1", b"2", b"", b"4"]] * 3
+        )
+        for bad in (
+            raw.replace(b"\n2\t", b"\n1\t", 1),
+            raw.replace(b"1\t", b"2\t", 1),
+            self.layout_output(2),
+            self.layout_output(4),
+            b"1\t\t\t\t\n",
+            b"1\t" + b"a" * openvpn_evidence.OUTPUT_LIMIT + b"\t\t\t\t\n",
+        ):
+            with self.subTest(bad=bad[:100]), self.assertRaises(ValueError):
+                openvpn_evidence.layout_rows(bad, 3 if len(bad.splitlines()) != 1 else 1)
+
+    def test_layout_evidence_joins_explicit_field_and_exception_queries(self):
+        data, cases = openvpn_evidence.control_layout_capture()
+        env = {"OXISHARK_COMPAT": "4.6.4", "LC_ALL": "C", "TZ": "UTC"}
+        with (
+            patch.object(
+                openvpn_evidence,
+                "reference_output",
+                side_effect=[self.layout_output(len(cases)), b"2\n", b"3\n"],
+            ) as command,
+            patch("builtins.print") as printed,
+        ):
+            openvpn_evidence.control_layout_evidence(env)
+        self.assertEqual(command.call_count, 3)
+        self.assertEqual(
+            command.call_args_list[0].args[2],
+            [
+                "-Tfields",
+                "-E",
+                "occurrence=a",
+                *[arg for field in openvpn_evidence.LAYOUT_FIELDS for arg in ("-e", field)],
+            ],
+        )
+        self.assertEqual(
+            command.call_args_list[1].args[2], ["-Y", "_ws.malformed", "-Tfields", "-eframe.number"]
+        )
+        self.assertEqual(
+            command.call_args_list[2].args[2], ["-Y", "_ws.short", "-Tfields", "-eframe.number"]
+        )
+        for call in command.call_args_list:
+            self.assertEqual(call.args[:2], (data, env))
+        lines = [call.args[0] for call in printed.call_args_list]
+        self.assertEqual(len(lines), 2 + len(cases))
+        self.assertTrue(lines[2].endswith("0 0 b'0102' b'1' b'2' b'' b'4'"))
+        self.assertTrue(lines[3].endswith("1 0 b'0102' b'1' b'2' b'' b'4'"))
+        self.assertTrue(lines[4].endswith("0 1 b'0102' b'1' b'2' b'' b'4'"))
+
+    def test_layout_unavailable_does_not_invent_reference_rows(self):
+        env = {"OXISHARK_COMPAT": "4.6.4"}
+        raw = self.layout_output(127)
+        for values in ((None,), (b"invalid",), (raw, None), (raw, b"", None), (raw, b"128\n")):
+            with (
+                self.subTest(values=tuple(None if v is None else len(v) for v in values)),
+                patch.object(openvpn_evidence, "reference_output", side_effect=values),
+                patch("builtins.print") as printed,
+            ):
+                openvpn_evidence.control_layout_evidence(env)
+            self.assertFalse(
+                any("control layout matrix:" in c.args[0] for c in printed.call_args_list)
+            )
