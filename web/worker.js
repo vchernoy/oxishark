@@ -18,17 +18,20 @@
 //               {type:"rows", id, indices, colors, ver} | {type:"close", forget} | {type:"stats", ...} | {type:"stats-cancel"} | {type:"stats-notices", ...} |
 //               {type:"follow", ...} | {type:"follow-text", ...} | {type:"follow-download", ...} | {type:"follow-cancel"} (worker-follow.js)
 //               {type:"objects", ...} | {type:"objects-cancel"} | {type:"objects-file", ...} | {type:"objects-zip", ...} (worker-objects.js)
+// Log-only worker: logs-open (bytes, sizes) → logs-ready (schemas), logs-page → logs-page.
 // Messages out: progress, opened, scan, filter-error, rows, closed, error, save-progress, saved, save-error, save-size,
 //               layout-set, rules-set, rules-checked, rule-counts (see handlers below).
 import wasm from "./pkg/oxishark_wasm_bg.wasm";
-import { initSync, Session, check_filters, filter_fields } from "./pkg/oxishark_wasm.js";
+import { initSync, Session, check_filters, filter_fields, inspect_logs } from "./pkg/oxishark_wasm.js";
 import { FORMAT, readableFormat, evict, forgetCapture, idbDelete, idbGet, idbList, idbPut, listCaptures, manifestName, openDir, openSaveDir, purgeSaves, purgeStale, readManifest, saveName, spoolName, writeManifest } from "./store.js";
 import { inflate, compression } from "./compression.mjs";
+import { logPages } from "./log-pages.mjs";
 import { createStats } from "./worker-stats.js";
 import { createFollow } from "./worker-follow.js";
 import { createObjects } from "./worker-objects.js";
 import { createNames } from "./names-worker.js";
 import { CHIPS } from "./legend.mjs";
+import { inspectSelection } from "./share-review.mjs";
 
 const SLICE = 4 * 1024 * 1024;
 // Memory mode: the captured bytes of every frame (about the size of the file) plus ~40 bytes of
@@ -569,6 +572,29 @@ async function discardSink(sink) {
   await sink.dir.removeEntry(sink.name).catch(() => {});
 }
 
+let reviewId = null;
+async function review({ id, indices }) {
+  const mine = session;
+  reviewId = id;
+  const current = () => reviewId === id && session === mine;
+  const empty = new Uint8Array();
+  function read(offset, length) {
+    if (mode !== "opfs") return empty;
+    readSpool(offset, length);
+    return readBuf.subarray(0, length);
+  }
+  let result = null;
+  try {
+    result = await inspectSelection(indices, mine, read, yieldToMessages, current);
+  } catch {
+    // Keep capture text and any parser diagnostics out of the reply.
+  }
+  if (current()) {
+    reviewId = null;
+    self.postMessage({ type: "review-result", id, result });
+  }
+}
+
 /**
  * Saves the frames that pass `filter` ("" = all) as `format`. The Wasm session reads the frames back
  * (from the spool in OPFS mode) and returns the output a step at a time; each piece is appended to
@@ -676,9 +702,16 @@ function localSlices(port, size) {
   };
 }
 
+// The log dialog owns a separate instance of this worker and terminates it on close.
+let logs = null;
 self.onmessage = async ({ data }) => {
   try {
-    if (data.type === "open") {
+    if (data.type === "logs-open") {
+      logs = logPages(data.bytes, data.sizes, inspect_logs);
+      self.postMessage({ type: "logs-ready", logs: logs.logs });
+    } else if (data.type === "logs-page") {
+      self.postMessage({ type: "logs-page", id: data.id, ...logs.page(data) });
+    } else if (data.type === "open") {
       useSummary = data.summary !== false;
       const file = data.port ? localSlices(data.port, data.size) : data.blob;
       try {
@@ -698,10 +731,13 @@ self.onmessage = async ({ data }) => {
     else if (data.type === "filter") await filter(data.id, data.text);
     else if (data.type === "layout" && session) {
       const result = JSON.parse(session.set_columns(data.columns));
-      self.postMessage({ type: "layout-set", id: data.id, result, timeOk: session.set_time_format(data.time), digits: session.time_digits() });
+      const timeOk = result.ok && session.set_time_format(data.time);
+      self.postMessage({ type: "layout-set", id: data.id, result, timeOk, digits: session.time_digits() });
     }
     else if (data.type === "rules-check") self.postMessage({ type: "rules-checked", id: data.id, results: JSON.parse(check_filters(data.text)) });
     else if (data.type === "rules") setRules(data.id, data.text, data.enabled);
+    else if (data.type === "review") await review(data);
+    else if (data.type === "review-cancel") { if (data.id === reviewId) reviewId = null; }
     else if (data.type === "save" && session) await save(data.id, data.format, data.filter, data.expected);
     else if (data.type === "save-cancel") { if (saving) saving.cancel = true; }
     else if (data.type === "save-size" && session) {
@@ -734,7 +770,8 @@ self.onmessage = async ({ data }) => {
       const { json, colors } = rowsOf(data.indices, data.colors);
       // Only viewport rows need timing provenance. Exports keep the raw cells.
       const timed = data.id >= 0 ? Uint8Array.from(data.indices, i => Number(session.has_timestamp(i))) : null;
-      self.postMessage({ type: "rows", id: data.id, indices: data.indices, json, colors, timed, ver: data.ver });
+      const epochs = data.id >= 0 && data.needEpoch ? Array.from(data.indices, i => session.reference_epoch(i)) : null;
+      self.postMessage({ type: "rows", id: data.id, indices: data.indices, json, colors, timed, epochs, ver: data.ver });
     }
   } catch (e) {
     self.postMessage({ type: "error", message: String(e?.message ?? e) });

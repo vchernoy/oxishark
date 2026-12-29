@@ -27,7 +27,8 @@ def build_line(commit: str, build: str) -> str:
         sys.exit(f"not a commit: {commit!r}")
     url = f"https://github.com/vchernoy/oxishark/commit/{commit}"
     return (
-        f'<span class="build">OxiShark {version}{number}, '
+        f'<span class="build" data-version="{version}" data-revision="{commit}">'
+        f"OxiShark {version}{number}, "
         f'commit <a href="{url}">{commit[:12]}</a></span>'
     )
 
@@ -67,6 +68,9 @@ def main() -> None:
         )
 
     template = pathlib.Path(__file__).with_name("sw.js").read_text(encoding="utf-8")
+    # Keep offline navigation in sync with the questions bundled in the app.
+    catalog = json.loads((REPO / "web/exercises.json").read_text(encoding="utf-8"))
+    template = f"const exerciseIds = {json.dumps(sorted(catalog))};\n" + template
     paths = [path.split("?")[0] for path in assets]
     version = hashlib.sha256((sums(paths) + template).encode()).hexdigest()
     header = f'const version = "{version}", assets = {json.dumps(assets)};\n'

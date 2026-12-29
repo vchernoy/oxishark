@@ -11,7 +11,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { serve } from "./serve.mjs";
 
 const root = resolve(fileURLToPath(import.meta.url), "../../..");
@@ -108,6 +108,7 @@ async function checkInspector(page) {
   assert.equal(await page.textContent("#follow-stream"), "Follow UDP stream");
   await page.click("#follow-stream");
   await compareModes(page, multi, "udp", `${udp[1]}:${udp[2]},${udp[3]}:${udp[4]}`, "varied.pcap, inspector, UDP");
+  assert.ok(await page.isHidden("#follow-toggle"));
   await page.click("#follow-filter");
   const filter = await page.inputValue("#filter");
   const n = count(multi, filter);
@@ -152,10 +153,71 @@ async function checkRows(page) {
     } else {
       const [, a, b] = label.match(/TCP stream (\S+) ⇄ (\S+)$/);
       await compareModes(page, file, "tcp", `${a},${b}`, `httppipe.pcap, ${tab} row`);
+      assert.ok(await page.isHidden("#follow-toggle"));
     }
     await closeDialog(page);
   }
   await page.click("#tab-packets");
+}
+
+async function sequenceRows(page) {
+  await page.waitForSelector("#follow-toggle");
+  await page.locator("#follow-toggle").press("Enter");
+  await page.waitForSelector("#follow-sequence tbody tr");
+  assert.ok(await page.isDisabled("#follow-download"));
+  return page.$$eval("#follow-sequence tbody tr", (rows) =>
+    rows.map((r) => Array.from(r.cells, (c) => c.textContent)));
+}
+
+async function checkSequence(page) {
+  async function fromPacket(file, frame) {
+    await open(page, join(root, "web/examples", file));
+    await inspect(page, frame);
+    await page.click("#follow-stream");
+    return sequenceRows(page);
+  }
+
+  const tcp = await fromPacket("retransmission.pcap", 14);
+  assert.equal(tcp.length, 23);
+  assert.deepEqual(tcp[0].slice(0, 5), ["1", "0.000000000", "0 ⟶ 1", "SYN", "0"]);
+  assert.deepEqual(tcp[1].slice(0, 5), ["2", "0.020000000", "0 ⟵ 1", "SYN ACK", "0"]);
+  // Three repeats of frame 10, then frame 18 repeats the ACK from frame 15.
+  const duplicates = tcp.filter((row) => row[5].includes("Duplicate ACK"));
+  assert.deepEqual(duplicates.map((row) => Number(row[0])), [11, 12, 13, 18]);
+  for (const n of [14, 19]) assert.match(tcp[n - 1][5], /retransmission/i);
+  const links = page.locator("#follow-sequence button");
+  await links.first().focus();
+  for (const [key, frame] of [["ArrowUp", 1], ["End", 23], ["ArrowDown", 23], ["Home", 1],
+    ["ArrowDown", 2], ["End", 23], ["ArrowUp", 22], ["ArrowUp", 21], ["ArrowUp", 20], ["ArrowUp", 19]]) {
+    await page.keyboard.press(key);
+    assert.equal(await page.evaluate(() => document.activeElement.textContent), String(frame));
+  }
+  assert.deepEqual(await links.evaluateAll(els => els.filter(e => e.tabIndex === 0).map(e => e.textContent)), ["19"]);
+  await page.keyboard.press("Enter");
+  assert.equal(await page.inputValue("#filter"), "frame.number == 19");
+  assert.ok(!(await page.isVisible("#follow")));
+
+  const split = await fromPacket("reassembly.pcap", 4);
+  assert.deepEqual([4, 5, 7, 18, 19, 21].map((n) => split[n - 1][4]), ["38", "24", "41", "55", "51", "381"]);
+  for (const n of [7, 21]) assert.match(split[n - 1][5], /HTTP request/);
+  await closeDialog(page);
+
+  const fin = await fromPacket("teardown.pcap", 15);
+  assert.deepEqual(fin.map((r) => Number(r[0])), Array.from({ length: 12 }, (_, i) => i + 11));
+  assert.deepEqual(fin.filter((r) => r[3].includes("FIN")).map((r) => [r[0], r[2]]),
+    [["15", "0 ⟶ 1"], ["21", "0 ⟵ 1"]]);
+  await closeDialog(page);
+  await page.fill("#filter", "");
+  await page.press("#filter", "Escape");
+  await page.waitForFunction(() => !document.querySelector("#displayed").textContent.startsWith("1 of"));
+  await inspect(page, 29);
+  await page.click("#follow-stream");
+  const reset = await sequenceRows(page);
+  assert.deepEqual(reset.map((r) => Number(r[0])), [23, 24, 25, 26, 27, 28, 29, 30, 31]);
+  assert.deepEqual(reset.filter((r) => r[3].includes("RST")).map((r) => r[0]), ["29", "31"]);
+  await closeDialog(page);
+  await page.fill("#filter", "");
+  await page.press("#filter", "Escape");
 }
 
 /** Two rows on the same ports: different numbered streams, and a timer split within one stream. */
@@ -196,6 +258,12 @@ async function checkSamePorts(page) {
           assert.ok(!text.includes("aaaaaaaaaa"), text);
         }
         assert.equal(await downloaded(page), text);
+        const segments = await sequenceRows(page);
+        const first = selector.includes("1..8");
+        assert.deepEqual(segments.map((r) => Number(r[0])), first ? [1, 2, 3, 4, 5, 6, 7, 8] : [9]);
+        assert.equal((await page.textContent("#follow-sequence caption")).includes("midstream"), !first);
+        await page.click("#follow-toggle");
+        assert.equal(await shown(page, "ascii"), text);
       } else {
         await compareModes(page, file, "tcp", scope.stream, `${capture} reused ports`, scope.suffix);
       }
@@ -255,6 +323,46 @@ async function checkFilteredConnections(page) {
   console.log(`[${browserName}] filtered connection across two TCP streams is unavailable; a single-stream row still follows`);
 }
 
+async function checkOfflineSequence(browser) {
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, offline: true });
+  const requests = [];
+  page.on("request", r => { if (/^https?:/.test(r.url())) requests.push(r.url()); });
+  page.on("pageerror", (e) => fail("page error", String(e)));
+  try {
+    await page.goto(pathToFileURL(join(root, "web/pkg/oxishark.html")).href);
+    await open(page, join(root, "web/examples/retransmission.pcap"));
+    await inspect(page, 14);
+    await page.tap("#follow-stream");
+    await page.tap("#follow-toggle");
+    const link = page.getByRole("button", { name: "Filter to frame 19", exact: true });
+    await link.waitFor();
+    // Scroll both axes before testing visibility. Playwright's tap can auto-scroll.
+    await link.evaluate(button => {
+      button.scrollIntoView({ block: "center" });
+      const box = document.getElementById("follow-sequence");
+      box.scrollLeft = box.scrollWidth;
+    });
+    const visible = await link.evaluate(button => {
+      const rect = button.getBoundingClientRect();
+      const box = document.getElementById("follow-sequence");
+      const bounds = box.getBoundingClientRect();
+      const header = box.querySelector("th").getBoundingClientRect();
+      const analysis = button.closest("tr").lastElementChild;
+      return box.scrollLeft > 0 && rect.left >= bounds.left && rect.top >= header.bottom &&
+        rect.bottom <= bounds.bottom && analysis.getBoundingClientRect().right <= bounds.right + 1 &&
+        /retransmission/i.test(analysis.textContent) &&
+        document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2) === button;
+    });
+    assert.ok(visible, "frame 19 remains tappable beside its retransmission hint");
+    await link.tap();
+    assert.equal(await page.inputValue("#filter"), "frame.number == 19");
+    assert.ok(!(await page.isVisible("#follow")));
+    assert.deepEqual(requests, []);
+  } finally {
+    await page.close();
+  }
+}
+
 async function checkPhone(browser) {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   page.on("pageerror", (e) => fail("page error", String(e)));
@@ -290,11 +398,13 @@ try {
   page.on("pageerror", (e) => fail("page error", String(e)));
   await page.goto(base);
   await checkInspector(page);
+  await checkSequence(page);
   await checkRows(page);
   await checkSamePorts(page);
   await checkFilteredConnections(page);
   await page.close();
   await checkPhone(browser);
+  await checkOfflineSequence(browser);
 } finally {
   await browser.close();
   server.close();

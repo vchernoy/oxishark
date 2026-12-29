@@ -55,7 +55,12 @@ pub(super) fn message(d: &[u8], reported: usize, context: (bool, bool), f: &mut 
         }
     }
     match kind {
-        0 | 8 | 13..=18 => identifiers(d, f),
+        0 | 8 | 13..=18 => {
+            identifiers(d, f);
+            if !quoted {
+                f.note_echo(d.get(8..).unwrap_or_default());
+            }
+        }
         _ => {}
     }
     match kind {
@@ -397,6 +402,9 @@ pub(super) fn message_v6(d: &[u8], reported: usize, context: (bool, bool), f: &m
         }
     }
     if matches!(kind, 128 | 129) {
+        if !quoted {
+            f.note_echo(d.get(8..).unwrap_or_default());
+        }
         if let Some(id) = be16(d, 4) {
             f.set_text("icmpv6.echo.identifier", || format!("0x{id:04x}"));
         }

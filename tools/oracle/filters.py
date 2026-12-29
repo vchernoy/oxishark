@@ -839,6 +839,16 @@ def link_exceptions():
     print("SLL, SLL2 and Radiotap: exact malformed and short selections with both evaluators")
 
 
+# Missing from oxishark on edge_seed100.pcap, by TShark version (#726).
+# See docs/tshark-behaviour.md. A fix can remove a miss but cannot trade it for another.
+EDGE_MISSING = {
+    "4.6.4": {
+        "_ws.malformed": {120, 155, 160, 162, 179, 182},
+        "_ws.short": {178},
+    },
+}
+
+
 def capture_exceptions():
     """Use the default reassembly settings and original frame numbers from #726."""
     env = our_env()
@@ -868,7 +878,16 @@ def capture_exceptions():
             # The edge corpus still has open dissector gaps. Keep its frame lists visible
             # outside the fixed metric. DNS over TCP must agree exactly, including order.
             if name == "edge_seed100.pcap":
-                print(f"Open comparison {detail}")
+                version = env["OXISHARK_COMPAT"]
+                print(f"Open comparison {detail} (tshark {version})")
+                if version in EDGE_MISSING:
+                    new = sorted(set(missing) - EDGE_MISSING[version][expr])
+                    if new or extra:
+                        FAILURES.append(
+                            f"{label} (tshark {version}): new missing {new}, extra {extra}"
+                        )
+                    continue
+                # Keep the targeted checks on releases without a measured baseline.
                 controls = {79, 83, 85, 87, 89, 91, 99}
                 if any(676 <= frame <= 682 for frame in missing + extra):
                     FAILURES.append(f"{label}: TCP SACK truncation boundary differs")

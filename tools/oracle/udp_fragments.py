@@ -107,11 +107,39 @@ def check_v6():
             if actual != expected:
                 raise SystemExit(f"IPv6 UDP statistics differ for {name}, defragment={pref}")
             total += 1
+            # The protocol hierarchy follows the same defragmentation (#659, #800).
+            for tree in ("io,phs", "io,phs,udp"):
+                args = ["-n", "-q", "-r", "-", "-z", tree]
+                if pref:
+                    args.extend(["-o", f"ipv6.defragment:{pref}"])
+                expected = subprocess.check_output(["tshark", *args], input=data)
+                actual = subprocess.check_output([CLI, *args], input=data, env=env)
+                if actual != expected:
+                    raise SystemExit(f"IPv6 {tree} differs for {name}, defragment={pref}")
+                total += 1
     print(f"IPv6 UDP statistics: {total} exact comparisons on {env['OXISHARK_COMPAT']}")
+
+
+def check_empty_v4():
+    """An IPv4 fragment with no captured byte after its header shows nothing under `ip`."""
+    env = tshark_table.our_env()
+    total = 0
+    for offset in (0, 8):
+        for more in (True, False):
+            frames = [m.fragment(b"A" * 16, offset, more, 0x42, total=36, cut=34)]
+            data = m.pcap(frames)
+            args = ["-n", "-q", "-r", "-", "-z", "io,phs", "-z", "io,phs,udp"]
+            expected = subprocess.check_output(["tshark", *args], input=data)
+            actual = subprocess.check_output([CLI, *args], input=data, env=env)
+            if actual != expected:
+                raise SystemExit(f"IPv4 empty fragment differs: offset {offset}, more {more}")
+            total += 1
+    print(f"IPv4 empty fragments: {total} exact comparisons on {env['OXISHARK_COMPAT']}")
 
 
 def check():
     check_v6()
+    check_empty_v4()
     short_headers()
     env = tshark_table.our_env()
     total = 0
@@ -140,6 +168,17 @@ def check():
             actual = subprocess.check_output([CLI, *args], input=data, env=env)
             if actual != expected:
                 raise SystemExit(f"IPv4 UDP statistics differ for {name}, defragment={pref}")
+            total += 1
+        # The protocol hierarchy shows a fragment as data and the datagram under the frame that
+        # completes it (#659).
+        for pref in (None, "TRUE", "FALSE"):
+            args = ["-n", "-q", "-r", "-", "-z", "io,phs", "-z", "io,phs,udp"]
+            if pref:
+                args.extend(["-o", f"ip.defragment:{pref}"])
+            expected = subprocess.check_output(["tshark", *args], input=data)
+            actual = subprocess.check_output([CLI, *args], input=data, env=env)
+            if actual != expected:
+                raise SystemExit(f"IPv4 protocol hierarchy differs for {name}, defragment={pref}")
             total += 1
         # No UDP table in this request. The IP tap filter alone needs
         # the reconstructed header.

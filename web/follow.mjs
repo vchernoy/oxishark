@@ -60,6 +60,97 @@ export function rowTarget(selector, tcpTarget) {
   return { proto, spec: `${proto},${a},${b}`, title: `${proto.toUpperCase()} stream ${a} ⇄ ${b}` };
 }
 
+const FLAGS = ["FIN", "SYN", "RST", "PSH", "ACK", "URG", "ECE", "CWR", "AE"];
+const EVIDENCE = new Map([
+  ["tcp.analysis.duplicate_ack", "Duplicate ACK"],
+  ["tcp.analysis.fast_retransmission", "Fast retransmission"],
+  ["tcp.analysis.spurious_retransmission", "Spurious retransmission"],
+  ["tcp.analysis.retransmission", "Retransmission"],
+  ["tcp.analysis.out_of_order", "Out of order"],
+  ["tcp.analysis.lost_segment", "Possible gap"],
+  ["tcp.analysis.ack_lost_segment", "ACK for unseen data"],
+  ["http.request.method", "HTTP request"],
+  ["http.response.code", "HTTP response"],
+]);
+
+function relativeTime(ns, origin) {
+  if (ns === null || origin === null) return "Unknown";
+  const delta = BigInt(ns) - BigInt(origin);
+  const digits = String(delta < 0n ? -delta : delta).padStart(10, "0");
+  return `${delta < 0n ? "−" : ""}${digits.slice(0, -9)}.${digits.slice(-9)}`;
+}
+
+function observedFlags(hex) {
+  if (!hex) return "Unknown";
+  const names = FLAGS.filter((_, bit) => Number(hex) & (1 << bit));
+  if (Number(hex) & 0xe00) names.push(hex);
+  return names.join(" ") || "None";
+}
+
+// A single table serves as the diagram and the keyboard path back to the packets.
+// The worker sends segment headers in file order, independent of the payload controls.
+function drawSequence(box, sequence, jump) {
+  const { rows, count, skipped, partial, incomplete } = sequence;
+  const notes = [`Showing ${rows.length} of ${count} TCP segments in capture order, timed from the first shown segment.`];
+  if (rows.length < count) notes.push("View truncated.");
+  if (skipped) notes.push(`${skipped} selected frames could not be decoded for Follow.`);
+  if (partial) notes.push("Capture read was incomplete.");
+  if (incomplete) notes.push("Analysis history may be incomplete because state was discarded.");
+  if (rows.length && (!rows[0][3] || (Number(rows[0][3]) & 0x12) !== 2)) {
+    notes.push("No opening SYN at the start of this selection. It may begin midstream.");
+  }
+  notes.push("Analysis hints do not prove packet loss.");
+  if (rows.length > 1) notes.push("On a frame button, use ↑ and ↓ to move between rows, Home or End for the first or last shown.");
+  const body = el("tbody");
+  let current;
+  const columns = ["Frame", "Seconds from start", "Direction", "Observed flags", "TCP bytes", "Analysis / HTTP"];
+  const table = el("table", {},
+    el("caption", { textContent: notes.join(" ") }),
+    el("thead", {}, el("tr", {}, ...columns.map((textContent) => el("th", { scope: "col", textContent })))), body);
+  for (const [frame, peer, ns, flags, length, cut, fields] of rows) {
+    const link = el("button", { type: "button", textContent: frame, "aria-label": `Filter to frame ${frame}` });
+    if (!current) current = link;
+    else link.tabIndex = -1;
+    link.addEventListener("click", () => jump(frame));
+    const hints = fields
+      .filter((name) => name !== "tcp.analysis.retransmission" ||
+        !fields.some((field) => field === "tcp.analysis.fast_retransmission" || field === "tcp.analysis.spurious_retransmission"))
+      .map((name) => EVIDENCE.get(name)).filter(Boolean);
+    const label = ["Node 0 to node 1", "Node 1 to node 0"][peer] ?? "Unknown direction";
+    const direction = peer === 0 ? "0 ⟶ 1" : peer === 1 ? "0 ⟵ 1" : "Unknown";
+    body.append(el("tr", {},
+      el("td", {}, link),
+      el("td", {}, relativeTime(ns, rows[0][2])),
+      el("td", { className: `peer${peer}`, "aria-label": label }, direction),
+      el("td", {}, observedFlags(flags)),
+      el("td", {}, cut ? `${length} (frame truncated)` : String(length)),
+      el("td", {}, hints.join(", ") || "—")));
+  }
+  // One Tab stop even for a full page. Move by row, not by frame number.
+  body.addEventListener("focusin", ({ target }) => {
+    if (target === current) return;
+    current.tabIndex = -1;
+    current = target;
+    current.tabIndex = 0;
+  });
+  body.addEventListener("keydown", (event) => {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const row = event.target.closest("tr");
+    let next;
+    switch (event.key) {
+      case "ArrowUp": next = row.previousElementSibling; break;
+      case "ArrowDown": next = row.nextElementSibling; break;
+      case "Home": next = body.firstElementChild; break;
+      case "End": next = body.lastElementChild; break;
+      default: return;
+    }
+    event.preventDefault();
+    next?.querySelector("button").focus();
+  });
+  box.replaceChildren(table);
+  box.scrollTop = box.scrollLeft = 0;
+}
+
 /**
  * `send(message)` posts to the worker; `select(expression)` sets the display filter and shows the
  * packets (what a click on a statistics row does).
@@ -68,6 +159,7 @@ export function setupFollow({ send, select }) {
   let id = 0;
   let target = null; // what the dialog follows
   let result = null; // the parsed follow-text answer shown
+  let sequence = null;
   let offered = null; // what the inspector's button would follow
 
   const button = el("button", { type: "button", id: "follow-stream", hidden: true, textContent: "Follow stream" });
@@ -87,19 +179,41 @@ export function setupFollow({ send, select }) {
   const state = el("p", { id: "follow-status", role: "status" });
   const nodes = el("p", { id: "follow-nodes", className: "follow-nodes" });
   const text = el("pre", { id: "follow-text", tabIndex: 0, "aria-label": "Stream text" });
+  const toggle = el("button", { type: "button", id: "follow-toggle", hidden: true, textContent: "TCP sequence",
+    "aria-controls": "follow-sequence", "aria-pressed": "false" });
+  const diagram = el("div", { id: "follow-sequence", hidden: true, tabIndex: 0, role: "region",
+    "aria-label": "TCP sequence, seconds from the first displayed segment" });
   const dialog = el("dialog", { id: "follow", "aria-labelledby": "follow-title" },
     el("div", { className: "follow-head" }, title, close),
     el("div", { className: "follow-controls" },
-      el("label", {}, "Show ", mode), el("label", {}, "Direction ", peer), filter, download),
-    state, nodes, text);
+      el("label", {}, "Show ", mode), el("label", {}, "Direction ", peer), toggle, filter, download),
+    state, nodes, text, diagram);
   document.body.append(dialog);
 
+  function showSequence(active) {
+    diagram.hidden = !active;
+    text.hidden = state.hidden = active;
+    mode.disabled = peer.disabled = active;
+    download.disabled = active || !result?.ok;
+    toggle.setAttribute("aria-pressed", String(active));
+    if (active) {
+      drawSequence(diagram, sequence, (frame) => {
+        dialog.close();
+        select(`frame.number == ${frame}`);
+      });
+    } else {
+      diagram.replaceChildren();
+    }
+  }
+
+  toggle.addEventListener("click", () => showSequence(diagram.hidden));
   close.addEventListener("click", () => dialog.close());
   dialog.addEventListener("close", () => {
     id += 1; // late answers are for nobody
     send({ type: "follow-cancel" });
     target = null;
-    result = null;
+    result = sequence = null;
+    showSequence(false);
   });
   mode.addEventListener("change", () => askText());
   peer.addEventListener("change", () => askText());
@@ -115,7 +229,9 @@ export function setupFollow({ send, select }) {
 
   function open(next) {
     target = next;
-    result = null;
+    result = sequence = null;
+    toggle.hidden = true;
+    showSequence(false);
     id += 1;
     title.textContent = `Follow ${next.title}`;
     state.textContent = "Reading the capture…";
@@ -150,7 +266,8 @@ export function setupFollow({ send, select }) {
     parts.push(document.createTextNode(data.footer));
     text.replaceChildren(...parts);
     filter.disabled = !data.filter;
-    download.disabled = false;
+    toggle.hidden = !sequence;
+    download.disabled = !diagram.hidden;
     const notes = [];
     if (!data.nodes) notes.push("No packet of this stream was found.");
     else if (!data.count) notes.push("The stream carries no payload in this direction.");
@@ -209,6 +326,7 @@ export function setupFollow({ send, select }) {
         state.textContent = `Reading the capture… ${Math.floor((100 * data.done) / Math.max(1, data.total))}%`;
       } else if (data.type === "follow-ready") {
         result = {};
+        sequence = data.sequence;
         askText();
       } else if (data.type === "follow-text") {
         // An answer for a mode or direction changed since is dropped; the newer one follows.

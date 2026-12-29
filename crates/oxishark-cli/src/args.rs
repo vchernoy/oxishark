@@ -894,6 +894,8 @@ pub(crate) const IF_NAME: &str = "frame.interface_name";
 pub(crate) struct FieldSpec<'a> {
     /// Set by the output plan for directly stored values requiring no escaping.
     pub(crate) direct_tsv: bool,
+    /// Set by the output plan for a plain field whose values JSON and EK write as they are stored.
+    pub(crate) direct_json: bool,
     /// The field; empty for a blank column.
     pub(crate) name: &'a str,
     /// `field#N` (4.6): only the values in the Nth protocol layer, counting from 1.
@@ -920,6 +922,7 @@ pub(crate) fn field_spec(raw: &str, compat: Compat) -> Option<FieldSpec<'_>> {
             || oxishark_core::table::is_supported_field(raw))
         .then_some(FieldSpec {
             direct_tsv: false,
+            direct_json: false,
             bits,
             name: raw,
             endpoint: oxishark_core::table::is_endpoint(raw),
@@ -930,6 +933,7 @@ pub(crate) fn field_spec(raw: &str, compat: Compat) -> Option<FieldSpec<'_>> {
     if text.is_empty() {
         return Some(FieldSpec {
             direct_tsv: false,
+            direct_json: false,
             name: "",
             endpoint: false,
             bits: None,
@@ -953,6 +957,7 @@ pub(crate) fn field_spec(raw: &str, compat: Compat) -> Option<FieldSpec<'_>> {
         || oxishark_core::table::is_supported_field(name))
     .then_some(FieldSpec {
         direct_tsv: false,
+        direct_json: false,
         bits,
         name,
         nth,
@@ -1727,6 +1732,7 @@ fn listed(arg: &str) -> Result<(), CliError> {
 /// # Errors
 ///
 /// A [`CliError`] with tshark's exit code and (where we know it) its message.
+#[allow(clippy::too_many_lines)]
 pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError> {
     let mut opts = Options::default();
     let mut resolve = false;
@@ -1822,6 +1828,13 @@ pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError
         return Err(unsupported(
             "-V and -O currently require selected PDML fields",
         ));
+    }
+    if opts.format.is_none()
+        && opts.hex.is_none()
+        && opts.follow.is_none()
+        && (!opts.quiet && opts.destination.is_none() || opts.print_packets)
+    {
+        opts.format = Some("text".to_string()); // the packet list
     }
     output_codec(&mut opts, compat)?;
     check_layers(&opts, &layers, compat)?;
@@ -2041,13 +2054,15 @@ fn check_destination(o: &Options, fmt: Option<&str>) -> Result<(), CliError> {
                 "supported capture formats: pcapng, pcap, nsecpcap, modpcap, rh6_1pcap, snoop",
             ));
         }
-        if !matches!(fmt, None | Some("fields")) || !o.stats.is_empty() {
+        if !matches!(fmt, None | Some("fields" | "text" | "tabs" | "psml")) || !o.stats.is_empty() {
             return Err(unsupported(
-                "only -T fields without -z can be combined with -w",
+                "only -T fields, text, tabs or psml without -z can be combined with -w",
             ));
         }
         if fmt.is_some() && o.destination.as_deref() == Some("-") {
-            return Err(unsupported("cannot mix capture bytes and fields on stdout"));
+            return Err(unsupported(
+                "cannot mix capture bytes and packet output on stdout",
+            ));
         }
     } else if o.capture_format.is_some() {
         return Err(unsupported("-F requires -w"));
@@ -2088,6 +2103,33 @@ impl Options {
         let named = |text: &str| text.contains("tcp.reassembled_in");
         self.fields.iter().any(|name| named(name))
             || self.display_filter.as_deref().is_some_and(named)
+    }
+
+    /// The run shows or filters on the reply to an echo request (`icmp.resp_in`, `icmp.no_resp`
+    /// and the `icmpv6` pair), which only a first pass can know.
+    pub(crate) fn wants_echo_answers(&self) -> bool {
+        let named = |text: &str| {
+            [
+                "icmp.resp_in",
+                "icmp.no_resp",
+                "icmpv6.resp_in",
+                "icmpv6.no_resp",
+            ]
+            .iter()
+            .any(|name| text.contains(name))
+        };
+        self.fields.iter().any(|name| named(name))
+            || self.display_filter.as_deref().is_some_and(named)
+    }
+
+    /// Only protocol hierarchy statistics: they follow the IP defragmentation of the frames (#659).
+    pub(crate) fn phs_only(&self) -> bool {
+        !self.stats.is_empty()
+            && self.follow.is_none()
+            && self
+                .stats
+                .iter()
+                .all(|stat| matches!(stat, StatArg::Phs(_)))
     }
 
     /// Only conversation and endpoint tables of IPv6 and UDP without filters: the IPv6 fragments
@@ -2161,29 +2203,46 @@ fn check_session(o: &Options) -> Result<(), CliError> {
     Ok(())
 }
 
+/// `ip.defragment` and `ipv6.defragment` with statistics: only what the statistics follow.
+fn check_defrag_with_stats(o: &Options) -> Result<(), CliError> {
+    let v6_phs = o.phs_only() && o.defrag.v6 != Some(false);
+    if o.defrag.v6.is_some()
+        && o.follow.is_none()
+        && !o.stats.is_empty()
+        && !o.v6_fragments()
+        && !v6_phs
+    {
+        return Err(unsupported(
+            "ipv6.defragment with statistics is supported for UDP follow, for unfiltered UDP and IPv6 tables and for io,phs alone",
+        ));
+    }
+    if o.defrag.v4 == Some(true)
+        && !o.stats.is_empty()
+        && o.follow.is_none()
+        && !o.udp_fragments()
+        && !o.phs_only()
+    {
+        return Err(unsupported(
+            "ip.defragment:TRUE with statistics requires UDP statistics with at most header filters",
+        ));
+    }
+    Ok(())
+}
+
 /// Cross-option validation, in the order tshark reports it.
 fn check(o: &Options, compat: Compat) -> Result<(), CliError> {
     check_session(o)?;
     o.ox_log.check(o).map_err(bad)?;
     if o.follow.is_some()
-        && (!o.stats.is_empty()
+        && (!o.quiet
+            || !o.stats.is_empty()
             || o.format.is_some()
             || o.destination.is_some()
             || o.display_filter.is_some())
     {
         return Err(unsupported("follow requires standalone -q output"));
     }
-    if o.defrag.v6.is_some() && o.follow.is_none() && !o.stats.is_empty() && !o.v6_fragments() {
-        return Err(unsupported(
-            "ipv6.defragment with statistics is supported for UDP follow and for unfiltered UDP and IPv6 tables",
-        ));
-    }
-    if o.defrag.v4 == Some(true) && !o.stats.is_empty() && o.follow.is_none() && !o.udp_fragments()
-    {
-        return Err(unsupported(
-            "ip.defragment:TRUE with statistics requires UDP statistics with at most header filters",
-        ));
-    }
+    check_defrag_with_stats(o)?;
     let fmt = o.format.as_deref();
     if o.index_offset.is_some() && !matches!(fmt, Some("json" | "ek" | "jsonraw")) {
         return Err(bad("--index-offset requires -T json, -T jsonraw or -T ek"));
@@ -2241,16 +2300,17 @@ fn check(o: &Options, compat: Compat) -> Result<(), CliError> {
         Some("json" | "ek") if !o.fields.is_empty() => {}
         Some("json" | "ek") => return Err(unsupported("JSON and EK currently require -e fields")),
         None if o.quiet || o.destination.is_some() => {}
+        Some("text" | "tabs" | "psml") if o.color => {
+            return Err(unsupported(
+                "the list of packets has no colors yet: --color needs -x or -T fields, json or ek",
+            ));
+        }
         Some(other) => {
             return Err(unsupported(format!(
                 "output format -T {other} is not supported yet"
             )));
         }
-        None => {
-            return Err(unsupported(
-                "the default text output is not supported yet; use -T fields -e <field>",
-            ));
-        }
+        None => return Err(unsupported("this combination of options has no output yet")),
     }
     if let Some(live) = &o.live {
         return check_live(o, live, compat);
@@ -2503,10 +2563,48 @@ mod tests {
             ])
             .is_err()
         );
+        // The hierarchy follows the defragmentation (#659): TRUE is exact, FALSE is not.
+        for pref in ["ip.defragment:TRUE", "ipv6.defragment:TRUE"] {
+            assert!(p(&["-r", "x", "-q", "-z", "io,phs", "-o", pref]).is_ok());
+        }
+        assert!(
+            p(&[
+                "-r",
+                "x",
+                "-q",
+                "-z",
+                "conv,tcp",
+                "-o",
+                "ipv6.defragment:TRUE"
+            ])
+            .is_err()
+        );
+        assert!(
+            p(&[
+                "-r",
+                "x",
+                "-q",
+                "-z",
+                "io,phs",
+                "-z",
+                "conv,tcp",
+                "-o",
+                "ip.defragment:TRUE"
+            ])
+            .is_err()
+        );
         assert_eq!(
-            p(&["-r", "x", "-q", "-z", "io,phs", "-o", "ip.defragment:TRUE"])
-                .unwrap_err()
-                .code,
+            p(&[
+                "-r",
+                "x",
+                "-q",
+                "-z",
+                "conv,tcp",
+                "-o",
+                "ip.defragment:TRUE"
+            ])
+            .unwrap_err()
+            .code,
             2
         );
         let Ok(Command::Run(o)) = p(&[

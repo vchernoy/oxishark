@@ -19,7 +19,7 @@ zstd = { version = "0.14", default-features = false, optional = true }
 lz4_flex = { version = "0.14.2", optional = true }
 flate2 = { version = "1", default-features = false, features = ["rust_backend"], optional = true }
 # Brotli bodies of HTTP objects (`objects` module, `Content-Encoding: br`). Safe Rust, no unsafe feature.
-brotli-decompressor = { version = "5", optional = true }
+brotli-decompressor = { version = "6", optional = true }
 
 [lints]
 workspace = true

@@ -73,18 +73,22 @@ impl Hosts {
         oxishark_core::stats::learn_dns_names(&mut self.names, frame, fields, limit)
     }
 
+    /// The fields that show a name instead of an address, whenever one was learned (the names come
+    /// from the capture while it is read, so this does not depend on what is known now).
+    pub(crate) fn is_name_field(name: &str) -> bool {
+        matches!(
+            name,
+            "ip.host"
+                | "ip.src_host"
+                | "ip.dst_host"
+                | "ipv6.host"
+                | "ipv6.src_host"
+                | "ipv6.dst_host"
+        )
+    }
+
     pub(crate) fn applies(&self, name: &str) -> bool {
-        !self.numeric_only
-            && !self.names.is_empty()
-            && matches!(
-                name,
-                "ip.host"
-                    | "ip.src_host"
-                    | "ip.dst_host"
-                    | "ipv6.host"
-                    | "ipv6.src_host"
-                    | "ipv6.dst_host"
-            )
+        !self.numeric_only && !self.names.is_empty() && Self::is_name_field(name)
     }
 
     pub(crate) fn lookup(&self, text: &str) -> Option<&str> {

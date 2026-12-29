@@ -134,7 +134,12 @@ impl Compat {
 /// The fields to keep of each frame: a value no one reads is not rendered. The default keeps
 /// everything. Cheap to clone.
 #[derive(Clone, Debug, Default)]
-pub struct FieldPlan(Option<Arc<Selection>>, Unread);
+pub struct FieldPlan(
+    Option<Arc<Selection>>,
+    Unread,
+    /// Keep the texts of the packet list too (see [`Fields::note_line`]).
+    bool,
+);
 
 /// What a [`FieldPlan`] leaves out although it keeps everything else.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -225,7 +230,7 @@ impl FieldPlan {
             NameTable::new(names.chain(internal)),
             NameTable::new(protocols),
         );
-        Self(Some(Arc::new(selection)), Unread::Nothing)
+        Self(Some(Arc::new(selection)), Unread::Nothing, false)
     }
 
     /// Keeps what either plan keeps.
@@ -292,7 +297,7 @@ impl FieldPlan {
     /// same result.
     #[must_use]
     pub fn certificates_later() -> Self {
-        Self(None, Unread::Later)
+        Self(None, Unread::Later, false)
     }
 
     /// Whether a field of TLS is kept.
@@ -304,7 +309,7 @@ impl FieldPlan {
     /// [`depends_on_certificates`]), which take longer to read than all the rest of a handshake.
     #[must_use]
     pub fn without_certificates() -> Self {
-        Self(None, Unread::Certificates)
+        Self(None, Unread::Certificates, false)
     }
 
     /// The plan that keeps every field, those of TLS only when one of `readers` keeps any, and those
@@ -313,14 +318,28 @@ impl FieldPlan {
     #[must_use]
     pub fn all_but_unread(readers: impl IntoIterator<Item = Self>) -> Self {
         let unread = readers.into_iter().map(|plan| plan.unread()).min();
-        Self(None, unread.unwrap_or(Unread::Tls))
+        Self(None, unread.unwrap_or(Unread::Tls), false)
+    }
+
+    /// The same plan for a run that prints the packet list ([`crate::info`]).
+    #[must_use]
+    pub fn with_lines(mut self) -> Self {
+        self.2 = true;
+        // The list shows what the records of TLS are, and whether a certificate is broken.
+        self.1 = Unread::Nothing;
+        self
+    }
+
+    /// See [`FieldPlan::with_lines`].
+    pub(crate) fn has_lines(&self) -> bool {
+        self.2
     }
 
     /// Whether both are the same plan object (or keep everything).
     fn same(&self, other: &Self) -> bool {
         match (&self.0, &other.0) {
-            (None, None) => self.1 == other.1,
-            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (None, None) => self.1 == other.1 && self.2 == other.2,
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b) && self.2 == other.2,
             _ => false,
         }
     }
@@ -418,8 +437,8 @@ impl FieldPlan {
             matched: None,
         });
         // The plan stays in the buffer from frame to frame.
-        if collect_stats {
-            fields.8 = Self::default();
+        if collect_stats && !self.2 {
+            fields.8 = Self(None, Unread::Nothing, false);
         } else if !fields.8.same(self) {
             fields.8 = self.clone();
         }
@@ -459,7 +478,37 @@ pub struct Fields(
     usize,
     /// A message that continues in later segments: how many of its bytes this one carries.
     pub(crate) Option<usize>,
+    /// The TCP segment's allocation of the frame before, to be filled again.
+    Option<Box<TcpSeg>>,
+    /// What the packet list shows of the conversation besides fields.
+    pub(crate) ListHint,
 );
+
+/// What the packet list (see [`crate::info`]) needs from the conversation that no field holds.
+#[derive(Debug, Clone, Copy, Default)]
+#[allow(clippy::struct_excessive_bools)]
+pub(crate) struct ListHint {
+    /// The shift that turns the window field into the window.
+    pub(crate) scale: u8,
+    /// The flags AE, CWR and ECE are a counter (accurate ECN).
+    pub(crate) counts_ce: bool,
+    /// The segment belongs to a message that later segments complete.
+    pub(crate) waits: bool,
+    /// Its data belongs to a message of several segments, or the segment is in a CONNECT tunnel.
+    pub(crate) joined: bool,
+    pub(crate) tunnel: bool,
+    /// The conversation is one of TLS.
+    pub(crate) tls: bool,
+    /// The conversation may be known in part only.
+    pub(crate) unsure: bool,
+    /// The message has segments that were lost, repeated or out of order.
+    pub(crate) messy: bool,
+    /// So had an earlier message of the conversation.
+    pub(crate) was_messy: bool,
+    /// The address of the TCP options, or of what is behind the header of an ICMP echo, and their
+    /// length, while the frame is there.
+    pub(crate) options: (usize, usize),
+}
 
 /// Operation shown for a complete ARP packet, including RFC 5227 cases.
 #[derive(Clone, Copy, Debug)]
@@ -1019,6 +1068,29 @@ impl Fields {
         self.8.wants_tls()
     }
 
+    /// Notes a text for the packet list among the fields, when the plan is for one. No field has a
+    /// name like that, and it is no item of the tree.
+    pub(crate) fn note_line(&mut self, name: &'static str, render: impl FnOnce() -> String) {
+        if self.8.2 {
+            self.0.push((name, render()));
+        }
+    }
+
+    /// Whether the plan is for the packet list (see [`Self::note_line`]).
+    pub(crate) fn has_lines(&self) -> bool {
+        self.8.2
+    }
+
+    /// Notes where the data of an ICMP echo is.
+    fn note_echo(&mut self, data: &[u8]) {
+        self.18.options = (data.as_ptr() as usize, data.len());
+    }
+
+    /// See [`ListHint`].
+    pub(crate) fn list_hint(&self) -> ListHint {
+        self.18
+    }
+
     /// Counts an item of the tree whose field is not kept.
     pub(crate) fn skip_item(&mut self) {
         self.15 += 1;
@@ -1082,6 +1154,7 @@ impl Fields {
         self.5.udp.clear();
         self.5.echo = None;
         self.5.pending_extension = None;
+        self.5.io_skipped = false;
         self.5.fragment = None;
     }
     /// The release whose quirks this dissection follows.
@@ -1117,7 +1190,19 @@ impl Fields {
             None,
             0,
             None,
+            None,
+            ListHint::default(),
         )
+    }
+    /// Records the TCP segment of this frame, in the allocation of the one before when there is one.
+    pub(crate) fn put_segment(&mut self, seg: TcpSeg) {
+        self.2 = Some(match self.17.take() {
+            Some(mut spare) => {
+                *spare = seg;
+                spare
+            }
+            None => Box::new(seg),
+        });
     }
     pub(crate) fn segment(&self) -> Option<&TcpSeg> {
         self.2.as_deref()
@@ -1210,7 +1295,7 @@ pub(crate) fn mac(bytes: &[u8]) -> String {
             b'a' + (nibble - 10)
         })
     }
-    let mut out = String::with_capacity(17);
+    let mut out = crate::text::take_string(17);
     for &byte in bytes {
         if !out.is_empty() {
             out.push(':');
@@ -1222,7 +1307,7 @@ pub(crate) fn mac(bytes: &[u8]) -> String {
 }
 
 pub(crate) fn ipv4_addr(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(15);
+    let mut out = crate::text::take_string(15);
     for &byte in bytes {
         if !out.is_empty() {
             out.push('.');
@@ -1313,7 +1398,9 @@ fn prepare(fields: &mut Fields, compat: Compat, collect_stats: bool) {
     std::mem::swap(&mut next.0, &mut fields.0);
     std::mem::swap(&mut next.5, &mut fields.5);
     std::mem::swap(&mut next.8, &mut fields.8);
-    next.0.clear();
+    for (_, value) in next.0.drain(..) {
+        crate::text::recycle(value);
+    }
     next.5.ip.clear();
     next.5.udp.clear();
     next.5.echo = None;
@@ -1332,6 +1419,7 @@ fn prepare(fields: &mut Fields, compat: Compat, collect_stats: bool) {
     std::mem::swap(&mut next.11, &mut fields.11);
     next.11.clear();
     next.13 = fields.13.take();
+    next.17 = fields.2.take().or_else(|| fields.17.take());
     if let Some(labels) = &mut next.13 {
         labels.0.clear();
     }
@@ -2241,13 +2329,13 @@ enum OptionWalk {
 /// last address as another `ip.dst`.
 /// A read past the captured bytes (or an option dissector given too few bytes) throws: what was added
 /// so far stays, nothing above IP is dissected (the second value gives the outcome).
-fn ipv4_dst(d: &[u8], hl: usize, compat: Compat) -> (Vec<&[u8]>, OptionWalk, usize) {
+fn ipv4_dst(d: &[u8], hl: usize, compat: Compat) -> (Dsts<'_>, OptionWalk, usize) {
     // First pass: find the first loose/strict source route and check its pointer.
     let mut route = None;
     let mut pos = 20usize;
     while pos < hl {
         let Some(kind) = byte(d, pos) else {
-            return (Vec::new(), OptionWalk::Cut, 16);
+            return (Dsts::default(), OptionWalk::Cut, 16);
         };
         match kind {
             0 => break,
@@ -2261,14 +2349,14 @@ fn ipv4_dst(d: &[u8], hl: usize, compat: Compat) -> (Vec<&[u8]>, OptionWalk, usi
             break;
         }
         let Some(len) = byte(d, pos + 1).map(usize::from) else {
-            return (Vec::new(), OptionWalk::Cut, 16);
+            return (Dsts::default(), OptionWalk::Cut, 16);
         };
         if len < 2 || pos + len > hl {
             break;
         }
         if kind == 131 || kind == 137 {
             let Some(ptr) = byte(d, pos + 2).map(usize::from) else {
-                return (Vec::new(), OptionWalk::Cut, 16);
+                return (Dsts::default(), OptionWalk::Cut, 16);
             };
             if ptr >= 4 && ptr % 4 == 0 && ptr <= len {
                 route = Some(pos + len - 4);
@@ -2279,9 +2367,9 @@ fn ipv4_dst(d: &[u8], hl: usize, compat: Compat) -> (Vec<&[u8]>, OptionWalk, usi
     }
     let at = route.unwrap_or(16);
     let Some(addr) = slice(d, at, 4) else {
-        return (Vec::new(), OptionWalk::Cut, at);
+        return (Dsts::default(), OptionWalk::Cut, at);
     };
-    let mut out = Vec::new();
+    let mut out = Dsts::default();
     if route.is_none() {
         out.push(addr);
     }
@@ -2293,6 +2381,36 @@ fn ipv4_dst(d: &[u8], hl: usize, compat: Compat) -> (Vec<&[u8]>, OptionWalk, usi
     }
     let status = route_options(d, hl, &mut out);
     (out, status, at)
+}
+
+/// The `ip.dst` values of one header, in order. The usual one value needs no allocation.
+#[derive(Default)]
+struct Dsts<'a> {
+    first: Option<&'a [u8]>,
+    more: Vec<&'a [u8]>,
+}
+
+impl<'a> Dsts<'a> {
+    fn push(&mut self, addr: &'a [u8]) {
+        if self.first.is_none() {
+            self.first = Some(addr);
+        } else {
+            self.more.push(addr);
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.first.is_none()
+    }
+}
+
+impl<'a> IntoIterator for Dsts<'a> {
+    type Item = &'a [u8];
+    type IntoIter = std::iter::Chain<std::option::IntoIter<&'a [u8]>, std::vec::IntoIter<&'a [u8]>>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.first.into_iter().chain(self.more)
+    }
 }
 
 /// Whether tshark skips the IP statistics tap for an IPv4 header cut short inside its options.
@@ -2362,7 +2480,7 @@ fn ip_option_min_len(kind: u8, first: Option<u8>, compat: Compat) -> Option<usiz
 
 /// Second walk over the options: each route option with a valid pointer adds its last address.
 /// A complete but undersized option can fail before a later snapshot cut.
-fn route_options<'a>(d: &'a [u8], hl: usize, out: &mut Vec<&'a [u8]>) -> OptionWalk {
+fn route_options<'a>(d: &'a [u8], hl: usize, out: &mut Dsts<'a>) -> OptionWalk {
     let (mut pos, mut length) = (20usize, hl - 20);
     while length > 0 {
         let Some(opt) = byte(d, pos) else {
@@ -2645,20 +2763,77 @@ fn esp_header(data: &[u8], f: &mut Fields) {
     }
 }
 
-// RFC 4302 section 2. The first two fields appear together. Report
-// only the fixed numeric header, without processing any protected data.
-fn authentication_header(data: &[u8], f: &mut Fields) {
+/// The authentication headers in front of the protocol they protect: what follows them, or `None`
+/// when one is cut short. A quoted packet shows only the fields of the first.
+fn ah_chain<'a>(
+    mut proto: u8,
+    mut payload: &'a [u8],
+    mut reported: Option<usize>,
+    quoted: bool,
+    v6: bool,
+    f: &mut Fields,
+) -> Option<(u8, &'a [u8], Option<usize>)> {
+    // An empty payload behind an IPv4 header selects nothing; behind IPv6 it is malformed.
+    let mut inside = v6;
+    while proto == 51 && !quoted {
+        f.proto("ah");
+        if inside && !f.check((payload.len(), reported.unwrap_or(payload.len())), 2) {
+            return None;
+        }
+        inside = true;
+        let (next, size) = authentication_header(payload, reported, true, f)?;
+        proto = next;
+        payload = payload.get(size..).unwrap_or_default();
+        reported = reported.map(|r| r.saturating_sub(size));
+    }
+    Some((proto, payload, reported))
+}
+
+// RFC 4302 section 2. The first two fields appear together. The header is
+// `(length + 2) * 4` bytes: the fixed twelve and the integrity check value, and the
+// protocol it names follows. Returns that protocol and the size of the header when the
+// payload is to be dissected next (not in a quote); a header cut short throws.
+fn authentication_header(
+    data: &[u8],
+    reported: Option<usize>,
+    chain: bool,
+    f: &mut Fields,
+) -> Option<(u8, usize)> {
+    let sizes = (data.len(), reported.unwrap_or(data.len()));
+    if chain && sizes.1 > 0 && !f.check(sizes, 2) {
+        return None;
+    }
     let (Some(next), Some(length)) = (byte(data, 0), byte(data, 1)) else {
-        return;
+        return None;
     };
     f.set("ah.next_header", next);
     f.set("ah.length", length);
+    if let Some(reserved) = slice(data, 2, 2) {
+        f.set_text("ah.reserved", || hex_text(reserved));
+    }
     if let Some(spi) = be32(data, 4) {
         f.set_text("ah.spi", || hex_number(spi, 8));
     }
     if let Some(seq) = be32(data, 8) {
         f.set("ah.sequence", seq);
     }
+    if !chain {
+        return None;
+    }
+    // The fixed twelve bytes are read whatever the length says; a header announced as shorter
+    // overlaps the start of the payload (length 0) and has an empty check value.
+    let size = (usize::from(length) + 2) * 4;
+    if let Some(icv) = slice(data, 12, size.saturating_sub(12)) {
+        // An empty byte string reads <MISSING> in `-T fields`.
+        f.set_text("ah.icv", || {
+            if icv.is_empty() {
+                "<MISSING>".to_string()
+            } else {
+                hex_text(icv)
+            }
+        });
+    }
+    f.check(sizes, size.max(12)).then_some((next, size))
 }
 
 fn ipv4_taps(d: &[u8], rem: usize, hl: usize, quoted: bool, total: Option<u16>, f: &mut Fields) {
@@ -2848,7 +3023,10 @@ fn ipv4_layer<'a>(
             let end = total.map_or(d.len(), |t| (t as usize).min(rem).min(d.len()));
             let cap = end.saturating_sub(hl);
             let rep = total.map_or(0, |t| (t as usize).min(rem).saturating_sub(hl));
-            f.unclaimed(cap, rep);
+            // Nothing captured after the header shows nothing, not even a short frame (4.2.2).
+            if cap > 0 {
+                f.unclaimed(cap, rep);
+            }
         }
         return None;
     }
@@ -3021,6 +3199,11 @@ fn ipv4_upper<'a>(
     quoted: bool,
     f: &mut Fields,
 ) -> Option<(&'a [u8], usize, bool)> {
+    let outer = proto;
+    let (proto, payload, reported) = ah_chain(proto, payload, reported, quoted, false, f)?;
+    if outer == 51 && proto == 17 && !more_fragments && !quoted {
+        check_udp_length(payload, reported, false, f);
+    }
     match proto {
         0 | 43 | 44 | 60 if !quoted && reported.is_some_and(|n| n > 0) => {
             if more_fragments && whole {
@@ -3055,7 +3238,7 @@ fn ipv4_upper<'a>(
             if !quoted {
                 f.proto("ah");
             }
-            authentication_header(payload, f);
+            authentication_header(payload, reported, false, f);
         }
         50 if header && reported.is_some_and(|n| n > 0) => {
             if !quoted {
@@ -3080,7 +3263,15 @@ fn ipv4_upper<'a>(
         89 => ospf_header(payload, quoted, f),
         112 => vrrp_header(payload, quoted, f),
         132 => sctp_header(payload, quoted, f),
-        _ if !quoted => ip_other(proto, payload.len(), reported.unwrap_or(0), f),
+        // Behind an authentication header a cut payload of such a protocol is not a short frame.
+        _ if !quoted => {
+            let rep = if outer == 51 {
+                payload.len()
+            } else {
+                reported.unwrap_or(0)
+            };
+            ip_other(proto, payload.len(), rep, f);
+        }
         _ => {}
     }
     None
@@ -3568,6 +3759,11 @@ fn ipv6_upper<'a>(
     icmp_presence: bool,
     f: &mut Fields,
 ) -> Option<(&'a [u8], usize, bool)> {
+    let outer = nh;
+    let (nh, payload, reported) = ah_chain(nh, payload, reported, quoted, true, f)?;
+    if outer == 51 && nh == 17 && !quoted {
+        check_udp_length(payload, reported, true, f);
+    }
     match nh {
         4 | 41 => return Some((payload, reported?, nh == 41)),
         47 => {
@@ -3580,7 +3776,7 @@ fn ipv6_upper<'a>(
             if !quoted {
                 f.proto("ah");
             }
-            authentication_header(payload, f);
+            authentication_header(payload, reported, false, f);
         }
         50 if !past_end => {
             if !quoted {
@@ -3597,7 +3793,7 @@ fn ipv6_upper<'a>(
         ),
         17 => udp(payload, reported, (true, quoted), f),
         58 => {
-            if icmp_presence {
+            if icmp_presence || (outer == 51 && payload.is_empty()) {
                 f.9.mark(HeaderPresence::ICMPV6);
             }
             icmp(payload, reported, (quoted, fragmented), f, true);
@@ -3606,7 +3802,14 @@ fn ipv6_upper<'a>(
         89 => ospf_header(payload, quoted, f),
         112 => vrrp_header(payload, quoted, f),
         132 => sctp_header(payload, quoted, f),
-        _ if !quoted => ip_other(nh, payload.len(), reported.unwrap_or(0), f),
+        _ if !quoted => {
+            let rep = if outer == 51 {
+                payload.len()
+            } else {
+                reported.unwrap_or(0)
+            };
+            ip_other(nh, payload.len(), rep, f);
+        }
         _ => {}
     }
     None
@@ -4645,7 +4848,7 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
         seg.compat = f.compat();
         seg.has_window = d.len() >= 16;
         seg.in_error = quote != Quote::No;
-        f.2 = Some(Box::new(seg));
+        f.put_segment(seg);
     }
     // tshark leaves the raw sequence number out of a TCP segment quoted inside an IPv4 packet.
     if let Some(v) = be32(d, 4).filter(|_| quote != Quote::InV4) {
@@ -4705,6 +4908,8 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
         mark_end(f);
         return;
     }
+    let area = d.get(20..hl).unwrap_or_default();
+    f.18.options = (area.as_ptr() as usize, area.len());
     let options = tcp_options(d, hl, f);
     if options != OptionWalk::Done {
         if quote == Quote::No {
@@ -4887,11 +5092,38 @@ mod ah_tests {
     use super::{Fields, authentication_header};
 
     #[test]
+    fn the_headers_are_walked_to_the_protocol_behind_them() {
+        // Two headers (12 and 16 bytes), then a UDP header.
+        let mut data = vec![51, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 2];
+        data.extend_from_slice(&[17, 2, 0, 0, 0, 0, 0, 1, 0, 0, 0, 2, 9, 9, 9, 9]);
+        data.extend_from_slice(&[0, 53, 0, 53, 0, 8, 0, 0]);
+        let mut fields = Fields::default();
+        let rest = super::ah_chain(51, &data, Some(data.len()), false, false, &mut fields);
+        let (proto, payload, reported) = rest.expect("complete headers");
+        assert_eq!((proto, payload.len(), reported), (17, 8, Some(8)));
+        assert_eq!(fields.get_all("ah.next_header").count(), 2);
+        assert_eq!(fields.get("ah.icv"), Some("<MISSING>"));
+        // A header cut inside its check value stops the walk.
+        let mut fields = Fields::default();
+        let cut = data.get(..20).unwrap_or_default();
+        assert!(super::ah_chain(51, cut, Some(data.len()), false, false, &mut fields).is_none());
+        // A quote is not walked.
+        let mut fields = Fields::default();
+        let kept = super::ah_chain(51, &data, Some(data.len()), true, false, &mut fields);
+        assert_eq!(kept.map(|r| r.0), Some(51));
+    }
+
+    #[test]
     fn fixed_fields_appear_only_at_complete_boundaries() {
         let header = [59, 4, 0, 0, 0, 0, 0, 1, 255, 255, 255, 255];
         for end in 0..=header.len() {
             let mut fields = Fields::default();
-            authentication_header(header.get(..end).unwrap_or_default(), &mut fields);
+            authentication_header(
+                header.get(..end).unwrap_or_default(),
+                None,
+                false,
+                &mut fields,
+            );
             assert_eq!(fields.get("ah.next_header"), (end >= 2).then_some("59"));
             assert_eq!(fields.get("ah.length"), (end >= 2).then_some("4"));
             assert_eq!(fields.get("ah.spi"), (end >= 8).then_some("0x00000001"));
@@ -4956,6 +5188,51 @@ mod reuse_tests {
         assert_eq!(fields.0, dissect_as(&empty, Compat::V42).0);
         assert_eq!(fields.0.capacity(), capacity);
         assert!(fields.5.ip.is_empty() && fields.5.udp.is_empty());
+    }
+
+    /// The TCP segment's allocation of the frame before is filled again, not left as it was (#767).
+    #[test]
+    fn a_reused_fields_has_the_segment_of_its_frame() {
+        let tcp = |seq: u8, sport: u8, flags: u8| -> Vec<u8> {
+            let mut d = vec![
+                0x45, 0, 0, 40, 0, 0, 0, 0, 64, 6, 0, 0, 192, 0, 2, 1, 192, 0, 2, 2, 0, sport, 0,
+                80, 0, 0, 0, seq, 0, 0, 0, 0, 0x50, flags, 0x20, 0, 0, 0, 0, 0,
+            ];
+            d.truncate(40);
+            d
+        };
+        let udp = [
+            0x45, 0, 0, 28, 0, 0, 0, 0, 64, 17, 0, 0, 192, 0, 2, 1, 192, 0, 2, 2, 0, 1, 0, 2, 0, 8,
+            0, 0,
+        ];
+        let packets = [
+            tcp(1, 10, 2),
+            udp.to_vec(),
+            tcp(9, 11, 16),
+            tcp(5, 12, 24),
+            udp.to_vec(),
+        ];
+        let mut reused = Fields::default();
+        for (number, data) in packets.iter().cycle().take(20).enumerate() {
+            let frame = Frame {
+                number: number as u64 + 1,
+                ts_sec: 0,
+                ts_nsec: 0,
+                linktype: 101,
+                orig_len: data.len() as u32,
+                data,
+            };
+            let mut fresh = Fields::default();
+            dissect_into(&frame, Compat::V46, &mut fresh, true);
+            dissect_into(&frame, Compat::V46, &mut reused, true);
+            assert_eq!(reused.0, fresh.0, "frame {number}");
+            assert_eq!(
+                format!("{:?}", reused.segment()),
+                format!("{:?}", fresh.segment()),
+                "frame {number}"
+            );
+        }
+        assert!(reused.segment().is_none(), "the last frame is UDP");
     }
 
     #[test]

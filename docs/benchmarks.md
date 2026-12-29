@@ -47,8 +47,19 @@ Method:
   frame,eth,ethertype,ip,ipv6,arp,icmp,tcp,udp,dns,http`, which on 4.2.2 only gives the same output with
   fewer protocols) and `oxishark` (release build). `-n` for all; `LC_ALL=C`.
 - Input on stdin (`-r -`), output to `/dev/null` for timing. One untimed run per program writes the output to a
-  file (this warms the page cache); its SHA-256 is compared with tshark's. If it differs, the table says `NO`
-  and the differing fields and cell counts are listed.
+  file (this warms the page cache). The script compares each output with full tshark by SHA-256.
+  The release also gets a separate comparison with the source build. Two builds can agree with each
+  other and both differ from tshark.
+- Current reports show `n/a` for speed and memory ratios unless both outputs match full tshark
+  byte for byte. Raw times and RSS remain visible. A complete but different output gets `NO`.
+  An empty result, a row count different from the source build's `summary` frame count, or a
+  malformed row makes the comparison `incomplete`. The check expects one newline-terminated TSV
+  row per frame in order from 1, with the requested column count, numeric length and a timestamp.
+- For complete pairs, the notes use the [field comparison](testing.md) rules and count cells
+  populated on either side, excluding the frame number used to pair rows. Cells blank on both
+  sides are counted separately. Normalized values can agree even when the bytes differ.
+  These checks cover only the selected fields on this input. The TCP eviction count comes from
+  the source build's separate summary run.
 - Median of 5 timed runs (3 for captures over 200 MB). Wall time and peak RSS come from `wait4()` of the
   child, started by a tiny fresh helper interpreter (so the script's own memory is not counted; the helper's
   ~10 MiB is the floor of every RSS figure).

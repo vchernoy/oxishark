@@ -1,4 +1,9 @@
-//! Stage 0 of the protocol analyzer.
+//! Capture readers and packet dissectors for `OxiShark`.
+//!
+//! **API stability.** The Rust API is experimental and may change between 0.x minor releases.
+//!
+//! Use [`read_capture`] for a small in-memory capture or [`CaptureReader`] for streaming.
+//! Check [`Capture::warning`] or [`CaptureReader::warning`] after reading for an early stop.
 //!
 //! Safe Rust only. Every read is bounds-checked and returns `Option`; a short or malformed
 //! packet yields the fields that could be read before the data ran out, never a panic.
@@ -20,6 +25,7 @@ pub mod follow;
 mod hart;
 pub mod hierarchy;
 mod http;
+pub mod info;
 pub mod iostat;
 mod ipdefrag;
 pub mod lengths;

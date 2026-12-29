@@ -3,15 +3,18 @@
 // `Session.streaming()` (the page's path: chunks in, rows out) with several chunk sizes, including
 // 1 byte, and on every truncation of the small files. Usage: node tools/wasm/check.mjs [dir-or-file ...]
 // Needs: tools/wasm/build.sh and `cargo build --release` (target/release/oxishark).
+import { checkProfileCodec, checkProfileSessions } from "./profile.mjs";
 import { lz4 } from "./lz4.mjs";
 import { gzipSync } from "node:zlib";
 import assert from "node:assert/strict";
 import { inflate, compression } from "../../web/compression.mjs";
 import { spawnSync } from "node:child_process";
+import { checkFieldCatalog } from "./field-catalog.mjs";
 import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import "./log-views.test.mjs";
 
 const root = resolve(fileURLToPath(import.meta.url), "../../..");
 const { initSync, parse_capture, Session, Lz4Stream, filter_fields } = await import(join(root, "web/pkg/oxishark_wasm.js"));
@@ -25,6 +28,9 @@ function* files(p) {
 }
 const args = process.argv.slice(2);
 const inputs = args.length ? args : [join(root, "corpus")];
+
+checkProfileCodec();
+checkProfileSessions(Session, readFileSync(join(root, "web/examples/nxdomain.pcap")));
 
 // Mixed pcapng precision, including an untimed Simple Packet Block. A restored
 // capture should reproduce the time column without the manifest's digit count.
@@ -141,6 +147,8 @@ for cases in (r.flag_columns(), r.packet_columns()):
   console.log("pcapng packet options: 16 metadata columns and FCS bounds, indexed and full scans, spool and restore");
 }
 checkPacketMetadata();
+
+if (!args.length) checkFieldCatalog(root, cli, Session, JSON.parse(filter_fields()));
 
 
 // What the page does: chunks in, then the rows back. Returns { tsv, error, warning, frames }.

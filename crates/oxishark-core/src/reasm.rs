@@ -17,6 +17,7 @@
 
 use crate::dissect::{Compat, Fields};
 use crate::http::{self, Asked, Authority, Chunks, Extent, Need, Preface, Reply, WalkFrom};
+use crate::info::body::Start;
 use std::collections::BTreeMap;
 
 /// Field name and value pairs, as in [`Fields`].
@@ -110,6 +111,12 @@ pub(crate) struct Pending {
     body_at: u32,
     /// All its bytes, for the HTTP object export ([`Input::keep`]).
     body: Option<Box<Body>>,
+    /// Its start lines, for the packet list (kept only for one).
+    head: Pairs,
+    /// Bytes of it came more than once or out of order.
+    odd: bool,
+    /// The start of its body, for the packet list.
+    start_of_body: Option<Box<Start>>,
 }
 
 /// The bytes of a message, repeated ones once.
@@ -225,6 +232,16 @@ impl Pending {
             preface: Preface::No,
             body_at: 0,
             body: None,
+            head: Vec::new(),
+            odd: false,
+            start_of_body: None,
+        }
+    }
+
+    /// For the packet list: what the body adds to the line, when the message is `length` bytes long.
+    fn settle_type(&mut self, length: usize) {
+        if let Some(start) = self.start_of_body.take() {
+            self.fields.extend(start.notes(length));
         }
     }
 
@@ -373,6 +390,9 @@ impl Pending {
         if let Some(body) = &mut self.body {
             body.add(off, data);
         }
+        if let Some(start) = &mut self.start_of_body {
+            start.add(off, data);
+        }
         // A segment whose bytes differ from the ones already held (a conflicting overlap) is counted
         // but not listed in `tcp.segment`. Only the bytes still held can be compared.
         let conflict = self.keeps_bytes() && {
@@ -504,6 +524,9 @@ impl Pending {
         self.chain = tmp.11;
         if tmp.7.read.rest && heads.seen {
             self.chain.push("http");
+            if mode.1.has_lines() {
+                self.fields.push(("(http.rest)", String::new()));
+            }
         }
         self.ctype = 0;
         Step::Ends(self.contig)
@@ -519,6 +542,7 @@ impl Pending {
     }
 
     /// Reads the bytes held, after new ones came in order.
+    #[allow(clippy::too_many_lines)]
     fn read(
         &mut self,
         muted: bool,
@@ -555,7 +579,10 @@ impl Pending {
                     }
                     Step::Whole(walk.end)
                 }
-                Chunks::More if self.shrink(mode.0) => Step::Wait,
+                Chunks::More if self.shrink(mode.0) => {
+                    out.note_head(self, mode);
+                    Step::Wait
+                }
                 Chunks::More => Step::GiveUp,
                 Chunks::Broken => {
                     out.malformed();
@@ -564,6 +591,7 @@ impl Pending {
             };
         }
         if self.still_open() {
+            out.note_head(self, mode);
             return self.wait_for_line();
         }
         let mut tmp = scratch(mode);
@@ -579,6 +607,7 @@ impl Pending {
         self.asked = tmp.7.read.asked;
         self.reply = reply;
         self.line = u32::try_from(line).unwrap_or(0); // (in what is held)
+        self.head = head(&tmp.0);
         match extent {
             Extent::Complete(_) | Extent::NotMessage => Step::Whole(0),
             Extent::More(Need::Chunks) if tmp.7.body > 0 => {
@@ -588,12 +617,14 @@ impl Pending {
                 self.ctype = tmp.7.ctype;
                 self.chain = tmp.11;
                 self.fields = tmp.0;
+                self.start_of_body = tmp.7.body_start(&self.held, 0);
                 self.events = std::mem::take(&mut tmp.5.http);
                 self.preface = tmp.7.open_preface(&self.held, mode.0).0;
                 let body = tmp.7.body.min(self.held.len());
                 self.held.drain(..body);
                 self.base = body;
                 if self.shrink(mode.0) {
+                    out.note_head(self, mode);
                     Step::Wait
                 } else {
                     Step::GiveUp
@@ -603,6 +634,7 @@ impl Pending {
                 if need == Need::OneMore {
                     self.open_line = http::OpenLine::of_headers(&self.held);
                 }
+                out.note_head(self, mode);
                 self.wait_for_line()
             }
             Extent::More(Need::Nothing) => Step::GiveUp,
@@ -615,6 +647,7 @@ impl Pending {
                 self.ctype = tmp.7.ctype;
                 self.chain = tmp.11;
                 self.fields = tmp.0;
+                self.start_of_body = tmp.7.body_start(&self.held, 0);
                 self.events = std::mem::take(&mut tmp.5.http);
                 self.note_preface(tmp.7.open_preface(&self.held, mode.0), 0);
                 for (off, data) in std::mem::take(&mut self.early) {
@@ -624,7 +657,11 @@ impl Pending {
                 }
                 self.held = Vec::new();
                 // (with the FIN in the segment that completes the headers the message ends there)
-                self.ends(fin)
+                let step = self.ends(fin);
+                if matches!(step, Step::Wait) {
+                    out.note_head(self, mode);
+                }
+                step
             }
         }
     }
@@ -831,6 +868,9 @@ pub(crate) struct Outcome {
     pub too_big: u64,
     /// The protocols tshark shows for them, `tcp.segments` where the reassembly ends.
     pub chain: Vec<&'static str>,
+    /// Some of its bytes came before, or the message has segments out of order. What the packet
+    /// list of tshark shows then is not followed.
+    pub odd: bool,
 }
 
 impl Outcome {
@@ -840,6 +880,23 @@ impl Outcome {
         self.http.extend(fields);
         self.events
             .extend(events.into_iter().map(|m| m.moved_by(base)));
+    }
+
+    /// Notes for the packet list the start line of a message that waits for its body: tshark shows
+    /// it in the segment that asks for more.
+    fn note_head(&mut self, message: &Pending, mode: Mode<'_>) {
+        if message.head.is_empty() && mode.1.has_lines() && !mode.0.is_40_or_42() {
+            // Not followed: how 4.4 and later name what waits for the end of a first line.
+            self.http.push(("(http.odd)", String::new()));
+        }
+        self.http.extend(message.head.iter().cloned());
+    }
+
+    /// Notes for the packet list that the dissector read the message again and wants more.
+    fn note_again(&mut self, step: &Step, mode: Mode<'_>) {
+        if mode.1.has_lines() && matches!(step, Step::Wait) {
+            self.http.push(("(http.again)", String::new()));
+        }
     }
 
     /// The packet ends here with an exception.
@@ -864,6 +921,18 @@ impl Outcome {
 
 /// The release to follow and the fields to keep.
 type Mode<'a> = (Compat, &'a crate::dissect::FieldPlan);
+
+/// The start lines among the notes of a message, as those of one that is not complete.
+fn head(fields: &Pairs) -> Pairs {
+    fields
+        .iter()
+        .filter_map(|(name, line)| match *name {
+            "(http.line)" => Some(("(http.head)", line.clone())),
+            "(http.odd)" => Some(("(http.odd)", String::new())),
+            _ => None,
+        })
+        .collect()
+}
 
 fn scratch((compat, plan): Mode<'_>) -> Fields {
     Fields::scratch_for(compat, plan)
@@ -914,6 +983,8 @@ fn scan(
                 });
             }
         }
+        // (the type of the body that such a reply does not have)
+        out.touched |= mode.1.has_lines() && response && !matches!(reply, Reply::Plain);
         let left = tmp.7.left && !out.chunked;
         out.touched |= tmp.7.left && !left; // (what is behind it is read)
         out.chunked |= tmp.7.body > 0;
@@ -922,6 +993,9 @@ fn scan(
                 if heads.seen {
                     out.touched = true;
                     out.chain.push("http");
+                    if mode.1.has_lines() {
+                        out.http.push(("(http.rest)", String::new()));
+                    }
                     if tmp.7.switched {
                         out.chain.push("http2");
                     }
@@ -930,6 +1004,15 @@ fn scan(
                 break;
             }
             Extent::Complete(e) => {
+                // Headers with no start line belong to nothing tshark knows of.
+                if mode.1.has_lines()
+                    && heads.seen
+                    && !tmp.0.iter().any(|(n, _)| *n == "(http.line)")
+                {
+                    tmp.0.push(("(http.rest)", String::new()));
+                }
+                // (what is behind chunks may be a message or not)
+                out.odd |= tmp.7.body > 0 && e < rest.len();
                 heads.note(tmp.7.read);
                 out.chain.extend(tmp.11.iter().copied());
                 out.found |= tmp.7.found;
@@ -956,6 +1039,9 @@ fn scan(
             }
             // A response that runs to the FIN, and the FIN is in this very segment: it ends here.
             Extent::More(Need::Fin(_)) if fin => {
+                if let Some(body) = tmp.7.body_start(rest, 0) {
+                    tmp.0.extend(body.notes(rest.len()));
+                }
                 heads.note(tmp.7.read);
                 out.chain.extend(tmp.11.iter().copied());
                 out.found |= tmp.7.found;
@@ -989,9 +1075,18 @@ fn scan(
                         ..Body::default()
                     }));
                 }
+                if mode.1.has_lines() {
+                    p.head = head(&tmp.0);
+                    out.note_head(&p, mode);
+                    if off + start_in_rest > 0 {
+                        // tshark up to 4.2 does not say that the segment is one of a message.
+                        out.http.push(("(http.later)", String::new()));
+                    }
+                }
                 if !matches!(need, Need::OneMore | Need::Chunks) {
                     p.chain = tmp.11;
                     p.fields = tmp.0;
+                    p.start_of_body = tmp.7.body_start(rest, start_in_rest);
                     p.events = std::mem::take(&mut tmp.5.http);
                     p.note_preface(tmp.7.open_preface(rest, mode.0), start_in_rest);
                 }
@@ -1097,8 +1192,23 @@ pub(crate) fn place(
 }
 
 /// Feeds the next segment of a direction.
-#[allow(clippy::too_many_lines)]
 pub(crate) fn feed(
+    slot: &mut Option<Box<Pending>>,
+    stash: &mut Vec<Pending>,
+    done: &mut Option<(u32, u32)>,
+    i: &Input<'_>,
+    mode: Mode<'_>,
+    heads: &mut Heads,
+) -> Outcome {
+    let mut out = take(slot, stash, done, i, mode, heads);
+    if out.odd && mode.1.has_lines() {
+        out.http.push(("(http.odd)", String::new()));
+    }
+    out
+}
+
+#[allow(clippy::too_many_lines)]
+fn take(
     slot: &mut Option<Box<Pending>>,
     stash: &mut Vec<Pending>,
     done: &mut Option<(u32, u32)>,
@@ -1118,6 +1228,7 @@ pub(crate) fn feed(
         return out;
     }
     let mut i = *i;
+    let whole = i.payload.len();
     match place(slot, stash, *done, &mut i, mode.0) {
         Place::Joins => out.joined = true,
         Place::Again => {
@@ -1127,14 +1238,18 @@ pub(crate) fn feed(
         }
         Place::Dropped { cut } => {
             out.joined = cut;
+            out.odd = i.payload.len() < whole;
             return out;
         }
         Place::Alone { cut } => out.touched |= cut,
     }
+    out.odd = i.payload.len() < whole; // (its first bytes belong to the last message)
     let muted = i.role == Role::Muted;
     if let Some(p) = slot.as_deref_mut() {
         out.touched = true;
         let off = usize::try_from(i.seq.wrapping_sub(p.start)).unwrap_or(0);
+        p.odd |= off < p.contig || !p.ahead.is_empty();
+        out.odd |= p.odd;
         let top = p.top;
         let mut step = Step::Wait;
         match p.need {
@@ -1148,6 +1263,7 @@ pub(crate) fn feed(
                     p.until = 0;
                     p.add(off, head, i.frame);
                     step = p.read(muted, mode, heads, &mut out, i.fin);
+                    out.note_again(&step, mode);
                     if matches!(step, Step::Wait) && !tail.is_empty() {
                         // The dissector asks for one more segment, and the rest of this one is it
                         // (observed: the segment is counted and listed twice).
@@ -1174,6 +1290,7 @@ pub(crate) fn feed(
                         }
                     } else if (ends || p.contig > before) && p.until <= p.contig {
                         step = p.read(muted, mode, heads, &mut out, i.fin);
+                        out.note_again(&step, mode);
                     } else if p.grown && p.until == 0 && off + len <= before {
                         // Bytes that are there already: from then on the message is said to end at
                         // the next byte (observed).
@@ -1225,6 +1342,7 @@ pub(crate) fn feed(
                 if let Some(old) = slot.take() {
                     stash_away(stash, *old);
                 }
+                out.odd = true;
                 let cut = total.saturating_sub(off);
                 if cut == 0 {
                     return out; // behind the end, yet no other message has it
@@ -1243,7 +1361,9 @@ pub(crate) fn feed(
             p.start.wrapping_add(u32::try_from(length).unwrap_or(0)),
         ));
         out.tcp = p.tcp_fields(length);
-        out.switched |= !muted && !out.broken && p.hands_over(length, mode.0);
+        let hands_over = !muted && !out.broken && p.hands_over(length, mode.0);
+        out.switched |= hands_over;
+        out.odd |= hands_over;
         // A FIN shows the reassembly in front of the message it ends, on 4.6 only one with no data
         // (observed on 4.2.2, 4.4.7 and 4.6.4).
         let first = i.payload.is_empty() || matches!(p.need, Need::Fin(_)) && !mode.0.is_46();
@@ -1285,6 +1405,7 @@ pub(crate) fn feed(
                 }
                 out.taken.extend(p.taken(p.base + walked, out.lost));
                 out.chain.extend(p.chain.iter().copied());
+                p.settle_type(p.base + walked);
                 out.add(p.fields.clone(), p.events.clone());
                 if out.broken || p.last {
                     out.end_of_joined();
@@ -1330,6 +1451,7 @@ pub(crate) fn feed(
         }
         heads.push(p.asked);
         out.taken.extend(p.taken(length, false));
+        p.settle_type(length);
         out.http = p.fields;
         out.events = p.events;
         let off = usize::try_from(i.seq.wrapping_sub(p.start)).unwrap_or(0);
@@ -1451,6 +1573,7 @@ impl DnsHeld {
     pub(crate) fn feed(&mut self, i: &Input<'_>, mdns: bool, f: &mut Fields) -> Outcome {
         let mut out = Outcome::default();
         let mut i = *i;
+        let whole = i.payload.len();
         let behind = i.role.behind();
         let over = self.over(i.seq);
         match place(&mut self.slot, &mut self.stash, over, &mut i, f.compat()) {
@@ -1462,10 +1585,12 @@ impl DnsHeld {
             }
             Place::Dropped { cut } => {
                 out.joined = cut;
+                out.odd = i.payload.len() < whole;
                 return out;
             }
             Place::Alone { cut } => {
                 self.scan(i.payload, i.seq, i.frame, mdns, f);
+                out.odd = i.payload.len() < whole;
                 out.touched = cut || self.waiting();
                 return out;
             }
@@ -1475,6 +1600,8 @@ impl DnsHeld {
         };
         out.touched = true;
         let off = usize::try_from(i.seq.wrapping_sub(p.start)).unwrap_or(0);
+        p.odd |= i.payload.len() < whole || off < p.contig || !p.ahead.is_empty();
+        out.odd = p.odd;
         p.add(off, i.payload, i.frame);
         let known = match p.need {
             Need::Bytes(total) => Some(total),
@@ -1492,6 +1619,7 @@ impl DnsHeld {
         }
         if p.contig < length {
             if off + i.payload.len() > length {
+                out.odd = true;
                 stash_away(&mut self.stash, *p);
                 let rest = Input {
                     role: behind,

@@ -10,6 +10,7 @@ const options = {
   loader: { ".pcap": "binary", ".wasm": "binary" },
 };
 await build({ ...options, entryPoints: ["web/worker.js"], outfile: "web/pkg/worker.txt" });
+await build({ ...options, entryPoints: ["web/eve-worker.js"], outfile: "web/pkg/eve.txt" });
 await build({ ...options, entryPoints: ["web/app.js"], outfile: "web/pkg/app.js" });
 
 // For file:// there are no separate assets, service worker or origin storage.

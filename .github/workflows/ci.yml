@@ -9,11 +9,15 @@ permissions:
   contents: read
 
 concurrency:
-  # A newer push to a pull request cancels its older run. On main every commit keeps its run:
-  # an official release requires a finished, green CI run on the exact commit it releases
-  # (release.yml), and frequent merges would otherwise cancel most of them.
-  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # Supersede older automatic main CI runs and older runs of the same pull request.
+  # A deliberate main rerun keeps its exact-SHA group, so it cannot cancel current main CI.
+  # Release still requires a successful push-to-main CI on its exact commit (release.yml).
+  group: >-
+    ci-${{ (github.event_name == 'pull_request' ||
+    (github.event_name == 'push' && github.run_attempt == '1')) && github.ref || github.sha }}
+  cancel-in-progress: >-
+    ${{ github.event_name == 'pull_request' ||
+    (github.event_name == 'push' && github.run_attempt == '1') }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -26,6 +30,11 @@ jobs:
   changes:
     name: detect what the change affects
     runs-on: ubuntu-latest
+    concurrency:
+      group: >-
+        ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' &&
+        'dependabot-runner-0' || format('unlimited-ci-changes-{0}-{1}', github.run_id, github.run_attempt) }}
+      queue: max
     outputs:
       rust: ${{ steps.detect.outputs.rust }}
       python: ${{ steps.detect.outputs.python }}
@@ -36,6 +45,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - run: python3 -m pip install --quiet -r tools/ci/requirements.txt
       - run: python3 -m unittest discover -s tools/ci
       - id: detect
         env:
@@ -53,6 +63,11 @@ jobs:
   conflict-markers:
     name: no merge-conflict markers
     runs-on: ubuntu-latest
+    concurrency:
+      group: >-
+        ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' &&
+        'dependabot-runner-1' || format('unlimited-ci-conflict-markers-{0}-{1}', github.run_id, github.run_attempt) }}
+      queue: max
     steps:
       - uses: actions/checkout@v4
       - run: tools/check_conflict_markers.sh
@@ -62,6 +77,11 @@ jobs:
   rust:
     name: fmt, clippy, test, doc
     runs-on: ubuntu-latest
+    concurrency:
+      group: >-
+        ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' &&
+        'dependabot-runner-2' || format('unlimited-ci-rust-{0}-{1}', github.run_id, github.run_attempt) }}
+      queue: max
     needs: changes
     steps:
       - uses: actions/checkout@v4
@@ -85,6 +105,11 @@ jobs:
   msrv:
     name: MSRV (1.85)
     runs-on: ubuntu-latest
+    concurrency:
+      group: >-
+        ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' &&
+        'dependabot-runner-3' || format('unlimited-ci-msrv-{0}-{1}', github.run_id, github.run_attempt) }}
+      queue: max
     needs: changes
     env:
       # rust-toolchain.toml would override the toolchain that the action installs (#816).
@@ -109,6 +134,11 @@ jobs:
     # load there (#603); live capture (#908).
     name: shell completion and live capture on macOS
     runs-on: macos-15
+    concurrency:
+      group: >-
+        ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' &&
+        'dependabot-runner-0' || format('unlimited-ci-completion-macos-{0}-{1}', github.run_id, github.run_attempt) }}
+      queue: max
     needs: changes
     steps:
       - uses: actions/checkout@v4
@@ -128,6 +158,11 @@ jobs:
     # A live capture has a code path of its own on Windows: no poll and no signals (#1005).
     name: Ctrl+C in a live capture on Windows
     runs-on: windows-2022
+    concurrency:
+      group: >-
+        ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' &&
+        'dependabot-runner-1' || format('unlimited-ci-live-windows-{0}-{1}', github.run_id, github.run_attempt) }}
+      queue: max
     needs: changes
     steps:
       - uses: actions/checkout@v4
@@ -145,6 +180,11 @@ jobs:
   deny:
     name: cargo-deny
     runs-on: ubuntu-latest
+    concurrency:
+      group: >-
+        ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' &&
+        'dependabot-runner-0' || format('unlimited-ci-deny-{0}-{1}', github.run_id, github.run_attempt) }}
+      queue: max
     needs: changes
     steps:
       - uses: actions/checkout@v4
@@ -154,6 +194,11 @@ jobs:
   python:
     name: ruff
     runs-on: ubuntu-latest
+    concurrency:
+      group: >-
+        ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' &&
+        'dependabot-runner-1' || format('unlimited-ci-python-{0}-{1}', github.run_id, github.run_attempt) }}
+      queue: max
     needs: changes
     steps:
       - uses: actions/checkout@v4
@@ -167,6 +212,11 @@ jobs:
   wasm:
     name: wasm32 build, Node and browser check
     runs-on: ubuntu-latest
+    concurrency:
+      group: >-
+        ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' &&
+        'dependabot-runner-2' || format('unlimited-ci-wasm-{0}-{1}', github.run_id, github.run_attempt) }}
+      queue: max
     needs: changes
     # `site` (the web bundle, the HTML documentation and its links) is on whenever `browser` is.
     env:
@@ -293,6 +343,11 @@ jobs:
   oracle:
     name: tshark comparison
     runs-on: ubuntu-latest
+    concurrency:
+      group: >-
+        ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' &&
+        'dependabot-runner-3' || format('unlimited-ci-oracle-{0}-{1}', github.run_id, github.run_attempt) }}
+      queue: max
     needs: changes
     env:
       # The live captures on loopback fail without these programs, instead of being skipped.

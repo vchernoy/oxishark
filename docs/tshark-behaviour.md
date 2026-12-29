@@ -778,6 +778,40 @@ the request, and a plan that leaves out the request's frame needs it all the sam
 The oracle used to drop these URIs from the reference (`drop_copied_uris`); it compares them now, on all versions.
 Cases: `URI_CASES` in `tools/corpus/gen_tcp_cases.py`, `crates/oxishark-core/tests/http_request_uri.rs`.
 
+### Length and coding in front of a later start line (#1035)
+
+A header section may hold several start lines (`HTTP/1.1 200 OK`, `Content-Length: 4`, `HTTP/1.1 200 OK`, a blank line).
+The `Content-Length` and `Transfer-Encoding` lines in front of the last start line count for the last message too, on 4.2.2,
+4.4.19 and 4.6.4 alike (observed with the probes of `CARRY_CASES` in `tools/corpus/gen_tcp_cases.py`, reassembly on and off):
+
+- `200`, `Content-Length: 4`, `200`, blank line, `abcd`: the body is 4 bytes, and what follows is the next message. The code
+  of the last start line does not matter: with `304` or `100` as the last line the body is the 4 bytes as well.
+- `200`, `Transfer-Encoding: chunked`, `200`, blank line, `2\r\nab\r\n0\r\n\r\n`: the body is chunked, so the export is `ab`;
+  with `304` in front and a chunk that is cut the frame is malformed and has no object; with `304` as the last line there is no
+  body to read.
+- A `Content-Length` of the last message itself replaces one in front of it (a bad value cancels a good one, as within one
+  message; observed on 4.2.2, 4.2.6, 4.4.19, 4.6.4 and 4.6.10, case `Content-Length: x` in `CARRY_SHAPES`), and a coding is
+  chunked once any line said it.
+- The same cases with the body delivered in later segments (split at the end of the header section, inside the first chunk
+  header, and in two or more pieces) are in the corpus too. A first start line that has no body (`304`) does not make the
+  reassembly wait for chunks, so a headers-only segment ending in `304`, `Transfer-Encoding: chunked`, `200`, blank line
+  exports no (empty) object, and the data that follows is read on its own.
+- A carried chunked coding needs a complete chunk size line behind the headers (observed on 4.2.2, 4.4.19, 4.6.4 and 4.6.10):
+  with the first segment ending in `3` (1 byte of the size line) the later data gives one object, `ab` plus the next message;
+  with `3\r` (2 bytes) there is no object at all.
+
+### Object names after a response cut inside a line (#1036)
+
+On 4.6 (4.6.4 and 4.6.10) a response whose headers end inside a line takes the request of its conversation without showing it,
+the rule of `http.request.uri` (#64): a segment the capture cut inside a header line is such a response. The response that
+follows has no request, so its object is named after its frame (`object11`, and `object11(1)` for a second one in the same
+frame). 4.2.2 and 4.4.19 name the same data after the request or the frame of the other message
+(`tools/corpus/gen_tcp_cases.py`, the loss cases with a segment cut at 20 bytes; the names are compared by
+`tools/oracle/export_objects.py`).
+The cut response ends its frame: a whole response in front of it in the same frame (the capture cut the second one 20 or 25
+bytes in, with or without the rest in a later segment, one or two requests before) is named after the request as usual, on
+every version.
+
 ## Export objects: `--export-objects http,<dir>` (#50)
 
 Observed with tshark 4.2.2 (`tshark -r f.pcap -q --export-objects http,<dir>`), and identical on 4.4.7, 4.6.4 and
@@ -890,7 +924,7 @@ completes it. The next segment is read as usual.
 - Never: JSON, HTML, plain text, `multipart/form-data`, `application/x-www-form-urlencoded`, PDF, ZIP, gzip, ELF.
 
 **Known differences** (each its own issue): cut or broken JPEG, MP4, TIFF, MP3 and WAV files, a broken PNG whose body is not in the segment that ends its headers, and one with
-an `application/*` type unknown to tshark (#719); a size line that is no number at the start of a chunked body. A header section with several start lines (`HTTP/1.1 304 NM`, `Transfer-Encoding: chunked`, `HTTP/1.1 200 OK`, a blank line) takes the length or coding of the lines in front of the last start line for the last message on tshark (with reassembly on, `Content-Length: 4` in front of the second start line ends the body at 4 bytes, `chunked` makes the body chunked and a cut chunk malformed); oxishark reads the last message on its own, which is the one object left of `tcp_cases.pcap` on 4.2.2 (`object604`) and shows in the fields with reassembly on (#1035). On 4.6.4 `tcp_cases.pcap` differs in more objects (a second message in the frame that completes a reassembly is also exported there, as `object2362(1)`, and the names `a(N)` shift behind it, #1036). On the repository captures and the cases
+an `application/*` type unknown to tshark (#719); a size line that is no number at the start of a chunked body. On the repository captures and the cases
 above the files are identical, and on the seeded corpora of `gen_reasm.py` (one of 7,000 files differs), `gen_overlap.py`, `gen_detect.py`
 and `gen_http_header.py` too; the differences looked at on `gen_http.py` and `gen_http_zeek.py --random` are odd requests and cases of
 those issues.
@@ -1049,6 +1083,14 @@ fragmentation compared field by field through `-T fields`). With the default pre
 `-o ip.defragment:FALSE` keeps the stage 0 dissection (fragments one by one, UDP in the first one). Not done yet:
 `ip.reassembled_in` on the earlier fragments (`-2`), TCP over fragmented datagrams (no conversation analysis for
 them), and the statistics tables still use their own UDP fragment tracking. IPv6 is the next section.
+
+**Protocol hierarchy (`-z io,phs`, #659, #800).** With the default preference tshark shows every fragment as
+`eth:ip:data` (a first fragment too, also when it holds a whole UDP, TCP or ICMP header, and an ICMP error without a
+quoted packet that the hierarchy would skip), and the datagram under the frame that completes it, with the length of that
+frame only (`udp frames:1 bytes:42`, `data frames:3 bytes:3102` for the four fragments of `ipv4_fragments.pcap`;
+observed on 4.2.2, and on the 99 cases of `tools/oracle/udp_fragments.py` for IPv4 with the default, `TRUE` and `FALSE`).
+oxishark does this when every statistic of the run is `io,phs`, by the same defragmentation as the fields; with other
+tables in the run the hierarchy still shows the first fragments by their own protocol (#100).
 
 ## IPv6 defragmentation (`ipv6.defragment`, #689)
 
@@ -1658,7 +1700,7 @@ oxishark imitates the chosen version.
   bounded at 64 KiB. Checksummed and subsequent blocks remain strict.
 - **Known oxishark differences:** a field we cannot handle but tshark knows is an error for us too
   (not an empty column): a silently empty column would distort the comparison. Our error message
-  texts are our own; the exit code and stdout match. Without `-T` (text output) it is still exit code 2, "not supported".
+  texts are our own; the exit code and stdout match. Without `-T` the output is the [packet list](#the-packet-list-text-tabs-and-psml-61).
 - **[4.4, 4.6] Value escaping in `-T fields`:** the backslash is doubled; with `quote=d` the quote is doubled (`""`), with `quote=s`
   `'` is doubled; without quotes a `\` is placed before the separator in a value (`a\,b`, and an aggregator equal to the separator is also escaped).
   **[4.0-4.2]** escapes nothing.
@@ -1673,6 +1715,23 @@ disagree among themselves and are not worth chasing: `tcp.*` on frames shorter t
 dissects them). 4.4.19 is a mix (issue #68): in flags it behaves like 4.6 (`field#N` name syntax, blanks and empty names, escaping in
 `-T fields`), but it dissects like 4.2 and exits with 2 on a truncated file. This is the `V44` profile; before it,
 `OXISHARK_COMPAT=4.4` selected the 4.2 profile and about 9% of the flag runs differed from 4.4.19.
+
+## Frame selection on the edge capture (#726)
+
+With `corpus/synthetic/edge_seed100.pcap` on standard input, run
+`tshark -nr- -Y _ws.malformed -Tfields -eframe.number` and repeat with `_ws.short`.
+The [4.6.4 comparison at 477b9dfb](https://github.com/vchernoy/oxishark/actions/runs/52383134078/job/162028698114)
+recorded these selections with default reassembly. Both oxishark evaluators agreed.
+
+| Filter | TShark frames | oxishark frames | Missing from oxishark | Extra |
+| --- | ---: | ---: | --- | --- |
+| `_ws.malformed` | 98 | 92 | 120, 155, 160, 162, 179, 182 | none |
+| `_ws.short` | 878 | 877 | 178 | none |
+
+`python3 tools/oracle/filters.py all` reports the remaining differences separately from
+the fixed score. On 4.6.4 it rejects any new missing or extra frame even if the counts
+stay the same. Remove resolved frame numbers from `EDGE_MISSING` when fixing them.
+Other versions retain the targeted IPv6 UDP and TCP SACK checks.
 
 ## Capture cuts at a malformed TCP SACK option (#726)
 
@@ -2354,7 +2413,55 @@ background attributes, and `--color -Tjsonraw -j frame` adds coloring
 rule fields. In 4.0, both formats omit this metadata. See
 `color()` in `tools/oracle/hex_dump.py`.
 
-## PSML summaries (#61)
+## The packet list: text, tabs and PSML (#61)
+
+Observed on 4.0.17, 4.2.2, 4.4.19 and 4.6.10 with `tools/oracle/packet_list.py`, which compares the lines of all corpora and of
+three generated captures (types of HTTP bodies, protocols that oxishark does not read, 12,800 first packets of a stream). **[4.x]** marks what only
+some releases do.
+
+- **TCP notes in front of the ports** stand in this order: `[TCP ZeroWindowProbe]`, `[TCP ZeroWindowProbeAck]`, `[TCP ZeroWindow]`,
+  `[TCP ACKed unseen segment]`, `[TCP Previous segment not captured]`, one of `[TCP Fast Retransmission]`,
+  `[TCP Spurious Retransmission]` and `[TCP Retransmission]`, `[TCP Out-Of-Order]`, `[TCP Port numbers reused]`, then
+  `[TCP Window Update]`, `[TCP Window Full]`, `[TCP Keep-Alive]`, `[TCP Keep-Alive ACK]`, `[TCP Dup ACK F#N]`.
+  Not every pair occurs in the captures; oxishark marks the others. `Urg=N` stands between `Win` and `Len` when the URG flag is set.
+- **A segment of a longer message.** **[4.0, 4.2]** the line of a segment that waits for more ends with ` [TCP segment of a reassembled PDU]`, but not
+  when a message begins inside the segment, after the end of another one or an empty line. **[4.4, 4.6]** there is no such text. A segment that brings
+  what was asked for, after which the reader asks for more, ends with ` [TCP PDU reassembled in N]`.
+- **HTTP.** The type of a body follows the first line after two spaces: `HTTP/1.1 200 OK  (text/html)`. JSON makes the protocol `HTTP/JSON` and adds
+  `, JSON (application/json)`; XML types make it `HTTP/XML` and add nothing. **[4.4, 4.6]** other types that end in `+json` add `, JSON (json)`. `application/octet-stream`,
+  an empty body and the answer to `HEAD` add nothing. Two messages that end in one frame stand one after the other. A body that cannot be uncompressed shows no type.
+  The bytes count more than the type: a body that starts with `<?xml` is `HTTP/XML` under `text/html` too, one with the signature of JPEG is shown as a picture whatever its type, and an MP4 file changes the protocol to `MP4`.
+- **What else the run does can change a line.** A chunked body without data adds ` [Last Chunk]`, but only when something besides the list reads the packets: a display filter,
+  `-z io,phs`, `-z io,stat`, `-z hosts`, or a statistic with a filter. With `-z conv,tcp`, `-x` or `-T psml` it is not there.
+- **TLS version in the Protocol column.** For a ClientHello **[4.4, 4.6]** take the last version in `supported_versions` unless the server has already
+  chosen one; **[4.2]** takes the version of the record. Early data makes the stream `TLSv1.3` from the next frame on.
+- **TLS messages in parts.** A handshake record that holds only the start of a message shows `[Certificate Fragment]`, with the name of the message. An encrypted record whose first bytes happen
+  to look like such a start, a known type and a length below 65,536, shows it as well.
+- **Neighbor discovery.** A source link-layer option adds ` from ` and the address, a target one ` is at `, in the order of the options and for all five message types.
+- **Names of ports.** With `-N t` the lines of UDP name both ports, `italk(12345) → 12346 Len=0`, but that of the first datagram of the run has numbers. **[4.2]** TCP
+  lines have numbers only; **[4.4, 4.6]** they have names as well: `41500 → http(80) [SYN]`.
+- **Accurate ECN.** When the last SYN has the flags AE, CWR and ECE, and the last SYN-ACK has CWR, CWR and ECE, AE, or AE and CWR, all later segments show the
+  three flags as a number behind the others: `[ACK, ACE=0]`, `[PSH, ACK, ACE=5]`. After another SYN-ACK they are names.
+- **IPv6 extension headers.** With segments left in a routing header the destination column shows its last address (types 0, 2 and 3) or its first one (type 4);
+  a home address option gives the source column. oxishark marks these lines.
+- **Pings in a tunnel** show the TTL or hop limit of the inner packet. Behind an IPv4 authentication header there is no `ttl`.
+- **DHCP.** The transaction ID has no leading zeros: `Transaction ID 0xa1b2c3d`. With port 4011 at either end the text begins with `proxyDHCP`.
+- **HTTP headers with a token.** `Authorization` and `WWW-Authenticate` with an NTLM token add ` , NTLMSSP_NEGOTIATE` and the like to the first line.
+- **Repeated probes of a closed window** with the first byte of a message have no `[TCP segment of a reassembled PDU]` from the second one on **[4.2]**.
+- **Packets cut by the capture.** The records of TLS behind a cut segment can be read with another version or from another place.
+  A packet that lacks nothing but padding or a frame check sequence ends with `[Packet size limited during capture]` too.
+- **[4.6.4]** takes the data of pings for that of HiPerConTracer more often than 4.6.10: `Echo (ping) request  id=0x4f58, seq=1/256, ttl=64 (SendTTL=104, Round=97)`.
+- **Lost and repeated data in TLS.** **[4.4, 4.6]** after a record boundary was in a segment that came late, a complete record later in that direction can be shown as
+  a plain TCP segment. oxishark marks all data in that direction from there on. **[4.6]** a late FIN without data, or a late segment without ACK, is called
+  `[TCP Retransmission]` where oxishark has `[TCP Out-Of-Order]`; it is marked as well.
+- **Long lines.** The Info text is cut behind 4,095 bytes, seen with an address of 4,100 letters in a `GET` and with a DNS response of 300 records.
+- **Bytes behind the IP packet** in an Ethernet frame, other than padding to 60 bytes, can end the line with `[Malformed Packet]` **[4.4, 4.6]**.
+- **Data on unknown ports is looked at.** Many protocols take a stream because its first data looks like theirs, and keep it. Seen with ping: 16 bytes of
+  data, or a plausible time in microseconds at bytes 8 to 15, are taken by a protocol for round-trip measurements. UDP port 60001 belongs to a protocol that takes only 38 bytes or more
+  and leaves the rest as UDP data. The ports that a protocol owns were read from `tshark -G decodes`.
+  Some conversations are announced by another one: RTP by SDP or RTSP, the data of FTP by `PORT` or the answer to `PASV`.
+
+### PSML
 
 On 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10,
 `-nr docs/samples/dns_basic.pcap -Tpsml -Y ipv6 -td` prints one
@@ -2363,7 +2470,7 @@ have no column padding. An empty selection keeps the structure
 and closing tag. In `tools/oracle/text_summary.py` only the creator
 attribute is normalized, since it identifies the producing tool.
 
-## Echo summaries (#61)
+### Echo
 
 With `-nr corpus/synthetic/arp_icmp.pcap -T text`, the last two rows
 show ICMP and ICMPv6 echo requests. The IPv4 information column has
@@ -2379,7 +2486,7 @@ reversed, replies with 0x1a34 (IPv4) or 0x1134 (IPv6) append
 Repeating the reply gives no suffix. Neither does a pair with both
 checksums set to zero. See `echo_replies` in `tools/oracle/text_summary.py`.
 
-## ARP text and tab summaries (#61)
+### ARP
 
 With `-nr corpus/synthetic/arp_icmp.pcap -Y arp -T tabs` the two MAC
 addresses flank the arrow. The info columns are `Who has 10.0.0.1?
@@ -2406,7 +2513,7 @@ even if the sender conflicts. With zero or multicast target hardware
 addresses, or when the sender and target IPv4 addresses coincide,
 the sender determines the warning.
 
-## UDP text and tab summaries (#61)
+### UDP
 
 `tshark -nr docs/samples/dns_basic.pcap -Ttabs` pads the packet
 number to five characters, relative time to ten and each IP address
@@ -2440,8 +2547,8 @@ with at least four digits. See tools/oracle/hex_dump.py for the change
 from 65536 to 65537 bytes and the full byte range.
 
 OxiShark currently has only the original frame data source. Its dumps
-do not include extra buffers created by other analyzers. Timestamp
-preambles, summary lines and verbose protocol trees remain unsupported.
+do not include extra buffers created by other analyzers. Verbose protocol
+trees remain unsupported; `-P -x` prints the summary line above the bytes.
 
 ### Packet blocks and interface offsets (#55)
 
@@ -2856,8 +2963,32 @@ the header. On 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10, `-Y ah` first
 matches with two AH bytes captured. Both `ah.next_header` and `ah.length`
 appear then. `ah.spi` appears at eight bytes as eight hexadecimal digits
 after `0x`. `ah.sequence` appears at twelve as unsigned decimal, including
-4294967295. The same bytes after protocol 253 do not match. The CLI
-reports the four numeric fields only.
+4294967295. The same bytes after protocol 253 do not match.
+
+### What the header protects (#1061)
+
+`python3 tools/oracle/ah_chain.py` puts ICMP or ICMPv6, UDP, TCP, an unknown protocol and
+nothing behind headers of 1, 2, 3, 4, 7 and 255 length units, behind two or three headers in a
+row, and cuts every frame at every byte on the snapshot and on the wire (tshark 4.2.2,
+4.6.4 and 4.0.17, 4.4.19, 4.6.10 alike). Observed:
+
+- The header is `(ah.length + 2) * 4` bytes. The next protocol, named by `ah.next_header`,
+  starts there and is dissected as if it followed the IP header: `frame.protocols` reads
+  `ip:ah:icmp`, a second header gives `ip:ah:ah:udp`.
+- `ah.reserved` (two bytes, `0000`) and `ah.icv` (bytes from offset 12 to the end of the header;
+  `<MISSING>` for a header of exactly twelve bytes) come with `ah.spi` and `ah.sequence`. The
+  twelve fixed bytes are always read, so a payload cut inside them is malformed (wire cut) or
+  short (snapshot cut) and shows only the fields already read; a cut inside the check value
+  shows no `ah.icv`.
+- Behind IPv6, an authentication header cut off by the end of the packet (IPv6 payload length
+  0) is malformed; behind IPv4 it selects nothing. A second header with no bytes left is
+  malformed on both.
+- A UDP length that does not fit the bytes left after the header makes the frame malformed as
+  without one. An unknown protocol with a snapshot cut at the end of the header is not a short
+  frame, and an ICMPv6 message with no byte at all after it still selects `icmpv6`.
+- An authentication header length below 1 (length 0 is 8 bytes, so it overlaps the sequence
+  number) is not covered.
+- Inside the quote of an ICMP error the header shows its fields without `ah.icv` and without the protocol behind it, as before; tshark shows both (#1112).
 
 ## ESP outer header (#285)
 
@@ -4322,7 +4453,7 @@ Observed on tshark 4.2.2 and 4.6.10 with `tools/oracle/icmp.py`: every message o
   replaces the earlier one, a reply uses its request up (a second reply gets nothing), and a reply captured before its request
   gets a negative time. Frames are paired in file order whatever the display filter says. The time is printed as a double with fifteen
   significant digits and no trailing zeros, with an exponent below `1e-4`: `1e-06`, `1.5e-05`, `0.0001`, `123456.789012`, `-1e-06`.
-  `resp_in` and `no_resp` (on the request) appear only with `-2`; they are not produced.
+  `resp_in` and `no_resp` (on the request) appear only with `-2` (#678): `resp_in` is the number of the reply that took the request up, `no_resp` (printed `1`, `FT_NONE`) stands on every request that no reply took (a later request with the same key replaces the earlier one, which then has `no_resp`; a second reply is shown as a reply to nothing and changes no request). Both come right after the sequence number like `resp_to`. A run that does not use `-2` shows neither. A request to a multicast address (IPv4 224.0.0.0/4, IPv6 ff00::/8) or to 255.255.255.255 never shows `no_resp` (a reply to it still gives `resp_in`); every other destination does, including 0.0.0.0, 127.0.0.1, 240.0.0.0, directed broadcast addresses (10.0.0.255, 169.254.255.255), `::`, `::1` and `fe80::1` (4.0.17 to 4.6.10 alike). `-R` is not supported together with these fields (as for `tcp.reassembled_in`) and is refused with a message. `-Y icmp.no_resp == 1` is an error in tshark (a field without a value cannot be compared) and matches nothing here (#1108). The first pass costs about four times a single pass on a capture made of echo packets. The memory of the first pass is bounded twice: the pairing table of pending requests is capped by `OXISHARK_MAX_FLOWS` (default 100,000, as in a single pass; a request dropped from it shows `no_resp`), and the table of reply frames that the first pass hands to the second holds at most 4,000,000 entries (a separate table from the one of `ip.reassembled_in` and `tcp.reassembled_in`, with its own limit; beyond it the run stops with the "exceeds memory budget" error). `tools/oracle/icmp_pairs.py` runs 142 two-pass captures per release (240 with the single-pass ones; lost, repeated, reordered and cut requests and replies, fragments and IPv6 extension headers) with `-Tfields`, `json`, `ek` and `-Y icmp.resp_in`, `icmp.no_resp`, `icmp.resp_in == 2`.
   A request or reply that arrives in IP fragments takes part as well (#775): the frame that completes the datagram is the one that is
   remembered and shown (`tools/oracle/icmp_pairs.py`: either side or both fragmented, reordered pairs, IPv4 and IPv6; 4.0.17 to 4.6.10 alike).
   An IPv6 datagram whose fragmentable part starts with hop-by-hop, routing or destination options headers (the fragment header's next header 0, 43 or 60, also chained) shows those headers' fields (`ipv6.dstopts.*`, `ipv6.opt.*`, `ipv6.routing.*`) and then the upper layer of the reassembled datagram, so an echo still pairs (#1006). A routing header with segments left puts its last address in place of the destination for the ICMPv6 checksum and the pairing, as for an unfragmented packet; a routing header too short for its type, or any header that runs past the datagram, ends the walk with an exception. Tested by `tools/oracle/icmp_pairs.py` (routing types 0, 2 and 4 with and without segments left, destination, hop-by-hop and chained headers, lost, repeated, reordered, overlapping and quoted fragments) on 4.0.17, 4.2.2, 4.4.19, 4.6.4 and 4.6.10.

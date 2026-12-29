@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { buildPacketCommand } from "../../web/packet-command.mjs";
 
@@ -25,6 +25,18 @@ test("preserve only the applied filter and ordered export columns", () => {
   assert.equal(buildPacketCommand({ ...snapshot, time: "r" }).ok, true); // no time column
 });
 
+test("quoted CLI CSV changes only the separator and quoting options", () => {
+  const result = buildPacketCommand({ ...snapshot, output: "csv", editorFilter: "dns &&" });
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.argv, [
+    "oxishark", "-r", "CAPTURE.pcap", "-Y", snapshot.appliedFilter,
+    "-T", "fields", "-E", "header=y", "-E", "separator=,", "-E", "occurrence=a",
+    "-E", "aggregator=|", "-E", "quote=d", "-e", "dns.qry.name", "-e", "frame.number",
+  ]);
+  assert.match(result.note, /4\.6/);
+  assert.equal(buildPacketCommand({ ...snapshot, output: "csv", scope: "filtered-log" }).ok, false);
+});
+
 test("refuse partial/non-packet scans, unsupported fields, layouts, formats and shells", () => {
   for (const change of [
     { scope: "alerts" }, { scope: "connections" }, { scope: "filtered-log" },
@@ -33,7 +45,7 @@ test("refuse partial/non-packet scans, unsupported fields, layouts, formats and 
     { columns: ["frame.number", "frame.number"] },
     { columns: ["bad.field"] }, { columns: ["-r"], availableFields: ["-r"] },
     { availableFields: null }, { time: "bogus" },
-    { columns: ["frame.time_epoch"], time: "dd" }, { output: "json" }, { output: "csv" },
+    { columns: ["frame.time_epoch"], time: "dd" }, { output: "json" }, { output: "csv,quote=n" },
     { shell: "powershell" }, { cli: "tshark" }, { appliedFilter: null },
     { appliedFilter: "dns\nhttp" }, { appliedFilter: "dns\u0000" },
     { appliedFilter: "dns\u202e" },
@@ -51,8 +63,8 @@ test("POSIX quoting survives spaces, shell punctuation and Unicode as literal ar
     "$HOME $(printf harmless) `printf harmless`", "quoted ' and \" and \\",
     "résumé.example", "-n", "lead and trail ",
   ];
-  for (const filter of filters) {
-    const result = buildPacketCommand({ ...snapshot, appliedFilter: filter });
+  for (const output of ["tsv", "csv"]) for (const filter of filters) {
+    const result = buildPacketCommand({ ...snapshot, output, appliedFilter: filter });
     assert.equal(result.ok, true);
     for (const shell of ["/bin/sh", "/bin/bash", "/usr/bin/zsh"].filter(existsSync)) {
       // Test only synthetic strings and the harmless printf builtin: the
@@ -97,4 +109,25 @@ test("native selected field rows match the DNS and split HTTP fixtures", {
     const out = execFileSync("target/release/oxishark", args, { encoding: "utf8" });
     assert.deepEqual(out, c.rows.join("\n") + "\n", c.file);
   }
+});
+
+test("quoted CSV preserves commas, doubles embedded quotes and leaves absent fields blank", {
+  skip: process.env.OXISHARK_PACKET_COMMAND_CLI !== "1",
+}, () => {
+  // Keep the split HTTP request and TCP sequence numbers intact.
+  const input = readFileSync("web/examples/reassembly.pcap");
+  const at = input.indexOf("summary.html");
+  assert.ok(at >= 0);
+  assert.equal(input.write('a,"row".html', at), "summary.html".length);
+  const result = buildPacketCommand({
+    ...snapshot, output: "csv", appliedFilter: "http.request.method",
+    columns: ["http.request.uri", "frame.number", "dns.qry.name"],
+  });
+  assert.ok(result.ok);
+  const args = result.argv.slice(1);
+  args[1] = "-";
+  const out = execFileSync("target/release/oxishark", args, {
+    input, encoding: "utf8", env: { ...process.env, OXISHARK_COMPAT: "4.6" },
+  });
+  assert.equal(out, 'http.request.uri,frame.number,dns.qry.name\n"/reports/a,""row"".html","7",\n"/reports/archive","21",\n');
 });

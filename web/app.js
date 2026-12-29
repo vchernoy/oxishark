@@ -5,8 +5,9 @@ import { clearBytes, showBytes } from "./bytes.js";
 import { setupExercises } from "./exercise-ui.mjs";
 import { buildPacketCommand } from "./packet-command.mjs";
 import { csvLine } from "./csv.mjs";
+import { setupShareReview } from "./share-review.mjs";
 import { filterString } from "./literal.mjs";
-import { epochNs, headings, sizes, summary } from "./summary.mjs";
+import { epochNs, formatUtc, headings, parseUtc, referenceTime, signedTime, sizes, summary } from "./summary.mjs";
 import { classify } from "./legend.mjs";
 import { setupLegend } from "./legend-ui.mjs";
 import { setupRules } from "./rules-ui.mjs";
@@ -50,9 +51,13 @@ import { forgetAny, listAll, openDir, openSaveDir, purgeSaves, purgeStale } from
 import { setupCompletion } from "./complete.js";
 import { setupStats } from "./stats.js";
 import { setupFollow } from "./follow.mjs";
+import { setupEve } from "./eve-ui.mjs";
+import { setupLogs } from "./logs-ui.mjs";
 import { setupObjects } from "./objects-ui.mjs";
 
 const $ = (id) => document.getElementById(id);
+const eve = setupEve($);
+const logs = setupLogs($, workerURL);
 // Store the preference only. System mode follows changes without restarting the worker.
 const theme = $("theme");
 const dark = matchMedia("(prefers-color-scheme: dark)");
@@ -138,25 +143,68 @@ let compact = false;
 let reference = null;
 let candidate = null;
 
+const aligned = () => reference?.offset !== undefined;
+
 function timeTitle() {
+  if (aligned()) return "UTC aligned to frame " + reference.frame + " (display only)";
   return reference ? "Signed time from frame " + reference.frame : "Seconds since the first captured frame";
 }
 
+// Keep the temporary column outside displayed/widths, named layouts and exports.
+const referenceWidth = () => aligned() ? 272 : 208;
+// A longer UTC label must not change the saved Summary width.
+const columnWidth = i => compact && i === 1 && aligned() ? referenceWidth() : widths[i];
+const extraTime = () => reference !== null && !compact;
+const needEpoch = () => extraTime() && (timeMode !== "raw" || field[TIME_FIELD] === undefined);
+
 function setReference(value) {
+  const wasActive = Boolean(reference);
   reference = value;
   $("time-reference").hidden = !value;
-  $("reference-label").textContent = value ? `Summary time from frame ${value.frame} · epoch ${value.epoch}` : "";
-  if (compact) $("headrow").children[1].title = timeTitle();
-  twoLine.reset();
-  lastKey = "";
-  scheduleDraw();
+  const target = value ? formatUtc(value.ns + (value.offset ?? 0n)) : "";
+  const anchor = value ? `frame ${value.frame} · epoch ${value.epoch}` : "";
+  $("reference-label").textContent = aligned()
+    ? `${$("capture-name").textContent} · ${anchor} · offset ${signedTime(value.offset)} · aligned ${target} · display only`
+    : value ? `Δt from ${anchor} · display only` : "";
+  $("grid").classList.toggle("aligned", aligned());
+  $("relative-clock").hidden = !aligned();
+  $("clock").open = false;
+  $("clock-target").value = target === "—" ? "" : target;
+  $("clock-error").textContent = "";
+  if (!wasActive && needEpoch()) {
+    // Cached rows and requests made before setting the reference lack the raw epoch.
+    layoutVer += 1;
+    cache.clear();
+    inflight.clear();
+  }
+  if (value) $("viewport").scrollLeft = 0;
+  setColumns(columns, visible, timeMode);
 }
+
+$("align-clock").addEventListener("submit", event => {
+  event.preventDefault();
+  if (!reference) return;
+  const target = parseUtc($("clock-target").value.trim());
+  if (target === null) {
+    $("clock-error").textContent = "Use a UTC date and time like 2026-01-01T08:00:00Z, with up to nine fractional digits.";
+    $("clock-target").focus();
+    return;
+  }
+  setReference({ ...reference, offset: target - reference.ns });
+  $("relative-clock").focus({ preventScroll: true });
+});
+
+$("relative-clock").addEventListener("click", () => {
+  const { frame, epoch, ns } = reference;
+  setReference({ frame, epoch, ns });
+  $("reset-reference").focus({ preventScroll: true });
+});
 
 function offerReference(epoch) {
   const ns = epochNs(epoch);
   candidate = ns === null ? null : { frame: frameAt(selected) + 1, epoch, ns };
   $("set-reference").disabled = !candidate;
-  $("set-reference").title = candidate ? "Show signed time in Summary only" : "No verified timestamp for this frame";
+  $("set-reference").title = candidate ? "Show signed time from this frame in the packet table" : "No verified timestamp for this frame";
 }
 
 $("set-reference").addEventListener("click", () => {
@@ -198,26 +246,38 @@ function setColumns(names, shown = names.length, time = "raw") {
   widths = displayed.map((name, i) => widthOf.get(name) ?? (compact ? sizes[i] : defaultWidth(name)));
   const head = $("headrow");
   head.replaceChildren();
+  if (extraTime()) {
+    const th = document.createElement("div");
+    th.className = "h";
+    th.textContent = aligned() ? "Aligned UTC" : "Time from reference";
+    th.title = timeTitle();
+    th.style.width = referenceWidth() + "px";
+    head.appendChild(th);
+  }
   displayed.forEach((name, i) => {
     const format = name === TIME_FIELD && time !== "raw" ? ` (-t ${TIME_FORMATS.find((f) => f.value === time)?.cli})` : "";
     const th = Object.assign(document.createElement("div"), { className: "h", textContent: name + format, title: name + format });
     if (compact && name === "Length") th.title = "Wire length in bytes. Hover over a value for captured length.";
-    if (compact && name === "Time") th.title = timeTitle();
+    if (compact && name === "Time") {
+      th.title = timeTitle();
+      if (reference) th.textContent = aligned() ? "Aligned UTC" : "Δt";
+    }
     const grip = Object.assign(document.createElement("div"), { className: "grip" });
     grip.addEventListener("pointerdown", (ev) => startResize(ev, i));
-    th.appendChild(grip);
+    if (!(compact && name === "Time" && aligned())) th.appendChild(grip);
     head.appendChild(th);
   });
   applyWidths();
 }
 
 function totalWidth() {
-  return widths.reduce((a, b) => a + b, 0);
+  return widths.reduce((sum, _, i) => sum + columnWidth(i), extraTime() ? referenceWidth() : 0);
 }
 
 function applyWidths() {
   const cells = $("headrow").children;
-  widths.forEach((w, i) => { cells[i].style.width = `${w}px`; });
+  const offset = extraTime() ? 1 : 0;
+  widths.forEach((_, i) => { cells[i + offset].style.width = `${columnWidth(i)}px`; });
   const width = `calc(${totalWidth()}px + var(--protocol-width))`;
   $("headrow").style.width = width;
   $("spacer").style.width = width;
@@ -330,10 +390,21 @@ function draw() {
     const values = cells && compact ? summary(cells, field, firstEpoch, precision, { ...label, names: namesUi, reference })
       : namesUi.cells(cells, displayed);
     twoLine.measure(values);
+    if (extraTime()) {
+      const td = document.createElement("div");
+      td.className = "c";
+      td.style.width = referenceWidth() + "px";
+      if (cells) {
+        const epoch = needEpoch() ? cells.epoch : cells[field[TIME_FIELD]];
+        td.textContent = referenceTime(cells.timed ? epoch : "", reference.ns, reference.offset);
+        td.title = td.textContent;
+      }
+      tr.appendChild(td);
+    }
     for (let c = 0; c < displayed.length; c++) {
       const td = document.createElement("div");
       td.className = "c";
-      td.style.width = `${widths[c]}px`;
+      td.style.width = `${columnWidth(c)}px`;
       td.textContent = values ? values[c] : "";
       if (compact && cells) td.title = c === 5
         ? `Wire: ${values[c]} bytes, captured: ${cells[field["frame.cap_len"]]} bytes` : values[c];
@@ -353,10 +424,11 @@ function scheduleDraw() {
 
 function request(indices, previous) {
   for (const f of indices) inflight.add(f);
-  worker.postMessage({ type: "rows", id: ++requestSeq, indices: Uint32Array.from(indices), previous, colors: rulesUi.active(), ver: rowsVersion() });
+  worker.postMessage({ type: "rows", id: ++requestSeq, indices: Uint32Array.from(indices), previous,
+    colors: rulesUi.active(), needEpoch: needEpoch(), ver: rowsVersion() });
 }
 
-function gotRows({ indices, json, colors, timed, ver }) {
+function gotRows({ indices, json, colors, timed, epochs, ver }) {
   // Rows fetched under older coloring rules are dropped (their colors may be wrong); they are asked for again.
   if (ver !== rowsVersion()) {
     for (const f of indices) inflight.delete(f);
@@ -371,6 +443,7 @@ function gotRows({ indices, json, colors, timed, ver }) {
     if (rows[k]) {
       if (colors) rows[k].rule = colors[k]; // index of the first rule the frame passes, 255 = none
       rows[k].timed = Boolean(timed[k]);
+      if (epochs) rows[k].epoch = epochs[k];
       cache.set(f, rows[k]);
     }
   });
@@ -660,6 +733,21 @@ const leftovers = new Set(); // temporary files offered for download and not yet
 const saveScope = () => ($("save-scope").value === "all" || view.all ? "all" : "filtered");
 const saveFrames = () => (saveScope() === "all" ? total : view.n);
 
+const shareReview = setupShareReview({
+  $,
+  send: (message) => worker?.postMessage(message),
+  selection: () => ({
+    count: saveFrames(),
+    ids: saveScope() === "all" ? null : view.ids,
+    partial: !commandFields,
+  }),
+  jump(frame) {
+    closeDownloads();
+    insertFilter(`frame.number == ${frame}`);
+    stats.show("packets");
+  },
+});
+
 /** Removes temporary saved files (all of them, or `name`). A file still read by a download may stay until the next try. */
 async function dropTemps(name = null) {
   let dir;
@@ -684,7 +772,7 @@ function packetCommand() {
     scope: stats.active(), complete: $("scanbar").hidden && !filterTexts.has(filterSeq),
     layout: customLayout ? "custom" : "default", columns: columns.slice(0, visible),
     availableFields: commandFields, appliedFilter, time: timeMode,
-    output: "tsv", shell: "posix", cli: "oxishark",
+    output: $("command-output").value, shell: "posix", cli: "oxishark",
   });
 }
 
@@ -698,6 +786,7 @@ function refreshCommand() {
   $("command-status").textContent = "";
 }
 $("packet-cli").addEventListener("toggle", refreshCommand);
+$("command-output").addEventListener("change", refreshCommand);
 new MutationObserver(refreshCommand).observe($("tab-packets"), { attributes: true, attributeFilter: ["aria-selected"] });
 $("copy-command").addEventListener("click", async () => {
   const preview = $("packet-command");
@@ -737,6 +826,7 @@ function updateSave() {
   const key = `${$("save-format").value}|${saveScope()}|${scanId}`;
   const known = saveSize?.frames === saveFrames() && saveSize.key === key;
   $("save").disabled = !(Boolean(worker) && total > 0 && !scanning && !saving && known);
+  shareReview.update(scanning ? null : key, Boolean(worker && !scanning && known && saveFrames()));
   $("save-scope").disabled = !worker || total === 0;
   $("save-format").disabled = !worker || total === 0 || Boolean(saving);
   $("cancel-save").hidden = !saving;
@@ -943,6 +1033,10 @@ function workspace(active, lossMessage = "") {
   document.body.classList.remove("choosing");
   $("open-more").setAttribute("aria-expanded", "false");
   $("recover").hidden = true;
+  closeWorkspaceMenus();
+}
+
+function closeWorkspaceMenus() {
   $("guide").open = false;
   $("view").open = false;
   $("downloads").open = false;
@@ -1012,6 +1106,8 @@ function onMessage({ data }) {
     $("status").hidden = !data.warning && !note;
     exercises.opened();
     scheduleDraw();
+  } else if (data.type === "review-result") {
+    shareReview.receive(data);
   } else if (data.type === "save-progress") {
     gotSaveProgress(data);
   } else if (data.type === "saved") {
@@ -1082,6 +1178,7 @@ const columnsUi = setupColumns({
   $, storage: storage ?? { getItem: () => null, setItem() {}, removeItem() {} }, send: (m) => worker?.postMessage(m),
   changed({ names, visible: shown, time }) {
     layoutVer += 1;
+    if (reference) $("viewport").scrollLeft = 0;
     setColumns(names, shown, time);
     customLayout = !columnsUi.isDefault();
     refreshCommand();
@@ -1285,6 +1382,8 @@ function retire(w, forget = false) {
 let captureRequest = 0;
 let retiring = Promise.resolve();
 function retireCurrent(forget = false) {
+  shareReview.reset();
+  columnsUi.detach(); // Invalidate profile previews and pending layout replies before retiring the worker.
   if (worker) {
     retiring = retire(worker, forget);
     worker = null;
@@ -1307,6 +1406,8 @@ async function purgeOnLoad() {
 
 /** Starts a fresh Worker and resets the page for a capture; `message` is the first thing the worker is told. */
 async function begin(message, what, lesson = null) {
+  eve.close();
+  logs.close();
   exerciseJump = null;
   exercises.loading(lesson);
   const id = ++captureRequest;
@@ -1400,7 +1501,6 @@ async function closeCapture(forget) {
   legend.setEnabled(false);
   legend.setCounts(null);
   rulesUi.detach();
-  columnsUi.detach();
   $("filter").value = "";
   legend.refresh();
   $("filter").disabled = true;
@@ -1425,7 +1525,12 @@ $("forget").addEventListener("click", () => closeCapture(true));
 $("open-more").addEventListener("click", () => {
   const visible = document.body.classList.toggle("choosing");
   $("open-more").setAttribute("aria-expanded", String(visible));
-  if (visible) $("pick").focus();
+  if (visible) {
+    // A previous menu must not intercept Escape or take focus from the chooser.
+    closeWorkspaceMenus();
+    showHelp(false);
+    $("pick").focus();
+  }
 });
 document.addEventListener("keydown", ev => {
   if (ev.defaultPrevented || ev.isComposing || ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey) return;
@@ -1434,8 +1539,12 @@ document.addEventListener("keydown", ev => {
     $("apply-filter").click();
     return;
   }
-  if (ev.key !== "Escape" || actions.open) return;
-  if ($("guide").open) {
+  if (ev.key !== "Escape" || actions.open || $("eve").open || $("logs").open) return;
+  const storage = $("storage-info");
+  if (storage.open && storage.contains(ev.target)) {
+    storage.open = false;
+    storage.querySelector("summary").focus();
+  } else if ($("guide").open) {
     $("guide").open = false;
     $("guide").querySelector("summary").focus();
   } else if ($("downloads").open) {

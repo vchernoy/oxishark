@@ -1,5 +1,23 @@
 # oxishark in the browser (WebAssembly)
 
+[Try DNS errors](https://oxishark.org/?exercise=nxdomain) with the built-in sample.
+Choose **Start DNS errors**, then **Apply · NXDOMAIN replies**. You should see frames
+4, 8 and 16. Open **Explain the answer** for the matching CLI command.
+The [DNS investigation guide](guide-nxdomain.md) shows how to trace one alert back to
+all six query and reply frames. In the standalone HTML, choose **Guided exercises → DNS errors**.
+
+## Choose an input
+
+Use the capture drop zone or **Open capture** for PCAP or PCAPNG, uncompressed or
+compressed with gzip, LZ4 or Zstandard. The browser indexes at most 8,388,608 frames;
+without browser storage, the uncompressed capture limit is 3 GiB. Larger captures
+may be constrained by the device or storage quota. Use the CLI for captures that exceed these limits.
+
+Use the separate **Open Zeek / OxiWatch logs** or **Open Suricata alerts (eve.json)**
+buttons for local logs, not the capture drop zone. Both log viewers are memory-only.
+
+## Explore a capture
+
 In **Help**, choose **System**, **Light** or **Dark**. System follows changes to the device appearance.
 In Details, right-click a field or activate its **…** button to copy its value, add a column or preview
 a filter. Applying the expression replaces the current filter. Escape cancels the preview.
@@ -9,6 +27,85 @@ to inspect frame and byte counts. **Filter interval** adds timestamp bounds to t
 restores the original expression until you edit it. Counts can differ for out-of-order packets because the I/O
 counter only advances, while time filters compare actual timestamps.
 
+## Try a synthetic log
+
+On the start screen or in **Open / Samples**, choose a log under **Try a synthetic log**.
+Both examples are built into the app, including the standalone HTML. They use the same
+local readers and limits as your own files. Neither example is linked to a capture or to the other log.
+
+- **Zeek / OxiWatch · dns.log** is a UTF-8 TSV file with selected DNS columns.
+  Search for `NXDOMAIN` to find two of four lookups. Select **query** to sort by name.
+- **Suricata · eve.json** is UTF-8 JSON Lines with two alerts and a DNS event.
+  Line 3 is deliberately truncated. Choose **Invalid lines** to find it or **Alerts**
+  and sort by **Severity** to see the TLS alert first.
+
+Each **Download original** link saves the complete sample, including the invalid EVE line.
+You can reopen it in the corresponding viewer. Closing the viewer leaves any open capture intact.
+
+## Open existing Zeek logs
+
+From the start screen (or **Open / Samples**), choose **Open Zeek / OxiWatch logs → Choose logs**.
+Select one or more uncompressed default UTF-8 TSV logs (such as `conn.log` or `dns.log`) from Zeek or OxiWatch.
+No capture is needed. Use the separate capture drop zone only for packet captures.
+Each file must have a distinct supported `#path`, matching `#fields` and `#types`, and
+a `ts` column. The header determines the log type even after a file is renamed.
+One invalid file rejects the entire selection. A missing `#close` marks a snapshot.
+
+Where supported, **Choose folder** selects all files in one folder. Use a folder
+containing only logs. The browser may list files in subfolders, but the viewer
+rejects a selection containing nested files before reading any file contents.
+It does not skip unrelated files or filter by extension. To open just a subset,
+use **Choose logs**. Both options use the same limits and replace the previous
+log view, even if the new selection fails validation.
+
+Use **Log** to switch files and **Contains** to find a literal, case-sensitive substring
+of the original row or one selected field. Clear the search and choose **Find** to restore all rows.
+Pages show up to 25 rows with original line numbers and TSV escapes. Select a column
+heading to sort all matching rows, then select it again to reverse the order. Equal
+values stay in file order. Select **Source line** to return to the original order.
+Switching logs resets the search and sort.
+
+Standard numeric columns sort plain decimal values without rounding timestamps or
+large counts. In ascending order, unset values (`-`) come first, then decimals,
+then other values as text. Extra fields use text order even if labeled numeric.
+Sorting and searching affect only the view.
+**Source columns** lists missing standard fields and extra fields. **Download original**
+saves the complete selected file, including its header, regardless of the search or sort.
+
+The viewer accepts up to 16 files, 8 MiB per file, 16 MiB and 50,000 rows in total,
+128 columns per file and 64 KiB per line. The Zeek viewer does not accept JSON or compressed logs.
+Logs stay in memory until replaced or closed. Closing returns to the previous screen.
+The log viewer is independent of any open capture. It does not run rules or link rows
+to packets. Imported notices are existing results. For rule evaluation, see
+[OxiWatch](oxiwatch.md).
+
+## Open Suricata EVE alerts
+
+Choose **Open Suricata alerts (eve.json)** on the start screen or under **Open / Samples**.
+Select one uncompressed UTF-8 JSON Lines file. The filename can differ. No capture is needed.
+These are external results. The viewer does not run detection rules or associate events with
+packets, OxiWatch notices or Zeek records. An empty alert selection cannot establish that traffic was safe.
+
+**Show** switches between all lines, alerts, other event types and invalid lines. **Find**
+matches literal text in the displayed fields, ignoring case. Select a heading to sort all matches,
+then select it again to reverse the order. **Line** returns to source order. Times retain the original
+offset and sort by instant, including up to nine fractional digits. Missing fields sort last.
+Each page shows up to 25 rows.
+
+An alert needs `event_type` set to `alert` and an `alert` object. Other event types show common fields only.
+Payloads, flow IDs, file paths in records and packet references are not displayed or searched.
+The viewer keeps the selected file in memory only during inspection. Close or choose another file to clear it.
+
+- The entire file is rejected above 8 MiB or 20,000 lines, including invalid lines.
+- Lines over 64 KiB (excluding LF or CRLF) are marked invalid without decoding their contents.
+  Other lines remain available with their original line numbers. The invalid count includes oversized
+  lines and shows their subtotal. Choose **Invalid lines** to locate them. Alert counts exclude invalid
+  lines, which could contain additional alerts.
+- Blank, malformed or truncated records are marked by source line. Duplicate keys, more than 32 nesting
+  levels or 1,024 object members per line, unsupported field types and displayed strings longer than
+  1,024 UTF-16 code units also mark a line invalid. Timestamps, when present, need a date, time and
+  explicit offset such as `2026-01-01T00:00:00.123456+0000` or `Z` in place of the offset.
+
 ## Verify local processing
 
 1. Open the [hosted page](https://oxishark.org/) in a clean browser profile over HTTPS.
@@ -16,7 +113,7 @@ counter only advances, while time filters compare actual timestamps.
    Disconnect Wi-Fi or choose **Offline** in DevTools → Network and reload the page.
 2. Clear the Network log, pick a capture and enter `frame.number == 1`. Try the examples too.
    Expect no network traffic. A `blob:` worker URL refers to bytes in the tab.
-   With **Keep a local copy for my next visit** checked, the browser stores a private local copy when supported.
+   With **Keep a local copy of the capture for my next visit** checked, the browser stores a private local copy when supported.
    Click **forget** to delete it. The offline app cache is separate from capture storage.
 3. Alternatively, download [oxishark.html](https://oxishark.org/pkg/oxishark.html),
    disconnect, double-click the file and repeat the test. This version runs from `file://`, uses
@@ -301,14 +398,16 @@ the page applies to every tab, like `-z conv,tcp,<filter>`. The counting is the 
 (`docs/oxiwatch.md`): endpoints, protocol, service, duration, bytes and packets each way, the connection state
 as a coloured label (its meaning on hover) and the history letters as small chips (upper case: originator, lower
 case: responder). A click on a row sets a display filter for that connection's packets; **Download conn.log**
-saves the same text as `oxiwatch -r <capture> --stdout` (only the `#open`/`#close` times differ). The display filter
-of the page restricts the frames counted, like the other tabs.
+saves the same text as `oxiwatch -r <capture> --stdout` (only the `#open`/`#close` times differ). By default, Connections counts only
+frames that pass the display filter.
 
 **Frames used (scope).** The Connections and Alerts tabs have a *Frames used* choice and a line that states the scope:
-*Whole input* counts every frame of the input, as `oxiwatch -r` and `oxishark --ox-log` do (the display filter then only
-chooses the packets a click shows); *Frames matching the filter* counts only the frames that pass the display filter, so
-a filter can remove the evidence of an alert (`dns.flags.response == 0` leaves no NXDOMAIN reply, so `nxdomain.pcap` has
-one `DNS::NXDOMAIN_Storm` on the whole input and none on its requests). Connections default to matching frames, Alerts to
+*Whole input* counts every frame of the input, as `oxiwatch -r` and `oxishark --ox-log` do. Opening a row replaces the display
+filter with the filter for that row's packets. For example, with `dns.flags.response == 0` on `nxdomain.pcap`, the packet
+list shows eight requests. Opening the single `DNS::NXDOMAIN_Storm` alert shows frames 3, 4, 7, 8, 15 and 16, including
+the replies. *Frames matching the filter* counts only frames that pass the display filter. With the requests-only filter,
+the replies are missing and the rule finds no storm. The rule library reports counts for the selected scope and flags
+possibly incomplete results. Connections default to matching frames, Alerts to
 the whole input; each tab keeps its choice. Downloads are made from the scope on screen: the whole-input text is what
 `oxiwatch` writes for the capture, the matching-frames text is what it writes for `oxishark -r <capture> -Y <filter> -w
 <new file>` (the page marks that on the button's tooltip). The scope applies to a pass over the input the page read, so it
@@ -527,6 +626,14 @@ applies. `tools/wasm/mobile.mjs` checks this in Chromium and WebKit at 390, 360 
 **All fields** shows the columns of `oxishark table`. **Custom** recalls your last column selection, or starts
 with a short list. Choosing a different time format in Summary opens All fields.
 
+- **Portable columns.** With a capture open, choose **Download column JSON** to save just the applied
+  preset, ordered field names and time format. This excludes packets, filters, rules, named layouts and
+  the temporary reference frame. Field names can reveal what you are investigating. Review them before sharing.
+  In a second copy of the same build, open a capture, choose **Preview column JSON** and check the settings.
+  **Replace columns and time** changes the current preferences and the layout of future CSV and JSON exports.
+  Cancel leaves them unchanged. Changing the layout or capture discards a pending preview.
+  The file must be UTF-8 JSON (at most 16 KiB) with the same application version and full commit ID.
+  These controls appear on the stamped site and its offline HTML, and stay hidden on unstamped builds.
 - **Named layouts.** Open View → Columns. Adjust the widths by dragging the edges of the headings.
   Choose Compact (20 px) or Comfortable (30 px), then enter a name and choose Save new. Load restores
   the columns, time format, widths, density, inspector split and open panes. Use Reset view to return to
@@ -536,6 +643,22 @@ with a short list. Choosing a different time format in Summary opens All fields.
   `ip.addr`), **Add** them, move them up or down, remove them. **Short list** picks a set that suits a phone (frame
   number, time, length, addresses and ports); **Reset to every field** clears the custom list and opens All fields. At most 32 columns. The
   details panel has a **+ column** button on every field line. The first field added from the default starts the short list.
+- **Time reference.** Select a packet (or focus the list and press Enter, then use the arrow keys).
+  Choose **Set time reference** in the details pane. **Summary** uses its time column for signed
+  offsets (Δt). **Custom** and **All fields** add a temporary **Time from reference** column
+  on the left, even if you omit or format the epoch field. The banner identifies the reference frame
+  and its original timestamp. A dash means the packet has no verified timestamp.
+  Filtering out the reference frame keeps the same zero. **Reset time reference** or opening a
+  capture clears it. The offset is display-only and never enters saved layouts, CSV, JSON or packet exports.
+- **Align clock** (optional). After setting a reference, open **Align clock** and enter the UTC
+  date and time that frame should show, for example `2026-01-01T08:00:00.123456789Z`. The final
+  `Z` is required. Omit the fraction or use one to nine digits. **Apply UTC** adds the difference
+  between the target and the original frame time to each displayed timestamp. The banner shows
+  the file, reference frame, original epoch, signed offset and target. **Aligned UTC** replaces
+  the signed display. A dash also covers results outside years 0000–9999. **Show Δt** returns to
+  offsets from the same frame. To compare two clocks, open the files in separate tabs and assign
+  the same UTC time to corresponding frames. This constant offset does not correct clock drift,
+  change filter results or alter exports. Changing your local time zone does not adjust the offset.
 - **Time format.** The time column (`frame.time_epoch`) defaults to nine fractional digits. Choose
   `e` to use each packet's recorded precision or `r` for seconds since the first timestamp.
   `d` measures time since the preceding packet, including hidden packets. `dd` uses the preceding
@@ -551,6 +674,15 @@ with a short list. Choosing a different time format in Summary opens All fields.
 - **Cells** come from the Wasm module (`Session.set_columns`, `set_time_format`): the same fields as the table, so a
   column costs the dissection of the rows drawn, as before. Colors still use hidden extra fields (protocol, ports, flags,
   lengths) so a short list does not change them. In Custom and All fields, JSON and CSV exports use the shown columns and time format.
+- **Packet command.** In **Packets**, choose **Custom** columns, then open **Export → Packet command**.
+  Choose **TSV** (default) or **Quoted CSV**. The POSIX command uses the last successfully applied
+  filter and the visible fields in order. A rejected edit stays out of the command. If you include
+  `frame.time_epoch`, choose raw epoch time. Review the filter for private values before copying.
+  Replace `CAPTURE.pcap` with the shell-quoted path to the same file.
+  The command writes a header and joins repeated values with `|`. Quoted CSV uses
+  `-E separator=,` and `-E quote=d`. Use the default `OXISHARK_COMPAT=4.6` for doubled quotes.
+  The CLI escapes backslashes and control characters and writes LF line endings. The separate
+  **Download table** choice still produces browser CSV or JSON.
 - **Storage: local only.** The preset, current columns and last custom list use `oxishark.preset`, `oxishark.columns` and
   `oxishark.custom` in localStorage. Reset clears the list. Clearing site data also resets the preset. See [privacy](privacy.md).
 - **Phone layout:** the controls are at least 44 x 44 px and nothing overflows (`tools/wasm/mobile.mjs`).
@@ -600,7 +732,7 @@ reads in workers opened from a local file. Progress reports expanded MiB and
 frames because the final size is unknown. The memory limit applies to
 expanded data. When OPFS runs out of space, the worker retries in memory
 without evicting older captures to accommodate an unknown size. With
-**Keep a local copy for my next visit**, OPFS stores frame records as usual. The IndexedDB
+**Keep a local copy of the capture for my next visit**, OPFS stores frame records as usual. The IndexedDB
 fallback copies the original compressed bytes and decompresses again on
 reopen. A decoder error stops the import and discards the partial spool.
 On browsers without gzip support, decompress gzip locally first or use the CLI.
@@ -691,7 +823,7 @@ the CLI and the reference evaluator).
 the scan is cancelled between steps exactly as in memory mode. Rows for the table are fetched with
 `Session.locate(indices)` (one read per visible row) and `Session.rows_bytes`.
 
-**Stored captures (reopening without uploading, issue #34).** If you select "Keep a local copy for my next visit",
+**Stored captures (reopening without uploading, issue #34).** If you select "Keep a local copy of the capture for my next visit",
 a picked capture stays in OPFS after the tab closes. This option defaults to off. Examples are never kept. The copy consists of two
 files in `oxishark-spool/`: `capture-<id>.spool` (the spooled stream above) and `capture-<id>.json`, the manifest
 (`format`, `oxishark` version, name, size and date of the picked file, frame count, spool size, reader warning, saved

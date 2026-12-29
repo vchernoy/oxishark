@@ -2,6 +2,11 @@
 //! transparently, stop reading a pipe cleanly on SIGINT, SIGTERM or SIGHUP, and capture live with
 //! an installed `dumpcap` or `tcpdump`.
 //!
+//! **API stability.** The Rust API is experimental and may change between 0.x minor releases.
+//!
+//! Use [`open_capture`] to open a file and [`Reader::next_frame`] to read it incrementally.
+//! When it returns `Ok(None)`, check [`Reader::warning`] before treating the result as complete.
+//!
 //! The `oxishark` CLI and other front ends built on `oxishark-core` share this code, so every tool
 //! reads captures the same way and reports a damaged or cut-short capture the same way.
 

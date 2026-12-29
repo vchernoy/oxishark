@@ -188,7 +188,14 @@ impl HttpObjects {
         };
         // What the reassembly of the HTTP fields is fed: the segment's payload, or what HTTP
         // gets of it, with the analysis flags (none when another protocol took the segment).
+        let takes = self.takes_request(&ann, f);
         let Some(input) = self.flows.take_http_input() else {
+            // (a piece the flows keep for the reassembly: it shows what it holds of HTTP)
+            if takes {
+                if let Some(conv) = self.convs.get_mut(&(ann.stream_number(), 0)) {
+                    conv.shared.slot = None;
+                }
+            }
             return;
         };
         let stream = (ann.stream_number(), input.tunnel);
@@ -211,6 +218,10 @@ impl HttpObjects {
             while !rest.is_empty() && !conv.shared.switched {
                 let end = out.alone(&mut conv.shared, rest, fr.number, true);
                 rest = rest.get(end.max(1)..).unwrap_or_default();
+            }
+            // (the cut response ends the frame: the messages in front of it had the request)
+            if takes {
+                conv.shared.slot = None;
             }
             return;
         }
@@ -237,7 +248,7 @@ impl HttpObjects {
             for t in o.taken {
                 if t.message {
                     out.track_ahead(shared, &t.ahead, fr.number);
-                    out.message(shared, &t.data, fr.number, (t.reply, t.lost));
+                    out.message(shared, &t.data, fr.number, (&t.ahead, t.reply, t.lost));
                 } else {
                     // The HTTP/2 connection preface too is an object (observed), then the
                     // conversation is HTTP/2's.
@@ -246,10 +257,31 @@ impl HttpObjects {
             }
             shared.switched |= o.switched;
         }
+        if takes {
+            shared.slot = None;
+        }
     }
 }
 
 impl HttpObjects {
+    /// 4.4 and later: a response whose headers end inside a line takes the request of its
+    /// conversation, though it shows nothing (the rule of `Conv::show_uris`, #64), so the object
+    /// that ends later is named after its frame (observed, #1036).
+    fn takes_request(&self, ann: &crate::flow::Annotation, f: &Fields) -> bool {
+        !self.compat.is_40_or_42()
+            && ann.shows_plain()
+            && f.5.http.iter().any(|m| {
+                matches!(
+                    m,
+                    http::Msg::Response {
+                        interim: false,
+                        shown: false,
+                        ..
+                    }
+                )
+            })
+    }
+
     /// A UDP datagram that went to HTTP (SSDP): its first message, with no reassembly.
     fn datagram(&mut self, fr: &Frame<'_>, f: &Fields) {
         let Some((one, other, payload)) = crate::stats::udp_datagrams(fr, f).last() else {
@@ -313,9 +345,10 @@ impl Out<'_> {
             }
             return payload.len();
         }
-        self.track_ahead(sh, payload.get(..line).unwrap_or_default(), frame);
+        let ahead = payload.get(..line).unwrap_or_default();
+        self.track_ahead(sh, ahead, frame);
         let m = payload.get(line..end).unwrap_or_default();
-        self.message(sh, m, frame, (reply, tmp.7.lost));
+        self.message(sh, m, frame, (ahead, reply, tmp.7.lost));
         end
     }
 
@@ -416,9 +449,27 @@ impl Out<'_> {
     /// no body for the reassembly, but tshark still walks chunks in the bytes after it (they are
     /// in `m`): they are its body, an object even when it is empty (observed). `lost`: the chunks
     /// run past the end of the data, the packet is malformed and has no object.
-    fn message(&mut self, sh: &mut Shared, m: &[u8], frame: u64, (reply, lost): (Reply, bool)) {
+    fn message(
+        &mut self,
+        sh: &mut Shared,
+        m: &[u8],
+        frame: u64,
+        (ahead, reply, lost): (&[u8], Reply, bool),
+    ) {
         let mut parsed = Parsed::new(m, self.compat);
+        // The coding the lines of the start lines in front of it said is the last message's too
+        // (observed, #1035).
+        // (a message that has no complete chunk size line behind its headers is no chunked body
+        // and no other: the reassembly did not wait for chunks after a first line with no body,
+        // and what comes in a later segment is read on its own)
+        let said = Parsed::coding_of(ahead);
+        let carried = said.0 && !matches!(parsed.kind, Kind::Headers);
+        parsed.chunked |= carried;
+        parsed.packed |= said.1;
         Self::track(sh, m, &mut parsed, frame);
+        if carried && !parsed.body.contains(&b'\n') {
+            return;
+        }
         // A body read as chunked is an object even when it holds no data (an empty file); any
         // other body only when it is not empty. A response to HEAD and the codes with no body
         // (1xx, 204, 304) are not read as chunked.
@@ -510,6 +561,27 @@ struct Parsed {
 }
 
 impl Parsed {
+    /// Whether the header lines of `ahead` (the messages in front of the last one) say chunked, and
+    /// say a compression.
+    fn coding_of(ahead: &[u8]) -> (bool, bool) {
+        let (mut chunked, mut packs) = (false, false);
+        let mut pos = 0;
+        while let Some((text, next)) = http::line(ahead, pos) {
+            pos = next;
+            let Some(colon) = text.iter().position(|&c| c == b':') else {
+                continue;
+            };
+            let name = text.get(..colon).unwrap_or_default();
+            let value = text.get(colon + 1..).unwrap_or_default();
+            if name.eq_ignore_ascii_case(b"transfer-encoding") {
+                let value = value.trim_ascii_start();
+                chunked |= http::Coding::of(value) == http::Coding::Chunked;
+                packs |= packed(value);
+            }
+        }
+        (chunked, packs)
+    }
+
     fn new(m: &[u8], compat: Compat) -> Self {
         let mut parsed = Self {
             kind: Kind::Headers,
