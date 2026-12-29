@@ -23,6 +23,23 @@ export async function checkExercises(browser, base, root) {
       await page.waitForFunction(frames => Array.from(document.querySelectorAll("#rows .r .c:first-child"),
         cell => cell.textContent).join(",") === frames, expected);
     }
+    async function checkSelection(file, index, filter, frame) {
+      await apply(frame, index);
+      assert.equal(await page.inputValue("#filter"), filter);
+      await page.waitForSelector("#exercise-cli");
+      const args = ["-Y", filter, "-T", "fields",
+        "-E", "header=y", "-E", "separator=/t", "-E", "occurrence=a", "-E", "aggregator=|",
+        "-E", "quote=n", "-e", "frame.number"];
+      const preview = ["oxishark", "-r", "CAPTURE.pcap", ...args];
+      assert.equal(await page.textContent("#exercise-cli"), preview.map(arg => `'${arg}'`).join(" "));
+      assert.equal(await page.textContent("#exercise-file"), file);
+      // Replay the fixed arguments once. Never execute text from the page.
+      if (!offline) {
+        const output = execFileSync(join(root, "target/release/oxishark"),
+          ["-r", "web/examples/" + file, ...args], { cwd: root, encoding: "utf8" });
+        assert.deepEqual(output.trimEnd().split(/\r?\n/), ["frame.number", frame]);
+      }
+    }
     async function choose(id) {
       await page.click("#open-more");
       await page.locator(`#exercise-links a[href$="exercise=${id}"]`).press("Enter");
@@ -53,7 +70,11 @@ export async function checkExercises(browser, base, root) {
       assert.ok(cli.includes(await page.inputValue("#filter")) && cli.includes("'frame.number'"));
       assert.match(await page.textContent("#exercise-answer"), /DNS::NXDOMAIN_Storm/);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-      await page.locator("#exercise-answer button").last().click();
+      await checkSelection("nxdomain.pcap", 1,
+        "dns.flags.response == 1 && dns.flags.rcode == 0 && dns.count.answers == 0", "6");
+      await checkSelection("nxdomain.pcap", 2, "dns.flags.response == 1 && dns.flags.rcode == 2", "10");
+      await checkSelection("nxdomain.pcap", 3, "dns.flags.response == 1 && dns.flags.rcode == 5", "12");
+      await page.getByRole("button", { name: "Frame 16", exact: true }).press("Enter");
       await page.waitForFunction(() => document.querySelector("#details-title").textContent === "Frame 16");
       await page.click("#hide-details");
 
@@ -79,21 +100,7 @@ export async function checkExercises(browser, base, root) {
       assert.match(await page.textContent("#exercise-answer"), /TLS 1\.3.*encrypted/);
       for (const [index, type, frame] of [[1, 1, "4"], [2, 2, "6"]]) {
         const filter = `tls.handshake.type == ${type} && tls.handshake.extensions_alpn_str == "h2"`;
-        await apply(frame, index);
-        assert.equal(await page.inputValue("#filter"), filter);
-        await page.waitForSelector("#exercise-cli");
-        const args = ["-Y", filter, "-T", "fields",
-          "-E", "header=y", "-E", "separator=/t", "-E", "occurrence=a", "-E", "aggregator=|",
-          "-E", "quote=n", "-e", "frame.number"];
-        const preview = ["oxishark", "-r", "CAPTURE.pcap", ...args];
-        assert.equal(await page.textContent("#exercise-cli"), preview.map(arg => `'${arg}'`).join(" "));
-        assert.equal(await page.textContent("#exercise-file"), "tls.pcap");
-        // Replay the fixed arguments once. Never execute text from the page.
-        if (!offline) {
-          const output = execFileSync(join(root, "target/release/oxishark"),
-            ["-r", "web/examples/tls.pcap", ...args], { cwd: root, encoding: "utf8" });
-          assert.deepEqual(output.trimEnd().split(/\r?\n/), ["frame.number", frame]);
-        }
+        await checkSelection("tls.pcap", index, filter, frame);
       }
       await apply("6,23", 3);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
