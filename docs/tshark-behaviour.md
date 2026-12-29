@@ -1775,6 +1775,27 @@ in IPv6 payloads of 41, 41 and 40 bytes. Frame 91 is a control for the IPv6
 zero-length rule described above. The filter oracle checks the six nonzero
 length errors separately, leaving other edge-corpus differences visible in #726.
 
+The [TShark 4.6.4 diagnostic run](https://github.com/vchernoy/oxishark/actions/runs/52525981137/job/162507420727)
+also reports an invalid UDP length relative to the IP payload for frames
+160, 162, 179 and 182 of the same capture. Decode the packet headers and original
+frame lengths: the IP payload and UDP length agree with each other, but both
+exceed the reported payload on the wire.
+
+| Frame | IP version | Declared UDP bytes | Reported IP payload bytes |
+| --- | --- | ---: | ---: |
+| 160 | 4 | 57 | 18 |
+| 162 | 4 | 62 | 57 |
+| 179 | 6 | 84 | 31 |
+| 182 | 6 | 57 | 32 |
+
+Each has equal captured and original frame length. In contrast, frame 178
+declares 38 UDP bytes and has 38 bytes of reported IP payload but only 15
+captured. That snapshot cut alone is not a UDP length contradiction. The
+UDP length check uses the smaller of the IP-declared and original wire
+payload sizes, not the captured size. The oracle requires all four UDP length
+frames to match the 4.6.4 malformed selection and permits no new extra frames.
+The earlier comparison table remains the historical pre-fix measurement.
+
 ## Display filters (`-Y`, tshark 4.2.2, found by `tools/oracle/filters.py`)
 
 Language and evaluator: `crates/oxishark-filter` (the reference evaluator walks the tree over a fully
