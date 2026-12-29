@@ -276,12 +276,23 @@ export async function checkWorkspace(browser, server, root, shotDir) {
         });
         await page.waitForFunction(() => document.getElementById("input-status").textContent.includes("Unrecognized"));
         assert.ok(await page.isVisible("#input-status"));
-        assert.ok(await page.isHidden("#grid"));
-        if (!offline) await page.uncheck("#keep");
+        // Standalone still has the long-name capture open. Classification
+        // errors must preserve it; the served case already closed via Forget.
+        if (offline) {
+          assert.ok(await page.isVisible("#grid"));
+          assert.equal(await page.textContent("#capture-name"), name);
+          assert.equal(await page.textContent("#displayed"), "531 of 531 displayed");
+        } else {
+          assert.ok(await page.isHidden("#grid"));
+          await page.uncheck("#keep");
+        }
         await page.setInputFiles("#file", {
           name: "partial.pcap", mimeType: "application/octet-stream",
           buffer: readFileSync(join(root, "corpus/synthetic/dns_basic.pcap")).subarray(0, -1),
         });
+        // Wait for the replacement warning, not rows from the still-open
+        // previous capture while asynchronous content classification runs.
+        await page.waitForFunction(() => document.getElementById("status").textContent.includes("last complete frame: 1"));
         await page.waitForSelector("#grid.summary #rows .r .c");
         assert.ok(await page.isVisible("#status"));
         assert.match(await page.textContent("#status"), /last complete frame: 1/);
