@@ -23,4 +23,4 @@ rustix = { version = "1", features = ["event", "fs", "pipe", "process"] }
 
 # Ctrl+C in a live capture.
 [target.'cfg(windows)'.dependencies]
-signal-hook = { version = "0.3.18", default-features = false }
+signal-hook = { version = "0.4.6", default-features = false }
