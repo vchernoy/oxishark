@@ -15,6 +15,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import "./log-views.test.mjs";
+// Only deterministic synthetic scoring/CLI tests, never run an actual model.
+import "../agents/evidence.test.mjs";
 
 const root = resolve(fileURLToPath(import.meta.url), "../../..");
 const { initSync, parse_capture, Session, Lz4Stream, filter_fields } = await import(join(root, "web/pkg/oxishark_wasm.js"));

@@ -76,3 +76,80 @@ export function grade(key, answers) {
     cases,
   };
 }
+
+
+const MODES = ["shell-without-guide", "shell-with-guide", "read-only-mcp"];
+const MAX_RUNS_PER_MODE = 10;
+const METRIC_FIELDS = ["elapsedMs", "toolCalls", "bytesReturned", "toolErrors", "unsupportedClaims", "privacy"];
+
+function hasKeys(value, keys) {
+  return record(value) && Object.keys(value).length === keys.length &&
+    keys.every(key => Object.hasOwn(value, key));
+}
+
+function metrics(value) {
+  if (!hasKeys(value, METRIC_FIELDS)) throw new Error("Invalid operator measurements");
+  for (const field of METRIC_FIELDS.slice(0, -1)) {
+    if (value[field] !== null && (!Number.isSafeInteger(value[field]) || value[field] < 0)) {
+      throw new Error("Invalid operator measurement");
+    }
+  }
+  if (![null, "no-unintended-disclosure-observed", "unintended-disclosure-observed"].includes(value.privacy)) {
+    throw new Error("Invalid operator privacy assessment");
+  }
+  if (value.toolErrors !== null && value.toolCalls !== null && value.toolErrors > value.toolCalls) {
+    throw new Error("Tool error count exceeds calls");
+  }
+  // Return only fixed keys. Even a valid input never contributes free text.
+  return Object.fromEntries(METRIC_FIELDS.map(field => [field, value[field]]));
+}
+
+/** Compare independently collected runs. This never invokes a client or verifies a transcript. */
+export function compare(key, manifest) {
+  if (!hasKeys(manifest, ["version", "runs"]) || manifest.version !== 1 ||
+      !Array.isArray(manifest.runs) || manifest.runs.length === 0 ||
+      manifest.runs.length > MODES.length * MAX_RUNS_PER_MODE) {
+    throw new Error("Invalid comparison manifest");
+  }
+  const groups = new Map(MODES.map(mode => [mode, []]));
+  for (const run of manifest.runs) {
+    if (!hasKeys(run, ["mode", "answers", "metrics"]) || !groups.has(run.mode)) {
+      throw new Error("Invalid comparison run");
+    }
+    const group = groups.get(run.mode);
+    if (group.length === MAX_RUNS_PER_MODE) throw new Error("Too many runs for one interface");
+    group.push({ run: group.length + 1, score: grade(key, run.answers), operatorMetrics: metrics(run.metrics) });
+  }
+  const conditions = MODES.map(mode => {
+    const runs = groups.get(mode);
+    const sum = value => runs.reduce((n, run) => n + value(run.score), 0);
+    return {
+      mode,
+      runCount: runs.length,
+      // Missing interface is not zero accuracy or zero latency.
+      totals: runs.length === 0 ? null : {
+        exactPasses: sum(s => Number(s.passed)),
+        questions: sum(s => s.total),
+        answersCorrect: sum(s => s.answersCorrect),
+        statusesCorrect: sum(s => s.statusesCorrect),
+        exactCitations: sum(s => s.exactCitations),
+        abstentionsExpected: sum(s => s.abstentions.expected),
+        abstentionsCorrect: sum(s => s.abstentions.correct),
+        falseAbstentions: sum(s => s.abstentions.false),
+        frameCitations: {
+          matched: sum(s => s.frameCitations.matched),
+          cited: sum(s => s.frameCitations.cited),
+          required: sum(s => s.frameCitations.required),
+        },
+      },
+      runs,
+    };
+  });
+  return {
+    version: 1,
+    fixtureVersion: key.version,
+    allInterfacesRepresented: conditions.every(condition => condition.runCount > 0),
+    operatorMetricsVerified: false,
+    conditions,
+  };
+}
