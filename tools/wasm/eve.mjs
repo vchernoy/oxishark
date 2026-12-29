@@ -1,3 +1,4 @@
+import { openOffline } from "./offline-boot.mjs";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -16,9 +17,7 @@ export async function checkEve(browser, base, root) {
     const requests = [], errors = [];
     page.on("pageerror", error => errors.push(error.message));
     try {
-      await page.goto(url);
-      await page.context().setOffline(true);
-      page.context().on("request", r => { if (/^https?:/.test(r.url())) requests.push(r.url()); });
+      await openOffline(page, url, root, requests);
       const input = (data, selector = "#eve-file") => page.setInputFiles(selector, {
         name: "renamed.jsonl", mimeType: "text/plain", buffer: Buffer.from(data),
       });

@@ -1,3 +1,4 @@
+import { openOffline } from "./offline-boot.mjs";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -11,9 +12,7 @@ export async function checkLogExamples(browser, base, root) {
     const errors = [], requests = [];
     page.on("pageerror", error => errors.push(error.message));
     try {
-      await page.goto(url);
-      await page.context().setOffline(true);
-      page.context().on("request", r => { if (/^https?:/.test(r.url())) requests.push(r.url()); });
+      await openOffline(page, url, root, requests);
       const wait = (id, count) => page.waitForFunction(([id, count]) =>
         document.getElementById(id + "-count").textContent === count, [id, count]);
       const line = (id, number) => page.waitForFunction(([id, number]) =>
