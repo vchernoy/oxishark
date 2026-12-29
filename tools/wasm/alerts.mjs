@@ -131,6 +131,7 @@ async function checkScope(page, file) {
   const settled = (key) => page.waitForFunction((k) => document.getElementById("stats").getAttribute("aria-busy") !== "true"
     && document.getElementById("stats-body").dataset.key === k && document.getElementById("alert-rules"), key, { timeout: 60000 });
   const scope = () => page.textContent("#stats-scope");
+  const dnsCount = page.locator("#alert-rules .rule").filter({ has: page.locator("input[value='DNS::NXDOMAIN_Storm']") }).locator(".alert-count");
   const names = async () => (await rowsOf(page)).map(([n]) => n);
   await open(page, file);
   // Reuse an unfiltered Connections pass. Alerts must still apply its own
@@ -150,7 +151,8 @@ async function checkScope(page, file) {
   await page.waitForTimeout(600);
   assert.equal(await page.getAttribute("#stats", "aria-busy"), "false");
   assert.equal(await page.getAttribute("#stats-body", "data-key"), "conn|", "the whole-input pass is kept");
-  assert.match(await scope(), /^Scope: whole input \(the display filter "dns\.flags\.response == 0" only chooses/);
+  assert.match(await scope(), /^Scope: whole input .*opening a row replaces the display filter/);
+  assert.equal(await dnsCount.textContent(), "1 alert in the whole input");
   assert.deepEqual(await names(), ["DNS::NXDOMAIN_Storm"]);
   assert.equal(await page.textContent("#log-cli code"), command, "the display filter alone does not change the command");
   // Matching frames: the replies are gone, so is the storm; the download is the (empty) oxiwatch result.
@@ -174,6 +176,7 @@ async function checkScope(page, file) {
   await settled(`conn|${requests}`);
   assert.match(await scope(), /^Scope: frames matching "dns\.flags\.response == 0"$/);
   assert.deepEqual(await names(), [], "no storm among the requests");
+  assert.equal(await dnsCount.textContent(), "0 alerts in matching frames");
   assert.equal(await page.$("#log-cli code"), null, "no whole-input command on the requests");
   assert.match(await page.textContent("#log-cli"), /save the filtered capture first/);
   const only = join(root, "target/alerts-requests.pcap");
@@ -181,6 +184,11 @@ async function checkScope(page, file) {
   execFileSync(oxishark, ["-r", file, "-Y", requests, "-w", only]);
   assert.deepEqual(body(notices(only)), [], "oxiwatch finds none in the requests either");
   assert.ok(await page.isDisabled("#notice-download"), "nothing to download for the requests");
+  // No DNS log rows in this subset, even though the capture contains DNS.
+  await page.fill("#filter", "tcp");
+  await page.press("#filter", "Escape");
+  await settled("conn|tcp");
+  assert.equal(await dnsCount.textContent(), "no dns.log rows in matching frames");
   // An invalid filter must not leave the old "No alerts" verdict on screen.
   await page.fill("#filter", "dns.flags.response ==");
   await page.press("#filter", "Escape");
@@ -230,6 +238,7 @@ async function checkScope(page, file) {
   assert.equal(await page.$("#log-cli code"), null, "a partial read has no whole-input command");
   assert.match(await page.textContent("#log-cli"), /incomplete/);
   assert.match(await page.textContent("#stats-note"), /incomplete/);
+  assert.equal(await dnsCount.textContent(), "0 alerts in analyzed frames (possibly incomplete)");
   console.log(`[${browserName}] scope: whole input keeps the storm under a request filter, matching frames drop it (as oxiwatch on the requests)`);
 }
 
@@ -322,9 +331,9 @@ async function checkLibrary(page, file) {
   // Rules whose log has rows in this file come first; each says how many alerts it gives here.
   const firstIdle = list.findIndex((r) => r.idle);
   assert.ok(firstIdle > 0 && list.slice(firstIdle).every((r) => r.idle), "rules with rows first");
-  assert.ok(list.slice(0, firstIdle).every((r) => /alerts? (on this file|with all rules on)/.test(r.count)), "alert counts");
+  assert.ok(list.slice(0, firstIdle).every((r) => /alerts? (in the whole input|with all rules on)/.test(r.count)), "alert counts");
   assert.match(list.find((r) => r.key === "Example::Multi::Several_Alerts").count, /^\d+ alerts? with all rules on$/);
-  assert.equal(list.find((r) => r.key === "Scan::Port_Scan").count, "1 alert on this file");
+  assert.equal(list.find((r) => r.key === "Scan::Port_Scan").count, "1 alert in the whole input");
   assert.match(list.find((r) => r.key === "DNS::NXDOMAIN_Storm").count, /no dns\.log rows/);
   // Turning an example on runs it under its own name, next to the built-in rule of that name.
   await redrawn(page, () => page.check("#alert-rules input[value='Example::Scan::Port_Scan']"));
@@ -531,10 +540,14 @@ async function checkStandalone(browser) {
     assert.equal(await page.textContent("#stats-scope"), "Scope: whole input");
     assert.deepEqual((await rowsOf(page)).map(([name]) => name), ["DNS::NXDOMAIN_Storm"]);
     await checkDnsRule(page);
-    await page.locator("#stats-table tbody tr").press("Enter");
-    assert.deepEqual(await shownFrames(page, 6), [3, 4, 7, 8, 15, 16]);
-
     const filter = "dns.flags.response == 0";
+    await page.fill("#filter", filter);
+    await page.press("#filter", "Escape");
+    await page.waitForFunction(() => document.getElementById("displayed").textContent === "8 of 16 displayed");
+    await page.locator("#stats-table tbody tr").press("Enter");
+    assert.deepEqual(await shownFrames(page, 6), [3, 4, 7, 8, 15, 16], "opening a whole-input alert includes replies");
+    assert.notEqual(await page.inputValue("#filter"), filter);
+
     await page.fill("#filter", filter);
     await page.press("#filter", "Escape");
     await alerts(page);
