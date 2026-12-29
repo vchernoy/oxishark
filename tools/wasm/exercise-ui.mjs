@@ -1,5 +1,6 @@
 // Use independent frame numbers here so catalog or filtering drift fails the UI check.
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -70,6 +71,36 @@ export async function checkExercises(browser, base, root) {
       await replace();
       await apply("14,19");
       await apply("14", 1);
+
+      await choose("tls");
+      await replace();
+      await apply("4,21");
+      await page.locator("#exercise-solution > summary").press("Enter");
+      assert.match(await page.textContent("#exercise-answer"), /TLS 1\.3.*encrypted/);
+      for (const [index, type, frame] of [[1, 1, "4"], [2, 2, "6"]]) {
+        const filter = `tls.handshake.type == ${type} && tls.handshake.extensions_alpn_str == "h2"`;
+        await apply(frame, index);
+        assert.equal(await page.inputValue("#filter"), filter);
+        await page.waitForSelector("#exercise-cli");
+        const args = ["-Y", filter, "-T", "fields",
+          "-E", "header=y", "-E", "separator=/t", "-E", "occurrence=a", "-E", "aggregator=|",
+          "-E", "quote=n", "-e", "frame.number"];
+        const preview = ["oxishark", "-r", "CAPTURE.pcap", ...args];
+        assert.equal(await page.textContent("#exercise-cli"), preview.map(arg => `'${arg}'`).join(" "));
+        assert.equal(await page.textContent("#exercise-file"), "tls.pcap");
+        // Replay the fixed arguments once. Never execute text from the page.
+        if (!offline) {
+          const output = execFileSync(join(root, "target/release/oxishark"),
+            ["-r", "web/examples/tls.pcap", ...args], { cwd: root, encoding: "utf8" });
+          assert.deepEqual(output.trimEnd().split(/\r?\n/), ["frame.number", frame]);
+        }
+      }
+      await apply("6,23", 3);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await page.getByRole("button", { name: "Frame 23", exact: true }).press("Enter");
+      await page.waitForFunction(() => document.querySelector("#details-title").textContent === "Frame 23");
+      await page.click("#hide-details");
+
       await choose("reassembly");
       await replace();
       await apply("7,21");
