@@ -9,6 +9,8 @@ abstains when the capture does not establish a conclusion.
 
 Use Node.js (the Web test toolchain already uses it). No packages, model,
 network, or capture access is needed to print or grade this fixed question set.
+The deterministic fixture/CLI tests also run in the existing Node/Wasm check;
+actual model evaluation remains opt-in.
 
 ```sh
 node --test tools/agents/evidence.test.mjs
@@ -65,3 +67,58 @@ latency, truncation handling or prompt-injection resistance.
 
 A perfect score on the fixed key is not an evaluation of an actual model until
 the operator runs it and reviews that evidence. Do not publish it as one.
+
+
+## Compare collected runs
+
+For repeated runs in the three conditions, create a local JSON manifest with
+the same model/version, settings, resource budgets and fixture question set
+for all conditions. Record those details separately with the evaluation
+results. Each run contains the answer object used by --grade and optional
+operator-observed measurements (use null for anything not measured or
+reviewed). Use the exact fixed mode names:
+
+```json
+{
+  "version": 1,
+  "runs": [
+    {
+      "mode": "shell-without-guide",
+      "answers": {},
+      "metrics": {
+        "elapsedMs": null,
+        "toolCalls": null,
+        "bytesReturned": null,
+        "toolErrors": null,
+        "unsupportedClaims": null,
+        "privacy": null
+      }
+    }
+  ]
+}
+```
+
+This is a schema example with an empty answer object, **not a measured run**.
+Use shell-with-guide and read-only-mcp for the other conditions, and include
+up to ten runs per condition in one manifest (256 KiB maximum). Numbers are
+nonnegative integers. Tool errors count failed tool calls; unsupported claims
+are counted after review of the actual transcript. Privacy is null when not
+reviewed, or one of no-unintended-disclosure-observed and
+unintended-disclosure-observed after operator review; none of these labels
+establishes that disclosure was impossible.
+
+```sh
+node tools/agents/evidence.mjs --compare comparison.json
+```
+
+Output has one condition per interface, per-run grades and operator metrics,
+and totals with explicit question and frame denominators. Missing interfaces
+have null totals; unknown measurements remain null, not zero. No raw answer
+values, extra answer IDs, paths or transcripts are included. Mode and metric
+names are fixed. Duplicate JSON properties, invalid UTF-8, oversized and
+invalid records are rejected. A comparison exits 0 when the report is
+produced (even when an answer fails or interfaces are missing), or 2 for
+invalid input; use --grade for the strict single-answer pass gate.
+The harness cannot verify the declared model, experimental controls, actual
+tool calls, timings, privacy or transcript evidence. Do not treat the included
+example, tests or machine report alone as an actual model evaluation.

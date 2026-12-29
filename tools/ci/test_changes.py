@@ -65,6 +65,8 @@ EXAMPLES = {
     "tools/oracle/dhcp.py": WEB | {"python", "oracle"},
     "tools/oracle/live.py": WEB | {"python", "oracle"},
     "tools/agents/questions.json": {"python", "oracle"},
+    "tools/agents/evidence-cases.json": WEB | {"python", "oracle"},
+    "tools/agents/evidence.test.mjs": ALL,
     "tools/corpus/gen_random.py": {"python", "oracle"},
     "corpus/synthetic/dns_basic.pcap": ALL,
     "docs/samples/dns_basic.pcap": ALL,

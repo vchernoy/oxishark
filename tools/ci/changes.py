@@ -57,6 +57,8 @@ RULES = [
     (r"tools/wasm/.*\.(mjs|js|py)", {"python", "site", "browser"}),
     # tools/wasm/check.mjs takes filters and captures from the oracle's modules.
     (r"tools/oracle/.*\.py", {"python", "site", "browser", "oracle"}),
+    # The Node fixture scorer reads this answer key; no model is involved.
+    (r"tools/agents/evidence-cases\.json", {"python", "site", "browser", "oracle"}),
     (r"tools/(agents|corpus)/.*\.(py|json)", {"python", "oracle"}),
     # Used by other workflows or by hand.
     (r"tools/(analytics|bench|names|release|zeek)/.*\.(py|json)", {"python"}),
