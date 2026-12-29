@@ -67,6 +67,9 @@ def main() -> None:
         )
 
     template = pathlib.Path(__file__).with_name("sw.js").read_text(encoding="utf-8")
+    # Keep offline navigation in sync with the questions bundled in the app.
+    catalog = json.loads((REPO / "web/exercises.json").read_text(encoding="utf-8"))
+    template = f"const exerciseIds = {json.dumps(sorted(catalog))};\n" + template
     paths = [path.split("?")[0] for path in assets]
     version = hashlib.sha256((sums(paths) + template).encode()).hexdigest()
     header = f'const version = "{version}", assets = {json.dumps(assets)};\n'
