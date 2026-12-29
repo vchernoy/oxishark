@@ -57,11 +57,17 @@ async function visitExercise(browser, base, doc, id, expected, inspect) {
   }
 }
 
+function checkDnsThresholds(text) {
+  assert.match(text, /built-in rule requires more than 2 distinct names in 60 seconds/i);
+  assert.match(text, /example rule requires more than 20 distinct names in 60 seconds/i);
+}
+
 async function checkDnsVisit(browser, base, root) {
   await visitExercise(browser, base, "index", "nxdomain", dns, async (page, frames) => {
     await page.locator("#exercise-solution > summary").press("Enter");
     await page.waitForSelector("#exercise-cli");
     assert.equal(await page.textContent("#exercise-file"), "nxdomain.pcap");
+    checkDnsThresholds(await page.textContent("#exercise-answer"));
 
     // Execute only fixed arguments. Never run shell text from the page.
     const args = ["-Y", "dns.flags.rcode == 3 && dns.flags.response == 1", "-T", "fields",
@@ -85,6 +91,27 @@ async function checkDnsVisit(browser, base, root) {
     assert.deepEqual(await notices.locator("td:nth-child(2)").allTextContents(), ["DNS::NXDOMAIN_Storm"]);
     await notices.press("Enter");
     await frames([3, 4, 7, 8, 15, 16]);
+
+    // The two rules share a name. Enabling the example does not replace the built-in.
+    await page.click("#tab-alerts");
+    await page.locator("#alert-library > summary").press("Enter");
+    const builtin = page.getByRole("checkbox", { name: "built-in / DNS::NXDOMAIN_Storm", exact: true });
+    const example = page.getByRole("checkbox", { name: "example / DNS::NXDOMAIN_Storm", exact: true });
+    for (const [box, threshold] of [[builtin, "2"], [example, "20"]]) {
+      const rule = page.locator("#alert-rules .rule").filter({ has: box });
+      const definition = (await rule.locator("pre").textContent()).replace(/\s+/g, " ");
+      assert.ok(definition.includes(`count distinct query above ${threshold} window 60s`));
+    }
+    await example.check();
+    await page.waitForSelector("#alert-results");
+    assert.deepEqual(await notices.locator("td:nth-child(2)").allTextContents(), ["DNS::NXDOMAIN_Storm"]);
+    await builtin.uncheck();
+    await page.waitForSelector("#alert-results");
+    assert.equal(await builtin.isChecked(), false);
+    assert.equal(await example.isChecked(), true);
+    assert.equal(await page.inputValue("#stats-scope-choice"), "whole");
+    assert.match(await page.textContent("#stats-note"), /^No alerts\./);
+    assert.equal(await notices.count(), 0);
   });
 }
 
@@ -153,9 +180,12 @@ export async function checkTaskGuides(browser, base, root) {
         assert.equal(output, rows.map(row => row.join(",") + "\n").join(""));
       }
       if (guide === "guide-nxdomain") {
-        const log = run("oxiwatch", ["-r", file, "--rules", "crates/oxiwatch/rules/builtin.rules", "--stdout", "--log", "notice"]);
-        const notices = log.split("\n").filter(line => line && !line.startsWith("#"));
-        assert.deepEqual(notices.map(line => line.split("\t")[10]), ["DNS::NXDOMAIN_Storm"]);
+        checkDnsThresholds((await page.textContent("main")).replace(/\s+/g, " "));
+        for (const [rules, want] of [["builtin", ["DNS::NXDOMAIN_Storm"]], ["examples", []]]) {
+          const log = run("oxiwatch", ["-r", file, "--rules", `crates/oxiwatch/rules/${rules}.rules`, "--stdout", "--log", "notice"]);
+          const notices = log.split(/\r?\n/).filter(line => line && !line.startsWith("#"));
+          assert.deepEqual(notices.map(line => line.split("\t")[10]), want, rules);
+        }
       }
       assert.deepEqual(commands, []);
     }
