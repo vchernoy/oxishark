@@ -52,7 +52,10 @@ function record(text) {
     if (value && typeof value === "object" && !Array.isArray(value)) members -= Object.keys(value).length;
     return value;
   });
-  check(members === 0 && string(event?.event_type));
+  // A positive remainder after parsing means at least one key was repeated.
+  // This count cannot tell whether the overwritten field was displayed.
+  if (members !== 0) return null;
+  check(string(event?.event_type));
   return event;
 }
 
@@ -73,7 +76,7 @@ export function readEve(bytes) {
   if (!bytes.length || bytes.length > MAX_EVE_BYTES) throw new Error("Choose a nonempty file up to 8 MiB.");
   const decoder = new TextDecoder("utf-8", { fatal: true });
   const rows = [];
-  let alerts = 0, invalid = 0, oversized = 0;
+  let alerts = 0, invalid = 0, oversized = 0, duplicateLines = 0;
   for (let start = 0; start < bytes.length;) {
     const newline = bytes.indexOf(10, start);
     // The byte budget excludes the LF or CRLF delimiter.
@@ -82,12 +85,19 @@ export function readEve(bytes) {
     const line = rows.length + 1;
     if (line > 20000) throw new Error("More than 20,000 lines. No events loaded.");
     const tooLong = end - start > 65536;
-    let row;
+    let row, label = "Invalid line";
     if (tooLong) {
       oversized++;
+      label = "Invalid line (over 64 KiB)";
     } else {
       try {
-        row = project(line, record(decoder.decode(bytes.subarray(start, end))));
+        const event = record(decoder.decode(bytes.subarray(start, end)));
+        if (event === null) {
+          duplicateLines++;
+          label = "Invalid line (duplicate key)";
+        } else {
+          row = project(line, event);
+        }
       } catch {
         // Never echo a JSON diagnostic containing raw data.
       }
@@ -96,14 +106,14 @@ export function readEve(bytes) {
       invalid++;
       const cells = Array(EVE_COLUMNS.length).fill(null);
       cells[0] = line;
-      cells[1] = tooLong ? "Invalid line (over 64 KiB)" : "Invalid line";
+      cells[1] = label;
       row = { cells, time: null, kind: "invalid" };
     }
     if (row.kind === "alert") alerts++;
     rows.push(row);
     start = stop + 1;
   }
-  return { rows, alerts, invalid, oversized };
+  return { rows, alerts, invalid, oversized, duplicateLines };
 }
 
 export function selectEve(rows, { query, kind, column, direction }) {
