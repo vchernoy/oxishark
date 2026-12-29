@@ -4565,7 +4565,7 @@ fn udp_app(payload: &[u8], reported: usize, cut: bool, (src, dst): (u16, u16), f
     }
 }
 
-/// Only the initial OpenVPN opcode/key ID and session ID boundary is modelled.
+/// Only the initial `OpenVPN` opcode/key ID and session ID boundary is modelled.
 /// The control-reset V2 (7) and unknown opcode 16 cases were measured against
 /// tshark 4.6.4 (#726). Other opcodes keep their existing port-only recognition;
 /// authentication, acknowledgement arrays and subsequent fields are not decoded.

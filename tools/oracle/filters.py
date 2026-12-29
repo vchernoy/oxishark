@@ -938,9 +938,7 @@ def openvpn_session_boundary():
         "_ws.malformed": {
             n for n, (_, cap, wire) in enumerate(rows, 1) if 0 < cap < 9 and cap == wire
         },
-        "_ws.short": {
-            n for n, (_, cap, wire) in enumerate(rows, 1) if cap < 9 and cap < wire
-        },
+        "_ws.short": {n for n, (_, cap, wire) in enumerate(rows, 1) if cap < 9 and cap < wire},
     }
     for expr, expected in expectations.items():
         args = ["-nr-", "-Y", expr, "-Tfields", "-eframe.number"]
