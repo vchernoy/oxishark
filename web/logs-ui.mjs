@@ -1,3 +1,5 @@
+import { bindLogExample, dnsLog } from "./log-examples.mjs";
+
 // One disposable worker per selection. No capture session, storage or packet
 // selection is shared with this dialog, even when opened over an active capture.
 export function setupLogs($, workerURL) {
@@ -192,5 +194,6 @@ export function setupLogs($, workerURL) {
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 60000);
   });
+  bindLogExample($, "logs", "dns.log", dnsLog, file => open({ files: [file] }));
   return { close };
 }
