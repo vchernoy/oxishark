@@ -1394,37 +1394,85 @@ pub fn dissect_into(frame: &Frame<'_>, compat: Compat, fields: &mut Fields, coll
 }
 
 fn prepare(fields: &mut Fields, compat: Compat, collect_stats: bool) {
-    let mut next = Fields::scratch(compat);
-    std::mem::swap(&mut next.0, &mut fields.0);
-    std::mem::swap(&mut next.5, &mut fields.5);
-    std::mem::swap(&mut next.8, &mut fields.8);
-    for (_, value) in next.0.drain(..) {
+    // Reset in place so the whole Fields struct is not copied on every frame.
+    let Fields(
+        pairs,
+        cur_compat,
+        tcp_seg,
+        addrs,
+        ssdp,
+        Taps {
+            disabled,
+            ip,
+            udp,
+            echo,
+            quoted_fragment,
+            quoted_start,
+            dns,
+            http,
+            fragment,
+            defrag,
+            vlan_id,
+            udp_hdr,
+            pending_extension,
+            unlisted,
+            eth,
+            io_skipped,
+            sctp_destination,
+        },
+        raw_escapes,
+        http_switch,
+        _plan,
+        headers,
+        udp_override,
+        chain,
+        payload_len,
+        labels,
+        arp_op,
+        skipped,
+        continues,
+        spare_seg,
+        list_hint,
+    ) = fields;
+    for (_, value) in pairs.drain(..) {
         crate::text::recycle(value);
     }
-    next.5.ip.clear();
-    next.5.udp.clear();
-    next.5.echo = None;
-    next.5.quoted_fragment = None;
-    next.5.quoted_start = None;
-    next.5.dns.clear();
-    next.5.http.clear();
-    next.5.fragment = None;
-    next.5.defrag = [None, None];
-    next.5.vlan_id = 0;
-    next.5.udp_hdr = None;
-    next.5.pending_extension = None;
-    next.5.eth.clear();
-    next.5.io_skipped = false;
-    next.5.sctp_destination = None;
-    std::mem::swap(&mut next.11, &mut fields.11);
-    next.11.clear();
-    next.13 = fields.13.take();
-    next.17 = fields.2.take().or_else(|| fields.17.take());
-    if let Some(labels) = &mut next.13 {
+    *cur_compat = compat;
+    if let Some(seg) = tcp_seg.take() {
+        *spare_seg = Some(seg);
+    }
+    *addrs = None;
+    *ssdp = None;
+    *disabled = !collect_stats;
+    ip.clear();
+    udp.clear();
+    *echo = None;
+    *quoted_fragment = None;
+    *quoted_start = None;
+    dns.clear();
+    http.clear();
+    *fragment = None;
+    *defrag = [None, None];
+    *vlan_id = 0;
+    *udp_hdr = None;
+    *pending_extension = None;
+    *unlisted = 0;
+    eth.clear();
+    *io_skipped = false;
+    *sctp_destination = None;
+    raw_escapes.clear();
+    *http_switch = crate::http::Switch::default();
+    *headers = HeaderPresence::default();
+    *udp_override = None;
+    chain.clear();
+    *payload_len = 0;
+    if let Some(labels) = labels {
         labels.0.clear();
     }
-    next.5.disabled = !collect_stats;
-    *fields = next;
+    *arp_op = None;
+    *skipped = 0;
+    *continues = None;
+    *list_hint = ListHint::default();
 }
 
 fn fill(frame: &Frame<'_>, f: &mut Fields, fcs: usize) {
