@@ -849,6 +849,83 @@ EDGE_MISSING = {
 }
 
 
+# Bounded diagnostics from the public reference binary, on the committed synthetic edge PCAP
+# only. These are context for investigating a difference, not an additional agreement metric.
+EDGE_EXPERT_FIELDS = (
+    "frame.number",
+    "frame.protocols",
+    "_ws.expert.group",
+    "_ws.expert.severity",
+    "_ws.expert.message",
+)
+EDGE_EXPERT_LIMIT = 16
+
+
+def edge_expert_rows(raw, frames):
+    """Check original frame identities before reporting the independent field arrays."""
+    rows = {}
+    for packet in json.loads(raw):
+        layers = packet["_source"]["layers"]
+        numbers = layers["frame.number"]
+        if not isinstance(numbers, list) or len(numbers) != 1 or not isinstance(numbers[0], str):
+            raise ValueError("unexpected evidence frame format")
+        frame = int(numbers[0])
+        if frame not in frames or frame in rows:
+            raise ValueError("unexpected or duplicate evidence frame")
+        values = {name: layers.get(name, []) for name in EDGE_EXPERT_FIELDS[1:]}
+        if any(
+            not isinstance(value, list) or not all(isinstance(item, str) for item in value)
+            for value in values.values()
+        ):
+            raise ValueError("unexpected evidence field format")
+        rows[frame] = values
+    if set(rows) != set(frames):
+        raise ValueError("missing evidence frame")
+    return rows
+
+
+def edge_expert_evidence(data, expr, missing, extra, env):
+    """Print a bounded reference diagnostic, without changing the comparison verdict."""
+    differing = sorted(set(missing) | set(extra))
+    frames = differing[:EDGE_EXPERT_LIMIT]
+    if not frames:
+        return
+    label = f"#726 {expr} tshark {env['OXISHARK_COMPAT']} expert evidence"
+    # A display filter on the whole input preserves original frame IDs and dissection context.
+    # Do not cut out packets or reassemble a smaller capture: that can change the expert items.
+    selection = "frame.number in {" + ", ".join(map(str, frames)) + "}"
+    cmd = [
+        "tshark",
+        "-nr-",
+        "-Y",
+        selection,
+        "-T",
+        "json",
+        *[arg for field in EDGE_EXPERT_FIELDS for arg in ("-e", field)],
+    ]
+    try:
+        raw = subprocess.check_output(cmd, input=data, env=env, stderr=subprocess.PIPE, timeout=30)
+        rows = edge_expert_rows(raw, frames)
+    except (
+        OSError,
+        subprocess.SubprocessError,
+        ValueError,
+        TypeError,
+        KeyError,
+        AttributeError,
+    ) as exc:
+        # A reference may not provide these fields. Never hide the failed diagnostic as zero
+        # expert items, and never change the existing frame-set verdict because of it.
+        print(f"{label}: unavailable ({type(exc).__name__})")
+        return
+    print(f"{label}: {len(frames)} of {len(differing)} differing frames (ascending frame order)")
+    for frame in frames:
+        direction = "missing" if frame in missing else "extra"
+        # JSON-escape diagnostic text and keep each field's occurrences independent; they need
+        # not be aligned expert records. No raw packet bytes or payload are requested.
+        print(f"   frame {frame} {direction}: {json.dumps(rows[frame], sort_keys=True)}")
+
+
 def capture_exceptions():
     """Use the default reassembly settings and original frame numbers from #726."""
     env = our_env()
@@ -880,6 +957,7 @@ def capture_exceptions():
             if name == "edge_seed100.pcap":
                 version = env["OXISHARK_COMPAT"]
                 print(f"Open comparison {detail} (tshark {version})")
+                edge_expert_evidence(data, expr, missing, extra, env)
                 if version in EDGE_MISSING:
                     new = sorted(set(missing) - EDGE_MISSING[version][expr])
                     if new or extra:
