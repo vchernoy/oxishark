@@ -27,7 +27,8 @@ def build_line(commit: str, build: str) -> str:
         sys.exit(f"not a commit: {commit!r}")
     url = f"https://github.com/vchernoy/oxishark/commit/{commit}"
     return (
-        f'<span class="build">OxiShark {version}{number}, '
+        f'<span class="build" data-version="{version}" data-revision="{commit}">'
+        f"OxiShark {version}{number}, "
         f'commit <a href="{url}">{commit[:12]}</a></span>'
     )
 

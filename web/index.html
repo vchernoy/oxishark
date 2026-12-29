@@ -290,7 +290,7 @@
     <summary>Columns (<span id="columns-count">all</span>) and time format</summary>
     <p>Summary combines decoded fields for reading. All fields shows the raw table. Add any supported field (what <code>-T fields -e &lt;field&gt;</code> takes), remove or
       reorder them, and pick how the time column reads (the <code>-t</code> formats of the CLI). The choice also applies to the CSV and JSON
-      export. Up to 32 columns; it is a preference kept only in this browser, never capture data. Columns beyond the width of the
+      export. This browser remembers up to 32 selected columns. The preference contains no capture data. Columns beyond the width of the
       page scroll inside the table.</p>
     <p id="columns-note">Open a capture to change the columns.</p>
     <div id="columns-tools">
@@ -321,6 +321,22 @@
     </div>
     <p id="columns-default">Every field is a column now. Adding one starts from the short list.</p>
     <ol id="column-list"></ol>
+    <fieldset id="column-profile" hidden>
+      <legend>Portable columns</legend>
+      <p>Transfer the applied preset, field names and time format between copies of this exact build.
+        No packets, filters, rules or named layouts are included.</p>
+      <div class="bar">
+        <button type="button" id="profile-export">Download column JSON</button>
+        <button type="button" id="profile-import">Preview column JSON</button>
+        <input type="file" id="profile-file" accept=".json" hidden>
+      </div>
+      <p role="status" id="profile-note"></p>
+      <div id="profile-confirm" hidden>
+        <p>Replace this browser’s column and time preferences? This also affects CSV and JSON exports.</p>
+        <button type="button" id="profile-apply">Replace columns and time</button>
+        <button type="button" id="profile-cancel">Cancel</button>
+      </div>
+    </fieldset>
     <span id="columns-status" role="status"></span>
   </details>
     </div>
