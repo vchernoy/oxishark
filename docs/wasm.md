@@ -101,7 +101,12 @@ The viewer keeps the selected file in memory only during inspection. Close or ch
   Other lines remain available with their original line numbers. The invalid count includes oversized
   lines and shows their subtotal. Choose **Invalid lines** to locate them. Alert counts exclude invalid
   lines, which could contain additional alerts.
-- Blank, malformed or truncated records are marked by source line. Duplicate keys, more than 32 nesting
+- To find repeated JSON keys, choose **Invalid lines** and search for `duplicate key`.
+  The subtotal counts each affected line once. A repeated key in the same object invalidates
+  the entire record, even in nested metadata. The viewer cannot tell from its key count
+  which value was overwritten. It shows neither the key nor the values. Malformed JSON and
+  lines rejected before parsing are excluded from this subtotal.
+- Blank, malformed or truncated records are marked by source line. More than 32 nesting
   levels or 1,024 object members per line, unsupported field types and displayed strings longer than
   1,024 UTF-16 code units also mark a line invalid. Timestamps, when present, need a date, time and
   explicit offset such as `2026-01-01T00:00:00.123456+0000` or `Z` in place of the offset.

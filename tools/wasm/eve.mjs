@@ -68,8 +68,23 @@ export async function checkEve(browser, base, root) {
       await page.selectOption("#eve-kind", "alert");
       await wait("1–2 of 2");
       assert.deepEqual(await rows.locator("td:first-child").allTextContents(), ["1", "4"]);
-      await input(large);
+      const duplicate = '{"event_type":"alert","alert":{},"metadata":{"PRIVATE":1,"PRIVATE":2}}';
+      await input([alert(1), duplicate, "{broken", large, alert(2)].join("\n"));
+      await wait("1–5 of 5");
+      assert.match(await page.textContent("#eve-status"), /External alerts: 2 .*Invalid lines: 3 \(1 over 64 KiB, 1 with duplicate keys\)/);
+      await page.selectOption("#eve-kind", "invalid");
+      await wait("1–3 of 3");
+      await page.fill("#eve-query", "duplicate key");
+      await page.press("#eve-query", "Enter");
       await wait("1–1 of 1");
+      assert.equal(await first.textContent(), "2");
+      assert.equal(await rows.first().locator("td").nth(1).textContent(), "Invalid line (duplicate key)");
+      assert.doesNotMatch(await page.textContent("#eve"), /PRIVATE/);
+
+      await input(large);
+      await page.waitForFunction(() => document.querySelector("#eve-body td")?.textContent === "1");
+      await wait("1–1 of 1");
+      assert.doesNotMatch(await page.textContent("#eve-status"), /duplicate keys/);
       assert.match(await page.textContent("#eve-status"), /External alerts: 0 .*Invalid lines: 1 .*Incomplete results/);
       assert.match(await rows.first().textContent(), /over 64 KiB/);
       await input("x\n".repeat(20001));
