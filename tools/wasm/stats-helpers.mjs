@@ -1,10 +1,23 @@
 // Shared by the full statistics suite and the no-network check. The statistics tabs show numeric
 // addresses, so the CLI runs with -n (it names MAC addresses by default, as tshark does).
 import { execFileSync } from "node:child_process";
+import { basename } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const cli = fileURLToPath(new URL("../../target/release/oxishark", import.meta.url));
 export const words = (s) => s.split(/\s+/).filter(Boolean);
+
+// A picker change now sniffs file headers asynchronously, leaving the previous
+// capture visible until routing finishes. Wait for the requested capture, not
+// merely the previous capture's successful status.
+export const captureReady = name => document.getElementById("capture-name").textContent === name
+  && !document.getElementById("input-status").textContent
+  && /frames (parsed|restored)|error/.test(document.getElementById("status").textContent);
+
+export async function openCapture(page, file) {
+  await page.setInputFiles("#file", file);
+  await page.waitForFunction(captureReady, basename(file), { timeout: 60000 });
+}
 
 /** The rows of `-z conv|endpoints,<type>[,filter]` as lists of words. */
 export function cliTable(file, what, type, filter) {
