@@ -98,8 +98,7 @@ def selected_frames(raw, count):
 def boundary_evidence(env):
     data, rows = boundary_capture()
     print(
-        f"#726 OpenVPN artificial boundaries: {len(rows)} cases "
-        f"sha256={sha256(data).hexdigest()}"
+        f"#726 OpenVPN artificial boundaries: {len(rows)} cases sha256={sha256(data).hexdigest()}"
     )
     selections = []
     for expr in ("openvpn", "_ws.malformed", "_ws.short"):
