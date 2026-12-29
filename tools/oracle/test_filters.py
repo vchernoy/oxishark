@@ -1,11 +1,13 @@
 """Regression checks for the frame comparisons in #726, without either binary."""
 
 import json
+import struct
 import subprocess
 import unittest
 from unittest.mock import patch
 
 import filters
+import openvpn_evidence
 
 
 class CaptureExceptions(unittest.TestCase):
@@ -154,3 +156,93 @@ class EdgeExpertEvidence(unittest.TestCase):
                 filters.edge_expert_evidence(b"edge", "_ws.short", [178], [], env)
                 self.assertEqual(failures, [])
                 self.assertIn("unavailable", printed.call_args.args[0])
+
+
+class OpenVpnReferenceEvidence(unittest.TestCase):
+    def test_boundary_capture_rows_match_wire_and_snapshot_lengths(self):
+        data, rows = openvpn_evidence.boundary_capture()
+        self.assertEqual(data[:4], b"\xd4\xc3\xb2\xa1")
+        self.assertEqual([len(p) for p in openvpn_evidence.TEMPLATES], [76, 30])
+        self.assertEqual(len(rows), len(set(rows)))
+        offset = 24
+        for i, (template, captured, reported) in enumerate(rows):
+            with self.subTest(frame=i + 1):
+                cap, wire = struct.unpack_from("<II", data, offset + 8)
+                self.assertEqual((cap, wire), (62 + captured, 62 + reported))
+                frame = data[offset + 16 : offset + 16 + cap]
+                self.assertEqual(frame[12:14], b"\x86\xdd")
+                self.assertEqual(struct.unpack_from(">H", frame, 18)[0], 8 + reported)
+                self.assertEqual(
+                    struct.unpack_from(">HHH", frame, 54), (30000 + i, 1194, 8 + reported)
+                )
+                payload = next(p for p in openvpn_evidence.TEMPLATES if p[0] == template)
+                self.assertEqual(frame[62:], payload[:captured])
+                offset += 16 + cap
+        self.assertEqual(offset, len(data))
+        self.assertIn((0x3F, 76, 76), rows)
+        self.assertIn((0x83, 7, 30), rows)
+        self.assertIn((0x83, 7, 7), rows)
+
+    def test_selected_frame_validation(self):
+        self.assertEqual(openvpn_evidence.selected_frames(b"", 3), set())
+        self.assertEqual(openvpn_evidence.selected_frames(b"1\n3\n", 3), {1, 3})
+        for raw in (b"1\n1\n", b"2\n1\n", b"0\n", b"4\n", b"abc\n"):
+            with self.subTest(raw=raw), self.assertRaises(ValueError):
+                openvpn_evidence.selected_frames(raw, 3)
+
+    def test_original_queries_retain_context_and_bound_logged_bytes(self):
+        data = b"the complete synthetic input"
+        env = {"LC_ALL": "C", "TZ": "UTC", "OXISHARK_COMPAT": "4.6.4"}
+        result = subprocess.CompletedProcess([], 0, b"x" * (openvpn_evidence.OUTPUT_LIMIT + 1), b"")
+        with (
+            patch.object(openvpn_evidence.subprocess, "run", return_value=result) as run,
+            patch("builtins.print") as printed,
+        ):
+            openvpn_evidence.original_trees(data, env)
+        self.assertEqual(run.call_count, 4)
+        for call, frame, flags in zip(
+            run.call_args_list,
+            (155, 155, 178, 178),
+            ("-V", "-z", "-V", "-z"),
+            strict=True,
+        ):
+            cmd = call.args[0]
+            self.assertEqual(cmd[:3], ["tshark", "-nr", "-"])
+            self.assertIn(flags, cmd)
+            self.assertIn(str(frame), " ".join(cmd))
+            self.assertEqual(call.kwargs["input"], data)
+            self.assertEqual(call.kwargs["env"], env)
+            self.assertEqual(call.kwargs["timeout"], 15)
+        lines = [call.args[0] for call in printed.call_args_list]
+        self.assertEqual(sum("truncated=True" in line for line in lines), 4)
+        self.assertFalse(any("x" * (openvpn_evidence.OUTPUT_LIMIT + 1) in line for line in lines))
+
+    def test_matrix_keeps_each_selection_independent(self):
+        env = {"OXISHARK_COMPAT": "4.6.4"}
+        with (
+            patch.object(
+                openvpn_evidence, "reference_output", side_effect=[b"1\n2\n", b"2\n", b"3\n"]
+            ) as command,
+            patch("builtins.print") as printed,
+        ):
+            openvpn_evidence.boundary_evidence(env)
+        self.assertEqual(command.call_count, 3)
+        for call, expr in zip(
+            command.call_args_list, ("openvpn", "_ws.malformed", "_ws.short"), strict=True
+        ):
+            self.assertEqual(call.args[2], ["-Y", expr, "-Tfields", "-eframe.number"])
+        lines = [call.args[0] for call in printed.call_args_list]
+        self.assertTrue(lines[2].endswith("1 0 0"))
+        self.assertTrue(lines[3].endswith("1 1 0"))
+        self.assertTrue(lines[4].endswith("0 0 1"))
+
+    def test_unavailable_matrix_is_not_a_zero_selection(self):
+        env = {"OXISHARK_COMPAT": "4.6.4"}
+        for values in ((None,), (b"invalid",), (b"", None)):
+            with (
+                self.subTest(values=values),
+                patch.object(openvpn_evidence, "reference_output", side_effect=values),
+                patch("builtins.print") as printed,
+            ):
+                openvpn_evidence.boundary_evidence(env)
+            self.assertFalse(any("artificial matrix:" in c.args[0] for c in printed.call_args_list))
