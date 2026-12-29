@@ -1,0 +1,130 @@
+import source from "./pkg/eve.txt";
+import { EVE_COLUMNS, MAX_EVE_BYTES } from "./eve.mjs";
+
+export function setupEve($) {
+  const url = URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
+  const dialog = $("eve");
+  const input = $("eve-file");
+  const status = $("eve-status");
+  const result = $("eve-result");
+  const body = $("eve-body");
+  const query = $("eve-query");
+  const kind = $("eve-kind");
+  const count = $("eve-count");
+  const prev = $("eve-prev"), next = $("eve-next");
+  let active, request = 0;
+
+  function clear() {
+    active?.worker?.terminate();
+    active = null;
+    result.hidden = true;
+    input.value = query.value = status.textContent = count.textContent = "";
+    kind.value = "";
+    body.replaceChildren();
+  }
+
+  function close() {
+    clear();
+    dialog.close();
+  }
+
+  function page(offset, refresh = false) {
+    const view = refresh ? active.view : undefined;
+    body.replaceChildren();
+    count.textContent = "Reading…";
+    prev.disabled = next.disabled = true;
+    active.worker.postMessage({ id: ++request, view, offset });
+  }
+
+  const headers = EVE_COLUMNS.map((name, column) => {
+    const th = document.createElement("th");
+    th.scope = "col";
+    const button = document.createElement("button");
+    button.textContent = name;
+    button.addEventListener("click", () => {
+      const view = active.view;
+      headers[view.column].removeAttribute("aria-sort");
+      view.direction = view.column === column ? -view.direction : 1;
+      view.column = column;
+      th.setAttribute("aria-sort", view.direction === 1 ? "ascending" : "descending");
+      page(0, true);
+    });
+    th.append(button);
+    return th;
+  });
+  $("eve-head").append(...headers);
+
+  function receive(job, data) {
+    if (active !== job) return;
+    if (data.error) return fail(job, data.error);
+    if (data.total) {
+      const other = data.total - data.alerts - data.invalid;
+      const name = document.createElement("bdi");
+      name.textContent = job.name;
+      status.replaceChildren(name, ` · External alerts: ${data.alerts} · Other events (common fields only): ${other} · Invalid lines: ${data.invalid}`,
+        data.invalid ? ". Incomplete results. Choose Invalid lines to see their positions." : "");
+      for (const th of headers) th.removeAttribute("aria-sort");
+      headers[0].setAttribute("aria-sort", "ascending");
+      result.hidden = false;
+      return page(0, true);
+    }
+    if (data.id !== request) return;
+    job.offset = data.offset;
+    job.end = data.offset + data.page.length;
+    prev.disabled = !job.offset;
+    next.disabled = job.end === data.count;
+    count.textContent = data.count ? `${job.offset + 1}–${job.end} of ${data.count}` : "No matching lines";
+    for (const cells of data.page) {
+      const row = body.insertRow();
+      for (const value of cells) row.insertCell().textContent = value ?? "—";
+    }
+    $("eve-scroll").scrollTop = 0;
+  }
+
+  function fail(job, message) {
+    if (active !== job) return;
+    clear();
+    status.textContent = message;
+  }
+
+  input.addEventListener("change", async () => {
+    const file = input.files[0];
+    if (!file) return;
+    clear();
+    if (!file.size || file.size > MAX_EVE_BYTES) {
+      status.textContent = "Choose a nonempty file up to 8 MiB.";
+      return;
+    }
+    const job = { name: file.name, view: { column: 0, direction: 1, query: "", kind: "" } };
+    active = job;
+    status.textContent = "Reading EVE events…";
+    try {
+      // Local files in standalone WebKit must be read outside the blob worker.
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      if (active !== job) return;
+      job.worker = new Worker(url);
+      job.worker.onerror = () => fail(job, "Could not inspect EVE events.");
+      job.worker.onmessage = ({ data }) => receive(job, data);
+      job.worker.postMessage({ bytes }, [bytes.buffer]);
+    } catch {
+      fail(job, "Could not read EVE file.");
+    }
+  });
+  $("open-eve").addEventListener("click", () => dialog.showModal());
+  $("eve-choose").addEventListener("click", () => input.click());
+  $("eve-close").addEventListener("click", close);
+  dialog.addEventListener("close", () => { if (!dialog.open) clear(); });
+  function find() {
+    active.view.query = query.value;
+    active.view.kind = kind.value;
+    page(0, true);
+  }
+  kind.addEventListener("change", find);
+  $("eve-search").addEventListener("submit", event => {
+    event.preventDefault();
+    find();
+  });
+  prev.addEventListener("click", () => page(active.offset - 25));
+  next.addEventListener("click", () => page(active.end));
+  return { close };
+}

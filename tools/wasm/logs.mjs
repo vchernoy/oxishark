@@ -1,9 +1,58 @@
 // Called by the Connections browser check, with the same installed browsers and CLI.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+
+async function checkFolder(page, dns, conn, rows, expected) {
+  const dir = mkdtempSync(join(tmpdir(), "oxishark-logs-"));
+  try {
+    writeFileSync(join(dir, "renamed.tsv"), dns);
+    writeFileSync(join(dir, "other"), conn);
+    const [chooser] = await Promise.all([
+      page.waitForEvent("filechooser"),
+      page.locator("#logs-choose-folder").press("Enter"),
+    ]);
+    assert.equal(await chooser.element().getAttribute("id"), "logs-folder");
+    await chooser.setFiles(dir);
+    await page.waitForSelector("#logs-body tr");
+    // Directory enumeration order varies. Headers must identify both logs.
+    assert.deepEqual((await page.locator("#logs-picker option").allTextContents()).sort(), ["conn.log", "dns.log"]);
+    for (const [label, buffer] of [["dns.log", dns], ["conn.log", conn]]) {
+      await page.selectOption("#logs-picker", { label });
+      await page.waitForSelector("#logs-body tr");
+      assert.deepEqual(await rows(), expected(buffer));
+      const status = await page.textContent("#logs-status");
+      assert.match(status, label === "dns.log" ? /^File [12]: renamed\.tsv · / : /^File [12]: other · /);
+    }
+    assert.equal(await page.inputValue("#logs-folder"), "");
+
+    // Never mix a nested archive into this session or leave the old rows visible.
+    mkdirSync(join(dir, "archive"));
+    writeFileSync(join(dir, "archive", "old.log"), dns);
+    await page.setInputFiles("#logs-folder", dir);
+    await page.waitForFunction(() => document.getElementById("logs-status").textContent.includes("nested"));
+    assert.ok(await page.isHidden("#logs-result"));
+    assert.deepEqual(await rows(), []);
+
+    rmSync(join(dir, "archive"), { recursive: true });
+    // A non-log must reject the whole selection, regardless of its extension.
+    writeFileSync(join(dir, "notes.txt"), "not a log");
+    await page.setInputFiles("#logs-folder", dir);
+    await page.waitForFunction(() => document.getElementById("logs-status").textContent.includes("expected #separator"));
+    assert.match(await page.textContent("#logs-status"), /\(notes\.txt\)$/);
+    assert.deepEqual(await rows(), []);
+
+    for (let i = 0; i < 14; i++) writeFileSync(join(dir, String(i)), dns);
+    await page.setInputFiles("#logs-folder", dir);
+    await page.waitForFunction(() => document.getElementById("logs-status").textContent.includes("up to 16"));
+    assert.deepEqual(await rows(), []);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
 
 export async function checkLogs(browser, base, root, oxiwatch) {
   const file = join(root, "web/examples/nxdomain.pcap");
@@ -50,6 +99,12 @@ export async function checkLogs(browser, base, root, oxiwatch) {
       await page.waitForFunction(() => document.getElementById("logs-status").textContent.includes("expected #separator"));
       assert.ok(await page.isHidden("#logs-result"));
 
+      const supported = await page.$eval("#logs-folder", el => "webkitdirectory" in el);
+      assert.equal(await page.isVisible("#logs-choose-folder"), supported);
+      if (browser.browserType().name() === "chromium") {
+        assert.ok(supported);
+        await checkFolder(page, dns, conn, rows, expected);
+      }
       await page.setInputFiles("#logs-input", upload("snapshot", snapshot));
       await page.waitForSelector("#logs-body tr");
       assert.match(await page.textContent("#logs-status"), /without #close/);

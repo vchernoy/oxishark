@@ -28,6 +28,136 @@ fn sample_pcap() -> Vec<u8> {
     p
 }
 
+/// The second record in `sample_pcap`, with its timestamp replaced and no added frames.
+fn wide_pcap(second: u32) -> Vec<u8> {
+    let mut cap = sample_pcap();
+    let start = 24 + 16 + 42;
+    cap.get_mut(start..start + 4)
+        .expect("second record timestamp")
+        .copy_from_slice(&second.to_le_bytes());
+    cap
+}
+
+#[test]
+fn io_stat_whole_capture_works_with_sparse_extreme() {
+    for compat in ["4.2", "4.6"] {
+        let (code, out, err) = run_as(
+            compat,
+            &["-nq", "-r", "-", "-z", "io,stat,0"],
+            &wide_pcap(1_000_000_001),
+        );
+        assert_eq!(code, Some(0), "{err}");
+        assert!(
+            out.lines().any(|line| {
+                let cells: Vec<_> = line.split('|').map(str::trim).collect();
+                cells.windows(2).any(|pair| pair == ["2", "84"])
+            }),
+            "{out}"
+        );
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn bounded_io_stat(
+    compat: &str,
+    spec: &str,
+    capture: &[u8],
+    memory_kib: &str,
+    stdout: Stdio,
+    timeout_seconds: u64,
+) -> std::process::Output {
+    use std::time::{Duration, Instant};
+    let mut child = Command::new("sh")
+        .args([
+            "-c",
+            "ulimit -v \"$1\" || exit 125; shift; exec \"$@\"",
+            "sh",
+            memory_kib,
+            env!("CARGO_BIN_EXE_oxishark"),
+            "-nq",
+            "-r",
+            "-",
+            "-z",
+            spec,
+        ])
+        .env("OXISHARK_COMPAT", compat)
+        .stdin(Stdio::piped())
+        .stdout(stdout)
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(capture).unwrap();
+    let start = Instant::now();
+    while child.try_wait().unwrap().is_none() {
+        if start.elapsed() >= Duration::from_secs(timeout_seconds) {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("io,stat deadline exceeded: {spec}");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    child.wait_with_output().unwrap()
+}
+
+// Reject oversized reports before output: a regression cannot exhaust the test runner
+// or collect the enormous table because the child has an address-space limit and deadline.
+#[cfg(target_os = "linux")]
+#[test]
+fn io_stat_sparse_extreme_is_rejected_under_memory_limit() {
+    for compat in ["4.2", "4.6"] {
+        for (second, spec) in [
+            (20_000_002, "io,stat,1"),
+            (10_000_002, "io,stat,1,udp,udp"),
+            (1_000_000_001, "io,stat,1"),
+        ] {
+            let out = bounded_io_stat(
+                compat,
+                spec,
+                &wide_pcap(second),
+                "524288",
+                Stdio::piped(),
+                10,
+            );
+            assert_eq!(out.status.code(), Some(2), "{:?}", out.stderr);
+            assert!(out.stdout.is_empty(), "unexpected partial statistic");
+            assert!(
+                String::from_utf8_lossy(&out.stderr)
+                    .contains("choose a larger interval or fewer columns")
+            );
+        }
+    }
+}
+
+// The header alone would exceed 1 GiB without the preflight. No giant output
+// is collected even if the regression returns: the child's pipe and deadline bound it.
+#[cfg(target_os = "linux")]
+#[test]
+fn io_stat_wide_header_is_rejected_before_output() {
+    let spec = format!("io,stat,0{}", ",udp".repeat(10_000));
+    for compat in ["4.2", "4.6"] {
+        let out = bounded_io_stat(compat, &spec, &sample_pcap(), "524288", Stdio::piped(), 10);
+        assert_eq!(out.status.code(), Some(2), "{:?}", out.stderr);
+        assert_eq!(out.stdout, [] as [u8; 0]);
+        assert!(String::from_utf8_lossy(&out.stderr).contains("text size limit"));
+    }
+}
+
+// The existing oracle requires 3,300,945 rows for this 11-frame DHCP capture.
+// Its text is larger than the child limit, so it must be streamed instead of buffered.
+#[cfg(target_os = "linux")]
+#[test]
+fn io_stat_streams_existing_multi_million_row_capture_under_memory_limit() {
+    let out = bounded_io_stat(
+        "4.6",
+        "io,stat,0.001",
+        include_bytes!("../../../corpus/synthetic/dhcp_lease.pcap"),
+        "131072",
+        Stdio::null(),
+        120,
+    );
+    assert_eq!(out.status.code(), Some(0), "{:?}", out.stderr);
+}
+
 #[test]
 fn tree_filters_keep_the_capture_origin_and_separate_the_tables() {
     let (code, out, err) = run(
