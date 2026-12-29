@@ -4579,11 +4579,13 @@ fn openvpn_udp(payload: &[u8], reported: usize, f: &mut Fields) {
             return;
         }
     };
-    if !f.layer("openvpn", sizes, 1, needs) {
-        if payload.len() == reported {
-            f.9.mark(HeaderPresence::MALFORMED);
-        } else if payload.len() < reported {
-            f.9.mark(HeaderPresence::SHORT);
+    if !f.thrown() && !f.layer("openvpn", sizes, 1, needs) {
+        // The shared boundary check gives reported length precedence over
+        // captured length and can also select an unreassembled fragment.
+        match f.11.last() {
+            Some(&"_ws.malformed") => f.9.mark(HeaderPresence::MALFORMED),
+            Some(&"_ws.short") => f.9.mark(HeaderPresence::SHORT),
+            _ => {}
         }
     }
 }

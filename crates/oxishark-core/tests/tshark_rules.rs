@@ -221,6 +221,26 @@ fn openvpn_session_id_boundary_distinguishes_wire_and_snapshot() {
                 assert!(fields.fieldless_protocol("_ws.short"));
                 assert!(!fields.fieldless_protocol("_ws.malformed"));
             }
+            // A snapshot of an already undersized wire payload is malformed:
+            // even the uncaptured bytes cannot complete the required header.
+            for reported in 2..9 {
+                let wire = packet(reported);
+                for cap in 1..reported {
+                    let snapshot = Frame {
+                        number: 1,
+                        ts_sec: 1,
+                        ts_nsec: 0,
+                        orig_len: wire.len() as u32,
+                        linktype: 1,
+                        data: &wire[..62 + cap],
+                    };
+                    let fields = dissect_as(&snapshot, compat);
+                    assert!(fields.chain().contains(&"openvpn"));
+                    assert_eq!(fields.chain().last(), Some(&"_ws.malformed"));
+                    assert!(fields.fieldless_protocol("_ws.malformed"));
+                    assert!(!fields.fieldless_protocol("_ws.short"));
+                }
+            }
         }
         // A complete unknown-opcode payload past the measured boundary is
         // not rejected; other opcodes retain their existing recognition.
