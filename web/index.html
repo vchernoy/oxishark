@@ -109,7 +109,7 @@
         <div>
           <strong>Suricata EVE events and alerts</strong>
           <span id="eve-formats">Uncompressed UTF-8 JSON Lines (eve.json). External alerts; other events show common fields only. No capture required; events stay in memory.</span>
-          <span id="eve-limits">One file · 8 MiB · 20,000 lines · 64 KiB per line.</span>
+          <span id="eve-limits">One file · 8 MiB · 20,000 lines · 64 KiB per line. Longer lines are marked invalid.</span>
         </div>
         <button id="open-eve" aria-haspopup="dialog" aria-describedby="eve-formats eve-limits">Open Suricata alerts (eve.json)</button>
       </div>
@@ -487,7 +487,7 @@
   <div class="bar">
     <button id="eve-choose" autofocus>Choose EVE file</button>
     <input id="eve-file" type="file" hidden>
-    <span>UTF-8 JSON Lines · 8 MiB · 20,000 lines · 64 KiB per line</span>
+    <span>UTF-8 JSON Lines · 8 MiB · 20,000 lines · 64 KiB per line. Longer lines are marked invalid.</span>
   </div>
   <p id="eve-status" role="status"></p>
   <section id="eve-result" hidden>

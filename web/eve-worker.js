@@ -7,7 +7,7 @@ self.onmessage = ({ data }) => {
     try {
       const result = readEve(data.bytes);
       rows = result.rows;
-      self.postMessage({ alerts: result.alerts, invalid: result.invalid, total: rows.length });
+      self.postMessage({ alerts: result.alerts, invalid: result.invalid, oversized: result.oversized, total: rows.length });
     } catch (error) {
       self.postMessage({ error: error.message });
     }
