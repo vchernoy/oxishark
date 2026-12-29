@@ -4545,6 +4545,7 @@ fn udp_app(payload: &[u8], reported: usize, cut: bool, (src, dst): (u16, u16), f
                     is_dst,
                     f.compat(),
                 ) {
+                    Some("openvpn") => openvpn_udp(payload, reported, f),
                     Some(name) => f.proto(name),
                     None => f.udp_data(payload.len(), reported),
                 };
@@ -4561,6 +4562,31 @@ fn udp_app(payload: &[u8], reported: usize, cut: bool, (src, dst): (u16, u16), f
         dns_udp(payload, "dns", false, f);
     } else {
         f.udp_data(payload.len(), reported);
+    }
+}
+
+/// Only the initial `OpenVPN` opcode/key ID and session ID boundary is modelled.
+/// The control-reset V2 (7) and unknown opcode 16 cases were measured against
+/// tshark 4.6.4 (#726). Other opcodes keep their existing port-only recognition;
+/// authentication, acknowledgement arrays and subsequent fields are not decoded.
+fn openvpn_udp(payload: &[u8], reported: usize, f: &mut Fields) {
+    let sizes = (payload.len(), reported);
+    let needs = match payload.first() {
+        None => 1,
+        Some(first) if matches!(first >> 3, 7 | 16) => 9,
+        Some(_) => {
+            f.proto("openvpn");
+            return;
+        }
+    };
+    if !f.thrown() && !f.layer("openvpn", sizes, 1, needs) {
+        // The shared boundary check gives reported length precedence over
+        // captured length and can also select an unreassembled fragment.
+        match f.11.last() {
+            Some(&"_ws.malformed") => f.9.mark(HeaderPresence::MALFORMED),
+            Some(&"_ws.short") => f.9.mark(HeaderPresence::SHORT),
+            _ => {}
+        }
     }
 }
 

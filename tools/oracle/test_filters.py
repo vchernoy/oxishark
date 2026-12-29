@@ -40,7 +40,7 @@ class CaptureExceptions(unittest.TestCase):
             return failures
 
     def test_known_misses_can_shrink(self):
-        self.assertFalse(self.compare([178, 918], [918]))
+        self.assertTrue(self.compare([178, 918], [918]))
         self.assertFalse(self.compare([178, 918], [178, 918]))
         self.assertFalse(self.compare([120, 155], [120], "_ws.malformed"))
 
@@ -66,6 +66,44 @@ class CaptureExceptions(unittest.TestCase):
         self.assertFalse(self.compare([178, 918], [178], version="4.2.2"))
         self.assertTrue(self.compare([680, 918], [918], version="4.2.2"))
         self.assertTrue(self.compare([79, 918], [918], "_ws.malformed", "4.2.2"))
+
+
+class OpenVpnSessionBoundary(unittest.TestCase):
+    def check(self, missing=False, version="4.6.4"):
+        data, rows = openvpn_evidence.boundary_capture()
+
+        def select(cmd, *, input, env):
+            self.assertEqual(input, data)
+            expr = cmd[cmd.index("-Y") + 1]
+            frames = [
+                n
+                for n, (_, cap, wire) in enumerate(rows, 1)
+                if (0 < cap == wire if expr == "_ws.malformed" else cap < wire)
+            ]
+            if missing and cmd[0] != "tshark" and expr == "_ws.short":
+                frames.remove(2)
+            return b"".join(b"%d\n" % n for n in frames)
+
+        with (
+            patch.object(filters, "FAILURES", []) as failures,
+            patch.object(filters, "our_env", return_value={"OXISHARK_COMPAT": version}),
+            patch.object(filters.subprocess, "check_output", side_effect=select) as run,
+            patch("builtins.print"),
+        ):
+            filters.openvpn_session_boundary()
+            return failures, run.call_count
+
+    def test_measured_boundary_only(self):
+        self.assertEqual(self.check(), ([], 6))
+
+    def test_missing_initial_short_fails_both_evaluators(self):
+        failures, calls = self.check(missing=True)
+        self.assertEqual(calls, 6)
+        self.assertEqual(len(failures), 2)
+        self.assertTrue(all("missing [2]" in failure for failure in failures))
+
+    def test_other_versions_are_not_claimed(self):
+        self.assertEqual(self.check(version="4.2.2"), ([], 0))
 
 
 class EdgeExpertEvidence(unittest.TestCase):
