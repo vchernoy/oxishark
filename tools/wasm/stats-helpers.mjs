@@ -16,7 +16,8 @@ export const captureReady = name => document.getElementById("capture-name").text
 
 export async function openCapture(page, file, timeout = 60000) {
   await page.setInputFiles("#file", file);
-  await page.waitForFunction(captureReady, basename(file), { timeout });
+  const name = typeof file === "string" ? basename(file) : file.name;
+  await page.waitForFunction(captureReady, name, { timeout });
 }
 
 /** The rows of `-z conv|endpoints,<type>[,filter]` as lists of words. */
