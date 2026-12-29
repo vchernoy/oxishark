@@ -220,7 +220,7 @@ jobs:
     needs: changes
     # `site` (the web bundle, the HTML documentation and its links) is on whenever `browser` is.
     env:
-      WASM_BINDGEN_VERSION: "0.2.130"
+      WASM_BINDGEN_VERSION: "0.2.131"
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
