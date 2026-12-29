@@ -1716,6 +1716,23 @@ dissects them). 4.4.19 is a mix (issue #68): in flags it behaves like 4.6 (`fiel
 `-T fields`), but it dissects like 4.2 and exits with 2 on a truncated file. This is the `V44` profile; before it,
 `OXISHARK_COMPAT=4.4` selected the 4.2 profile and about 9% of the flag runs differed from 4.4.19.
 
+## Frame selection on the edge capture (#726)
+
+With `corpus/synthetic/edge_seed100.pcap` on standard input, run
+`tshark -nr- -Y _ws.malformed -Tfields -eframe.number` and repeat with `_ws.short`.
+The [4.6.4 comparison at 477b9dfb](https://github.com/vchernoy/oxishark/actions/runs/52383134078/job/162028698114)
+recorded these selections with default reassembly. Both oxishark evaluators agreed.
+
+| Filter | TShark frames | oxishark frames | Missing from oxishark | Extra |
+| --- | ---: | ---: | --- | --- |
+| `_ws.malformed` | 98 | 92 | 120, 155, 160, 162, 179, 182 | none |
+| `_ws.short` | 878 | 877 | 178 | none |
+
+`python3 tools/oracle/filters.py all` reports the remaining differences separately from
+the fixed score. On 4.6.4 it rejects any new missing or extra frame even if the counts
+stay the same. Remove resolved frame numbers from `EDGE_MISSING` when fixing them.
+Other versions retain the targeted IPv6 UDP and TCP SACK checks.
+
 ## Capture cuts at a malformed TCP SACK option (#726)
 
 On `corpus/synthetic/edge_seed100.pcap`, the [TShark 4.6.4 comparison](https://github.com/vchernoy/oxishark/actions/runs/52126025853/job/161181751713)

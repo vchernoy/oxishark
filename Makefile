@@ -168,6 +168,7 @@ oracle:
 	@# Display filters (-Y): the set of frames that pass, tshark -Y vs oxishark -Y (see tools/oracle/filters.py).
 	@# ~230 fixed expressions per corpus, then seeded random ones; cases the dissector gets wrong are
 	@# listed as known gaps with their issue number and kept out of the count, never skipped silently.
+	python3 -m unittest discover -s tools/oracle -p 'test_filters.py'
 	python3 tools/oracle/filters.py all
 	python3 tools/oracle/json_output.py
 	python3 tools/oracle/pdml.py
