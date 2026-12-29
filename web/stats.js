@@ -946,17 +946,24 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
     body.append(el("div", { className: "scroll", tabIndex: 0, role: "region", "aria-label": "Packets and bytes per interval" }, table), more(rows.length, upto, drawIo.bind(null, data)) ?? "");
   }
 
+  const chartWidth = box => Math.max(280, Math.floor(box.clientWidth || panel.clientWidth || 600));
+  let drawnWidth = 0;
   /** Bars of frames or bytes per interval; many intervals share a pixel column (the tallest wins). */
-  function drawChart(data) {
-    const box = el("div", { id: "stats-chart" });
-    body.append(box);
+  function drawChart(data, box = null) {
+    // A resize changes the chart only, leaving the table and its scrollbar geometry intact.
+    const selected = Number(box?.querySelector("#io-index")?.value ?? 0);
+    const focus = box?.contains(document.activeElement) ? document.activeElement.id : null;
+    if (!box) {
+      box = el("div", { id: "stats-chart" });
+      body.append(box);
+    }
     const rows = data.rows;
     const pick = (r) => (metric === "frames" ? r[4] : r[5]);
     if (!rows.length) {
       box.textContent = "No frames.";
       return;
     }
-    const W = Math.max(280, Math.floor(box.clientWidth || panel.clientWidth || 600));
+    const W = drawnWidth = chartWidth(box);
     const H = W < 500 ? 180 : 220;
     const m = { l: 56, r: 8, t: 8, b: 28 };
     const pw = W - m.l - m.r;
@@ -987,7 +994,7 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
       slider.setAttribute("aria-valuetext", readout.textContent);
     }
     slider.addEventListener("input", () => inspect(slider.valueAsNumber));
-    inspect(0);
+    inspect(Math.min(selected, rows.length - 1));
     const narrow = el("button", { textContent: "Filter interval", id: "io-narrow" });
     narrow.disabled = !data.interval_us || !firstEpoch();
     narrow.addEventListener("click", () => {
@@ -1022,8 +1029,9 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
     }
     g.append(svg("line", { x1: m.l, x2: W - m.r, y1: m.t + ph, y2: m.t + ph, class: "axis" }));
     g.append(svg("text", { x: m.l, y: H - 8, class: "tick" }, document.createTextNode("0 s")), svg("text", { x: W - m.r, y: H - 8, class: "tick", "text-anchor": "end" }, document.createTextNode(`${(t1 / 1e6).toLocaleString("en-US", { maximumFractionDigits: 3 })} s`)));
-    box.append(g, el("div", { className: "bar" }, slider, readout, narrow),
+    box.replaceChildren(g, el("div", { className: "bar" }, slider, readout, narrow),
       el("small", { textContent: "Time filters use packet timestamps. Out-of-order frames can count toward a later bar." }));
+    if (focus === "io-index" || focus === "io-narrow") $(focus).focus({ preventScroll: true });
   }
 
   // Wiring
@@ -1058,10 +1066,18 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
     shown = null;
     stale = true;
   });
-  let drawnWidth = 0;
+  let resizeQueued = false;
   new ResizeObserver(() => {
-    const w = panel.clientWidth;
-    if (shown?.data.kind === "io" && !panel.hidden && w !== drawnWidth) { drawnWidth = w; draw(); }
+    if (resizeQueued) return;
+    resizeQueued = true;
+    // Rendering can change the observed panel's size. Do not write during observer delivery.
+    requestAnimationFrame(() => {
+      resizeQueued = false;
+      if (tab !== "io" || panel.hidden || stale || shown?.pending || shown?.data.kind !== "io") return;
+      const box = $("stats-chart");
+      if (box?.clientWidth && shown.data.rows.length && chartWidth(box) !== drawnWidth)
+        drawChart(shown.data, box);
+    });
   }).observe(panel);
 
   return { message, reset, filterChanged, show, active: () => tab };
