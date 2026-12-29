@@ -169,6 +169,14 @@ export async function checkTaskGuides(browser, base, root) {
       const json = guide === "guide-json";
       const format = json ? ["json"] : ["fields", "-E", "separator=,"];
       const output = run("oxishark", ["-r", file, "-Y", filter, "-T", ...format, "-e", "frame.number", "-e", field]);
+      if (guide === "guide-tls-sni") {
+        const alpn = "tls.handshake.extensions_alpn_str";
+        const protocols = run("oxishark", ["-r", file, "-Y", alpn, "-T", "fields", "-E", "separator=,",
+          "-e", "frame.number", "-e", "tcp.srcport", "-e", "tcp.dstport", "-e", alpn]);
+        const expected = "4,42070,443,h2\n6,443,42070,h2\n21,42082,443,http/1.1\n";
+        assert.equal(protocols, expected);
+        assert.equal(await page.textContent("main code.language-text"), expected);
+      }
       if (json) {
         const layers = JSON.parse(output).map(packet => packet._source.layers);
         assert.deepEqual(layers, rows.map(([number, value]) => ({ "frame.number": [number], [field]: [value] })));
