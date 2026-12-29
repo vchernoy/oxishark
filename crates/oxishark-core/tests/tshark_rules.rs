@@ -227,6 +227,42 @@ fn short_tcp_headers_depend_on_the_tshark_release() {
 }
 
 #[test]
+fn tcp_header_longer_than_the_wire_is_a_malformed_expert_item() {
+    // Edge frame 120: data offset 28, 26 TCP bytes on the wire, MSS with a
+    // wrong length and a SACK length beyond the option area. The option walk
+    // stops without a hierarchy exception.
+    let mut segment = tcp(7, 20);
+    segment.extend([1, 2, 3, 4, 5, 6, 0, 0]);
+    let mut packet = ipv4(6, &[], &segment);
+    packet[2..4].copy_from_slice(&60u16.to_be_bytes());
+    let full = eth([8, 0], &packet);
+    let cut = &full[..full.len() - 2];
+    let wire = run(cut, Compat::V46Early);
+    assert_eq!(wire.get("tcp.hdr_len"), Some("28"));
+    assert!(wire.fieldless_protocol("_ws.malformed"));
+    assert!(wire.chain().contains(&"tcp"));
+    assert!(!wire.chain().contains(&"_ws.malformed"));
+
+    let frame = Frame {
+        number: 1,
+        ts_sec: 1,
+        ts_nsec: 0,
+        orig_len: full.len() as u32,
+        linktype: 1,
+        data: cut,
+    };
+    let snapshot = dissect_as(&frame, Compat::V46Early);
+    assert!(!snapshot.fieldless_protocol("_ws.malformed"));
+    assert!(!run(&full, Compat::V46Early).fieldless_protocol("_ws.malformed"));
+
+    // An incomplete first fragment is not the complete TCP segment.
+    packet[6] = 0x20;
+    let fragment = eth([8, 0], &packet);
+    let fragment = run(&fragment[..fragment.len() - 2], Compat::V46Early);
+    assert!(!fragment.fieldless_protocol("_ws.malformed"));
+}
+
+#[test]
 fn bogus_tcp_header_length_stops_after_the_field() {
     let d = eth([8, 0], &ipv4(6, &[], &tcp(4, 24)));
     let f = run(&d, Compat::V46);

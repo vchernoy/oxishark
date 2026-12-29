@@ -1796,6 +1796,19 @@ payload sizes, not the captured size. The oracle requires all four UDP length
 frames to match the 4.6.4 malformed selection and permits no new extra frames.
 The earlier comparison table remains the historical pre-fix measurement.
 
+The [subsequent 4.6.4 reference diagnostic](https://github.com/vchernoy/oxishark/actions/runs/52542433273/job/162563843437)
+reports a short TCP header as a Malformed-group expert item on frame 120 of
+`edge_seed100.pcap`, without a hierarchy exception. The Ethernet frame has
+60 captured and original bytes. IPv4 claims 60 bytes but only 46 are on
+the wire; of those, 26 remain after the IP header. The TCP data offset
+declares 28 bytes. The option walk stops on its length checks without
+an exception. Test the original frame with
+`tshark -nr corpus/synthetic/edge_seed100.pcap -Y 'frame.number == 120 && _ws.malformed' -T fields -e frame.number`.
+The independent fieldless presence check must not change the hierarchy;
+a snapshot cut or fragment is not proof of a malformed wire header.
+The 4.6.4 frame-set regression now requires frame 120 too. Other reference
+profiles and the OpenVPN cases remain to be measured separately.
+
 ## Display filters (`-Y`, tshark 4.2.2, found by `tools/oracle/filters.py`)
 
 Language and evaluator: `crates/oxishark-filter` (the reference evaluator walks the tree over a fully

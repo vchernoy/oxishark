@@ -4968,6 +4968,13 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
         mark_end(f);
         return;
     }
+    // A short TCP header on the wire can be a Malformed-group expert item
+    // even when the option walk ends without an exception (#726). Do not
+    // change the hierarchy, and do not confuse snapshot cuts, fragments or
+    // quoted segments with a complete but invalid wire header.
+    if quote == Quote::No && !fragmented && reported == Some(d.len()) && hl > d.len() {
+        f.9.mark(HeaderPresence::MALFORMED);
+    }
     if let Some(sg) = f.2.as_deref_mut() {
         sg.options_ok = true;
     }

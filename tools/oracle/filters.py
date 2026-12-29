@@ -843,7 +843,7 @@ def link_exceptions():
 # See docs/tshark-behaviour.md. A fix can remove a miss but cannot trade it for another.
 EDGE_MISSING = {
     "4.6.4": {
-        "_ws.malformed": {120, 155},
+        "_ws.malformed": {155},
         "_ws.short": {178},
     },
 }
