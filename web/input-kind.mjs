@@ -73,20 +73,53 @@ function eventCue(line) {
   return false;
 }
 
-export function textKind(bytes) {
+// Track an apparent multi-line JSON container without parsing any JSON.
+// A valid EVE-looking line nested inside this container is ambiguous until
+// the container closes. A malformed row may leave an unmatched container;
+// recover a later standalone EVE line when the full file ends or the
+// continuation becomes structurally impossible. Never guess past a cut prefix.
+function updateContainer(line, stack) {
+  let quoted = false;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (quoted) {
+      if (c === "\\") i++;
+      else if (c === '"') quoted = false;
+    } else if (c === '"') quoted = true;
+    else if (c === "{" || c === "[") stack.push(c);
+    else if (c === "}" || c === "]") {
+      if (stack.pop() !== (c === "}" ? "{" : "[")) return false;
+    }
+  }
+  // JSON strings cannot continue across a raw newline.
+  return !quoted;
+}
+
+export function textKind(bytes, complete = true) {
   // A prefix may end partway through UTF-8 or a line. A cue merely identifies
   // the appropriate reader, which will reject invalid input or show invalid rows.
   const text = new TextDecoder().decode(bytes);
   if (/^#separator(?:[ \t\r\n]|$)/.test(text)) return { kind: "logs" };
-  let json = false;
-  // An array is not JSON Lines, even if a nested pretty-printed object
-  // on a later line has an event_type key.
-  if (text.trimStart().startsWith("[")) json = true;
-  else for (const line of text.split("\n")) {
+  let json = false, deferred = false;
+  const stack = [];
+  for (const line of text.split("\n")) {
     const start = line.trimStart();
-    if (start.startsWith("{") || start.startsWith("[")) json = true;
-    if (eventCue(start)) return { kind: "eve" };
+    const startsJson = start.startsWith("{") || start.startsWith("[");
+    if (startsJson) json = true;
+    const cue = eventCue(start);
+    if (!stack.length) {
+      if (cue) return { kind: "eve" };
+      if (!startsJson) continue;
+    } else if (cue) deferred = true;
+    if (!updateContainer(start, stack)) {
+      // Impossible nesting or unterminated string: prior malformed JSONL
+      // rows must not hide a genuine subsequent EVE object.
+      if (deferred) return { kind: "eve" };
+      stack.length = 0;
+    }
+    if (!stack.length) deferred = false; // a closed outer JSON is not JSONL
   }
+  if (complete && deferred) return { kind: "eve" }; // unmatched malformed row(s)
   return { error: json
     ? "JSON is not recognized as Suricata EVE JSON Lines. Choose an uncompressed EVE file with an event_type field near the beginning (not a JSON array or Zeek JSON)."
     : "Unrecognized file contents. Choose PCAP/PCAPNG (optionally gzip, LZ4 or Zstandard), Zeek/OxiWatch TSV with a #separator header, or Suricata EVE JSON Lines." };
@@ -100,7 +133,7 @@ export async function classifyFile(file, current = () => true) {
   if (capture) return capture;
   const bytes = file.size <= head.length ? head : new Uint8Array(await file.slice(0, INPUT_PREFIX_BYTES).arrayBuffer());
   if (!current()) return null;
-  return textKind(bytes);
+  return textKind(bytes, bytes.length === file.size);
 }
 
 // Snapshot only a bounded number of files and stop reading when a newer

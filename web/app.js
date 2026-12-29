@@ -1032,8 +1032,9 @@ function workspace(active, lossMessage = "") {
   warning.hidden = !warning.textContent;
   document.body.classList.toggle("viewer", active);
   // A previous capture may finish while the next selection is still being
-  // sniffed. Keep its chooser (and eventual routing error) visible.
-  const choosing = active && inputPending;
+  // sniffed or after a newer routing error/log choice. Retain its chooser
+  // and modal focus target until a new capture or explicit dismissal.
+  const choosing = active && (inputPending || inputChooserRetained);
   document.body.classList.toggle("choosing", choosing);
   $("open-more").setAttribute("aria-expanded", String(choosing));
   $("recover").hidden = true;
@@ -1051,7 +1052,7 @@ function openError(message) {
   exercises.loading(null);
   status(message, true);
   $("recover").hidden = false;
-  $("recover").focus();
+  if (!inputChooserRetained && !$("logs").open && !$("eve").open) $("recover").focus();
 }
 
 function onMessage({ data }) {
@@ -1090,7 +1091,8 @@ function onMessage({ data }) {
     commandFields = data.warning || lossMessage ? null : data.available;
     columnsUi.attach(data.available);
     $("filter").disabled = false;
-    if (document.activeElement === document.body || $("welcome").contains(document.activeElement)) $("filter").focus({ preventScroll: true });
+    if (!document.body.classList.contains("choosing") && !$("logs").open && !$("eve").open &&
+        (document.activeElement === document.body || $("welcome").contains(document.activeElement))) $("filter").focus({ preventScroll: true });
     $("export").disabled = false;
     $("filter").value = "";
     legend.refresh();
@@ -1387,7 +1389,7 @@ let captureRequest = 0;
 let retiring = Promise.resolve();
 // Header reads are independent of the active packet worker. Any newer choice,
 // a sample/stored capture, or dismissal invalidates an outstanding read.
-let inputRequest = 0, inputPending = false;
+let inputRequest = 0, inputPending = false, inputChooserRetained = false;
 function inputStatus(message, error = false) {
   $("input-status").textContent = message;
   $("input-status").className = error ? "err" : "";
@@ -1396,6 +1398,7 @@ function inputStatus(message, error = false) {
 function cancelInput() {
   inputRequest++;
   inputPending = false;
+  inputChooserRetained = false;
   inputStatus("");
 }
 
@@ -1404,6 +1407,7 @@ async function selectFiles(files, opener) {
   const current = () => id === inputRequest;
   const keep = $("keep").checked;
   inputPending = true;
+  inputChooserRetained = true;
   inputStatus("Checking file headers…");
   const choice = await classifySelection(files, current);
   if (!current() || !choice) return;
@@ -1605,7 +1609,7 @@ document.addEventListener("keydown", ev => {
     document.body.classList.remove("choosing");
     $("open-more").setAttribute("aria-expanded", "false");
     $("open-more").focus();
-  } else if (inputPending) {
+  } else if (inputPending || inputChooserRetained) {
     cancelInput();
     $("pick").focus();
   }
@@ -1629,6 +1633,7 @@ if ("webkitdirectory" in folder) {
   });
   folder.addEventListener("change", () => {
     cancelInput();
+    inputChooserRetained = true;
     eve.close();
     // The existing folder reader validates count, aggregate size and nested
     // paths before reading files. It snapshots before the input is reset.
@@ -1658,6 +1663,7 @@ zone.addEventListener("drop", ev => {
   for (let i = 0; i < Math.min(items?.length ?? 0, MAX_LOG_FILES); i++) {
     if (items[i]?.webkitGetAsEntry?.()?.isDirectory) {
       cancelInput();
+      inputChooserRetained = true;
       inputStatus("Drop files, not folders. Use Open Zeek folder when available.", true);
       return;
     }

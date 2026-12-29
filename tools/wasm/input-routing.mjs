@@ -42,6 +42,55 @@ export async function checkInputRouting(browser, base, root) {
           }
         }
       }
+      // Real capture worker opened event held at the UI edge: newer invalid
+      // choice and log modal must survive the older capture's late completion.
+      for (const kind of ["invalid", "logs", "eve"]) {
+        await page.evaluate(()=>{
+          const descriptor=Object.getOwnPropertyDescriptor(Worker.prototype,"onmessage");
+          Object.defineProperty(Worker.prototype,"onmessage",{
+            ...descriptor,
+            set(handler) {
+              descriptor.set.call(this,event=>{
+                if(event.data?.type==="opened" && !window.releaseOpened) {
+                  window.releaseOpened=()=>{
+                    Object.defineProperty(Worker.prototype,"onmessage",descriptor);
+                    delete window.releaseOpened;
+                    handler.call(this,event);
+                  };
+                } else handler.call(this,event);
+              });
+            },
+          });
+        });
+        await choose(page,[upload("slow-capture",pcap)]);
+        await page.waitForFunction(()=>typeof window.releaseOpened==="function");
+        if (kind==="invalid") {
+          await drop(page,[upload("unrecognized","not a capture")]);
+          await page.waitForFunction(()=>document.getElementById("input-status").textContent.includes("Unrecognized"));
+        } else {
+          await drop(page,[kind==="logs"?log("dns"):eve]);
+          await page.waitForSelector(kind==="logs"?"#logs-body tr":"#eve-body tr");
+        }
+        await page.evaluate(()=>window.releaseOpened());
+        await ready(page,16);
+        assert.ok(await page.isVisible("#welcome"));
+        assert.ok(await page.isVisible("#pick"));
+        if (kind==="invalid") {
+          assert.match(await page.textContent("#input-status"),/Unrecognized/);
+          assert.ok(await page.isVisible("#input-status"));
+        } else {
+          const id=kind==="logs"?"logs":"eve";
+          assert.ok(await page.$eval("#"+id,e=>e.contains(document.activeElement)));
+          await page.keyboard.press("Escape");
+          await page.waitForSelector("#"+id,{state:"hidden"});
+          assert.equal(await page.evaluate(()=>document.activeElement.id),"pick");
+        }
+        await page.keyboard.press("Escape");
+        await page.waitForSelector("#welcome",{state:"hidden"});
+        await page.click("#close");
+        await page.waitForSelector("#welcome",{state:"visible"});
+        await page.waitForFunction(()=>!document.getElementById("capture-name").textContent);
+      }
       // Keep the existing capture through routing errors and both local log viewers.
       await choose(page,[upload("renamed-capture",pcap)]);
       await ready(page,16);

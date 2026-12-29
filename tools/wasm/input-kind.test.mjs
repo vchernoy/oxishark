@@ -36,6 +36,28 @@ test("text classification is bounded and discriminates top-level JSON key", asyn
   assert.ok((await classifyFile(fake("unknown", 10 * 2**30,seen))).error);
   assert.deepEqual(seen,[[0,8],[0,INPUT_PREFIX_BYTES]]);
 });
+test("pretty JSON is not confused with independent line-delimited events", async () => {
+  for (const source of [
+    '{"wrapper":\n{"event_type":"dns"}\n}',
+    '{\n "wrapper": [\n {"event_type":"dns"}\n ]\n}',
+    '[\n{"event_type":"dns"}\n]',
+  ]) {
+    assert.match((await classifyFile(new File([source],"renamed"))).error,/not recognized/);
+  }
+  // A malformed predecessor must not hide independent events. It remains
+  // visible as an invalid row in the real EVE reader.
+  for (const source of [
+    '{"broken":\n{"event_type":"dns"}',
+    '{"broken":"unterminated\n{"event_type":"dns"}',
+    '{"wrapper":\n{"event_type":"dns"}\n}\n{"event_type":"alert"}',
+    'not JSON\n{"event_type":"dns"}',
+  ]) {
+    assert.equal((await classifyFile(new File([source],"renamed"))).kind,"eve",source);
+  }
+  // The prefix is incomplete and could still close a pretty outer object.
+  const cut = fake('{"wrapper":\n{"event_type":"dns"}', INPUT_PREFIX_BYTES+1);
+  assert.match((await classifyFile(cut)).error,/not recognized/);
+});
 test("selection limits and types are checked before opening anything", async () => {
   const cap = bytes("d4c3b2a1");
   assert.deepEqual(await classifySelection([cap]),{kind:"capture",files:[cap]});
