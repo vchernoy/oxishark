@@ -35,7 +35,6 @@ test("numeric and absolute timestamp sorts preserve nanoseconds, stable ties and
 test("invalid and truncated lines remain visible without leaking JSON diagnostics", () => {
   const bad = ["", "{PRIVATE", "null", "[]", "{}", '{"event_type":"alert"}',
     '{"event_type":"alert","alert":[]}', '{"event_type":"alert","alert":{"severity":"1"}}',
-    '{"event_type":"alert","alert":{},"event_\\u0074ype":"dns"}',
     '{"event_type":"dns","src_port":65536}', alert("2025-02-29T00:00:00Z"), alert("2025-01-01T00:00:00"),
     alert(null, -1), alert(null, 1.2), alert(null).replace("4294967295", "9007199254740993"),
     '{"event_type":"dns","src_ip":"' + "x".repeat(1025) + '"}',
@@ -46,6 +45,29 @@ test("invalid and truncated lines remain visible without leaking JSON diagnostic
   assert.equal(alerts, 1);
   assert.ok(rows.slice(0, -1).every((row, i) => row.cells[0] === i + 1 && row.cells[1] === "Invalid line"));
   assert.doesNotMatch(JSON.stringify(rows), /PRIVATE/);
+});
+
+test("duplicate keys invalidate one whole line without exposing keys or either value", () => {
+  const lines = [
+    '{"event_type":"alert","alert":{},"event_\\u0074ype":"dns"}',
+    '{"event_type":"alert","alert":{"signature":"PRIVATE1","signature":"PRIVATE2"}}',
+    '{"event_type":"alert","alert":{},"ignored":[{"PRIVATE":1,"PRIVATE":2,"x":3,"x":4}]}',
+    '{"event_type":"smb","data":{"__proto__":{},"__proto__":null}}',
+    '{"event_type":"dns","data":[{"x":1},{"x":2}],"x":"a:b"}',
+    '{"event_type":"dns","x":1,"x":2,',
+    alert(null),
+  ];
+  const { rows, alerts, invalid, duplicateLines } = read(lines);
+  assert.deepEqual([alerts, invalid, duplicateLines], [1, 5, 4]);
+  const matches = selectEve(rows, { column: 0, direction: 1, query: "duplicate key", kind: "invalid" });
+  assert.deepEqual(matches.map(row => row.cells[0]), [1, 2, 3, 4]);
+  for (const row of matches) {
+    assert.equal(row.cells[1], "Invalid line (duplicate key)");
+    assert.ok(row.cells.slice(2).every(cell => cell === null));
+  }
+  assert.equal(rows[4].kind, "other");
+  assert.equal(rows[5].cells[1], "Invalid line");
+  assert.doesNotMatch(JSON.stringify(rows), /PRIVATE|__proto__/);
 });
 
 test("oversized first, middle and final lines retain positions without decoding or projecting them", t => {
@@ -72,9 +94,10 @@ test("the line limit counts UTF-8 bytes without LF or CRLF and preserves strict 
   const over = exact.replace("Example", "Éxample");
   const duplicate = '{"event_type":"dns","nested":{"x":1,"x":2}}';
   const many = JSON.stringify({ event_type: "dns", ...Object.fromEntries(Array.from({ length: 1024 }, (_, i) => [i, i])) });
-  const { rows, alerts, invalid, oversized } = read([exact, over, duplicate, many, exact]);
-  assert.deepEqual([alerts, invalid, oversized], [2, 3, 1]);
-  assert.deepEqual(rows.map(row => row.cells[1]), ["alert", "Invalid line (over 64 KiB)", "Invalid line", "Invalid line", "alert"]);
+  const { rows, alerts, invalid, oversized, duplicateLines } = read([exact, over, duplicate, many, exact]);
+  assert.deepEqual([alerts, invalid, oversized, duplicateLines], [2, 3, 1, 1]);
+  assert.deepEqual(rows.map(row => row.cells[1]),
+    ["alert", "Invalid line (over 64 KiB)", "Invalid line (duplicate key)", "Invalid line", "alert"]);
 });
 
 test("file and line count limits still reject the batch without a partial prefix", () => {

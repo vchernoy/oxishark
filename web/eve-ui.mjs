@@ -79,10 +79,13 @@ export function setupEve($, selectExample) {
     if (data.error) return fail(job, data.error);
     if (data.total) {
       const other = data.total - data.alerts - data.invalid;
+      const reasons = [];
+      if (data.oversized) reasons.push(`${data.oversized} over 64 KiB`);
+      if (data.duplicateLines) reasons.push(`${data.duplicateLines} with duplicate keys`);
       const name = document.createElement("bdi");
       name.textContent = job.name;
       status.replaceChildren(name, ` · External alerts: ${data.alerts} · Other events (common fields only): ${other} · Invalid lines: ${data.invalid}`,
-        data.oversized ? ` (${data.oversized} over 64 KiB)` : "",
+        reasons.length ? ` (${reasons.join(", ")})` : "",
         data.invalid ? ". Incomplete results. Alert counts exclude invalid lines. Choose Invalid lines to see their positions." : "");
       for (const th of headers) th.removeAttribute("aria-sort");
       headers[0].setAttribute("aria-sort", "ascending");
