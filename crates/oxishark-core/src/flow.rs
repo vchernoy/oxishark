@@ -1007,15 +1007,17 @@ impl Annotation {
             .map_or(f.11.len(), |s| s.chain_at)
             .min(f.11.len());
         let tunnel = reasm.is_some_and(|r| r.tunnel);
-        f.18.scale = (self.marks.0 & 15) as u8;
-        f.18.was_messy = self.marks.has(SegmentMarks::WAS_MESSY);
-        f.18.counts_ce = self.marks.has(SegmentMarks::COUNTS_CE);
-        f.18.tls = self.marks.has(SegmentMarks::TLS | SegmentMarks::TLS_DATA);
-        f.18.waits = self.marks.has(SegmentMarks::WAITS);
-        f.18.joined = self.joined || f.2.is_some() && reasm.is_some_and(|r| !r.tcp.is_empty());
-        f.18.tunnel = tunnel;
-        f.18.unsure = self.marks.has(SegmentMarks::UNSURE);
-        f.18.messy = self.marks.has(SegmentMarks::MESSY);
+        if f.has_lines() {
+            f.18.scale = (self.marks.0 & 15) as u8;
+            f.18.was_messy = self.marks.has(SegmentMarks::WAS_MESSY);
+            f.18.counts_ce = self.marks.has(SegmentMarks::COUNTS_CE);
+            f.18.tls = self.marks.has(SegmentMarks::TLS | SegmentMarks::TLS_DATA);
+            f.18.waits = self.marks.has(SegmentMarks::WAITS);
+            f.18.joined = self.joined || f.2.is_some() && reasm.is_some_and(|r| !r.tcp.is_empty());
+            f.18.tunnel = tunnel;
+            f.18.unsure = self.marks.has(SegmentMarks::UNSURE);
+            f.18.messy = self.marks.has(SegmentMarks::MESSY);
+        }
         self.apply_chain(f, chain_at, reasm);
         let show_flagged = reasm.is_some_and(|r| r.show_flagged);
         if self.drop_payload || tunnel {
@@ -1700,18 +1702,18 @@ impl Flows {
             fresh = true;
         }
         conv.last_frame = frame;
-        conv.note_ce(flags);
-        if flags & (SYN | ACK) == SYN | ACK && ta.as_ref().is_some_and(|ta| ta.flags != 0) {
-            // (messages of the conversation before may go on in this one)
-            conv.dirs[0].marks.set(Marks::RESUMED, true);
+        let lines = self.plan.has_lines();
+        if lines {
+            conv.note_ce(flags);
+            if flags & (SYN | ACK) == SYN | ACK && ta.as_ref().is_some_and(|ta| ta.flags != 0) {
+                // (messages of the conversation before may go on in this one)
+                conv.dirs[0].marks.set(Marks::RESUMED, true);
+            }
         }
         let mut ann = conv.segment(seg, dir, frame, ts, prefs, ta, fresh);
-        let unsure = resumed
-            || conv.dirs[0].marks.has(Marks::RESUMED)
-            || prefs != Prefs::default() && seg.payload_len > 0;
-        ann.marks.mark(SegmentMarks::UNSURE, unsure);
-        let counts = conv.counts_ce && flags & SYN == 0;
-        ann.marks.mark(SegmentMarks::COUNTS_CE, counts);
+        if lines {
+            conv.mark_lines_start(resumed, flags, seg.payload_len, prefs, &mut ann);
+        }
         let tap = if self.http_tap {
             Some(&mut self.http_last)
         } else {
@@ -1738,12 +1740,8 @@ impl Flows {
             );
             conv.open_tunnel(seg.compat, 0);
         }
-        if seg.payload_len > 0 {
-            // (of HTTP and its messages nothing else is lost)
-            conv.cut |= seg.cut;
-            let unread = conv.cut && (conv.web.is_none() || conv.tls.is_some());
-            let strange = conv.tls.as_deref().is_some_and(|tls| tls.strange);
-            ann.marks.mark(SegmentMarks::UNSURE, strange || unread);
+        if lines && seg.payload_len > 0 {
+            conv.mark_lines_cut(seg.cut, &mut ann);
         }
         // (observed: what the capture cut short does not count as read, nor does what is behind a
         // header that is cut or wrong, #728)
@@ -1754,10 +1752,12 @@ impl Flows {
             }
         }
         if let Some(payload) = payload.filter(|p| prefs.desegment && !p.is_empty()) {
-            conv.note_joined(seg, dir, payload, prefs, &mut ann);
+            conv.note_joined(seg, dir, payload, prefs, lines, &mut ann);
         }
-        let messy = conv.dirs.iter().any(|d| d.marks.has(Marks::WAS_MESSY));
-        ann.marks.mark(SegmentMarks::WAS_MESSY, messy);
+        if lines {
+            let messy = conv.dirs.iter().any(|d| d.marks.has(Marks::WAS_MESSY));
+            ann.marks.mark(SegmentMarks::WAS_MESSY, messy);
+        }
         let after = conv.dirs.iter().map(|d| d.unacked.len()).sum::<usize>();
         let after_reasm = conv.reasm_size();
         conv.held = after_reasm;
@@ -1786,6 +1786,30 @@ impl Conv {
         } else {
             self.counts_ce = self.offers_ce && matches!(bits, 2 | 3 | 4 | 6);
         }
+    }
+
+    fn mark_lines_start(
+        &self,
+        resumed: bool,
+        flags: u16,
+        payload_len: usize,
+        prefs: Prefs,
+        ann: &mut Annotation,
+    ) {
+        let unsure = resumed
+            || self.dirs[0].marks.has(Marks::RESUMED)
+            || prefs != Prefs::default() && payload_len > 0;
+        ann.marks.mark(SegmentMarks::UNSURE, unsure);
+        let counts = self.counts_ce && flags & SYN == 0;
+        ann.marks.mark(SegmentMarks::COUNTS_CE, counts);
+    }
+
+    fn mark_lines_cut(&mut self, cut: bool, ann: &mut Annotation) {
+        // (of HTTP and its messages nothing else is lost)
+        self.cut |= cut;
+        let unread = self.cut && (self.web.is_none() || self.tls.is_some());
+        let strange = self.tls.as_deref().is_some_and(|tls| tls.strange);
+        ann.marks.mark(SegmentMarks::UNSURE, strange || unread);
     }
 
     /// The request matching of tshark 4.4 and later (#64): a response shows the `http.request.uri`
@@ -1891,49 +1915,52 @@ impl Conv {
         dir: usize,
         payload: &[u8],
         prefs: Prefs,
+        lines: bool,
         ann: &mut Annotation,
     ) {
         let tls = self.tls_bound();
         let settled = self.tls.as_deref().is_some_and(crate::tls::State::chosen);
         let http = self.web.as_ref().is_some_and(|w| w.tunnel.is_none()) && !tls;
         let (d, _) = self.pair(dir);
-        let waits = d.reasm.is_some()
-            || d.hart.is_some()
-            || d.dns.as_ref().is_some_and(|dns| dns.held.waiting())
-            || d.tls.as_ref().is_some_and(|tls| tls.waiting());
-        ann.marks.mark(SegmentMarks::WAITS, waits);
-        // (the server has said what it speaks, or the first part of a hello is here)
-        let held = d.tls.as_ref().is_some_and(|tls| tls.waiting());
-        let hello = payload.starts_with(&[22, 3]);
-        ann.marks.mark(SegmentMarks::TLS, settled || held && hello);
-        ann.marks
-            .mark(SegmentMarks::UNSURE, held && !settled && !hello);
-        let odd = flag::RETRANSMISSION
-            | flag::FAST_RETRANSMISSION
-            | flag::SPURIOUS_RETRANSMISSION
-            | flag::OUT_OF_ORDER
-            | flag::LOST_PACKET
-            | flag::KEEP_ALIVE
-            | flag::ZERO_WINDOW_PROBE;
-        let messy = d.marks.has(Marks::MESSY) || ann.findings() & odd != 0;
-        let ends = ann.reasm.as_ref().is_some_and(|r| !r.tcp.is_empty());
-        ann.marks.mark(
-            SegmentMarks::MESSY,
-            messy && (waits || ends || d.marks.has(Marks::JOINED)),
-        );
-        // (what comes right behind the end of such a message may be read with it)
-        d.marks.set(Marks::MESSY, messy && (waits || ends));
-        if messy && (waits || ends) {
-            d.marks.set(Marks::WAS_MESSY, true);
+        if lines {
+            let waits = d.reasm.is_some()
+                || d.hart.is_some()
+                || d.dns.as_ref().is_some_and(|dns| dns.held.waiting())
+                || d.tls.as_ref().is_some_and(|tls| tls.waiting());
+            ann.marks.mark(SegmentMarks::WAITS, waits);
+            // (the server has said what it speaks, or the first part of a hello is here)
+            let held = d.tls.as_ref().is_some_and(|tls| tls.waiting());
+            let hello = payload.starts_with(&[22, 3]);
+            ann.marks.mark(SegmentMarks::TLS, settled || held && hello);
+            ann.marks
+                .mark(SegmentMarks::UNSURE, held && !settled && !hello);
+            let odd = flag::RETRANSMISSION
+                | flag::FAST_RETRANSMISSION
+                | flag::SPURIOUS_RETRANSMISSION
+                | flag::OUT_OF_ORDER
+                | flag::LOST_PACKET
+                | flag::KEEP_ALIVE
+                | flag::ZERO_WINDOW_PROBE;
+            let messy = d.marks.has(Marks::MESSY) || ann.findings() & odd != 0;
+            let ends = ann.reasm.as_ref().is_some_and(|r| !r.tcp.is_empty());
+            ann.marks.mark(
+                SegmentMarks::MESSY,
+                messy && (waits || ends || d.marks.has(Marks::JOINED)),
+            );
+            // (what comes right behind the end of such a message may be read with it)
+            d.marks.set(Marks::MESSY, messy && (waits || ends));
+            if messy && (waits || ends) {
+                d.marks.set(Marks::WAS_MESSY, true);
+            }
+            // (after such a message 4.4 and later may lose the start of the TLS records for good)
+            let lost = (tls || settled) && !seg.compat.is_40_or_42();
+            let after = (seg.flags & FIN != 0 || lost) && d.marks.has(Marks::WAS_MESSY);
+            ann.marks.mark(SegmentMarks::MESSY, after);
+            // (a segment sent again may be called one of a message again)
+            let again = ann.findings() & odd != 0;
+            ann.marks
+                .mark(SegmentMarks::MESSY, again && (tls || settled));
         }
-        // (after such a message 4.4 and later may lose the start of the TLS records for good)
-        let lost = (tls || settled) && !seg.compat.is_40_or_42();
-        let after = (seg.flags & FIN != 0 || lost) && d.marks.has(Marks::WAS_MESSY);
-        ann.marks.mark(SegmentMarks::MESSY, after);
-        // (a segment sent again may be called one of a message again)
-        let again = ann.findings() & odd != 0;
-        ann.marks
-            .mark(SegmentMarks::MESSY, again && (tls || settled));
         if ann.loose == Loose::Probe {
             // HTTP and DNS know which message has the byte; of the others only the last segment
             // with data is looked at.
@@ -2862,6 +2889,7 @@ impl Conv {
         if dir == 0 { (a, b) } else { (b, a) }
     }
 
+    #[inline]
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
     fn segment(
         &mut self,

@@ -580,7 +580,9 @@ impl Pending {
                     Step::Whole(walk.end)
                 }
                 Chunks::More if self.shrink(mode.0) => {
-                    out.note_head(self, mode);
+                    if mode.1.has_lines() {
+                        out.note_head(self, mode);
+                    }
                     Step::Wait
                 }
                 Chunks::More => Step::GiveUp,
@@ -591,7 +593,9 @@ impl Pending {
             };
         }
         if self.still_open() {
-            out.note_head(self, mode);
+            if mode.1.has_lines() {
+                out.note_head(self, mode);
+            }
             return self.wait_for_line();
         }
         let mut tmp = scratch(mode);
@@ -607,7 +611,9 @@ impl Pending {
         self.asked = tmp.7.read.asked;
         self.reply = reply;
         self.line = u32::try_from(line).unwrap_or(0); // (in what is held)
-        self.head = head(&tmp.0);
+        if mode.1.has_lines() {
+            self.head = head(&tmp.0);
+        }
         match extent {
             Extent::Complete(_) | Extent::NotMessage => Step::Whole(0),
             Extent::More(Need::Chunks) if tmp.7.body > 0 => {
@@ -617,14 +623,18 @@ impl Pending {
                 self.ctype = tmp.7.ctype;
                 self.chain = tmp.11;
                 self.fields = tmp.0;
-                self.start_of_body = tmp.7.body_start(&self.held, 0);
+                if mode.1.has_lines() {
+                    self.start_of_body = tmp.7.body_start(&self.held, 0);
+                }
                 self.events = std::mem::take(&mut tmp.5.http);
                 self.preface = tmp.7.open_preface(&self.held, mode.0).0;
                 let body = tmp.7.body.min(self.held.len());
                 self.held.drain(..body);
                 self.base = body;
                 if self.shrink(mode.0) {
-                    out.note_head(self, mode);
+                    if mode.1.has_lines() {
+                        out.note_head(self, mode);
+                    }
                     Step::Wait
                 } else {
                     Step::GiveUp
@@ -634,7 +644,9 @@ impl Pending {
                 if need == Need::OneMore {
                     self.open_line = http::OpenLine::of_headers(&self.held);
                 }
-                out.note_head(self, mode);
+                if mode.1.has_lines() {
+                    out.note_head(self, mode);
+                }
                 self.wait_for_line()
             }
             Extent::More(Need::Nothing) => Step::GiveUp,
@@ -647,7 +659,9 @@ impl Pending {
                 self.ctype = tmp.7.ctype;
                 self.chain = tmp.11;
                 self.fields = tmp.0;
-                self.start_of_body = tmp.7.body_start(&self.held, 0);
+                if mode.1.has_lines() {
+                    self.start_of_body = tmp.7.body_start(&self.held, 0);
+                }
                 self.events = std::mem::take(&mut tmp.5.http);
                 self.note_preface(tmp.7.open_preface(&self.held, mode.0), 0);
                 for (off, data) in std::mem::take(&mut self.early) {
@@ -658,7 +672,7 @@ impl Pending {
                 self.held = Vec::new();
                 // (with the FIN in the segment that completes the headers the message ends there)
                 let step = self.ends(fin);
-                if matches!(step, Step::Wait) {
+                if mode.1.has_lines() && matches!(step, Step::Wait) {
                     out.note_head(self, mode);
                 }
                 step
@@ -1086,7 +1100,9 @@ fn scan(
                 if !matches!(need, Need::OneMore | Need::Chunks) {
                     p.chain = tmp.11;
                     p.fields = tmp.0;
-                    p.start_of_body = tmp.7.body_start(rest, start_in_rest);
+                    if mode.1.has_lines() {
+                        p.start_of_body = tmp.7.body_start(rest, start_in_rest);
+                    }
                     p.events = std::mem::take(&mut tmp.5.http);
                     p.note_preface(tmp.7.open_preface(rest, mode.0), start_in_rest);
                 }

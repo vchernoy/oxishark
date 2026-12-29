@@ -107,3 +107,47 @@ fn the_same_when_certificates_are_damaged() {
     }
     assert!(total > 70_000, "{total}");
 }
+
+#[test]
+fn handshake_types_match_without_ocsp_or_certificate_fields() {
+    fn types<'a>(fields: &'a [(&'static str, String)]) -> Vec<&'a str> {
+        fields
+            .iter()
+            .filter(|(name, _)| *name == "tls.handshake.type")
+            .map(|(_, value)| value.as_str())
+            .collect()
+    }
+    let only_type = FieldPlan::new(["tls.handshake.type"].into_iter());
+    let all = FieldPlan::default();
+    for compat in [Compat::V42, Compat::V44, Compat::V46] {
+        for name in [
+            "tls_ocsp.pcap",
+            "tlsf_12_ocsp.pcap",
+            "tls_x509.pcap",
+            "tls_x509_bad.pcap",
+        ] {
+            let capture = std::fs::read(format!("{CORPUS}{name}")).unwrap();
+            let frames = read_capture(&capture).unwrap();
+            let mut f_only = flows(only_type.clone());
+            let mut f_all = flows(all.clone());
+            for fr in &frames.frames {
+                let mut a = Fields::default();
+                let mut b = Fields::default();
+                only_type.extract(fr, compat, &mut a, false);
+                all.extract(fr, compat, &mut b, false);
+                let got = apply(f_only.annotate(fr, &a).as_ref(), a);
+                let want = apply(f_all.annotate(fr, &b).as_ref(), b);
+                let (got_t, want_t) = (types(&got), types(&want));
+                assert_eq!(got_t, want_t, "{name} frame {} {compat:?}", fr.number);
+                if name == "tls_ocsp.pcap" && matches!(fr.number, 41 | 65) {
+                    assert_eq!(
+                        got_t,
+                        vec!["2", "22"],
+                        "{name} frame {} {compat:?}",
+                        fr.number
+                    );
+                }
+            }
+        }
+    }
+}
