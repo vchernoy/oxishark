@@ -31,7 +31,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 import filters
 import metrics
 from fields import MODES
-from matrix_page import group, render
+from matrix_page import EXCEPTIONS, group, render
 from versions import OURS, ROOT, discover, vkey
 
 SEP = "\x1f"  # no value in the inputs contains it, so rows always split into their columns
@@ -187,6 +187,17 @@ def compare_json(release, path, fmt):
     }
 
 
+def warning_layer(rows, frame):
+    """Use the same reference context for both directions, even for an oxishark-only mark."""
+    if not 1 <= frame <= len(rows):
+        return "no reference row"
+    skip = (b"", b"frame", b"data", b"ethertype", b"raw")
+    for layer in reversed(rows[frame - 1][0].split(b":")):
+        if layer not in skip and not layer.startswith(b"_ws."):
+            return layer.decode()
+    return "unknown"
+
+
 def compare_protocols(release, path):
     """Per protocol, in how many frames tshark finds it, in how many either program does, and on
     how many they disagree. tshark prints them as columns, oxishark gets one filter for each."""
@@ -198,10 +209,12 @@ def compare_protocols(release, path):
         raise RuntimeError((release.name, path.name, err[-300:]))
     rows = [ln.split(SEP.encode()) for ln in out.split(b"\n")[:-1]]
     others = Counter()
+    registered = set(registry("P"))
     for row in rows:
-        others.update({p.decode() for p in row[0].split(b":")} - set(registry("P")))
+        others.update({p.decode() for p in row[0].split(b":")} - registered)
     result = {"frames": len(rows), "seen": Counter(), "either": Counter()}
     result |= {"wrong": Counter(), "others": others, "refused": Counter()}
+    result["warnings"] = Counter()
     for column, name in enumerate(names, 1):
         want = {i for i, row in enumerate(rows, 1) if row[column]}
         cmd = [OURS, "-r", "-", "-n", "-Y", name, "-T", "fields", "-e", "frame.number"]
@@ -213,7 +226,29 @@ def compare_protocols(release, path):
             raise RuntimeError((release.name, path.name, name, run.returncode, run.stderr[-300:]))
         result["refused"][name] = int(run.returncode == REFUSED)
         result["wrong"][name] = len(want ^ have)
+        if name in EXCEPTIONS and run.returncode == 0:
+            groups = {"both": want & have, "missed": want - have, "extra": have - want}
+            for side, frames in groups.items():
+                for frame in frames:
+                    result["warnings"][name, warning_layer(rows, frame), side] += 1
     return result
+
+
+def protocol_totals(parts):
+    counters = ("seen", "either", "wrong", "others", "refused", "warnings")
+    totals = add({"files": 0, "frames": 0}, counters, parts)
+    # Keep an empty mapping for a measured filter without examples. An absent
+    # filter was unavailable or refused and must not look like perfect agreement.
+    measured = {
+        name: {}
+        for name in EXCEPTIONS
+        if parts and name in parts[0]["seen"] and not totals["refused"][name]
+    }
+    for (name, layer, side), count in totals["warnings"].items():
+        if name in measured:
+            measured[name].setdefault(layer, {})[side] = count
+    totals["warnings"] = measured
+    return totals
 
 
 def compare_filters(release, shim):
@@ -249,8 +284,7 @@ def measure(release, pool, shim):
         zero = {"files": 0, "exact": 0, "packets": 0, "same": 0}
         result["json"][fmt] = add(zero, ("present", "wrong"), parts)
     parts = release.each(pool, compare_protocols, inputs(ALL_INPUTS))
-    counters = ("seen", "either", "wrong", "others", "refused")
-    result["protocols"] = add({"files": 0, "frames": 0}, counters, parts)
+    result["protocols"] = protocol_totals(parts)
     result["filters"] = compare_filters(release, shim)
     result["failures"] = sorted(release.failures)
     print(release.name, "done", file=sys.stderr)

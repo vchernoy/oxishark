@@ -11,7 +11,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { serve } from "./serve.mjs";
 
 const root = resolve(fileURLToPath(import.meta.url), "../../..");
@@ -185,7 +185,15 @@ async function checkSequence(page) {
   const duplicates = tcp.filter((row) => row[5].includes("Duplicate ACK"));
   assert.deepEqual(duplicates.map((row) => Number(row[0])), [11, 12, 13, 18]);
   for (const n of [14, 19]) assert.match(tcp[n - 1][5], /retransmission/i);
-  await page.getByRole("button", { name: "Filter to frame 19", exact: true }).press("Enter");
+  const links = page.locator("#follow-sequence button");
+  await links.first().focus();
+  for (const [key, frame] of [["ArrowUp", 1], ["End", 23], ["ArrowDown", 23], ["Home", 1],
+    ["ArrowDown", 2], ["End", 23], ["ArrowUp", 22], ["ArrowUp", 21], ["ArrowUp", 20], ["ArrowUp", 19]]) {
+    await page.keyboard.press(key);
+    assert.equal(await page.evaluate(() => document.activeElement.textContent), String(frame));
+  }
+  assert.deepEqual(await links.evaluateAll(els => els.filter(e => e.tabIndex === 0).map(e => e.textContent)), ["19"]);
+  await page.keyboard.press("Enter");
   assert.equal(await page.inputValue("#filter"), "frame.number == 19");
   assert.ok(!(await page.isVisible("#follow")));
 
@@ -315,6 +323,46 @@ async function checkFilteredConnections(page) {
   console.log(`[${browserName}] filtered connection across two TCP streams is unavailable; a single-stream row still follows`);
 }
 
+async function checkOfflineSequence(browser) {
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, offline: true });
+  const requests = [];
+  page.on("request", r => { if (/^https?:/.test(r.url())) requests.push(r.url()); });
+  page.on("pageerror", (e) => fail("page error", String(e)));
+  try {
+    await page.goto(pathToFileURL(join(root, "web/pkg/oxishark.html")).href);
+    await open(page, join(root, "web/examples/retransmission.pcap"));
+    await inspect(page, 14);
+    await page.tap("#follow-stream");
+    await page.tap("#follow-toggle");
+    const link = page.getByRole("button", { name: "Filter to frame 19", exact: true });
+    await link.waitFor();
+    // Scroll both axes before testing visibility. Playwright's tap can auto-scroll.
+    await link.evaluate(button => {
+      button.scrollIntoView({ block: "center" });
+      const box = document.getElementById("follow-sequence");
+      box.scrollLeft = box.scrollWidth;
+    });
+    const visible = await link.evaluate(button => {
+      const rect = button.getBoundingClientRect();
+      const box = document.getElementById("follow-sequence");
+      const bounds = box.getBoundingClientRect();
+      const header = box.querySelector("th").getBoundingClientRect();
+      const analysis = button.closest("tr").lastElementChild;
+      return box.scrollLeft > 0 && rect.left >= bounds.left && rect.top >= header.bottom &&
+        rect.bottom <= bounds.bottom && analysis.getBoundingClientRect().right <= bounds.right + 1 &&
+        /retransmission/i.test(analysis.textContent) &&
+        document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2) === button;
+    });
+    assert.ok(visible, "frame 19 remains tappable beside its retransmission hint");
+    await link.tap();
+    assert.equal(await page.inputValue("#filter"), "frame.number == 19");
+    assert.ok(!(await page.isVisible("#follow")));
+    assert.deepEqual(requests, []);
+  } finally {
+    await page.close();
+  }
+}
+
 async function checkPhone(browser) {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   page.on("pageerror", (e) => fail("page error", String(e)));
@@ -356,6 +404,7 @@ try {
   await checkFilteredConnections(page);
   await page.close();
   await checkPhone(browser);
+  await checkOfflineSequence(browser);
 } finally {
   await browser.close();
   server.close();

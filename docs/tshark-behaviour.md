@@ -1716,6 +1716,23 @@ dissects them). 4.4.19 is a mix (issue #68): in flags it behaves like 4.6 (`fiel
 `-T fields`), but it dissects like 4.2 and exits with 2 on a truncated file. This is the `V44` profile; before it,
 `OXISHARK_COMPAT=4.4` selected the 4.2 profile and about 9% of the flag runs differed from 4.4.19.
 
+## Frame selection on the edge capture (#726)
+
+With `corpus/synthetic/edge_seed100.pcap` on standard input, run
+`tshark -nr- -Y _ws.malformed -Tfields -eframe.number` and repeat with `_ws.short`.
+The [4.6.4 comparison at 477b9dfb](https://github.com/vchernoy/oxishark/actions/runs/52383134078/job/162028698114)
+recorded these selections with default reassembly. Both oxishark evaluators agreed.
+
+| Filter | TShark frames | oxishark frames | Missing from oxishark | Extra |
+| --- | ---: | ---: | --- | --- |
+| `_ws.malformed` | 98 | 92 | 120, 155, 160, 162, 179, 182 | none |
+| `_ws.short` | 878 | 877 | 178 | none |
+
+`python3 tools/oracle/filters.py all` reports the remaining differences separately from
+the fixed score. On 4.6.4 it rejects any new missing or extra frame even if the counts
+stay the same. Remove resolved frame numbers from `EDGE_MISSING` when fixing them.
+Other versions retain the targeted IPv6 UDP and TCP SACK checks.
+
 ## Capture cuts at a malformed TCP SACK option (#726)
 
 On `corpus/synthetic/edge_seed100.pcap`, the [TShark 4.6.4 comparison](https://github.com/vchernoy/oxishark/actions/runs/52126025853/job/161181751713)
@@ -4436,7 +4453,7 @@ Observed on tshark 4.2.2 and 4.6.10 with `tools/oracle/icmp.py`: every message o
   replaces the earlier one, a reply uses its request up (a second reply gets nothing), and a reply captured before its request
   gets a negative time. Frames are paired in file order whatever the display filter says. The time is printed as a double with fifteen
   significant digits and no trailing zeros, with an exponent below `1e-4`: `1e-06`, `1.5e-05`, `0.0001`, `123456.789012`, `-1e-06`.
-  `resp_in` and `no_resp` (on the request) appear only with `-2` (#678): `resp_in` is the number of the reply that took the request up, `no_resp` (printed `1`, `FT_NONE`) stands on every request that no reply took (a later request with the same key replaces the earlier one, which then has `no_resp`; a second reply is shown as a reply to nothing and changes no request). Both come right after the sequence number like `resp_to`. A run that does not use `-2` shows neither. A request to a multicast address (IPv4 224.0.0.0/4, IPv6 ff00::/8) or to 255.255.255.255 never shows `no_resp` (a reply to it still gives `resp_in`); every other destination does, including 0.0.0.0, 127.0.0.1, 240.0.0.0, directed broadcast addresses (10.0.0.255, 169.254.255.255), `::`, `::1` and `fe80::1` (4.0.17 to 4.6.10 alike). `-R` is not supported together with these fields (as for `tcp.reassembled_in`) and is refused with a message. `-Y icmp.no_resp == 1` is an error in tshark (a field without a value cannot be compared) and matches nothing here (#1108). The first pass costs about four times a single pass on a capture made of echo packets. The memory of the first pass is bounded: at most 4,000,000 entries for the fragments and TCP segments and as many again for the echo requests (two tables, one limit each). `tools/oracle/icmp_pairs.py` runs 98 captures (lost, repeated, reordered and cut requests and replies, fragments and IPv6 extension headers) with `-Tfields`, `json`, `ek` and `-Y icmp.resp_in`, `icmp.no_resp`, `icmp.resp_in == 2`.
+  `resp_in` and `no_resp` (on the request) appear only with `-2` (#678): `resp_in` is the number of the reply that took the request up, `no_resp` (printed `1`, `FT_NONE`) stands on every request that no reply took (a later request with the same key replaces the earlier one, which then has `no_resp`; a second reply is shown as a reply to nothing and changes no request). Both come right after the sequence number like `resp_to`. A run that does not use `-2` shows neither. A request to a multicast address (IPv4 224.0.0.0/4, IPv6 ff00::/8) or to 255.255.255.255 never shows `no_resp` (a reply to it still gives `resp_in`); every other destination does, including 0.0.0.0, 127.0.0.1, 240.0.0.0, directed broadcast addresses (10.0.0.255, 169.254.255.255), `::`, `::1` and `fe80::1` (4.0.17 to 4.6.10 alike). `-R` is not supported together with these fields (as for `tcp.reassembled_in`) and is refused with a message. `-Y icmp.no_resp == 1` is an error in tshark (a field without a value cannot be compared) and matches nothing here (#1108). The first pass costs about four times a single pass on a capture made of echo packets. The memory of the first pass is bounded twice: the pairing table of pending requests is capped by `OXISHARK_MAX_FLOWS` (default 100,000, as in a single pass; a request dropped from it shows `no_resp`), and the table of reply frames that the first pass hands to the second holds at most 4,000,000 entries (a separate table from the one of `ip.reassembled_in` and `tcp.reassembled_in`, with its own limit; beyond it the run stops with the "exceeds memory budget" error). `tools/oracle/icmp_pairs.py` runs 142 two-pass captures per release (240 with the single-pass ones; lost, repeated, reordered and cut requests and replies, fragments and IPv6 extension headers) with `-Tfields`, `json`, `ek` and `-Y icmp.resp_in`, `icmp.no_resp`, `icmp.resp_in == 2`.
   A request or reply that arrives in IP fragments takes part as well (#775): the frame that completes the datagram is the one that is
   remembered and shown (`tools/oracle/icmp_pairs.py`: either side or both fragmented, reordered pairs, IPv4 and IPv6; 4.0.17 to 4.6.10 alike).
   An IPv6 datagram whose fragmentable part starts with hop-by-hop, routing or destination options headers (the fragment header's next header 0, 43 or 60, also chained) shows those headers' fields (`ipv6.dstopts.*`, `ipv6.opt.*`, `ipv6.routing.*`) and then the upper layer of the reassembled datagram, so an echo still pairs (#1006). A routing header with segments left puts its last address in place of the destination for the ICMPv6 checksum and the pairing, as for an unfragmented packet; a routing header too short for its type, or any header that runs past the datagram, ends the walk with an exception. Tested by `tools/oracle/icmp_pairs.py` (routing types 0, 2 and 4 with and without segments left, destination, hop-by-hop and chained headers, lost, repeated, reordered, overlapping and quoted fragments) on 4.0.17, 4.2.2, 4.4.19, 4.6.4 and 4.6.10.

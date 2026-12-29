@@ -27,13 +27,14 @@ import { checkTopicSearch } from "./docs-search.mjs";
 import { checkExports, checkScope, download } from "./export.mjs";
 import { checkCompletion } from "./completion.mjs";
 import { checkDetails } from "./details.mjs";
-import { checkReviewLimits, checkShareReview } from "./share-review.mjs";
+import { checkReviewEvidence, checkReviewLimits, checkShareReview } from "./share-review.mjs";
 import { checkSave, checkSaveCancel, checkSaveStorage } from "./save.mjs";
 import { checkComposition, checkContrast, checkLegend, chipFiltersMatchColors } from "./legend.mjs";
 import { checkScheme } from "./scheme.mjs";
 import { checkExercises } from "./exercise-ui.mjs";
 import { checkColumns, checkSummary } from "./columns.mjs";
 import { checkRules, checkRulesBig } from "./rules.mjs";
+import { checkColumnProfile } from "./column-profile.mjs";
 import { checkWorkspace } from "./workspace.mjs";
 
 const root = resolve(fileURLToPath(import.meta.url), "../../..");
@@ -848,6 +849,7 @@ async function checkPrivacy(browser, server) {
         }
         console.log("[standalone] verified the DNS quick start and JSON exports for pcap and pcapng");
       }
+      await checkReviewEvidence(page, openFile, setFilter);
       await openFile(page, file);
       if ((await totalRows(page)) !== 5 || /error/.test(await page.textContent("#status"))) fail("cannot parse local file", mode);
       if (standalone && (await storageInfo(page)).mode !== "memory") fail("standalone used OPFS");
@@ -914,6 +916,7 @@ async function checkSaveFallbacks(browser, base) {
 const server = await serve(0);
 const browser = await chromium.launch();
 try {
+  if (examples) await checkColumnProfile(browser, root);
   if (examples) await checkWorkspace(browser, server, root, shotDir);
   for (const c of cases) {
     const page = await browser.newPage({ viewport: { width: 1280, height: 700 }, deviceScaleFactor: 1 });

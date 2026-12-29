@@ -6,11 +6,17 @@ use std::path::Path;
 use std::process::Command;
 
 fn run(args: &[&str]) -> String {
-    let capture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web/examples/icmp.pcap");
+    run_on("icmp.pcap", "frame.number==7", args)
+}
+
+fn run_on(capture: &str, filter: &str, args: &[&str]) -> String {
+    let capture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../web/examples")
+        .join(capture);
     let out = Command::new(env!("CARGO_BIN_EXE_oxishark"))
         .arg("-r")
         .arg(capture)
-        .args(["-Y", "frame.number==7"])
+        .args(["-Y", filter])
         .args(args)
         .env("OXISHARK_COMPAT", "4.6.4")
         .output()
@@ -202,4 +208,81 @@ fn captured_dns_names_reach_json_and_ek() {
         }
     }
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// A field that is not a plain stored value goes the long way, in JSON and EK: a protocol layer
+/// (`field#N`), a flag taken from its parent, a protocol name and a resolved MAC address.
+#[test]
+fn special_fields_keep_their_own_values() {
+    let layers_of = |capture: &str, filter: &str, fields: &[&str]| {
+        let mut args = vec!["-T", "ek"];
+        for f in fields {
+            args.extend(["-e", f]);
+        }
+        run_on(capture, filter, &args)
+            .lines()
+            .nth(1)
+            .unwrap()
+            .to_owned()
+    };
+    // The second IP layer of a packet quoted in an ICMP error, and the protocol lines.
+    assert_eq!(
+        layers_of("icmp.pcap", "frame.number==7", &["ip.src#2", "ip", "frame"]),
+        r#"{"timestamp":"1700000003569","layers":{"ip_src#2":["10.0.0.5"],"ip":["Internet Protocol Version 4, Src: 10.0.0.1, Dst: 10.0.0.5","Internet Protocol Version 4, Src: 10.0.0.5, Dst: 93.184.216.34"],"frame":["Frame 7: Packet, 102 bytes on wire (816 bits), 102 bytes captured (816 bits)"]}}"#
+    );
+    // Flags are bits of another field, shown as words.
+    assert_eq!(
+        layers_of(
+            "small.pcap",
+            "tcp.flags.syn==1",
+            &["tcp.flags.syn", "tcp.flags.ack"]
+        ),
+        r#"{"timestamp":"1700000000000","layers":{"tcp_flags_syn":["True"],"tcp_flags_ack":["False"]}}"#
+    );
+    // A MAC address with a known name shows the name, not the address.
+    assert_eq!(
+        layers_of(
+            "arp.pcap",
+            "frame.number==1",
+            &["eth.src_resolved", "eth.dst_resolved", "eth.src"]
+        ),
+        r#"{"timestamp":"1700000000000","layers":{"eth_src_resolved":["aa:bb:cc:00:00:0a"],"eth_dst_resolved":["Broadcast"],"eth_src":["aa:bb:cc:00:00:0a"]}}"#
+    );
+    // The same in JSON.
+    let json = run_on(
+        "arp.pcap",
+        "frame.number==1",
+        &[
+            "-T",
+            "json",
+            "-e",
+            "eth.dst_resolved",
+            "-e",
+            "tcp.flags.syn",
+            "-e",
+            "ip",
+        ],
+    );
+    assert!(
+        json.contains("\"eth.dst_resolved\": [\n          \"Broadcast\"\n        ]"),
+        "{json}"
+    );
+    let json = run_on(
+        "small.pcap",
+        "tcp.flags.syn==1",
+        &["-T", "json", "-e", "tcp.flags.syn", "-e", "frame"],
+    );
+    assert!(
+        json.contains("\"tcp.flags.syn\": [\n          \"True\"\n        ]"),
+        "{json}"
+    );
+    assert!(
+        json.contains("\"frame\": [\n          \"Frame 1:"),
+        "{json}"
+    );
+    let json = run(&["-T", "json", "-e", "ip.src#2"]);
+    assert!(
+        json.contains("\"ip.src#2\": [\n          \"10.0.0.5\"\n        ]"),
+        "{json}"
+    );
 }

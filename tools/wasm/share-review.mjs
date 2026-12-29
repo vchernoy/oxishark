@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { clickDownload } from "./download.mjs";
 import { inspectSelection } from "../../web/share-review.mjs";
 
 // Exercise both budgets without needing a large capture or a timer race.
@@ -72,4 +75,65 @@ export async function checkShareReview(page, setFilter) {
   assert.equal(await page.textContent("#review-status"), "Review cancelled.");
   assert.equal(await run(1), "");
   await page.click("#share-review > summary");
+}
+
+// Run under the same network and CSP monitors as the rest of checkPrivacy.
+export async function checkReviewEvidence(page, openFile, setFilter) {
+  const example = name => new URL(`../../web/examples/${name}.pcap`, import.meta.url);
+  async function review(count) {
+    await page.click("#downloads > summary");
+    if (await page.isHidden("#review-start")) await page.click("#share-review > summary");
+    await page.selectOption("#save-format", "pcap");
+    await page.click("#review-start");
+    await page.waitForFunction(n => document.getElementById("review-status").textContent
+      .startsWith(`${n} selected · ${n} inspected · 0 skipped.`), count);
+    return page.textContent("#review-status");
+  }
+
+  // Frame 7 completes the request, but the URI and host are in earlier segments.
+  await openFile(page, fileURLToPath(example("reassembly")));
+  await setFilter(page, "http.request.method && frame.number == 7", 1, 30000, "7");
+  assert.match(await review(1), /No listed indicators/);
+  assert.equal(await page.textContent("#review-evidence"), "");
+  assert.match(await page.textContent("#share-review"), /split/);
+  assert.ok(!/summary\.html|example\.com/.test(await page.textContent("#share-review")), "split HTTP value in review");
+
+  // Make one selected packet shorter than its wire length and cut off the
+  // final record separately. Neither condition should hide the DNS findings.
+  const dns = readFileSync(example("nxdomain"));
+  assert.equal(dns.readUInt32LE(), 0xa1b2c3d4);
+  const records = [];
+  for (let pos = 24; pos < dns.length;) {
+    const end = pos + 16 + dns.readUInt32LE(pos + 8);
+    records.push(dns.subarray(pos, end));
+    pos = end;
+  }
+  records[3].writeUInt32LE(records[3].readUInt32LE(8) + 1, 12);
+  await openFile(page, { name: "partial.pcap", mimeType: "application/octet-stream", buffer: dns.subarray(0, -1) });
+  await setFilter(page, "frame.number == 4 || frame.number == 8", 2, 30000, "4");
+  const status = await review(2);
+  assert.match(status, /history incomplete/);
+  assert.match(status, /1 truncated frame/);
+  const groups = page.locator("#review-evidence > div");
+  assert.equal(await groups.count(), 2);
+  for (const [i, field] of ["dns.qry.name", "dns.resp.name"].entries()) {
+    const group = groups.nth(i);
+    assert.ok((await group.textContent()).includes(field), field);
+    assert.deepEqual(await group.locator("button").allTextContents(), ["#4", "#8"]);
+  }
+
+  await page.evaluate(() => { window.showSaveFilePicker = undefined; });
+  const download = await clickDownload(page, "#save", 30000);
+  const saved = readFileSync(await download.path());
+  assert.equal(saved.readUInt32LE(), 0xa1b2c3d4);
+  // Compare record headers and payloads without printing any bytes on failure.
+  assert.ok(saved.subarray(24).equals(Buffer.concat([records[3], records[7]])), "saved DNS records differ");
+  const leaked = await page.evaluate(() => {
+    const values = ["share-review", "status", "save-progress"].map(id => document.getElementById(id).textContent);
+    return /wwww|nosuchhost|example\.com|hostmaster/.test([...values, location.href, JSON.stringify(localStorage)].join("\n"));
+  });
+  assert.equal(leaked, false, "DNS name in review, diagnostics, URL or local storage");
+  await page.click("#share-review > summary");
+  await page.selectOption("#save-format", "pcapng");
+  await page.click("#dismiss-export");
 }

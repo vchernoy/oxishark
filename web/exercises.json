@@ -3,7 +3,7 @@
     "title": "DNS errors",
     "question": "Which DNS replies say that the requested name does not exist?",
     "hint": "Inspect DNS response codes. NXDOMAIN is code 3; a successful reply with no answer is different.",
-    "explanation": "Frames 4, 8 and 16 are NXDOMAIN replies. SERVFAIL and REFUSED are separate DNS errors; a NOERROR reply with an empty answer is not NXDOMAIN. In Alerts, use Whole input and the default built-in rules without custom rules. One client receives NXDOMAIN for three distinct names in 60 seconds, exceeding the example threshold of two. The single DNS::NXDOMAIN_Storm notice links frames 3, 4, 7, 8, 15 and 16. A typo or a misconfigured search domain could trigger it. The notice alone does not establish an incident.",
+    "explanation": "Frames 4, 8 and 16 are NXDOMAIN replies. SERVFAIL and REFUSED are separate DNS errors; a NOERROR reply with an empty answer is not NXDOMAIN. In Alerts, use Whole input and the default built-in rules without custom rules. One client receives NXDOMAIN for three distinct names. The built-in rule requires more than 2 distinct names in 60 seconds, so DNS::NXDOMAIN_Storm fires once and links frames 3, 4, 7, 8, 15 and 16. The example rule requires more than 20 distinct names in 60 seconds and does not fire. A typo or a misconfigured search domain could trigger it. The notice alone does not establish an incident.",
     "selections": [
       {
         "label": "NXDOMAIN replies",

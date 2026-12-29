@@ -21,7 +21,8 @@ output to a file (this also warms the page cache) and gives the SHA-256; then th
 wait4() of the child, so they are those of the program alone.
 Mode ON: -o tcp.desegment_tcp_streams:TRUE -o tcp.analyze_sequence_numbers:TRUE
 -o tcp.relative_sequence_numbers:TRUE -o ip.defragment:FALSE, 38 fields. Mode OFF: the same with
-FALSE, 29 base fields. If outputs differ, the differing fields are listed.
+FALSE, 29 base fields. Ratios require complete, nonempty output identical to full tshark.
+The report compares each candidate independently, including the downloaded release.
 Without --oxishark the script builds this tree first, so the commit it prints is the one measured.
 --no-trimmed leaves out the trimmed tshark (a third less time).
 --released PATH also times a second oxishark binary (a downloaded release) on the same input.
@@ -156,11 +157,15 @@ def given(path):
     return f"{output(path, '--version')}, sha256 {sha(path)[:16]}, not built by this script"
 
 
-def evictions(binary, path, env):
-    """How many TCP conversations oxishark forgot at its limits, as `summary` counts them."""
+def capture_summary(binary, path, env):
+    """Count input frames and TCP evictions independently of the timed fields queries."""
     command = [binary, "summary", path]
     r = subprocess.run(command, capture_output=True, text=True, env=env, check=True)
-    return json.loads(r.stdout)["flow_evictions"]
+    data = json.loads(r.stdout)
+    frames = data["capture"]["frames"]
+    if type(frames) is not int or frames < 0:
+        sys.exit("invalid summary frame count")
+    return frames, data["flow_evictions"]
 
 
 def machine(tools, label):
@@ -188,11 +193,67 @@ def machine(tools, label):
     return lines
 
 
-def differing_fields(mode, a, b):
-    fields = cc.MODES[mode][1]
-    st = cc.compare_outputs(fields, a, b, 0)
-    bad = {f: st.cells[f] - st.agree[f] for f in fields[1:] if st.cells[f] != st.agree[f]}
-    return st, bad
+def inspect_output(path, width, expected):
+    """An unfiltered fields query must emit one full TSV row per input frame."""
+    digest = hashlib.sha256()
+    count = 0
+    valid = True
+    with open(path, "rb") as stream:
+        for count, row in enumerate(stream, 1):
+            digest.update(row)
+            # frame.number is the join key. Require frame.len and frame.time_epoch
+            # too, so a pair of identical empty projections cannot earn a ratio.
+            head = row.split(b"\t", 3)
+            if (
+                row.count(b"\t") != width - 1
+                or not row.endswith(b"\n")
+                or head[0] != str(count).encode()
+                or not head[1].isdigit()
+                or not head[2].strip()
+            ):
+                valid = False
+    return digest.digest(), count, valid and count == expected and count > 0
+
+
+def compare_warmups(outs, fields, expected, label, notes):
+    """Gate every ratio on the full reference, never on another candidate."""
+    info = {p: inspect_output(path, len(fields), expected) for p, path in outs.items()}
+    reference, rows, complete = info["tshark"]
+    if not complete:
+        notes.append(f"- {label}: incomplete tshark reference ({rows}/{expected} rows).")
+    status = {}
+    comparisons = {}
+    for prog, (digest, count, valid) in info.items():
+        if prog == "tshark":
+            continue
+        if not complete or not valid:
+            status[prog] = "incomplete"
+            notes.append(
+                f"- {label} {prog}: {count}/{expected} rows, reference {rows}. "
+                "Check row count, frame order, TSV width and mandatory fields."
+            )
+            continue
+        status[prog] = "yes" if digest == reference else "NO"
+        # Identical candidates share one untimed, streaming comparison.
+        if digest not in comparisons:
+            comparisons[digest] = cc.compare_outputs(fields, outs["tshark"], outs[prog], 0)
+        stats = comparisons[digest]
+        matched, populated = stats.total()
+        blank = count * (len(fields) - 1) - populated
+        differences = [
+            f"{f} {stats.cells[f] - stats.agree[f]}"
+            for f in fields[1:]
+            if stats.cells[f] != stats.agree[f]
+        ]
+        notes.append(
+            f"- {label} {prog}: {count}/{expected} rows, {matched}/{populated} populated "
+            f"cells match, {blank} blank on both sides."
+            + (" Differences: " + ", ".join(differences) if differences else "")
+        )
+    same_build = "incomplete"
+    if "released" in info and info["released"][2] and info["oxishark"][2]:
+        same_build = "yes" if info["released"][0] == info["oxishark"][0] else "NO"
+    return status, same_build
 
 
 def main():
@@ -226,7 +287,7 @@ def main():
         for name in a.captures.split(","):
             path = make_capture(name)
             mb = os.path.getsize(path) / 1e6
-            evicted = evictions(binary, path, env)
+            frames, evicted = capture_summary(binary, path, env)
             reps = a.repeats if mb <= 200 else min(a.repeats, 3)
             for mode in cc.MODES:
                 res, outs = {}, {}
@@ -243,46 +304,43 @@ def main():
                     spread = max(spread, (max(ws) - min(ws)) / med)
                     res[prog] = (med, min(ws), max(ws), statistics.median(r[1] for r in runs))
                     print(f"# {name} {mode} {prog}: {med:.3f} s", file=sys.stderr, flush=True)
-                digests = {p: sha(outs[p]) for p in programs}
-                st, bad = differing_fields(mode, outs["tshark"], outs["oxishark"])
-                eq = digests["tshark"] == digests["oxishark"]
+                status, same_build = compare_warmups(
+                    outs, cc.MODES[mode][1], frames, f"{name} {mode}", notes
+                )
+                eq = status["oxishark"] == "yes"
                 trimmed = "tshark-trimmed" in programs
-                eqt = not trimmed or digests["tshark"] == digests["tshark-trimmed"]
+                eqt = status.get("tshark-trimmed") == "yes"
                 t, o = res["tshark"][0], res["oxishark"][0]
+                speed = f"{t / o:.1f}x" if eq else "n/a"
+                vs_trimmed = "-" if not trimmed else "n/a"
+                if eq and eqt:
+                    vs_trimmed = f"{res['tshark-trimmed'][0] / o:.1f}x"
                 time_rows.append(
-                    f"| {name} | {mb:.0f} | {st.frames} | {mode} | "
+                    f"| {name} | {mb:.0f} | {frames} | {mode} | "
                     + " | ".join(
                         f"{res[p][0]:.2f} ({res[p][1]:.2f}-{res[p][2]:.2f})" if p in res else "-"
                         for p in PROGRAMS
                     )
-                    + f" | {t / o:.1f}x | "
-                    + (f"{res['tshark-trimmed'][0] / o:.1f}x |" if trimmed else "- |")
+                    + f" | {speed} | {vs_trimmed} |"
                 )
                 rt, ro = res["tshark"][3], res["oxishark"][3]
+                memory = f"{rt / ro:.0f}x" if eq else "n/a"
                 mem_rows.append(
                     f"| {name} | {mode} | {rt:.0f} "
                     + (f"| {res['tshark-trimmed'][3]:.0f} " if trimmed else "| - ")
-                    + f"| {ro:.1f} | {rt / ro:.0f}x | {'yes' if eq else 'NO'} "
-                    + ("| - " if not trimmed else f"| {'yes' if eqt else 'NO'} ")
+                    + f"| {ro:.1f} | {memory} | {status['oxishark']} "
+                    + f"| {status.get('tshark-trimmed', '-')} "
                     # (without sessions there are no conversations to forget)
                     + f"| {evicted if mode == 'sessions-on' else '-'} |"
                 )
                 if a.released:
                     w = res["released"]
-                    same = digests["released"] == digests["oxishark"]
+                    same = status["released"]
+                    speed = f"{t / w[0]:.1f}x" if same == "yes" else "n/a"
                     released_rows.append(
                         f"| {name} | {mode} | {w[0]:.2f} ({w[1]:.2f}-{w[2]:.2f}) | {o:.2f} "
-                        f"| {t / w[0]:.1f}x | {w[3]:.1f} | {'yes' if same else 'NO'} |"
+                        f"| {speed} | {w[3]:.1f} | {same} | {same_build} |"
                     )
-                if not eq:
-                    notes.append(
-                        f"- {name} {mode}: oxishark differs from tshark in "
-                        f"{sum(bad.values())} cells: "
-                        + ", ".join(f"{f} {n}" for f, n in bad.items())
-                        + f"; frames only in one output: {st.only_tshark + st.only_ox}"
-                    )
-                if not eqt:
-                    notes.append(f"- {name} {mode}: trimmed tshark output differs from full tshark")
                 for p in outs.values():
                     os.unlink(p)
     print(
@@ -299,7 +357,7 @@ def main():
     )
     print(
         "| capture | mode | tshark | tshark trimmed | oxishark | memory ratio "
-        "| sha256 equal (oxishark) | sha256 equal (trimmed) | evicted conversations |"
+        "| sha256 equal (oxishark) | sha256 equal (trimmed) | build TCP evictions |"
     )
     print("|---|---|---:|---:|---:|---:|---|---|---:|")
     print("\n".join(mem_rows))
@@ -307,13 +365,17 @@ def main():
         print("\nThe released binary next to this build.\n")
         print(
             "| capture | mode | released, s | this build, s | released vs tshark "
-            "| released peak RSS, MiB | same output as this build |"
+            "| released peak RSS, MiB | same as full tshark | same as this build |"
         )
-        print("|---|---|---|---:|---:|---:|---|")
+        print("|---|---|---|---:|---:|---:|---|---|")
         print("\n".join(released_rows))
     print(f"\nLargest (max-min)/median spread of any cell: {100 * spread:.0f}%.")
     if notes:
-        print("\nDifferences:\n" + "\n".join(notes))
+        print(
+            "\nWarm-up vs full tshark (normalized cells excluding frame.number). "
+            "Ratios require complete, nonempty, byte-identical output.\n"
+        )
+        print("\n".join(notes))
 
 
 if __name__ == "__main__":

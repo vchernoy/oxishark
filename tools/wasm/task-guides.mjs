@@ -10,15 +10,21 @@ const dns = [
   ["4", "wwww.example.com"], ["8", "nosuchhost.example.org"], ["16", "_ldap._tcp.example.invalid"],
 ];
 const tls = [["4", "example.com"], ["21", "www.example.org"]];
+const guides = [
+  ["guide-nxdomain", "nxdomain", dns, "dns.qry.name"],
+  ["guide-tls-sni", "tls", tls, "tls.handshake.extensions_server_name"],
+  ["guide-json", "nxdomain", dns, "dns.qry.name"],
+];
 const blobs = {
   nxdomain: "ee48d95c88a813eae17eede0ade119c09e878311",
   tls: "ce1f97a6c05ab6c528db4d35be77dd9419bbafd6",
 };
 
-// Start with a fresh profile and follow the actual README link. The sample
-// must already be bundled, even when the docs and analyzer run on localhost.
-const exerciseLink = 'main a[href="../index.html?exercise=nxdomain"]';
-async function checkDnsVisit(browser, base, root) {
+const exerciseLink = id => `main a[href="../index.html?exercise=${id}"]`;
+
+// Follow the generated link with a fresh profile. The sample must already
+// be bundled, even when the docs and analyzer run on localhost.
+async function visitExercise(browser, base, doc, id, expected, inspect) {
   const page = await browser.newPage();
   const errors = [];
   page.on("pageerror", e => errors.push(e.message));
@@ -31,16 +37,37 @@ async function checkDnsVisit(browser, base, root) {
     return rows.length === want.length && want.every((id, i) => rows[i].firstChild.textContent === String(id));
   }, expected);
   try {
-    await page.goto(base + "docs/index.html");
-    await page.locator(exerciseLink).press("Enter");
-    await page.waitForURL(base + "index.html?exercise=nxdomain");
+    const lesson = getExercise(id);
+    await page.goto(base + "docs/" + doc + ".html");
+    const start = "Start " + lesson.title;
+    const apply = "Apply · " + lesson.selections[0].label;
+    const instructions = await page.textContent("main");
+    assert.ok(instructions.includes(start) && instructions.includes(apply), doc);
+    await page.locator(exerciseLink(id)).press("Enter");
+    await page.waitForURL(base + "index.html?exercise=" + id);
     assert.equal(await page.locator("body.viewer").count(), 0);
-    await page.getByRole("button", { name: "Start DNS errors", exact: true }).press("Enter");
-    await page.getByRole("button", { name: "Apply · NXDOMAIN replies", exact: true }).press("Enter");
-    await frames([4, 8, 16]);
+    await page.getByRole("button", { name: start, exact: true }).press("Enter");
+    await page.getByRole("button", { name: apply, exact: true }).press("Enter");
+    await frames(expected.map(([number]) => number));
+    assert.equal(await page.textContent("#capture-name"), lesson.filename);
+    await inspect(page, frames);
+    assert.deepEqual(errors, []);
+  } finally {
+    await page.close();
+  }
+}
+
+function checkDnsThresholds(text) {
+  assert.match(text, /built-in rule requires more than 2 distinct names in 60 seconds/i);
+  assert.match(text, /example rule requires more than 20 distinct names in 60 seconds/i);
+}
+
+async function checkDnsVisit(browser, base, root) {
+  await visitExercise(browser, base, "index", "nxdomain", dns, async (page, frames) => {
     await page.locator("#exercise-solution > summary").press("Enter");
     await page.waitForSelector("#exercise-cli");
     assert.equal(await page.textContent("#exercise-file"), "nxdomain.pcap");
+    checkDnsThresholds(await page.textContent("#exercise-answer"));
 
     // Execute only fixed arguments. Never run shell text from the page.
     const args = ["-Y", "dns.flags.rcode == 3 && dns.flags.response == 1", "-T", "fields",
@@ -64,14 +91,45 @@ async function checkDnsVisit(browser, base, root) {
     assert.deepEqual(await notices.locator("td:nth-child(2)").allTextContents(), ["DNS::NXDOMAIN_Storm"]);
     await notices.press("Enter");
     await frames([3, 4, 7, 8, 15, 16]);
-    assert.deepEqual(errors, []);
-  } finally {
-    await page.close();
-  }
+
+    // The two rules share a name. Enabling the example does not replace the built-in.
+    await page.click("#tab-alerts");
+    await page.locator("#alert-library > summary").press("Enter");
+    const builtin = page.getByRole("checkbox", { name: "built-in / DNS::NXDOMAIN_Storm", exact: true });
+    const example = page.getByRole("checkbox", { name: "example / DNS::NXDOMAIN_Storm", exact: true });
+    for (const [box, threshold] of [[builtin, "2"], [example, "20"]]) {
+      const rule = page.locator("#alert-rules .rule").filter({ has: box });
+      const definition = (await rule.locator("pre").textContent()).replace(/\s+/g, " ");
+      assert.ok(definition.includes(`count distinct query above ${threshold} window 60s`));
+    }
+    await example.check();
+    await page.waitForSelector("#alert-results");
+    assert.deepEqual(await notices.locator("td:nth-child(2)").allTextContents(), ["DNS::NXDOMAIN_Storm"]);
+    await builtin.uncheck();
+    await page.waitForSelector("#alert-results");
+    assert.equal(await builtin.isChecked(), false);
+    assert.equal(await example.isChecked(), true);
+    assert.equal(await page.inputValue("#stats-scope-choice"), "whole");
+    assert.match(await page.textContent("#stats-note"), /^No alerts\./);
+    assert.equal(await notices.count(), 0);
+  });
 }
 
 export async function checkTaskGuides(browser, base, root) {
   await checkDnsVisit(browser, base, root);
+  for (const [guide, id, rows, field] of guides) {
+    await visitExercise(browser, base, guide, id, rows, async page => {
+      const viewport = page.locator("#viewport");
+      for (const [index, [number, value]] of rows.entries()) {
+        await viewport.press(index === 0 ? "Enter" : "ArrowDown");
+        await page.waitForFunction(n => document.querySelector("#fields code")?.textContent === n, number);
+        const values = await page.locator("#fields div").evaluateAll((lines, field) =>
+          lines.filter(line => line.querySelector("button").textContent === field)
+            .map(line => line.querySelector("code").textContent), field);
+        assert.deepEqual(values, [value], `${guide} frame ${number}`);
+      }
+    });
+  }
   const page = await browser.newPage({ javaScriptEnabled: false });
   const external = [];
   await page.route("**/*", route => {
@@ -81,16 +139,12 @@ export async function checkTaskGuides(browser, base, root) {
     return route.abort();
   });
   try {
-    for (const doc of ["index", "wasm", "guide-nxdomain"]) {
+    for (const doc of ["index", "wasm"]) {
       await page.goto(base + "docs/" + doc + ".html");
-      assert.equal(await page.locator(exerciseLink).count(), 1, doc);
+      assert.equal(await page.locator(exerciseLink("nxdomain")).count(), 1, doc);
       if (doc === "index") assert.equal(await page.locator('main a[href="../examples/nxdomain.pcap"]').count(), 1);
     }
-    for (const [guide, id, rows, field] of [
-      ["guide-nxdomain", "nxdomain", dns, "dns.qry.name"],
-      ["guide-tls-sni", "tls", tls, "tls.handshake.extensions_server_name"],
-      ["guide-json", "nxdomain", dns, "dns.qry.name"],
-    ]) {
+    for (const [guide, id, rows, field] of guides) {
       const { filename, selections } = getExercise(id);
       const { filter, frames } = selections[0];
       assert.deepEqual(frames, rows.map(([number]) => Number(number)));
@@ -100,6 +154,7 @@ export async function checkTaskGuides(browser, base, root) {
       await page.goto(base + "docs/index.html");
       await page.locator(`a[href="${guide}.html"]`).press("Enter");
       await page.waitForURL(base + "docs/" + guide + ".html");
+      assert.equal(await page.locator(exerciseLink(id)).count(), 1, guide);
       const link = page.locator(`main a[href="../examples/${filename}"]`);
       const [download] = await Promise.all([page.waitForEvent("download"), link.press("Enter")]);
       assert.deepEqual(readFileSync(await download.path()), readFileSync(join(root, file)));
@@ -125,9 +180,12 @@ export async function checkTaskGuides(browser, base, root) {
         assert.equal(output, rows.map(row => row.join(",") + "\n").join(""));
       }
       if (guide === "guide-nxdomain") {
-        const log = run("oxiwatch", ["-r", file, "--rules", "crates/oxiwatch/rules/builtin.rules", "--stdout", "--log", "notice"]);
-        const notices = log.split("\n").filter(line => line && !line.startsWith("#"));
-        assert.deepEqual(notices.map(line => line.split("\t")[10]), ["DNS::NXDOMAIN_Storm"]);
+        checkDnsThresholds((await page.textContent("main")).replace(/\s+/g, " "));
+        for (const [rules, want] of [["builtin", ["DNS::NXDOMAIN_Storm"]], ["examples", []]]) {
+          const log = run("oxiwatch", ["-r", file, "--rules", `crates/oxiwatch/rules/${rules}.rules`, "--stdout", "--log", "notice"]);
+          const notices = log.split(/\r?\n/).filter(line => line && !line.startsWith("#"));
+          assert.deepEqual(notices.map(line => line.split("\t")[10]), want, rules);
+        }
       }
       assert.deepEqual(commands, []);
     }

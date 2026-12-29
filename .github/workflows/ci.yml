@@ -9,11 +9,15 @@ permissions:
   contents: read
 
 concurrency:
-  # A newer push to a pull request cancels its older run. On main every commit keeps its run:
-  # an official release requires a finished, green CI run on the exact commit it releases
-  # (release.yml), and frequent merges would otherwise cancel most of them.
-  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # Supersede older automatic main CI runs and older runs of the same pull request.
+  # A deliberate main rerun keeps its exact-SHA group, so it cannot cancel current main CI.
+  # Release still requires a successful push-to-main CI on its exact commit (release.yml).
+  group: >-
+    ci-${{ (github.event_name == 'pull_request' ||
+    (github.event_name == 'push' && github.run_attempt == '1')) && github.ref || github.sha }}
+  cancel-in-progress: >-
+    ${{ github.event_name == 'pull_request' ||
+    (github.event_name == 'push' && github.run_attempt == '1') }}
 
 env:
   CARGO_TERM_COLOR: always

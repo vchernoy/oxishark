@@ -106,6 +106,27 @@ try {
   assert.equal((await snapshot()).build, "B", "offline reload");
   assert.ok((await snapshot()).tabs >= 4);
   await tableAgrees("offline B");
+
+  // Both the in-app root link and the documentation's index.html link must
+  // work with only build B's cached shell. A URL selects a question, not a file.
+  for (const [path, id, title] of [
+    ["", "tls", "TLS handshake"],
+    ["index.html", "nxdomain", "DNS errors"],
+  ]) {
+    const url = base + path + "?exercise=" + id;
+    await page.goto(url);
+    await page.waitForSelector("#exercise-question");
+    assert.equal(page.url(), url);
+    assert.equal((await snapshot()).build, "B");
+    assert.equal(await page.textContent("#exercise-title"), "Exercise · " + title);
+    assert.equal(await page.locator("body.viewer").count(), 0);
+  }
+  await page.getByRole("button", { name: "Start DNS errors" }).press("Enter");
+  await page.getByRole("button", { name: "Apply · NXDOMAIN replies" }).press("Enter");
+  await page.waitForFunction(() => document.getElementById("displayed").textContent === "3 of 16 displayed");
+  await page.waitForFunction(() => Array.from(document.querySelectorAll("#rows .r"),
+    row => row.firstChild.textContent).join(",") === "4,8,16");
+  assert.deepEqual((await snapshot()).caches, after.caches, "exercise URLs must not enter Cache Storage");
   console.log(`[${engine}] upgrade A -> B: one build only, tabs present, table consistent, works offline`);
 } finally {
   await browser.close();

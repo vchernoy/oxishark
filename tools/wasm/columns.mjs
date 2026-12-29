@@ -11,7 +11,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { csvLine } from "../../web/csv.mjs";
 import { download } from "./export.mjs";
 import { checkSave } from "./save.mjs";
-import { epochNs, referenceTime, summary } from "../../web/summary.mjs";
+import { epochNs, formatUtc, parseUtc, referenceTime, summary } from "../../web/summary.mjs";
 
 const root = resolve(fileURLToPath(import.meta.url), "../../..");
 const { CHIPS, classify } = await import(pathToFileURL(join(root, "web/legend.mjs")).href);
@@ -271,6 +271,55 @@ export async function checkColumns(page, file, tag) {
   console.log(`[${tag}] columns: short list, search, add, reorder, remove, ${TIME_FORMATS.length} time formats, exports, reload, details action, limit ${MAX_COLUMNS} and reset as -T fields and -t`);
 }
 
+async function alignClock(page, target) {
+  await page.press("#clock > summary", "Enter");
+  await page.fill("#clock-target", target);
+  await page.press("#clock-target", "Enter");
+}
+
+// Same event captured on two clocks. Changing the browser's local zone must
+// not change either the UTC target or the offset inferred from each file.
+async function checkClockAlignment(browser, base) {
+  for (const [shift, timezoneId] of [[0, "America/Los_Angeles"], [3, "Asia/Tokyo"]]) {
+    const buffer = readFileSync(join(root, "web/examples/nxdomain.pcap"));
+    assert.equal(buffer.readUInt32LE(0), 0xa1b2c3d4);
+    for (let pos = 24; pos < buffer.length; pos += 16 + buffer.readUInt32LE(pos + 8)) {
+      buffer.writeUInt32LE(buffer.readUInt32LE(pos) + shift, pos);
+    }
+    const page = await browser.newPage({ timezoneId, viewport: { width: 390, height: 844 } });
+    try {
+      await page.goto(base);
+      const name = `clock-${shift}.pcap`;
+      await page.setInputFiles("#file", { name, mimeType: "application/octet-stream", buffer });
+      await page.click('#grid.two-line [data-row="3"] .c');
+      await page.waitForSelector("#set-reference:enabled");
+      await page.press("#set-reference", "Enter");
+      await page.click("#hide-details");
+      const target = "2023-11-14T22:13:21.027000000Z";
+      await alignClock(page, target);
+      await page.waitForSelector("#grid.aligned");
+      const label = await page.textContent("#reference-label");
+      assert.ok(label.includes(name) && label.includes(`frame 4 · epoch ${1700000001 + shift}.027000000`));
+      assert.ok(label.includes(shift ? "offset -3 s" : "offset 0 s") && label.includes(target));
+      const time = "#rows .r .c:nth-child(2)";
+      await page.waitForFunction(([selector, value]) => document.querySelectorAll(selector)[3]?.textContent === value, [time, target]);
+      assert.deepEqual(await page.$$eval(time, cells => cells.slice(2, 5).map(c => c.textContent)),
+        ["2023-11-14T22:13:21.012000000Z", target, "2023-11-14T22:13:22.027000000Z"]);
+      assert.ok(await page.$eval("#time-reference", e => e.scrollWidth <= e.clientWidth));
+      assert.ok(await page.$eval("#viewport", e => e.scrollWidth <= e.clientWidth));
+      await alignClock(page, "2023-02-29T00:00:00Z");
+      assert.match(await page.textContent("#clock-error"), /UTC/);
+      assert.equal(await page.textContent("#reference-label"), label);
+      await page.press("#relative-clock", "Enter");
+      await page.waitForFunction(selector => document.querySelector(selector)?.textContent === "-1.027 s", time);
+      await page.press("#reset-reference", "Enter");
+      await page.waitForFunction(selector => document.querySelector(selector)?.textContent === "0.000000", time);
+    } finally {
+      await page.close();
+    }
+  }
+}
+
 // The display offset must work even if the layout formats or omits the raw epoch.
 async function checkLayoutReference(browser, base) {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
@@ -301,6 +350,9 @@ async function checkLayoutReference(browser, base) {
     assert.deepEqual((await widths()).slice(1), before);
     await page.fill("#filter", "frame.number == 1 || frame.number == 9");
     await offsets(filtered);
+    await alignClock(page, "1970-01-01T00:00:00.000000001Z");
+    await page.waitForFunction(() => document.querySelector("#rows .r .c")?.textContent === "1969-12-31T23:59:59.970000001Z");
+    assert.equal(await page.textContent("#headrow .h"), "Aligned UTC");
     const raw = [["1", "1700000000.000000000"], ["9", "1700000000.080000000"]];
     assert.equal(await download(page, "csv"), [csvLine(names), ...raw.map(csvLine)].join(""));
     assert.deepEqual(JSON.parse(await download(page, "json")),
@@ -309,6 +361,8 @@ async function checkLayoutReference(browser, base) {
     await page.click("#view > summary");
     await page.click("#columns summary");
     await page.selectOption("#preset", "summary");
+    await page.waitForFunction(() => document.querySelector("#grid.summary #rows .r .c:nth-child(2)")?.textContent === "1969-12-31T23:59:59.970000001Z");
+    await page.press("#relative-clock", "Enter");
     await page.waitForFunction(() => document.querySelector("#grid.summary #rows .r .c:nth-child(2)")?.textContent === "-0.03 s");
     assert.equal(await page.textContent("#headrow .h:nth-child(2)"), "Δt");
     await page.selectOption("#preset", "all");
@@ -395,10 +449,13 @@ async function checkTimeReference(browser, base) {
     await page.click("#view > summary");
 
     await checkReferenceExport("nxdomain.pcap", 16, ["-1.027 s", "-1.015 s"]);
+    await alignClock(page, "2026-01-01T00:00:00Z");
+    await checkReferenceExport("nxdomain.pcap", 16, ["2025-12-31T23:59:58.973000000Z", "2025-12-31T23:59:58.985000000Z"]);
     await page.press("#reset-reference", "Enter");
     await times(["0.000000", "0.012000"]);
     await anchor(1);
     await times(["-0.012 s", "0 s"]);
+    await alignClock(page, "1970-01-01T00:00:00Z");
 
     await page.setInputFiles("#file", join(root, "web/examples/retransmission.pcap"));
     await times(["0.000000", "0.020000"]);
@@ -437,6 +494,13 @@ export async function checkSummary(browser, base) {
     { reference: { ns: epochNs(zero) } })[1];
   assert.equal(project(true), "0 s");
   assert.equal(project(false), "—");
+  for (const invalid of ["2026-02-29T12:00:00Z", "2026-01-01T24:00:00Z", "2026-01-01T00:00:00.1234567890Z",
+    "2026-01-01T00:00:00", "2026-01-01T00:00:00+03:00", "08:00:00"]) assert.equal(parseUtc(invalid), null);
+  assert.equal(parseUtc("1970-01-01T00:00:00Z"), 0n);
+  assert.equal(formatUtc(parseUtc("2000-02-29T00:00:00.1Z")), "2000-02-29T00:00:00.100000000Z");
+  assert.equal(referenceTime("", origin, 0n), "—");
+  assert.equal(referenceTime(zero, 0n, -1n), "1969-12-31T23:59:59.999999999Z");
+  await checkClockAlignment(browser, base);
   await checkTimeReference(browser, base);
   await checkLayoutReference(browser, base);
   const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });

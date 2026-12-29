@@ -100,13 +100,17 @@ function drawSequence(box, sequence, jump) {
     notes.push("No opening SYN at the start of this selection. It may begin midstream.");
   }
   notes.push("Analysis hints do not prove packet loss.");
+  if (rows.length > 1) notes.push("On a frame button, use ↑ and ↓ to move between rows, Home or End for the first or last shown.");
   const body = el("tbody");
+  let current;
   const columns = ["Frame", "Seconds from start", "Direction", "Observed flags", "TCP bytes", "Analysis / HTTP"];
   const table = el("table", {},
     el("caption", { textContent: notes.join(" ") }),
     el("thead", {}, el("tr", {}, ...columns.map((textContent) => el("th", { scope: "col", textContent })))), body);
   for (const [frame, peer, ns, flags, length, cut, fields] of rows) {
     const link = el("button", { type: "button", textContent: frame, "aria-label": `Filter to frame ${frame}` });
+    if (!current) current = link;
+    else link.tabIndex = -1;
     link.addEventListener("click", () => jump(frame));
     const hints = fields
       .filter((name) => name !== "tcp.analysis.retransmission" ||
@@ -122,6 +126,27 @@ function drawSequence(box, sequence, jump) {
       el("td", {}, cut ? `${length} (frame truncated)` : String(length)),
       el("td", {}, hints.join(", ") || "—")));
   }
+  // One Tab stop even for a full page. Move by row, not by frame number.
+  body.addEventListener("focusin", ({ target }) => {
+    if (target === current) return;
+    current.tabIndex = -1;
+    current = target;
+    current.tabIndex = 0;
+  });
+  body.addEventListener("keydown", (event) => {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const row = event.target.closest("tr");
+    let next;
+    switch (event.key) {
+      case "ArrowUp": next = row.previousElementSibling; break;
+      case "ArrowDown": next = row.nextElementSibling; break;
+      case "Home": next = body.firstElementChild; break;
+      case "End": next = body.lastElementChild; break;
+      default: return;
+    }
+    event.preventDefault();
+    next?.querySelector("button").focus();
+  });
   box.replaceChildren(table);
   box.scrollTop = box.scrollLeft = 0;
 }

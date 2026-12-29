@@ -180,8 +180,8 @@ main [hidden] { display: none !important; }
 #stats td.num { text-align: right; }
 #stats thead th { position: sticky; top: 0; background: #e5e7eb; z-index: 1; }
 #stats th button { font: inherit; font-weight: 600; background: none; border: 0; padding: 0; cursor: pointer; color: inherit; }
-:is(#stats, #logs) th[aria-sort=ascending] button::after { content: " \25B2"; }
-:is(#stats, #logs) th[aria-sort=descending] button::after { content: " \25BC"; }
+:is(#stats, #logs, #eve) th[aria-sort=ascending] button::after { content: " \25B2"; }
+:is(#stats, #logs, #eve) th[aria-sort=descending] button::after { content: " \25BC"; }
 #stats tbody tr { cursor: pointer; }
 #stats .hierarchy tbody tr { cursor: default; }
 #stats .hierarchy tbody th { white-space: pre; font-weight: normal; }
@@ -332,10 +332,10 @@ body:not(.viewer) #files, .choosing #welcome { max-width:820px; margin:auto; }
 #dropzone strong { font-size:19px; letter-spacing:-.025em; }
 #dropzone span { color:var(--muted); margin-top:3px; }
 #dropzone.drag { border-style:solid; outline:3px solid var(--sea); }
-#pick, #open-more, #recover { background:#006d68; color:#fff; font:600 15px system-ui,sans-serif; border:0; border-radius:8px; padding:12px 28px; cursor:pointer; }
+#pick, #open-more, #recover, #open-logs, #open-eve { background:#006d68; color:#fff; font:600 15px system-ui,sans-serif; border:0; border-radius:8px; padding:12px 28px; cursor:pointer; }
 #pick { margin-top:18px; }
 #open-more, #recover { font-size:14px; padding:7px 14px; }
-#pick:hover, #open-more:hover, #recover:hover { background:#005750; }
+#pick:hover, #open-more:hover, #recover:hover, #open-logs:hover, #open-eve:hover { background:#005750; }
 .keep { gap:8px; margin:6px auto 0; justify-content:center; min-height:38px; cursor:pointer; width:fit-content; }
 .keep[hidden] { display:none; }
 .keep input { margin:0; accent-color:var(--sea); width:17px; height:17px; }
@@ -371,6 +371,11 @@ body:not(.viewer) #files, .choosing #welcome { max-width:820px; margin:auto; }
 .examples [data-example="httppipe.pcap"] svg { stroke:light-dark(#8a3fb5,#d4a0f2); }
 .examples [data-example="varied.pcap"] svg { stroke:light-dark(#455bc8,#9caafb); }
 .examples [data-example="bad.pcap"] svg { stroke:light-dark(#ae5611,#ffb268); }
+.log-examples { margin-bottom:16px; }
+.log-examples > div { display:grid; grid-template-rows:1fr auto; min-width:0; }
+.log-examples button { grid-template-columns:minmax(0,1fr); overflow-wrap:anywhere; }
+.log-examples button span { grid-column:1; }
+.log-examples a { justify-self:start; padding:8px 0; font-size:13px; color:var(--sea); }
 .examples strong { font-size:15px; }
 .examples span { grid-column:1/-1; font-size:13px; color:var(--muted); align-self:start; }
 .resources { gap:10px; justify-content:center; color:var(--muted); flex-wrap:wrap; font-size:13px; }
@@ -419,7 +424,10 @@ body:not(.viewer) #session { justify-content:center; }
 
 #time-reference { flex:none; gap:4px 12px; padding:4px 8px; background:var(--wash); }
 #reference-label { overflow-wrap:anywhere; }
-#set-reference, #reset-reference { cursor:pointer; }
+#set-reference, #time-reference button, #clock summary { cursor:pointer; }
+#clock, #align-clock { min-width:0; }
+#align-clock { gap:4px 8px; margin-top:4px; }
+#clock-target { min-width:0; font:inherit; }
 #grid.summary { --protocol-width: 0px; }
 #grid.summary #headrow::before, #grid.summary .r::before { display:none; }
 #grid.summary .c:nth-child(5) { font-weight: bold; }
@@ -517,8 +525,16 @@ main { flex-direction:column; }
 #field-actions pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:20vh; overflow:auto; }
 #field-actions::backdrop { background:#0007; }
 
+/* Separate input choice: only the capture box accepts dropped captures. */
+.log-option { display:flex; flex-wrap:wrap; justify-content:center; align-items:center; gap:8px 16px;
+  margin:12px 0; padding:12px; border:1px solid var(--edge); border-radius:12px; background:var(--surface); }
+.log-option > div { flex:1 1 250px; min-width:0; }
+.log-option strong, .log-option span { display:block; }
+.log-option span { color:var(--muted); margin-top:3px; }
+#open-logs, #open-eve { padding:10px 18px; min-height:44px; max-width:100%; box-sizing:border-box;
+  white-space:normal; overflow-wrap:anywhere; }
+
 /* Imported log rows scroll independently of the capture workspace. */
-#open-logs { margin:6px auto; padding:6px 12px; }
 #logs { width:min(96vw, 72rem); max-width:96vw; max-height:92vh; max-height:92dvh; box-sizing:border-box;
   background:var(--page); color:var(--ink); border:1px solid var(--edge); overflow-wrap:anywhere; }
 #logs::backdrop { background:#0007; }
@@ -526,13 +542,25 @@ main { flex-direction:column; }
 #logs p, #logs details { margin:8px 0; }
 #logs .logs-controls, #logs-search { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
 #logs label, #logs select, #logs input { max-width:100%; box-sizing:border-box; }
-#logs-scroll { max-height:52vh; overflow:auto; margin-top:8px; border:1px solid var(--edge); }
-#logs table { border-spacing:0; font:13px ui-monospace, monospace; }
-#logs th, #logs td { text-align:left; vertical-align:top; padding:4px 8px; border-bottom:1px solid var(--edge);
+#logs-scroll, #eve-scroll { max-height:52vh; overflow:auto; margin-top:8px; border:1px solid var(--edge); }
+:is(#logs, #eve) table { border-spacing:0; font:13px ui-monospace, monospace; }
+:is(#logs, #eve) th, :is(#logs, #eve) td { text-align:left; vertical-align:top; padding:4px 8px; border-bottom:1px solid var(--edge);
   white-space:pre-wrap; min-width:6em; max-width:36em; }
-#logs th { position:sticky; top:0; background:var(--surface); }
-#logs th button { font:inherit; color:inherit; background:transparent; border:1px solid var(--edge); cursor:pointer; padding:4px; max-width:100%; overflow-wrap:anywhere; }
-#logs td:first-child { color:var(--muted); }
+:is(#logs, #eve) th { position:sticky; top:0; background:var(--surface); }
+:is(#logs, #eve) th button { font:inherit; color:inherit; background:transparent; border:1px solid var(--edge); cursor:pointer; padding:4px; max-width:100%; overflow-wrap:anywhere; }
+:is(#logs, #eve) td:first-child { color:var(--muted); }
+
+#eve { width:min(96vw, 78rem); max-width:96vw; max-height:92vh; max-height:92dvh; box-sizing:border-box;
+  background:var(--page); color:var(--ink); border:1px solid var(--edge); overflow-wrap:anywhere; }
+#eve::backdrop { background:#0007; }
+#eve h2 { margin:0; flex:1; font-size:18px; }
+#eve label, #eve input { max-width:100%; box-sizing:border-box; }
+#eve button { cursor:pointer; min-height:var(--ctl); }
+#eve-search { margin-bottom:8px; }
+#eve th:first-child, #eve td:first-child { position:sticky; left:0; min-width:4em; background:var(--surface); }
+#eve th { z-index:1; }
+#eve th:first-child { z-index:2; }
+#eve td { unicode-bidi:plaintext; }
 
 /* HTTP objects dialog (objects-ui.mjs): the table scrolls inside the dialog, which fits a 390 px phone. */
 #objects { width:min(96vw, 60rem); max-width:96vw; max-height:90vh; box-sizing:border-box; padding:10px 12px; background:var(--page); color:inherit; border:1px solid var(--edge); }
@@ -550,7 +578,8 @@ main { flex-direction:column; }
 #objects thead th { position:sticky; top:0; background:var(--wash); z-index:1; }
 #objects button.link { font:inherit; color:inherit; background:none; border:0; padding:0; text-decoration:underline; cursor:pointer; }
 
-#layouts { min-width:0; margin:6px 0; border:1px solid var(--edge); }
+#column-profile { overflow-wrap:anywhere; }
+#layouts, #column-profile { min-width:0; margin:6px 0; border:1px solid var(--edge); }
 #layouts select, #layouts input { max-width:100%; box-sizing:border-box; }
 #layout-status { overflow-wrap:anywhere; }
 
@@ -628,6 +657,11 @@ main { flex-direction:column; }
 #grid.two-line .h:nth-child(5) { grid-column:3; }
 #grid.two-line .c:nth-child(4)::before, #grid.two-line .h:nth-child(4)::before { content:"→ "; }
 #grid.two-line .c:nth-child(6), #grid.two-line .h:nth-child(6), #grid.two-line .h:nth-child(7), #grid.two-line .grip { display:none; }
+#grid.two-line.aligned #headrow, #grid.two-line.aligned .r {
+  /* Reserve the timestamp before sharing space between addresses. Leave room for five gaps. */
+  --utc-width:clamp(0px, 100% - var(--c0) - var(--c4) - 40px, 30ch);
+  grid-template-columns:var(--c0) var(--utc-width) var(--c4) minmax(0, max-content) minmax(0, max-content) minmax(0, 1fr);
+}
 #grid.two-line #viewport { overflow-x:hidden; }
 
 /* Controls at phone width (#698): the filter box, "?" and a "More" button share one line; Clear, Apply, Highlight,
@@ -697,9 +731,13 @@ main { flex-direction:column; }
 #follow-sequence table { width:100%; border-spacing:0; font-size:13px; font-variant-numeric:tabular-nums; }
 #follow-sequence caption { padding:6px; text-align:left; }
 #follow-sequence th, #follow-sequence td { padding:4px 8px; border-bottom:1px solid var(--edge); text-align:left; }
-#follow-sequence th { position:sticky; top:0; background:var(--surface); }
+#follow-sequence th { position:sticky; top:0; z-index:1; background:var(--surface); }
+/* Keep the packet target next to the analysis even when scrolled to the right. */
+#follow-sequence td:first-child { position:sticky; left:0; background:var(--surface); }
+#follow-sequence th:first-child { left:0; z-index:2; }
+#follow-sequence tr:focus-within td { box-shadow:inset 0 -2px var(--sea); }
 #follow-sequence td:nth-child(3) { text-align:center; white-space:nowrap; font-size:16px; }
-#follow-sequence button { min-width:3em; cursor:pointer; }
+#follow-sequence button { min-width:3em; min-height:var(--ctl); cursor:pointer; }
 .follow-row { cursor:pointer; margin:0 6px 0 0; padding:0 6px; font-size:12px; line-height:1.4; min-height:0; }
 .follow-row::before { content:"Follow"; }
 .follow-row:disabled { cursor:default; }
