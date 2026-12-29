@@ -1809,6 +1809,28 @@ a snapshot cut or fragment is not proof of a malformed wire header.
 The 4.6.4 frame-set regression now requires frame 120 too. Other reference
 profiles and the OpenVPN cases remain to be measured separately.
 
+The [next 4.6.4 oracle](https://github.com/vchernoy/oxishark/actions/runs/52569239873/job/162656874949)
+leaves just two edge frame-set misses (97/98 malformed, 877/878 short,
+no extras). Both reference protocol chains end in `openvpn`. Frame 155
+matches `_ws.malformed` with the expert message "Malformed Packet (Exception
+occurred)"; frame 178 matches `_ws.short` without expert fields in the
+selected-field diagnostic. The original PCAP records give the following
+captured/reported UDP payload lengths (after the eight-byte UDP header).
+
+| Frame | Captured payload | Reported payload | First payload octet |
+| --- | ---: | ---: | --- |
+| 155 | 76 | 76 | 0x3f |
+| 178 | 7 | 30 | 0x83 |
+
+Both have IPv6 UDP destination port 1194. These observations do not establish
+a general OpenVPN length rule. `tools/oracle/openvpn_evidence.py` records
+`-Y 'frame.number == N' -V` and `-q -z io,phs,frame.number==N` on the
+unchanged committed capture and separately sweeps complete-wire and
+snapshot boundaries using artificial UDP controls. The partial second
+template has zero-filled synthetic bytes, not reconstructed original
+payload. This reference-only diagnostic does not alter the comparison gate
+or implement an OpenVPN dissector.
+
 ## Display filters (`-Y`, tshark 4.2.2, found by `tools/oracle/filters.py`)
 
 Language and evaluator: `crates/oxishark-filter` (the reference evaluator walks the tree over a fully
