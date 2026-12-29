@@ -208,6 +208,8 @@ jobs:
         if: needs.changes.outputs.python == 'true'
       - run: ruff check tools
         if: needs.changes.outputs.python == 'true'
+      - run: python3 -m unittest discover -s tools/bench -p 'test_repro.py'
+        if: needs.changes.outputs.python == 'true'
 
   wasm:
     name: wasm32 build, Node and browser check
