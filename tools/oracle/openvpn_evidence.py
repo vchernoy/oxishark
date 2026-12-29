@@ -1,4 +1,4 @@
-"""Bounded reference-only evidence for the two remaining OpenVPN edge misses (#726).
+"""Bounded reference-only evidence for the OpenVPN edge misses (#726).
 
 No OxiShark compatibility claim: these are observations of the reference binary
 on committed synthetic input and a separate set of artificial boundary controls.
@@ -27,6 +27,16 @@ TEMPLATES = (
     bytes.fromhex("83718583000100") + bytes(23),
 )
 
+# Public field reference: https://www.wireshark.org/docs/dfref/o/openvpn.html
+LAYOUT_FIELDS = (
+    "frame.number",
+    "openvpn.hmac",
+    "openvpn.mpidarraylength",
+    "openvpn.mpidarrayelement",
+    "openvpn.rsessionid",
+    "openvpn.mpid",
+)
+
 
 def boundary_capture():
     """Return a bounded PCAP and its ordered (template, cap, wire) case identities."""
@@ -44,6 +54,56 @@ def boundary_capture():
                 src = 30000 + len(rows)
                 rows.append((payload[0], size, len(payload)))
                 data.extend(packet(True, src, 1194, payload, size))
+    return bytes(data), rows
+
+
+def control_layout_capture():
+    """Isolate alternative count locations and wire/snapshot boundaries.
+
+    The byte positions 9 and 37 are hypotheses, not a parser or a claim that
+    these artificial packets are valid OpenVPN traffic. The reference fields
+    will tell us which layout, if either, the binary actually read.
+    """
+    data = bytearray(struct.pack("<IHH4I", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
+    rows = []
+
+    def add(case, payload, cuts):
+        for cut in sorted({*cuts, len(payload)}):
+            rows.append((case, cut, cut))
+            data.extend(packet(True, 31000 + len(rows) - 1, 1194, payload[:cut]))
+            if cut < len(payload):
+                rows.append((case, cut, len(payload)))
+                data.extend(packet(True, 31000 + len(rows) - 1, 1194, payload, cut))
+
+    # Hold the actual frame-155 prefix constant and vary the byte which the
+    # verbose 4.6.4 output read as the 60-element array length. Test both
+    # complete-wire cuts and snapshots of otherwise identical payloads.
+    original = TEMPLATES[0]
+    for count in (0, 1, 2, 8, 9, 10, 60, 255):
+        payload = original[:37] + bytes([count]) + original[38:]
+        add(f"edge-count37={count}", payload, (37, 38, 42, 46, 74))
+    # Independently alter the first byte after the session ID, which could
+    # instead be a count in another layout, without changing total length.
+    for first in (0, 2, 255):
+        for count in (0, 1, 60):
+            payload = original[:9] + bytes([first]) + original[10:37] + bytes([count])
+            add(f"edge-byte9={first}-count37={count}", payload + original[38:], ())
+
+    # Synthetic control-shaped messages with/without a proposed authentication
+    # prefix, an explicit ID array and a remote-session/message ID tail. These
+    # are controls for the reference heuristic, not authenticated messages.
+    for auth in (False, True):
+        prefix = original[:9]
+        if auth:
+            prefix += bytes(range(20)) + struct.pack(">II", 1, 1_700_000_000)
+        for count in (0, 1, 2, 9, 10):
+            payload = prefix + bytes([count])
+            payload += b"".join(struct.pack(">I", n + 1) for n in range(count))
+            if count:
+                payload += bytes.fromhex("0102030405060708")
+            payload += struct.pack(">I", 3)
+            layout = "auth" if auth else "plain"
+            add(f"{layout}-shape-count={count}", payload, (len(payload) - 1,))
     return bytes(data), rows
 
 
@@ -118,6 +178,62 @@ def boundary_evidence(env):
         print(f"   {frame} 0x{template:02x} {captured} {reported} {flags}")
 
 
+def layout_rows(raw, count):
+    """Keep every requested reference row, including empty field cells."""
+    lines = raw.splitlines()
+    if len(lines) != count:
+        raise ValueError("missing or extra layout frame")
+    rows = []
+    for frame, line in enumerate(lines, 1):
+        columns = line.split(b"\t")
+        if (
+            len(line) > OUTPUT_LIMIT
+            or len(columns) != len(LAYOUT_FIELDS)
+            or columns[0] != str(frame).encode()
+        ):
+            raise ValueError("invalid, unordered or oversized layout row")
+        rows.append(columns[1:])
+    return rows
+
+
+def control_layout_evidence(env):
+    data, cases = control_layout_capture()
+    print(f"#726 OpenVPN control layout: {len(cases)} cases sha256={sha256(data).hexdigest()}")
+    raw = reference_output(
+        data,
+        env,
+        [
+            "-Tfields",
+            "-E",
+            "occurrence=a",
+            *[arg for field in LAYOUT_FIELDS for arg in ("-e", field)],
+        ],
+    )
+    if raw is None:
+        return
+    try:
+        rows = layout_rows(raw, len(cases))
+        selections = []
+        for expr in ("_ws.malformed", "_ws.short"):
+            raw = reference_output(data, env, ["-Y", expr, "-Tfields", "-eframe.number"])
+            if raw is None:
+                return
+            selections.append(selected_frames(raw, len(cases)))
+    except ValueError as error:
+        print(f"#726 OpenVPN control layout unavailable: {error}")
+        return
+    print(
+        "#726 OpenVPN control layout matrix: frame case captured reported malformed short "
+        "hmac count elements remote_session_id message_id"
+    )
+    for frame, (case, columns) in enumerate(zip(cases, rows, strict=True), 1):
+        name, captured, reported = case
+        flags = " ".join(str(int(frame in selection)) for selection in selections)
+        # repr preserves empty cells and escapes any unexpected control bytes.
+        fields = " ".join(repr(value) for value in columns)
+        print(f"   {frame} {name} {captured} {reported} {flags} {fields}")
+
+
 def observe(env):
     # Fixed synthetic source only, never an arbitrary user capture.
     env = dict(env, LC_ALL="C", TZ="UTC")
@@ -125,3 +241,4 @@ def observe(env):
     data = (ROOT / "corpus/synthetic/edge_seed100.pcap").read_bytes()
     original_trees(data, env)
     boundary_evidence(env)
+    control_layout_evidence(env)
