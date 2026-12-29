@@ -6,9 +6,12 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { getExercise } from "../../web/exercises.mjs";
 
-const dns = [
-  ["4", "wwww.example.com"], ["8", "nosuchhost.example.org"], ["16", "_ldap._tcp.example.invalid"],
+const dnsEvidence = [
+  ["4", "3", "10.0.0.5", "wwww.example.com"],
+  ["8", "7", "10.0.0.5", "nosuchhost.example.org"],
+  ["16", "15", "10.0.0.5", "_ldap._tcp.example.invalid"],
 ];
+const dns = dnsEvidence.map(([reply, , , name]) => [reply, name]);
 const tls = [["4", "example.com"], ["21", "www.example.org"]];
 const guides = [
   ["guide-nxdomain", "nxdomain", dns, "dns.qry.name"],
@@ -168,7 +171,9 @@ export async function checkTaskGuides(browser, base, root) {
       };
       const json = guide === "guide-json";
       const format = json ? ["json"] : ["fields", "-E", "separator=,"];
-      const output = run("oxishark", ["-r", file, "-Y", filter, "-T", ...format, "-e", "frame.number", "-e", field]);
+      const evidence = guide === "guide-nxdomain" ? ["-e", "dns.response_to", "-e", "ip.dst"] : [];
+      const output = run("oxishark", ["-r", file, "-Y", filter, "-T", ...format,
+        "-e", "frame.number", ...evidence, "-e", field]);
       if (guide === "guide-tls-sni") {
         const alpn = "tls.handshake.extensions_alpn_str";
         const protocols = run("oxishark", ["-r", file, "-Y", alpn, "-T", "fields", "-E", "separator=,",
@@ -183,9 +188,10 @@ export async function checkTaskGuides(browser, base, root) {
         assert.deepEqual(JSON.parse(await page.textContent("main code.language-json")), layers[0]);
       } else {
         const table = await page.locator("main tbody tr").evaluateAll(trs =>
-          trs.map(tr => [tr.cells[0].textContent, tr.cells[tr.cells.length - 1].textContent]));
-        assert.deepEqual(table, rows);
-        assert.equal(output, rows.map(row => row.join(",") + "\n").join(""));
+          trs.map(tr => Array.from(tr.cells, cell => cell.textContent)));
+        const expected = guide === "guide-nxdomain" ? dnsEvidence : rows;
+        assert.deepEqual(table, expected);
+        assert.equal(output, expected.map(row => row.join(",") + "\n").join(""));
       }
       if (guide === "guide-nxdomain") {
         checkDnsThresholds((await page.textContent("main")).replace(/\s+/g, " "));
