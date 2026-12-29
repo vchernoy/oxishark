@@ -236,7 +236,9 @@ mod tests {
                 ..example()
             }
             .to_html();
-            assert!(html.contains(&format!("<dt>Compatibility profile</dt><dd>{expected}</dd>")));
+            assert!(html.contains(&format!(
+                "<dt>Compatibility profile</dt><dd>{expected}</dd>"
+            )));
         }
     }
 }
