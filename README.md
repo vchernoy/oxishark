@@ -1,22 +1,18 @@
 # oxishark
 
-Analyze packet captures locally, without uploading them. OxiShark is a packet analyzer written in safe Rust, with an offline browser viewer and a fast CLI that uses TShark-compatible flags for supported fields and formats. Compatibility is measured against TShark; it is not complete Wireshark parity.
+**Inspect a saved packet capture without uploading it.** OxiShark is an open-source packet analyzer written in safe Rust: a browser viewer for local, offline investigations and a CLI for scripted analysis using supported TShark flags and fields. It is not a complete replacement for Wireshark.
 
-[Open the browser analyzer](https://oxishark.org/) · [Install the CLI](#install-the-cli) · [CLI reference](docs/cli-reference.md) · [OxiWatch logs and alerts](docs/oxiwatch.md) · [Offline and privacy](docs/privacy.md)
+[Open the browser analyzer](https://oxishark.org/) · [Download standalone HTML](https://oxishark.org/pkg/oxishark.html) · [Install the CLI](#install-the-cli) · [Latest official release](https://github.com/vchernoy/oxishark/releases/latest)
+
+Start with the same [DNS capture in the browser and CLI](#try-a-downloaded-capture-in-the-browser-and-cli), or explore [a guided DNS errors exercise](https://oxishark.org/?exercise=nxdomain).
+
+**Measured performance:** a recorded Linux comparison on 2026-12-25 produced byte-identical 38-field output against TShark 4.2.2 on a 107 MB subset of real traffic (`bigflows`) and a generated 500 MB capture (`gen500`). [See source and released build timings, memory and caveats](#latest-test-results).
+
+This README describes `main`. The hosted analyzer and official releases can be behind it; check the [release page](https://github.com/vchernoy/oxishark/releases) or [build from source](#install-the-cli) for development features.
+
+[CLI reference](docs/cli-reference.md) · [OxiWatch logs and alerts](docs/oxiwatch.md) · [Offline and privacy](docs/privacy.md) · [Compatibility](#comparison-results-against-tshark)
 
 ## First result in under a minute
-
-[Open the DNS errors exercise](https://oxishark.org/?exercise=nxdomain) in your browser.
-The sample is built in. Choose **Start DNS errors**, then **Apply · NXDOMAIN replies**.
-Frames **4, 8 and 16** report missing names. Open **Explain the answer** for the CLI command.
-
-Clear the filter and open **Alerts**. With **Whole input** and the default built-in rules,
-select the single `DNS::NXDOMAIN_Storm` notice to see the queries and replies in frames
-**3, 4, 7, 8, 15 and 16**. Three distinct missing names from one client in 60 seconds exceed
-the sample threshold of two. Typos can trigger this rule too. The notice alone does not prove an incident.
-
-To repeat the selection in a terminal, [download nxdomain.pcap](https://raw.githubusercontent.com/vchernoy/oxishark/main/web/examples/nxdomain.pcap)
-and replace `CAPTURE.pcap` in the displayed command with its local path.
 
 ### Try a downloaded capture in the browser and CLI
 
@@ -80,75 +76,24 @@ oxishark -r reassembly.pcap -Y http.request.method -T fields -e frame.number -e 
 The GET request is cut into frames 4, 5 and 7. As in tshark, its HTTP fields appear on frame 7, the
 one that completes it. In the browser, the same capture is the sample **Split HTTP messages**.
 
-Limits of reassembly: the earlier segments do not point forward to the
-completing frame ([#89](../../issues/89)), and at most 64 MiB of waiting data is held
+Limits of reassembly: earlier segments point forward to the completing frame via
+`tcp.reassembled_in` only with `-2` and without `-R` ([#89](../../issues/89)), and at most 64 MiB of waiting data is held
 ([details](docs/tshark-behaviour.md#tcp-reassembly-of-http-issue-31-step-3)). In a very large capture
 old conversations are forgotten: [how to notice it](docs/tcp-history.md).
 
-## Latest test results
+### Guided DNS errors exercise
 
-One representative workload: on 2026-12-25, a Linux source release build of `58cee7e5` (benchmark harness `bfc76f60`) and TShark 4.2.2 each extracted the same 38 fields with TCP sessions on from `gen500`, a generated 500 MB HTTP/DNS capture. The outputs were byte-identical, with zero flow evictions. On the GitHub Ubuntu runner (AMD EPYC, 4 logical CPUs), the median wall times and peak RSS were:
+[Open the DNS errors exercise](https://oxishark.org/?exercise=nxdomain) in your browser.
+The sample is built in. Choose **Start DNS errors**, then **Apply · NXDOMAIN replies**.
+Frames **4, 8 and 16** report missing names. Open **Explain the answer** for the CLI command.
 
-| | OxiShark source build | TShark 4.2.2 |
-| --- | ---: | ---: |
-| Wall time | 1.18 s | 12.27 s |
-| Peak RSS | 19 MiB | 929 MiB |
+Clear the filter and open **Alerts**. With **Whole input** and the default built-in rules,
+select the single `DNS::NXDOMAIN_Storm` notice to see the queries and replies in frames
+**3, 4, 7, 8, 15 and 16**. Three distinct missing names from one client in 60 seconds exceed
+the sample threshold of two. Typos can trigger this rule too. The notice alone does not prove an incident.
 
-Peak RSS includes the measuring helper (about 10 MiB on Linux). These figures describe this workload and source revision, not all traffic or the published 0.1.0 binaries. The separately measured release in that run was 0.0.3. The macOS comparison used TShark 5.0.0 and its output differed, so it is not an equal-output comparison.
-
-[Exact commands, 38 fields, capture generation, repetitions, output checks and additional results](docs/benchmarks.md#linux-and-macos-2026-12-25) · [Recorded benchmark and agreement notes](docs/cli-reference.md#recorded-benchmark-notes)
-
-## What works, what is next, what is out of scope
-
-### Works today
-
-This README describes the `main` branch. The hosted analyzer and released programs can be behind it; for changes made since the latest release, [build from source](#install-the-cli).
-
-| Area | Supported |
-| --- | --- |
-| Files | pcap, pcapng and Ethernet snoop, plain or compressed with gzip, LZ4 or Zstandard, from a file, standard input or a named pipe |
-| Live capture | `-i` with tshark's options, through an installed `dumpcap` or `tcpdump` ([details](docs/cli-reference.md#live-capture)) |
-| Link layers | Ethernet with VLAN and QinQ tags, Linux cooked v1 and v2, BSD null and loopback, PPP, raw IP, radiotap with basic 802.11 headers |
-| Network | ARP, IPv4 with defragmentation, IPv6 with extension headers and defragmentation, ICMP and ICMPv6, tunnels (IP in IP, GRE, VXLAN up to the inner Ethernet header) |
-| Transport | UDP; TCP with streams, relative numbers, `tcp.analysis.*` and reassembly |
-| Applications | DNS over UDP and TCP, mDNS and LLMNR (record contents, EDNS, DNSSEC and SVCB), HTTP/1.x main fields, TLS handshake without decryption (every message; the extensions, of which QUIC transport parameters, the values of `oid_filters` and EC-JPAKE are not read; X.509 certificates, stapled OCSP responses, JA3 and JA4), DHCPv4 |
-| First fields only | NTP, DHCPv6, SSDP, IGMP, OSPF, VRRP, SCTP, DCCP, MPLS, LLDP, AH, ESP |
-| tshark flags | `-r`, `-i` with `-f`, `-s`, `-p`, `-I`, `-B`, `-y`, `-a`, `-b`, `-D` and `-L`, `-Y`, `-T fields\|json\|ek\|pdml` with `-e` and `-E`, `-c`, `-w` and `-F`, `-x`, `-d`, `-G`, `--export-objects http`, and `-z` for conversations, endpoints, I/O, address trees, following a stream (TCP and UDP) and the protocol hierarchy (partial, [#199](../../issues/199)). |
-| Packet list | plain `oxishark -r file` prints one line per packet, as tshark does. A line that tshark may word differently has the mark `[oxishark]` ([details](docs/cli-reference.md#the-packet-list)) |
-| Browser | the same dissectors and nearly all the same filters, offline, with statistics, connections and alerts |
-| Zeek-style logs | [`--ox-log`](docs/cli-reference.md#zeek-style-logs-in-the-same-run), and a second program, [`oxiwatch`](docs/oxiwatch.md), installed together with `oxishark`, also [live](docs/oxiwatch.md#live-capture--i): `oxiwatch -i eth0` writes the row of a connection soon after its end, and with `--rules` an [alert](docs/oxiwatch.md#rules-on-a-live-capture) as soon as the rows make it true. It is independent of the Zeek Project and not endorsed by it |
-
-How this is checked. Every change is compared with tshark in CI, and the results are published:
-
-- [Protocol coverage](docs/protocol-coverage.md): for each protocol, how many of tshark's fields
-  oxishark has and how many of the compared values agree.
-- [Compatibility matrix](docs/compatibility.md): parsing, filters, fields, JSON and TCP reassembly on
-  several tshark releases, with the known differences and what is not tested.
-- [Several tshark versions](docs/tshark-versions.md#compatibility-counts): the same captures against
-  tshark 4.0 to 4.6.
-- [Blind checks](docs/blind-checks.md): captures that were never used for development.
-- The first two pages compare packets one by one. TCP reassembly and IP defragmentation have their
-  own comparisons in CI (`make oracle`, [results and known differences](docs/tshark-behaviour.md#tcp-reassembly-of-http-issue-31-step-3)).
-- [How to check your own capture](docs/testing.md).
-
-### Planned next
-
-- **HTTP:** `tcp.reassembled_in` ([#89](../../issues/89)).
-- **TLS:** decryption with a key log file ([#49](../../issues/49)).
-- **Output:** `-V` trees, and lines of the packet list for more protocols ([#61](../../issues/61)), full JSON trees ([#77](../../issues/77)).
-- **MCP server** for agents without a shell: [`oxishark-mcp`](docs/mcp.md) works from source; release archives later ([#782](../../issues/782)).
-- **WebAssembly plugins** shared by the CLI and the browser ([#613](../../issues/613), design stage).
-
-The order and the finished steps are in the [roadmap](ROADMAP.md); the milestones are in [#339](../../issues/339).
-
-### Out of scope
-
-- **A capture engine of its own.** Reading a network interface needs elevated privileges, and `dumpcap` and
-  `tcpdump` already do it well: [`oxishark -i`](docs/cli-reference.md#live-capture) starts one of them.
-- **Editing packets.** oxishark reads captures and saves selected packets; it does not change their contents.
-- **Lua plugins.** Plugins will be WebAssembly, so that one file runs in the CLI and in the browser.
-
-The [CLI reference](docs/cli-reference.md) describes the precise feature limits and [known gaps](docs/cli-reference.md#known-gaps).
+To repeat the selection in a terminal, [download nxdomain.pcap](https://raw.githubusercontent.com/vchernoy/oxishark/main/web/examples/nxdomain.pcap)
+and replace `CAPTURE.pcap` in the displayed command with its local path.
 
 ## Open a capture locally
 
@@ -156,7 +101,8 @@ Use the [browser analyzer](https://oxishark.org/) or download
 [oxishark.html](https://oxishark.org/pkg/oxishark.html) and open it offline.
 The analyzer parses and filters captures on your device. Wait for **Works offline**, disconnect,
 reload and choose a file. In DevTools → Network, opening and filtering the file should make
-no network requests ([watch the offline check](docs/samples/dns-offline.mp4)). The hosted app can keep a local copy for your next visit. The standalone
+no network requests ([watch the offline check](docs/samples/dns-offline.mp4)). The hosted app can keep a local copy for your next visit, so leave retention off for sensitive captures.
+Loading the hosted site or documentation still requests public site files. The standalone
 file runs in memory. See [verification and build instructions](docs/wasm.md#verify-local-processing)
 and [SHA-256 checksums](https://oxishark.org/pkg/SHA256SUMS).
 
@@ -211,6 +157,69 @@ Or build the current `main` branch, which can be ahead of the release:
 cargo install --locked --git https://github.com/vchernoy/oxishark oxishark oxiwatch
 ```
 
+## Latest test results
+
+Recorded Linux benchmark, **2026-12-25**: source release build `58cee7e5` (glibc, benchmark harness `bfc76f60`), TShark 4.2.2, and separately the published **0.0.3** static musl binary. The GitHub Ubuntu runner had an AMD EPYC CPU (4 logical CPUs, 16 GB RAM). Both source/TShark workloads extracted the same 38 fields with TCP sessions on; their outputs were byte-identical and OxiShark reported zero flow evictions.
+
+| Capture | TShark 4.2.2 wall time | OxiShark source (glibc) wall time | Released 0.0.3 (musl) wall time | Peak RSS: TShark / source |
+| --- | ---: | ---: | ---: | ---: |
+| `bigflows` (107 MB, subset of public real traffic) | 4.29 s | 0.33 s | 0.44 s | 330 / 10.8 MiB |
+| `gen500` (generated 500 MB HTTP/DNS/ICMP/ARP) | 12.27 s | 1.18 s | 1.59 s | 929 / 19.0 MiB |
+
+Wall times are medians of five runs (three over 200 MB); peak RSS includes the measuring helper (about 10 MiB on Linux). The memory column is for the source and TShark builds, not the released binary. These are historical results for this workload, not measurements of the latest official release, all traffic or the browser. The macOS comparison used TShark 5.0.0 and its output differed, so it is not an equal-output comparison.
+
+[Exact commands, 38 fields, capture generation, repetitions, output checks and additional results](docs/benchmarks.md#linux-and-macos-2026-12-25) · [Recorded benchmark and agreement notes](docs/cli-reference.md#recorded-benchmark-notes)
+
+## What works, what is next, what is out of scope
+
+### Works today
+
+| Area | Supported |
+| --- | --- |
+| Files | pcap, pcapng and Ethernet snoop, plain or compressed with gzip, LZ4 or Zstandard, from a file, standard input or a named pipe |
+| Live capture | `-i` with tshark's options, through an installed `dumpcap` or `tcpdump` ([details](docs/cli-reference.md#live-capture)) |
+| Link layers | Ethernet with VLAN and QinQ tags, Linux cooked v1 and v2, BSD null and loopback, PPP, raw IP, radiotap with basic 802.11 headers |
+| Network | ARP, IPv4 with defragmentation, IPv6 with extension headers and defragmentation, ICMP and ICMPv6, tunnels (IP in IP, GRE, VXLAN up to the inner Ethernet header) |
+| Transport | UDP; TCP with streams, relative numbers, `tcp.analysis.*` and reassembly |
+| Applications | DNS over UDP and TCP, mDNS and LLMNR (record contents, EDNS, DNSSEC and SVCB), HTTP/1.x main fields, TLS handshake without decryption (every message; the extensions, of which QUIC transport parameters, the values of `oid_filters` and EC-JPAKE are not read; X.509 certificates, stapled OCSP responses, JA3 and JA4), DHCPv4 |
+| First fields only | NTP, DHCPv6, SSDP, IGMP, OSPF, VRRP, SCTP, DCCP, MPLS, LLDP, AH, ESP |
+| tshark flags | `-r`, `-i` with `-f`, `-s`, `-p`, `-I`, `-B`, `-y`, `-a`, `-b`, `-D` and `-L`, `-Y`, `-T fields\|json\|ek\|pdml` with `-e` and `-E`, `-c`, `-w` and `-F`, `-x`, `-d`, `-G`, `--export-objects http`, and `-z` for conversations, endpoints, I/O, address trees, following a stream (TCP and UDP) and the protocol hierarchy (partial, [#199](../../issues/199)). |
+| Packet list | plain `oxishark -r file` prints one line per packet, as tshark does. A line that tshark may word differently has the mark `[oxishark]` ([details](docs/cli-reference.md#the-packet-list)) |
+| Browser | the same dissectors and nearly all the same filters, offline, with statistics, connections and alerts |
+| Zeek-style logs | [`--ox-log`](docs/cli-reference.md#zeek-style-logs-in-the-same-run), and a second program, [`oxiwatch`](docs/oxiwatch.md), installed together with `oxishark`, also [live](docs/oxiwatch.md#live-capture--i): `oxiwatch -i eth0` writes the row of a connection soon after its end, and with `--rules` an [alert](docs/oxiwatch.md#rules-on-a-live-capture) as soon as the rows make it true. It is independent of the Zeek Project and not endorsed by it |
+
+How this is checked. The oracle compares supported behavior with tshark in CI, and the results are published:
+
+- [Protocol coverage](docs/protocol-coverage.md): for each protocol, how many of tshark's fields
+  oxishark has and how many of the compared values agree.
+- [Compatibility matrix](docs/compatibility.md): parsing, filters, fields, JSON and TCP reassembly on
+  several tshark releases, with the known differences and what is not tested.
+- [Several tshark versions](docs/tshark-versions.md#compatibility-counts): the same captures against
+  tshark 4.0 to 4.6.
+- [Blind checks](docs/blind-checks.md): captures that were never used for development.
+- The first two pages compare packets one by one. TCP reassembly and IP defragmentation have their
+  own comparisons in CI (`make oracle`, [results and known differences](docs/tshark-behaviour.md#tcp-reassembly-of-http-issue-31-step-3)).
+- [How to check your own capture](docs/testing.md).
+
+### Planned next
+
+- **HTTP:** expand `tcp.reassembled_in` beyond the supported two-pass case (`-2` without `-R`; [#89](../../issues/89)).
+- **TLS:** decryption with a key log file ([#49](../../issues/49)).
+- **Output:** `-V` trees, and lines of the packet list for more protocols ([#61](../../issues/61)), full JSON trees ([#77](../../issues/77)).
+- **MCP server** for agents without a shell: [`oxishark-mcp`](docs/mcp.md) works from source; release archives later ([#782](../../issues/782)).
+- **WebAssembly plugins** shared by the CLI and the browser ([#613](../../issues/613), design stage).
+
+The order and the finished steps are in the [roadmap](ROADMAP.md); the milestones are in [#339](../../issues/339).
+
+### Out of scope
+
+- **A capture engine of its own.** Reading a network interface needs elevated privileges, and `dumpcap` and
+  `tcpdump` already do it well: [`oxishark -i`](docs/cli-reference.md#live-capture) starts one of them.
+- **Editing packets.** oxishark reads captures and saves selected packets; it does not change their contents.
+- **Lua plugins.** Plugins will be WebAssembly, so that one file runs in the CLI and in the browser.
+
+The [CLI reference](docs/cli-reference.md) describes the precise feature limits and [known gaps](docs/cli-reference.md#known-gaps).
+
 ## Use it from an AI agent
 
 [docs/agents.md](docs/agents.md) is one page for an agent with a shell: which command answers which question, how to keep the
@@ -234,7 +243,7 @@ In PowerShell on Windows, create the folder first, then run `claude mcp add capt
 
 ## How we test
 
-Every CI run compares oxishark with tshark field by field on the open corpus in `corpus/`; a hidden
+The oracle CI checks compare oxishark with tshark field by field on the open corpus in `corpus/`; a hidden
 holdout set (aggregate numbers only) is planned. To check your own capture, run
 `tools/compare.sh your.pcap --summary-only`: it runs both programs locally, uploads nothing and prints only
 aggregate percentages; review the summary before sharing it. Method and reproduction commands:
