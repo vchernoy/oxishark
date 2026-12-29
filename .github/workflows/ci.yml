@@ -439,7 +439,7 @@ jobs:
           BUILD_ATTEMPT: ${{ needs.wasm.outputs.attempt }}
           BROWSER: ${{ needs.changes.outputs.browser }}
         run: python3 tools/ci/browser_artifacts.py unpack "$RUNNER_TEMP/wasm-input/build.tar.gz"
-      - name: Install the same Playwright release and webkit
+      - name: Install the same Playwright release and both engines for cross-browser checks
         env:
           PLAYWRIGHT_VERSION: ${{ needs.wasm.outputs.playwright_version }}
         run: |
@@ -447,7 +447,9 @@ jobs:
           mkdir -p /tmp/pw && cd /tmp/pw
           npm install "playwright@$PLAYWRIGHT_VERSION" --no-save --no-audit --no-fund
           test "$(node -p 'require("playwright/package.json").version')" = "$PLAYWRIGHT_VERSION"
-          npx playwright install --with-deps webkit
+          # bytes.mjs and its checkLayouts() helper each launch Chromium and WebKit.
+          # Keep their original single invocation; both engines must exist on this runner.
+          npx playwright install --with-deps chromium webkit
       - name: Keep for next visit in headless WebKit vs `oxishark table`
         run: |
           export NODE_PATH=/tmp/pw/node_modules

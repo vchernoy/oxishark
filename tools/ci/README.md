@@ -88,7 +88,11 @@ executables. The exact local checkout and all per-file hashes must match before
 tests run. The browser lanes use the same Playwright version resolved once in
 preparation.
 
-Node, Chromium and WebKit run the original 26 Node commands, each once. The
+Node, Chromium and WebKit run the original 26 Node commands, each once.
+The WebKit lane installs both engines because its existing `bytes.mjs` invocation
+and imported `checkLayouts()` helper each launch both browsers. Chromium installs
+only Chromium; Node requires neither engine. The original serial job already
+had both engines available when it reached the cross-browser checks. The
 `wasm-check` job retains the original required check name and explicitly
 requires each expected child to succeed; disabled lanes must be skipped and a
 failed detector or missing result fails. Site-only changes build and verify the

@@ -3,6 +3,8 @@
 import copy
 import itertools
 import os
+import re
+import shlex
 import tarfile
 import tempfile
 import unittest
@@ -45,6 +47,52 @@ EXPECTED = {
     "wasm-chromium": CHROMIUM + [f"node tools/wasm/{s}.mjs chromium" for s in DUAL],
     "wasm-webkit": WEBKIT + [f"node tools/wasm/{s}.mjs webkit" for s in DUAL],
 }
+
+
+def browser_sources(entry):
+    """Follow repository static imports and literal web dynamic imports used by these tests."""
+    pending = [entry]
+    seen = set()
+    # Generated wasm-bindgen glue is not checked in and does not launch Playwright.
+    while pending:
+        path = pending.pop().resolve()
+        if path in seen or path == ROOT / "web/pkg/oxishark_wasm.js":
+            continue
+        seen.add(path)
+        source = path.read_text(encoding="utf-8")
+        yield path, source
+        for relative in re.findall(
+            r"^\s*import\s+(?:[^;\n]*?\s+from\s+)?[\"'](\.[^\"']+)[\"']",
+            source,
+            re.MULTILINE,
+        ):
+            pending.append(path.parent / relative)
+        for relative in re.findall(r'join\(root, "(web/[^"]+\.mjs)"\)', source):
+            pending.append(ROOT / relative)
+
+
+def required_engines(command):
+    """Derive engine requirements from the actual launch sites, not the lane name."""
+    args = shlex.split(command)
+    index = next(i for i, arg in enumerate(args) if arg.startswith("tools/wasm/"))
+    engines = set()
+    for path, source in browser_sources(ROOT / args[index]):
+        launches = re.findall(r"(\b[\w]+(?:\[\w+\])?)\.launch\(", source)
+        for launch in launches:
+            if launch in {"chromium", "webkit"}:
+                engines.add(launch)
+            elif launch == "engine" and "for (const engine of [chromium, webkit])" in source:
+                engines.update(("chromium", "webkit"))
+            elif launch in {"playwright[browserName]", "playwright[engine]"}:
+                # All existing parameterized commands pass the explicit engine.
+                if len(args) != index + 2 or args[index + 1] not in {"chromium", "webkit"}:
+                    raise AssertionError(f"missing explicit engine in {command}")
+                engines.add(args[index + 1])
+            else:
+                raise AssertionError(f"unclassified browser launch in {path}: {launch}")
+        if re.search(r'["\']playwright["\']', source) and not launches:
+            raise AssertionError(f"unclassified Playwright dependency in {path}")
+    return engines
 
 
 class UniqueLoader(yaml.BaseLoader):
@@ -149,6 +197,81 @@ class WorkflowContract(unittest.TestCase):
                     jobs["wasm-check"]["needs"].remove("wasm-webkit")
                 with self.assertRaises(AssertionError):
                     self.check_inventory(bad)
+
+    def check_engine_dependencies(self, workflow):
+        jobs = workflow["jobs"]
+        for job, expected in EXPECTED.items():
+            required = set().union(*(required_engines(command) for command in expected))
+            installed = set()
+            for step in jobs[job]["steps"]:
+                node_path = False
+                for raw_line in step.get("run", "").splitlines():
+                    line = raw_line.strip()
+                    if line.startswith("npx playwright install "):
+                        self.assertNotIn("if", step)
+                        self.assertNotIn("continue-on-error", step)
+                        self.assertEqual(
+                            step["env"]["PLAYWRIGHT_VERSION"],
+                            "${{ needs.wasm.outputs.playwright_version }}",
+                        )
+                        self.assertIn('npm install "playwright@$PLAYWRIGHT_VERSION"', step["run"])
+                        self.assertIn(
+                            """test "$(node -p 'require("playwright/package.json").version')" = """
+                            '"$PLAYWRIGHT_VERSION"',
+                            step["run"],
+                        )
+                        install = shlex.split(line)
+                        self.assertEqual(
+                            install[:4], ["npx", "playwright", "install", "--with-deps"]
+                        )
+                        installed.update(install[4:])
+                    elif line == "export NODE_PATH=/tmp/pw/node_modules":
+                        node_path = True
+                    elif "node " in line and "tools/wasm/" in line:
+                        engines = required_engines(line)
+                        self.assertLessEqual(engines, installed, line)
+                        if engines:
+                            self.assertTrue(node_path, line)
+            self.assertEqual(installed, required, job)
+
+    def test_playwright_engine_dependencies(self):
+        self.assertEqual(required_engines("node tools/wasm/bytes.mjs"), {"chromium", "webkit"})
+        self.assertIn(
+            ROOT / "tools/wasm/layouts.mjs",
+            {path for path, _ in browser_sources(ROOT / "tools/wasm/bytes.mjs")},
+        )
+        self.assertEqual(required_engines(NODE[0]), set())
+        self.check_engine_dependencies(self.workflow)
+
+    def test_negative_engine_dependencies(self):
+        for change in (
+            "missing-cross-engine",
+            "missing-webkit",
+            "conditional",
+            "late",
+            "wrong-version",
+            "node-path",
+        ):
+            with self.subTest(change=change):
+                bad = copy.deepcopy(self.workflow)
+                steps = bad["jobs"]["wasm-webkit"]["steps"]
+                install = next(s for s in steps if "npx playwright install " in s.get("run", ""))
+                if change == "missing-cross-engine":
+                    install["run"] = install["run"].replace("chromium webkit", "webkit")
+                elif change == "missing-webkit":
+                    install["run"] = install["run"].replace("chromium webkit", "chromium")
+                elif change == "conditional":
+                    install["if"] = "false"
+                elif change == "late":
+                    steps.remove(install)
+                    steps.append(install)
+                elif change == "wrong-version":
+                    install["env"]["PLAYWRIGHT_VERSION"] = "latest"
+                else:
+                    first = next(s for s in steps if "webkit.mjs" in s.get("run", ""))
+                    first["run"] = first["run"].replace("export NODE_PATH=/tmp/pw/node_modules", "")
+                with self.assertRaises(AssertionError):
+                    self.check_engine_dependencies(bad)
 
     def test_artifact_identity_and_original_outputs(self):
         jobs = self.workflow["jobs"]
