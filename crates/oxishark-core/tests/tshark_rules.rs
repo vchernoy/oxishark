@@ -156,6 +156,38 @@ fn udp_length_below_eight_ends_the_dissection() {
 }
 
 #[test]
+fn udp_length_uses_the_reported_ip_payload_not_the_snapshot() {
+    // Both IP and UDP headers declare 40 UDP bytes. Compare identical captured
+    // bytes with different original lengths, as in the #726 edge cases.
+    let datagram = udp(40000, 40001, 40, &[0; 32]);
+    let packets = [
+        eth([8, 0], &ipv4(17, &[], &datagram)),
+        eth([0x86, 0xdd], &ipv6(17, &datagram)),
+    ];
+    for full in &packets {
+        let cut = &full[..full.len() - 8];
+        let frame = Frame {
+            number: 1,
+            ts_sec: 1,
+            ts_nsec: 0,
+            orig_len: full.len() as u32,
+            linktype: 1,
+            data: cut,
+        };
+        let snapshot = dissect_as(&frame, Compat::V46Early);
+        assert_eq!(snapshot.get("udp.length"), Some("40"));
+        assert!(!snapshot.fieldless_protocol("_ws.malformed"));
+
+        let wire_cut = run(cut, Compat::V46Early);
+        assert_eq!(wire_cut.get("udp.length"), Some("40"));
+        assert!(wire_cut.fieldless_protocol("_ws.malformed"));
+
+        let complete = run(full, Compat::V46Early);
+        assert!(!complete.fieldless_protocol("_ws.malformed"));
+    }
+}
+
+#[test]
 fn udp_payload_is_limited_to_udp_length() {
     // The DNS message is cut by udp.length (8 + 12): no question is read from the rest.
     let mut dns = vec![0x12, 0x34, 0x01, 0, 0, 1, 0, 0, 0, 0, 0, 0];

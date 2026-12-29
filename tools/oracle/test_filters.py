@@ -40,7 +40,13 @@ class CaptureExceptions(unittest.TestCase):
     def test_known_misses_can_shrink(self):
         self.assertFalse(self.compare([178, 918], [918]))
         self.assertFalse(self.compare([178, 918], [178, 918]))
-        self.assertFalse(self.compare([120, 155, 160], [155], "_ws.malformed"))
+        self.assertFalse(self.compare([120, 155], [155], "_ws.malformed"))
+
+    def test_resolved_udp_wire_length_frames_cannot_regress(self):
+        for frame in (160, 162, 179, 182):
+            with self.subTest(frame=frame):
+                self.assertTrue(self.compare([120, frame], [120], "_ws.malformed"))
+                self.assertFalse(self.compare([120, frame], [frame], "_ws.malformed"))
 
     def test_same_count_different_frame(self):
         self.assertTrue(self.compare([178, 918], [178]))
