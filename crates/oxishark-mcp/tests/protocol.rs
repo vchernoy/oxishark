@@ -283,3 +283,26 @@ fn a_call_can_be_cancelled_and_others_go_on() {
     c.end();
     std::fs::remove_dir_all(&dir).expect("remove");
 }
+
+#[test]
+fn option_errors_are_one_line_and_point_to_help() {
+    let bin = env!("CARGO_BIN_EXE_oxishark-mcp");
+    for (args, expected) in [
+        (
+            vec!["--rot", "x"],
+            "oxishark-mcp: unknown option '--rot'; see oxishark-mcp -h\n",
+        ),
+        (
+            vec![],
+            "oxishark-mcp: --root is missing; see oxishark-mcp -h\n",
+        ),
+    ] {
+        let out = Command::new(bin).args(&args).output().expect("run");
+        assert_eq!(out.status.code(), Some(1), "{args:?}");
+        assert!(out.stdout.is_empty(), "{args:?}");
+        assert_eq!(String::from_utf8_lossy(&out.stderr), expected, "{args:?}");
+    }
+    let help = Command::new(bin).arg("-h").output().expect("run -h");
+    assert!(help.status.success());
+    assert!(String::from_utf8_lossy(&help.stdout).contains("usage: oxishark-mcp"));
+}
