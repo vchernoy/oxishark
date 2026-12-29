@@ -209,7 +209,7 @@ to see where space was gained. All dimensions are in CSS pixels.
 `check.mjs` runs Wasm in Node on every `corpus/**/*.pcap[ng]` and compares the table with the output of
 `oxishark table` row by row, cell by cell, through `parse_capture` and through `Session.streaming()` with chunks of
 1, 7, 64 and 4096 bytes and 1 MiB (plus every truncation point of the small files, rows and warning) (32 files, 1619 frames in the repository; with `corpus/generated`
-and `corpus/detect` generated locally, 69 files and 57,935 frames: 0 differences). A file the CLI rejects must also be rejected by Wasm. In CI this is the `wasm` job.
+and `corpus/detect` generated locally, 69 files and 57,935 frames: 0 differences). A file the CLI rejects must also be rejected by Wasm. In CI this is the `wasm-node` job, part of the aggregated browser check.
 
 `hostile.mjs` streams a generated TLS capture whose Certificate messages hold thousands of four-byte certificates and
 checks that Wasm memory stays under 8 times the capture (#903) and that filters on the certificates pick the CLI's frames.
