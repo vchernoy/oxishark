@@ -41,8 +41,8 @@ The check also runs in the existing CI change-detection job and inventories all
 PR-triggered workflows. Whenever a runner job or matrix variant is added,
 assign it to a lane and update the expected inventory deliberately. If the
 Release planner changes, reassess the release-only exclusions. The current
-34 possible jobs per PR map to lanes as 9, 8, 9, and 8; six PRs touching all five
-workflows yield at most 54 jobs in any lane even before accounting for dependencies.
+38 possible jobs per PR map to lanes as 10, 9, 10, and 9; six PRs touching all five
+workflows yield at most 60 jobs in any lane even before accounting for dependencies.
 
 After rollout, use the Actions job list to verify that multiple Dependabot PRs
 run at most four covered jobs concurrently, queued checks eventually finish on
@@ -70,3 +70,37 @@ on the exact original push run only when needed (for example, to recover
 an official release's standalone artifact). See [Releasing](../../docs/releasing.md).
 Pages, Release and Zeek comparison use separate, unchanged workflow groups.
 Non-main branch pushes do not trigger CI; a pull request does.
+
+
+## Browser CI lanes (#1201)
+
+The `wasm` job builds the site once and, for browser-enabled runs, the native
+release binaries once. It records the exact merge checkout, tree, run ID,
+producer attempt, Cargo.lock hash, Rust and wasm-bindgen versions, Node version,
+platform/libc and build flags. A compressed artifact preserves executable modes
+and carries the individual file manifest. Download only its upload ID from this
+workflow, verify the archive digest and manifest, and restore only the expected
+web tree and binaries. A failed-only rerun may reuse a successful producer from
+the same workflow run with its original attempt recorded in the job outputs;
+missing, expired, wrong-SHA or incompatible artifacts fail the check. Rerun all
+jobs if the intermediate artifact has expired. No cross-run cache supplies the
+executables. The exact local checkout and all per-file hashes must match before
+tests run. The browser lanes use the same Playwright version resolved once in
+preparation.
+
+Node, Chromium and WebKit run the original 26 Node commands, each once. The
+`wasm-check` job retains the original required check name and explicitly
+requires each expected child to succeed; disabled lanes must be skipped and a
+failed detector or missing result fails. Site-only changes build and verify the
+standalone, while browser-disabled changes do not build native release binaries.
+The final original `oxishark-standalone` (checksum included) and `web` artifacts
+keep their names/layout: the latter joins the verified built tree with Chromium's
+screenshots. Stable artifact names are replaced only within the same exact-run
+rerun. Intermediate artifacts expire after three days. Release continues to
+locate the standalone in a successful push-to-main CI for its exact commit.
+
+The TShark oracle is unchanged. This is a coverage-preserving structural Phase 1
+change, not a measured performance result. Compare actual successful hosted
+runs, including setup, downloads, queue time and total runner minutes, before
+claiming a speedup or starting Phase 2. The four Dependabot concurrency groups
+remain repository-wide, including the new jobs; no new runner class or quota.

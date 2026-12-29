@@ -212,7 +212,7 @@ jobs:
         if: needs.changes.outputs.python == 'true'
 
   wasm:
-    name: wasm32 build, Node and browser check
+    name: wasm32 build preparation
     runs-on: ubuntu-latest
     concurrency:
       group: >-
@@ -220,6 +220,12 @@ jobs:
         'dependabot-runner-2' || format('unlimited-ci-wasm-{0}-{1}', github.run_id, github.run_attempt) }}
       queue: max
     needs: changes
+    if: needs.changes.outputs.site == 'true'
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      sha256: ${{ steps.pack.outputs.sha256 }}
+      attempt: ${{ steps.pack.outputs.attempt }}
+      playwright_version: ${{ steps.playwright.outputs.version }}
     # `site` (the web bundle, the HTML documentation and its links) is on whenever `browser` is.
     env:
       WASM_BINDGEN_VERSION: "0.2.130"
@@ -245,81 +251,304 @@ jobs:
         run: tools/wasm/build.sh
       - run: cargo build --release
         if: needs.changes.outputs.browser == 'true'
-      - name: Wasm in Node vs `oxishark table` on corpus/
+      - name: Resolve Playwright once for both browser lanes
         if: needs.changes.outputs.browser == 'true'
+        id: playwright
+        run: |
+          mkdir -p /tmp/pw && cd /tmp/pw && npm install playwright --no-save --no-audit --no-fund
+          version=$(node -p 'require("playwright/package.json").version')
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Pack the exact site and native executables once
+        id: pack
+        env:
+          BROWSER: ${{ needs.changes.outputs.browser }}
+        run: python3 tools/ci/browser_artifacts.py pack "$RUNNER_TEMP/build.tar.gz"
+      - uses: actions/upload-artifact@v7
+        id: upload
+        with:
+          name: wasm-build-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/build.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+
+  wasm-node:
+    name: Wasm in Node vs native CLI
+    runs-on: ubuntu-latest
+    concurrency:
+      group: >-
+        ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' &&
+        'dependabot-runner-0' || format('unlimited-ci-wasm-node-{0}-{1}', github.run_id, github.run_attempt) }}
+      queue: max
+    needs: [changes, wasm]
+    if: needs.changes.outputs.browser == 'true'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Require the exact build artifact outputs
+        env:
+          BUILD_ID: ${{ needs.wasm.outputs.artifact_id }}
+          BUILD_SHA: ${{ needs.wasm.outputs.sha256 }}
+          BUILD_ATTEMPT: ${{ needs.wasm.outputs.attempt }}
+        run: |
+          test -n "$BUILD_ID"
+          test -n "$BUILD_SHA"
+          test -n "$BUILD_ATTEMPT"
+      - uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ needs.wasm.outputs.artifact_id }}
+          path: ${{ runner.temp }}/wasm-input
+          digest-mismatch: error
+      - name: Verify and restore the exact build
+        env:
+          BUILD_SHA: ${{ needs.wasm.outputs.sha256 }}
+          BUILD_ATTEMPT: ${{ needs.wasm.outputs.attempt }}
+          BROWSER: ${{ needs.changes.outputs.browser }}
+        run: python3 tools/ci/browser_artifacts.py unpack "$RUNNER_TEMP/wasm-input/build.tar.gz"
+      - name: Wasm in Node vs `oxishark table` on corpus/
         run: |
           OXISHARK_PACKET_COMMAND_CLI=1 node --test tools/wasm/packet-command.test.mjs
           node tools/wasm/check.mjs
           node tools/wasm/check.mjs web/examples
           node tools/wasm/hostile.mjs
-      - name: Page in headless Chromium vs `oxishark table`
-        if: needs.changes.outputs.browser == 'true'
+
+  wasm-chromium:
+    name: Wasm browser checks (Chromium)
+    runs-on: ubuntu-latest
+    concurrency:
+      group: >-
+        ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' &&
+        'dependabot-runner-1' || format('unlimited-ci-wasm-chromium-{0}-{1}', github.run_id, github.run_attempt) }}
+      queue: max
+    needs: [changes, wasm]
+    if: needs.changes.outputs.browser == 'true'
+    outputs:
+      screenshots_id: ${{ steps.screenshots.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Require the exact build artifact outputs
+        env:
+          BUILD_ID: ${{ needs.wasm.outputs.artifact_id }}
+          BUILD_SHA: ${{ needs.wasm.outputs.sha256 }}
+          BUILD_ATTEMPT: ${{ needs.wasm.outputs.attempt }}
         run: |
-          mkdir -p /tmp/pw && cd /tmp/pw && npm install playwright --no-save --no-audit --no-fund
+          test -n "$BUILD_ID"
+          test -n "$BUILD_SHA"
+          test -n "$BUILD_ATTEMPT"
+      - uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ needs.wasm.outputs.artifact_id }}
+          path: ${{ runner.temp }}/wasm-input
+          digest-mismatch: error
+      - name: Verify and restore the exact build
+        env:
+          BUILD_SHA: ${{ needs.wasm.outputs.sha256 }}
+          BUILD_ATTEMPT: ${{ needs.wasm.outputs.attempt }}
+          BROWSER: ${{ needs.changes.outputs.browser }}
+        run: python3 tools/ci/browser_artifacts.py unpack "$RUNNER_TEMP/wasm-input/build.tar.gz"
+      - name: Install the same Playwright release and chromium
+        env:
+          PLAYWRIGHT_VERSION: ${{ needs.wasm.outputs.playwright_version }}
+        run: |
+          test -n "$PLAYWRIGHT_VERSION"
+          mkdir -p /tmp/pw && cd /tmp/pw
+          npm install "playwright@$PLAYWRIGHT_VERSION" --no-save --no-audit --no-fund
+          test "$(node -p 'require("playwright/package.json").version')" = "$PLAYWRIGHT_VERSION"
           npx playwright install --with-deps chromium
-          cd "$GITHUB_WORKSPACE"
+      - name: Page in headless Chromium vs `oxishark table`
+        run: |
           export NODE_PATH=/tmp/pw/node_modules
           node tools/wasm/browser.mjs corpus/synthetic/tcp_http.pcap web-screenshot.png
           mkdir -p web-examples-shots
           node tools/wasm/browser.mjs --examples web-examples-shots
           node tools/wasm/upgrade.mjs chromium
-      - name: Keep for next visit in headless WebKit vs `oxishark table`
-        if: needs.changes.outputs.browser == 'true'
+      - name: Statistics tabs vs `oxishark -z conv,*`, `endpoints,*` and `io,stat` (Chromium)
         run: |
-          cd /tmp/pw && npx playwright install --with-deps webkit
-          cd "$GITHUB_WORKSPACE"
+          export NODE_PATH=/tmp/pw/node_modules
+          node tools/wasm/stats.mjs chromium
+      - name: More statistics tab vs `oxishark -q -z plen,tree`, `icmp,srt`, `hosts`, ... (Chromium)
+        run: |
+          export NODE_PATH=/tmp/pw/node_modules
+          node tools/wasm/more-stats.mjs chromium
+      - name: Problems tab vs `oxishark -Y <group filter>` (Chromium)
+        run: |
+          export NODE_PATH=/tmp/pw/node_modules
+          node tools/wasm/problems.mjs chromium
+      - name: Connections tab vs `oxiwatch` (Chromium, desktop and phone)
+        run: |
+          export NODE_PATH=/tmp/pw/node_modules
+          node tools/wasm/connections.mjs chromium
+      - name: Alerts tab vs `oxiwatch --rules` (Chromium, desktop and phone)
+        run: |
+          export NODE_PATH=/tmp/pw/node_modules
+          node tools/wasm/alerts.mjs chromium
+      - name: Follow stream vs `oxishark -z follow` (Chromium, desktop and phone)
+        run: |
+          export NODE_PATH=/tmp/pw/node_modules
+          node tools/wasm/follow.mjs chromium
+      - name: HTTP objects dialog vs `oxishark --export-objects http` (Chromium, desktop and phone)
+        run: |
+          export NODE_PATH=/tmp/pw/node_modules
+          node tools/wasm/objects.mjs chromium
+      - name: Resolve names setting vs `oxishark -N` (Chromium, desktop and phone)
+        run: |
+          export NODE_PATH=/tmp/pw/node_modules
+          node tools/wasm/names.mjs chromium
+      - name: Require both original screenshot outputs
+        run: |
+          test -s web-screenshot.png
+          test -n "$(find web-examples-shots -type f -print -quit)"
+      - uses: actions/upload-artifact@v7
+        id: screenshots
+        with:
+          name: wasm-screenshots-${{ github.run_attempt }}
+          path: |
+            web-screenshot.png
+            web-examples-shots
+          if-no-files-found: error
+          retention-days: 3
+
+  wasm-webkit:
+    name: Wasm browser checks (WebKit)
+    runs-on: ubuntu-latest
+    concurrency:
+      group: >-
+        ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' &&
+        'dependabot-runner-3' || format('unlimited-ci-wasm-webkit-{0}-{1}', github.run_id, github.run_attempt) }}
+      queue: max
+    needs: [changes, wasm]
+    if: needs.changes.outputs.browser == 'true'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Require the exact build artifact outputs
+        env:
+          BUILD_ID: ${{ needs.wasm.outputs.artifact_id }}
+          BUILD_SHA: ${{ needs.wasm.outputs.sha256 }}
+          BUILD_ATTEMPT: ${{ needs.wasm.outputs.attempt }}
+        run: |
+          test -n "$BUILD_ID"
+          test -n "$BUILD_SHA"
+          test -n "$BUILD_ATTEMPT"
+      - uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ needs.wasm.outputs.artifact_id }}
+          path: ${{ runner.temp }}/wasm-input
+          digest-mismatch: error
+      - name: Verify and restore the exact build
+        env:
+          BUILD_SHA: ${{ needs.wasm.outputs.sha256 }}
+          BUILD_ATTEMPT: ${{ needs.wasm.outputs.attempt }}
+          BROWSER: ${{ needs.changes.outputs.browser }}
+        run: python3 tools/ci/browser_artifacts.py unpack "$RUNNER_TEMP/wasm-input/build.tar.gz"
+      - name: Install the same Playwright release and webkit
+        env:
+          PLAYWRIGHT_VERSION: ${{ needs.wasm.outputs.playwright_version }}
+        run: |
+          test -n "$PLAYWRIGHT_VERSION"
+          mkdir -p /tmp/pw && cd /tmp/pw
+          npm install "playwright@$PLAYWRIGHT_VERSION" --no-save --no-audit --no-fund
+          test "$(node -p 'require("playwright/package.json").version')" = "$PLAYWRIGHT_VERSION"
+          npx playwright install --with-deps webkit
+      - name: Keep for next visit in headless WebKit vs `oxishark table`
+        run: |
           export NODE_PATH=/tmp/pw/node_modules
           node tools/wasm/webkit.mjs
           node tools/wasm/upgrade.mjs webkit
           node tools/wasm/bytes.mjs
-      - name: Statistics tabs vs `oxishark -z conv,*`, `endpoints,*` and `io,stat` (Chromium and WebKit)
-        if: needs.changes.outputs.browser == 'true'
+      - name: Statistics tabs vs `oxishark -z conv,*`, `endpoints,*` and `io,stat` (WebKit)
         run: |
           export NODE_PATH=/tmp/pw/node_modules
-          node tools/wasm/stats.mjs chromium
           node tools/wasm/stats.mjs webkit
-      - name: More statistics tab vs `oxishark -q -z plen,tree`, `icmp,srt`, `hosts`, ... (Chromium and WebKit)
-        if: needs.changes.outputs.browser == 'true'
+      - name: More statistics tab vs `oxishark -q -z plen,tree`, `icmp,srt`, `hosts`, ... (WebKit)
         run: |
           export NODE_PATH=/tmp/pw/node_modules
-          node tools/wasm/more-stats.mjs chromium
           node tools/wasm/more-stats.mjs webkit
-      - name: Problems tab vs `oxishark -Y <group filter>` (Chromium and WebKit)
-        if: needs.changes.outputs.browser == 'true'
+      - name: Problems tab vs `oxishark -Y <group filter>` (WebKit)
         run: |
           export NODE_PATH=/tmp/pw/node_modules
-          node tools/wasm/problems.mjs chromium
           node tools/wasm/problems.mjs webkit
-      - name: Connections tab vs `oxiwatch` (Chromium and WebKit, desktop and phone)
-        if: needs.changes.outputs.browser == 'true'
+      - name: Connections tab vs `oxiwatch` (WebKit, desktop and phone)
         run: |
           export NODE_PATH=/tmp/pw/node_modules
-          node tools/wasm/connections.mjs chromium
           node tools/wasm/connections.mjs webkit
-      - name: Alerts tab vs `oxiwatch --rules` (Chromium and WebKit, desktop and phone)
-        if: needs.changes.outputs.browser == 'true'
+      - name: Alerts tab vs `oxiwatch --rules` (WebKit, desktop and phone)
         run: |
           export NODE_PATH=/tmp/pw/node_modules
-          node tools/wasm/alerts.mjs chromium
           node tools/wasm/alerts.mjs webkit
-      - name: Follow stream vs `oxishark -z follow` (Chromium and WebKit, desktop and phone)
-        if: needs.changes.outputs.browser == 'true'
+      - name: Follow stream vs `oxishark -z follow` (WebKit, desktop and phone)
         run: |
           export NODE_PATH=/tmp/pw/node_modules
-          node tools/wasm/follow.mjs chromium
           node tools/wasm/follow.mjs webkit
-      - name: HTTP objects dialog vs `oxishark --export-objects http` (Chromium and WebKit, desktop and phone)
-        if: needs.changes.outputs.browser == 'true'
+      - name: HTTP objects dialog vs `oxishark --export-objects http` (WebKit, desktop and phone)
         run: |
           export NODE_PATH=/tmp/pw/node_modules
-          node tools/wasm/objects.mjs chromium
           node tools/wasm/objects.mjs webkit
-      - name: Resolve names setting vs `oxishark -N` (Chromium and WebKit, desktop and phone)
-        if: needs.changes.outputs.browser == 'true'
+      - name: Resolve names setting vs `oxishark -N` (WebKit, desktop and phone)
         run: |
           export NODE_PATH=/tmp/pw/node_modules
-          node tools/wasm/names.mjs chromium
           node tools/wasm/names.mjs webkit
+
+  wasm-check:
+    # Keep the original required check context. Every enabled child must succeed.
+    name: wasm32 build, Node and browser check
+    runs-on: ubuntu-latest
+    concurrency:
+      group: >-
+        ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' &&
+        'dependabot-runner-2' || format('unlimited-ci-wasm-check-{0}-{1}', github.run_id, github.run_attempt) }}
+      queue: max
+    needs: [changes, wasm, wasm-node, wasm-chromium, wasm-webkit]
+    if: ${{ always() }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Require every expected child and reject missing change selection
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          SITE: ${{ needs.changes.outputs.site }}
+          BROWSER: ${{ needs.changes.outputs.browser }}
+          PREPARE: ${{ needs.wasm.result }}
+          NODE: ${{ needs.wasm-node.result }}
+          CHROMIUM: ${{ needs.wasm-chromium.result }}
+          WEBKIT: ${{ needs.wasm-webkit.result }}
+        run: python3 tools/ci/browser_artifacts.py gate
+      - name: Require the exact build artifact outputs
+        if: needs.changes.outputs.site == 'true'
+        env:
+          BUILD_ID: ${{ needs.wasm.outputs.artifact_id }}
+          BUILD_SHA: ${{ needs.wasm.outputs.sha256 }}
+          BUILD_ATTEMPT: ${{ needs.wasm.outputs.attempt }}
+        run: |
+          test -n "$BUILD_ID"
+          test -n "$BUILD_SHA"
+          test -n "$BUILD_ATTEMPT"
+      - uses: actions/download-artifact@v8
+        if: needs.changes.outputs.site == 'true'
+        with:
+          artifact-ids: ${{ needs.wasm.outputs.artifact_id }}
+          path: ${{ runner.temp }}/wasm-input
+          digest-mismatch: error
+      - name: Verify and restore the exact build
+        if: needs.changes.outputs.site == 'true'
+        env:
+          BUILD_SHA: ${{ needs.wasm.outputs.sha256 }}
+          BUILD_ATTEMPT: ${{ needs.wasm.outputs.attempt }}
+          BROWSER: ${{ needs.changes.outputs.browser }}
+        run: python3 tools/ci/browser_artifacts.py unpack "$RUNNER_TEMP/wasm-input/build.tar.gz"
+      - name: Require the Chromium screenshot artifact output
+        if: needs.changes.outputs.browser == 'true'
+        env:
+          SCREENSHOTS_ID: ${{ needs.wasm-chromium.outputs.screenshots_id }}
+        run: test -n "$SCREENSHOTS_ID"
+      - uses: actions/download-artifact@v8
+        if: needs.changes.outputs.browser == 'true'
+        with:
+          artifact-ids: ${{ needs.wasm-chromium.outputs.screenshots_id }}
+          path: .
+          digest-mismatch: error
+      - name: Require the original screenshot outputs
+        if: needs.changes.outputs.browser == 'true'
+        run: |
+          test -s web-screenshot.png
+          test -n "$(find web-examples-shots -type f -print -quit)"
       - name: Verify the standalone download independently of the site tree
         if: needs.changes.outputs.site == 'true'
         run: |
@@ -332,11 +561,14 @@ jobs:
         with:
           name: oxishark-standalone
           path: standalone/
+          overwrite: true
           if-no-files-found: error
       - uses: actions/upload-artifact@v7
         if: needs.changes.outputs.browser == 'true'
         with:
           name: web
+          overwrite: true
+          if-no-files-found: error
           path: |
             web
             web-screenshot.png

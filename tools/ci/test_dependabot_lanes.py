@@ -91,8 +91,8 @@ class DependabotLanes(unittest.TestCase):
                             lane = variant["dependabot_lane"]
                             self.assertIn(lane, {"0", "1", "2", "3"})
                             slots[lane] += 1
-        # All 34 potential runner jobs remain covered, including matrix variants.
-        self.assertEqual(slots, {"0": 9, "1": 8, "2": 9, "3": 8})
+        # All 38 potential runner jobs remain covered, including matrix variants.
+        self.assertEqual(slots, {"0": 10, "1": 9, "2": 10, "3": 9})
         self.assertLessEqual(max(slots.values()) * 6, 100)
 
 
