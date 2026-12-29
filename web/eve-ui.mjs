@@ -29,10 +29,16 @@ export function setupEve($, selectExample) {
     if (!dialog.open) dialog.showModal();
   }
 
-  function restoreFocus() {
+  function restoreFocus(onlyIfUnclaimed = false) {
     const opener = returnFocus;
     returnFocus = null;
-    if (opener?.getClientRects().length) opener.focus({ preventScroll: true });
+    const focused = document.activeElement;
+    // Native close events are queued. Do not steal focus from a control
+    // the user reached after the modal stopped being active.
+    if (onlyIfUnclaimed && focused && focused !== opener
+      && focused !== document.body && focused !== document.documentElement
+      && !dialog.contains(focused) && focused.getClientRects().length) return;
+    if (opener?.getClientRects().length && !opener.closest("[inert]")) opener.focus({ preventScroll: true });
   }
 
   function close(restore = false) {
@@ -128,10 +134,17 @@ export function setupEve($, selectExample) {
   bindLogExample($, "eve", "eve.json", eveLog, selectExample);
   $("eve-choose").addEventListener("click", () => input.click());
   $("eve-close").addEventListener("click", () => close(true));
+  // Handle Escape in the same task as the native cancel request, like
+  // the explicit Close button. A delayed close callback must not move
+  // focus between the next keyboard action's keydown and keyup.
+  dialog.addEventListener("cancel", event => {
+    event.preventDefault();
+    close(true);
+  });
   dialog.addEventListener("close", () => {
     if (!dialog.open) {
       clear();
-      restoreFocus();
+      restoreFocus(true);
     }
   });
   function find() {

@@ -30,6 +30,59 @@ export async function checkInputRouting(browser, base, root) {
       await page.context().setOffline(true);
       assert.equal(await page.$eval("#welcome",e=>e.scrollWidth-e.clientWidth),0);
       assert.equal(await page.locator("#pick").count(),1);
+      // Escape closes the native modal immediately, but its close event is
+      // delivered later. A user may move focus to a sample in that gap.
+      // Force precisely this ordering at the real close event's capture
+      // phase; the application handler must not pull focus back to Open files.
+      for (const [id,file] of [["logs",log("dns")],["eve",eve]]) {
+        for (const closeMode of ["escape","native-close","inert-opener"]) {
+          const pending=page.waitForEvent("filechooser");
+          await page.locator("#pick").press("Enter");
+          await (await pending).setFiles(file);
+          await page.waitForSelector("#"+id+"-body tr");
+          await page.evaluate(({id,closeMode})=>{
+            const dialog=document.getElementById(id);
+            const sample=document.querySelector('[data-example="varied.pcap"]');
+            const opener=document.getElementById("pick");
+            if (closeMode==="inert-opener") opener.inert=true;
+            window.modalCloseFocus=null;
+            dialog.addEventListener("close",()=>sample.focus(),{capture:true,once:true});
+            // Installed after the application handler. Observe final focus
+            // after *all* synchronous close handlers, not a timing guess.
+            dialog.addEventListener("close",()=>{
+              window.modalCloseFocus={
+                sample:document.activeElement===sample,
+                closed:!dialog.open,
+                cleared:document.getElementById(id+"-body").rows.length===0,
+              };
+            },{once:true});
+          },{id,closeMode});
+          if (closeMode==="native-close") await page.locator("#"+id).evaluate(dialog=>dialog.close());
+          else await page.keyboard.press("Escape");
+          await page.waitForFunction(()=>window.modalCloseFocus!==null);
+          assert.deepEqual(await page.evaluate(()=>window.modalCloseFocus),{sample:true,closed:true,cleared:true},id+" "+closeMode);
+          await page.locator("#pick").evaluate(el=>el.inert=false);
+          // Do not refocus with locator.press: only the currently focused
+          // control can receive the real keyboard activation.
+          await page.keyboard.press("Enter");
+          await ready(page,531);
+          await page.waitForFunction(()=>document.getElementById("displayed").textContent==="531 of 531 displayed"
+            && document.querySelector("#grid.summary #rows .r .c")?.textContent==="1");
+          assert.equal(await page.textContent("#capture-name"),"varied.pcap");
+          assert.ok(await page.isHidden("#welcome"));
+          await page.click("#close");
+          await page.waitForFunction(()=>!document.getElementById("capture-name").textContent);
+        }
+        // Ordinary explicit Close still returns focus and clears the worker.
+        const pending=page.waitForEvent("filechooser");
+        await page.locator("#pick").press("Enter");
+        await (await pending).setFiles(file);
+        await page.waitForSelector("#"+id+"-body tr");
+        await page.locator("#"+id+"-close").press("Enter");
+        await page.waitForSelector("#"+id,{state:"hidden"});
+        assert.equal(await page.evaluate(()=>document.activeElement.id),"pick");
+        assert.equal(await page.locator("#"+id+"-body tr").count(),0);
+      }
       for (const [source,frames] of [[pcap,16],[pcapng,13]]) {
         for (const [name,encode] of [["plain",b=>b],["gzip",gzipSync],["lz4",lz4],["zstd",zstdCompressSync]]) {
           const file=upload("not-"+name+".log",encode(source));
