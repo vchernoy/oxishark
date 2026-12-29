@@ -1395,6 +1395,16 @@ function inputStatus(message, error = false) {
   $("input-status").className = error ? "err" : "";
 }
 
+// A native file dialog can outlive a capture's worker initialization. Keep
+// its originating chooser visible even before a file input emits change.
+function retainInputChooser() {
+  inputChooserRetained = true;
+  if (document.body.classList.contains("viewer")) {
+    document.body.classList.add("choosing");
+    $("open-more").setAttribute("aria-expanded", "true");
+  }
+}
+
 function cancelInput() {
   inputRequest++;
   inputPending = false;
@@ -1407,7 +1417,7 @@ async function selectFiles(files, opener) {
   const current = () => id === inputRequest;
   const keep = $("keep").checked;
   inputPending = true;
-  inputChooserRetained = true;
+  retainInputChooser();
   inputStatus("Checking file headers…");
   const choice = await classifySelection(files, current);
   if (!current() || !choice) return;
@@ -1614,26 +1624,57 @@ document.addEventListener("keydown", ev => {
     $("pick").focus();
   }
 });
-let pickOpener = $("pick");
-function pick(event) {
+let pickOpener = $("pick"), pickRequest = null, folderRequest = null;
+function nativePickerStarted() {
   cancelInput();
+  retainInputChooser();
+  return inputRequest;
+}
+function nativePickerCanceled(request, opener) {
+  if (request !== inputRequest) return; // a newer choice or dismissal won
+  retainInputChooser();
+  inputStatus("");
+  if (opener?.getClientRects().length && !$("logs").open && !$("eve").open)
+    opener.focus({ preventScroll: true });
+}
+function pick(event) {
+  pickRequest = nativePickerStarted();
   pickOpener = event.currentTarget;
   $("file").value = "";
   $("file").click();
 }
 $("pick").addEventListener("click", pick);
 $("recover").addEventListener("click", pick);
+$("file").addEventListener("cancel", () => {
+  nativePickerCanceled(pickRequest, pickOpener);
+  pickRequest = null;
+  pickOpener = $("pick");
+});
 const folder = $("input-folder");
 if ("webkitdirectory" in folder) {
   $("open-folder").hidden = $("folder-help").hidden = false;
   $("open-folder").addEventListener("click", () => {
-    cancelInput();
+    folderRequest = nativePickerStarted();
     folder.value = "";
     folder.click();
   });
+  folder.addEventListener("cancel", () => {
+    nativePickerCanceled(folderRequest, $("open-folder"));
+    folderRequest = null;
+  });
   folder.addEventListener("change", () => {
+    const request = folderRequest;
+    folderRequest = null;
+    if (request !== null && request !== inputRequest) {
+      folder.value = "";
+      return;
+    }
+    if (!folder.files.length) {
+      nativePickerCanceled(request, $("open-folder"));
+      return;
+    }
     cancelInput();
-    inputChooserRetained = true;
+    retainInputChooser();
     eve.close();
     // The existing folder reader validates count, aggregate size and nested
     // paths before reading files. It snapshots before the input is reset.
@@ -1663,7 +1704,7 @@ zone.addEventListener("drop", ev => {
   for (let i = 0; i < Math.min(items?.length ?? 0, MAX_LOG_FILES); i++) {
     if (items[i]?.webkitGetAsEntry?.()?.isDirectory) {
       cancelInput();
-      inputChooserRetained = true;
+      retainInputChooser();
       inputStatus("Drop files, not folders. Use Open Zeek folder when available.", true);
       return;
     }
@@ -1672,9 +1713,14 @@ zone.addEventListener("drop", ev => {
 });
 
 $("file").addEventListener("change", (ev) => {
-  if (ev.target.files.length) void selectFiles(ev.target.files, pickOpener);
-  ev.target.value = "";
+  const request = pickRequest, opener = pickOpener;
+  pickRequest = null;
   pickOpener = $("pick");
+  if (request === null || request === inputRequest) {
+    if (ev.target.files.length) void selectFiles(ev.target.files, opener);
+    else nativePickerCanceled(request, opener);
+  }
+  ev.target.value = "";
 });
 
 let exerciseJump = null;

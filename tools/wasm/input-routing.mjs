@@ -1,6 +1,7 @@
 // Unified picker/drop behavior, using the actual bundled worker, on hosted and standalone HTML.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { gzipSync, zstdCompressSync } from "node:zlib";
@@ -44,8 +45,7 @@ export async function checkInputRouting(browser, base, root) {
       }
       // Real capture worker opened event held at the UI edge: newer invalid
       // choice and log modal must survive the older capture's late completion.
-      for (const kind of ["invalid", "logs", "eve"]) {
-        await page.evaluate(()=>{
+      const holdOpened = () => page.evaluate(()=>{
           const descriptor=Object.getOwnPropertyDescriptor(Worker.prototype,"onmessage");
           Object.defineProperty(Worker.prototype,"onmessage",{
             ...descriptor,
@@ -62,6 +62,8 @@ export async function checkInputRouting(browser, base, root) {
             },
           });
         });
+      for (const kind of ["invalid", "logs", "eve"]) {
+        await holdOpened();
         await choose(page,[upload("slow-capture",pcap)]);
         await page.waitForFunction(()=>typeof window.releaseOpened==="function");
         if (kind==="invalid") {
@@ -91,6 +93,58 @@ export async function checkInputRouting(browser, base, root) {
         await page.waitForSelector("#welcome",{state:"visible"});
         await page.waitForFunction(()=>!document.getElementById("capture-name").textContent);
       }
+      // Native chooser launch precedes its change/cancel event. If a
+      // capture completes in that window, the origin must still be visible.
+      const folderPath=mkdtempSync(join(tmpdir(),"oxishark-routing-folder-"));
+      writeFileSync(join(folderPath,"dns.log"),log("dns").buffer);
+      try {
+        const testNative = async (picker,input,choice) => {
+          await holdOpened();
+          await choose(page,[upload("slow-capture",pcap)]);
+          await page.waitForFunction(()=>typeof window.releaseOpened==="function");
+          const pending=page.waitForEvent("filechooser");
+          await page.locator(picker).click();
+          const chooser=await pending;
+          // Deliberately finish the real worker before providing any file.
+          await page.evaluate(()=>window.releaseOpened());
+          await ready(page,16);
+          assert.ok(await page.isVisible("#welcome"));
+          assert.ok(await page.isVisible(picker));
+          if(choice===null) {
+            // Playwright cannot dismiss the intercepted OS chooser itself;
+            // deliver the actual cancel event to exercise its page handler.
+            await page.locator(input).dispatchEvent("cancel");
+            assert.ok(await page.isVisible(picker));
+            assert.equal(await page.evaluate(()=>document.activeElement.id),picker.slice(1));
+            assert.equal(await page.textContent("#input-status"),"");
+          } else {
+            await chooser.setFiles(choice);
+            if(picker==="#pick"&&choice[0]?.name==="invalid") {
+              await page.waitForFunction(()=>document.getElementById("input-status").textContent.includes("Unrecognized"));
+              assert.ok(await page.isVisible("#input-status"));
+              assert.ok(await page.isVisible("#pick"));
+            } else {
+              await page.waitForSelector("#logs-body tr");
+              await page.keyboard.press("Escape");
+              await page.waitForSelector("#logs",{state:"hidden"});
+              assert.ok(await page.isVisible(picker));
+              assert.equal(await page.evaluate(()=>document.activeElement.id),picker.slice(1));
+            }
+          }
+          await page.keyboard.press("Escape");
+          await page.waitForSelector("#welcome",{state:"hidden"});
+          await page.click("#close");
+          await page.waitForSelector("#welcome",{state:"visible"});
+          await page.waitForFunction(()=>!document.getElementById("capture-name").textContent);
+        };
+        await testNative("#pick","#file",[upload("invalid","not a capture")]);
+        await testNative("#pick","#file",[log("dns")]);
+        await testNative("#pick","#file",null);
+        if(await page.isVisible("#open-folder")) {
+          await testNative("#open-folder","#input-folder",folderPath);
+          await testNative("#open-folder","#input-folder",null);
+        }
+      } finally {rmSync(folderPath,{recursive:true,force:true});}
       // Keep the existing capture through routing errors and both local log viewers.
       await choose(page,[upload("renamed-capture",pcap)]);
       await ready(page,16);
