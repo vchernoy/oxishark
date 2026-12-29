@@ -8,7 +8,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { cli, cliHierarchy, cliIo, cliTable, pageTable, words } from "./stats-helpers.mjs";
 import { serve } from "./serve.mjs";
@@ -37,10 +37,21 @@ function same(tag, got, want) {
   fail(`${tag}: page ${g.length} rows, CLI ${want.length}; first difference at row ${i}`, JSON.stringify([g[i], want[i]]));
 }
 
+// A picker change now sniffs file headers asynchronously, leaving the previous
+// capture visible until routing finishes. Wait for the requested capture, not
+// merely the previous capture's successful status.
+const captureReady = name => document.getElementById("capture-name").textContent === name
+  && !document.getElementById("input-status").textContent
+  && /frames (parsed|restored)|error/.test(document.getElementById("status").textContent);
+
+async function openCapture(page, file) {
+  await page.setInputFiles("#file", file);
+  await page.waitForFunction(captureReady, basename(file), { timeout: 60000 });
+}
+
 async function checkFile(page, file) {
   const name = file.split("/").pop();
-  await page.setInputFiles("#file", file);
-  await page.waitForFunction(() => /frames (parsed|restored)|error/.test(document.getElementById("status").textContent), null, { timeout: 60000 });
+  await openCapture(page, file);
   let n = 0;
   for (const filter of filtersFor(files.indexOf(file))) {
     for (const [tab, what] of [["conversations", "conv"], ["endpoints", "endpoints"]]) {
@@ -69,8 +80,7 @@ async function checkFile(page, file) {
 /** A click on a row sets the filter and shows the packets; sorting and cancel work. */
 async function checkInteraction(page, file) {
   await page.click("#tab-packets");
-  await page.setInputFiles("#file", file);
-  await page.waitForFunction(() => /frames (parsed|restored)|error/.test(document.getElementById("status").textContent), null, { timeout: 60000 });
+  await openCapture(page, file);
   await page.fill("#filter", "");
   await pageTable(page, "conversations", { type: "tcp", filter: "" });
   const first = await page.$eval("#stats-table tbody tr", (r) => r.dataset.filter);
@@ -95,6 +105,47 @@ async function checkInteraction(page, file) {
   await page.click("#tab-packets");
   assert.equal(await page.$eval("#stats", (e) => e.hidden), true);
   console.log(`[${browserName}] sorting and tab switching ok`);
+}
+
+/** A delayed header read must not satisfy readiness using the previous capture's status. */
+async function checkCaptureReadiness(browser) {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  page.on("pageerror", e => fail("page error", String(e)));
+  try {
+    await page.goto(base);
+    await openCapture(page, join(root, "corpus/synthetic/vlan.pcap"));
+    await page.evaluate(() => {
+      const original = File.prototype.slice;
+      File.prototype.slice = function(start, end) {
+        if (this.name !== "tcp_http.pcap" || start !== 0) return original.call(this, start, end);
+        const blob = original.call(this, start, end);
+        return { arrayBuffer: () => new Promise(resolve => {
+          window.releaseStatsRead = () => blob.arrayBuffer().then(resolve);
+          File.prototype.slice = original;
+        }) };
+      };
+    });
+    const file = join(root, "corpus/synthetic/tcp_http.pcap");
+    let completed = false;
+    const opening = openCapture(page, file).then(() => { completed = true; });
+    await page.waitForFunction(() => typeof window.releaseStatsRead === "function");
+    // The old wait predicate is already true, but it describes vlan.pcap.
+    assert.match(await page.textContent("#status"), /frames (parsed|restored)/);
+    assert.equal(await page.textContent("#capture-name"), "vlan.pcap");
+    assert.equal(await page.evaluate(captureReady, "tcp_http.pcap"), false);
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal(completed, false, "accepted the previous capture while routing was pending");
+    await page.evaluate(() => window.releaseStatsRead().then(() => undefined));
+    await opening;
+    assert.equal(await page.textContent("#capture-name"), "tcp_http.pcap");
+    const rows = await pageTable(page, "conversations", { type: "tcp", filter: "" });
+    const want = cliTable(file, "conv", "tcp", "");
+    assert.ok(want.length);
+    assert.deepEqual(rows.map(words), want);
+    console.log(`[${browserName}] async capture readiness: old status rejected; ${want.length} TCP conversation rows equal`);
+  } finally {
+    await page.close();
+  }
 }
 
 /** Resize notifications must not redraw the chart or table synchronously inside observer delivery. */
@@ -122,8 +173,7 @@ async function checkChartResize(browser, url) {
   });
   try {
     await page.goto(url);
-    await page.setInputFiles("#file", join(root, "web/examples/varied.pcap"));
-    await page.waitForFunction(() => /frames (parsed|restored)/.test(document.getElementById("status").textContent));
+    await openCapture(page, join(root, "web/examples/varied.pcap"));
     const rows = await pageTable(page, "io", { interval: "0.1", filter: "udp" });
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     await page.press("#io-index", "ArrowRight");
@@ -162,8 +212,7 @@ async function checkPhone(browser, file) {
   page.on("pageerror", (e) => fail("page error", String(e)));
   try {
     await page.goto(base);
-    await page.setInputFiles("#file", file);
-    await page.waitForFunction(() => /frames (parsed|restored)|error/.test(document.getElementById("status").textContent), null, { timeout: 60000 });
+    await openCapture(page, file);
     for (const [tab, type] of [["conversations", "tcp"], ["endpoints", "ip"], ["protocols", "ip"], ["io", "ip"]]) {
       await pageTable(page, tab, { type, interval: "0.1", filter: "" });
       const m = await page.evaluate(() => {
@@ -194,7 +243,7 @@ try {
   await page.goto(base);
   for (const f of files) await checkFile(page, f);
   await checkInteraction(page, join(root, "corpus/synthetic/tcp_http.pcap"));
-  await page.setInputFiles("#file", join(root, "web/examples/varied.pcap"));
+  await openCapture(page, join(root, "web/examples/varied.pcap"));
   await page.waitForFunction(() => document.querySelector("#displayed").textContent.includes("531"));
   await page.fill("#filter", "udp");
   await page.press("#filter", "Escape");
@@ -220,6 +269,7 @@ try {
   assert.ok(await page.isHidden("#reset-range"));
   await page.close();
   await checkPhone(browser, join(root, "web/examples/varied.pcap"));
+  await checkCaptureReadiness(browser);
   await checkChartResize(browser, base);
   await checkChartResize(browser, pathToFileURL(join(root, "web/pkg/oxishark.html")).href);
 } finally {
