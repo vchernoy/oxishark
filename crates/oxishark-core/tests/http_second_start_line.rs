@@ -118,3 +118,36 @@ fn a_chunk_size_line_that_is_not_there_yet_is_no_chunked_body() {
         );
     }
 }
+
+/// A `304` first start line followed by a `200` with its own `Transfer-Encoding: chunked`: the
+/// reassembly still did not wait for chunks, so cuts before the first newline give no empty
+/// object (#1151, observed on 4.2.2, 4.4.19, 4.6.4 and 4.6.10).
+#[test]
+fn own_chunked_coding_after_304_without_chunk_size_line_gives_no_empty_object() {
+    let head = [NM, CL4, OK, CHUNKED, b"\r\n"].concat();
+    let one = [head.as_slice(), b"2"].concat();
+    let two = [head.as_slice(), b"2\r"].concat();
+    let whole = [head.as_slice(), b"2\r\nab\r\n0\r\n\r\n"].concat();
+    for compat in [Compat::V42, Compat::V44, Compat::V46Early, Compat::V46] {
+        assert_eq!(
+            bodies(compat, &[&head, b"2\r\nab\r\n0\r\n\r\n", NEXT]),
+            [b"2\r\nab\r\n0\r\n\r\n".to_vec()],
+            "{compat:?}"
+        );
+        assert_eq!(
+            bodies(compat, &[&one, b"\r\nab\r\n0\r\n\r\n", NEXT]),
+            [b"ab\r\n0\r\n\r\n".to_vec()],
+            "{compat:?}"
+        );
+        assert_eq!(
+            bodies(compat, &[&two, b"\nab\r\n0\r\n\r\n", NEXT]),
+            Vec::<Vec<u8>>::new(),
+            "{compat:?}"
+        );
+        assert_eq!(
+            bodies(compat, &[&whole, NEXT]),
+            [b"ab".to_vec()],
+            "{compat:?}"
+        );
+    }
+}

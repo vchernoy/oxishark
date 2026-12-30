@@ -1010,6 +1010,14 @@ impl OpenLine {
     }
 }
 
+/// Whether `d` starts with a status line that carries no body (1xx, 204, 304, or a reply to HEAD
+/// or CONNECT), so reassembly does not wait for a body even if a later start line asks for chunks.
+pub(crate) fn starts_no_body(d: &[u8], reply: Reply) -> bool {
+    line(d, 0)
+        .and_then(|(first, _)| status_code(first))
+        .is_some_and(|code| reply.no_body(code) || code.is_some_and(no_body))
+}
+
 /// What the reassembly waits for in the message whose first line is at `start`, and where its
 /// body starts. Observed on 4.2.2 (#853, #88): only the first line says what kind of message it
 /// is; every line up to the blank one is a header line, so a line with no colon or a second start
