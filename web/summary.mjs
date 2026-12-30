@@ -3,6 +3,9 @@ export const headings = ["No.", "Time", "Source", "Destination", "Protocol", "Le
 export const sizes = [80, 146, 194, 194, 100, 80, 340];
 
 const types = new Map([[1, "A"], [2, "NS"], [5, "CNAME"], [12, "PTR"], [15, "MX"], [16, "TXT"], [28, "AAAA"], [33, "SRV"]]);
+// The response codes in the words of the CLI's Info column (crates/oxishark-core/src/info/dns.rs).
+const rcodes = ["", "Format error", "Server failure", "No such name", "Not implemented", "Refused", "Name exists",
+  "RRset exists", "RRset does not exist", "Not authoritative", "Name out of zone", "DSO-Type not implemented"];
 const flags = ["FIN", "SYN", "RST", "PSH", "ACK", "URG", "ECE", "CWR", "NS"];
 const dash = "—";
 
@@ -58,13 +61,22 @@ export function signedTime(delta) {
 // Without the "Resolve names" setting (names-ui.mjs) every value is shown as it is.
 const NUMERIC = { mac: () => undefined, host: () => undefined, port: (_, value) => value };
 
+/** A DNS message: what was asked, and first the error if the answer has one (#1244). */
+function dns(get) {
+  // One frame can hold several messages: their flags are joined with "|".
+  const answers = (get("dns.flags") || "").split("|").map(Number).filter((f) => f & 0x8000);
+  const errors = new Set(answers.map((f) => f & 15).filter(Boolean).map((code) => rcodes[code] || `Unknown error (${code})`));
+  const type = get("dns.qry.type");
+  const question = [types.get(Number(type)) || type, get("dns.qry.name")].filter(Boolean).join(" ");
+  if (errors.size) return [...errors, question].filter(Boolean).join(" · ");
+  return get("dns.qry.name") ? (answers.length ? "Response " : "") + question : "";
+}
+
 function info(get, names) {
   if (get("http.response.code")) return "HTTP " + get("http.response.code");
   if (get("http.request.method")) return [get("http.request.method"), get("http.request.uri")].join(" ").trim();
-  if (get("dns.qry.name")) {
-    const type = get("dns.qry.type");
-    return [Number(get("dns.flags")) & 0x8000 ? "Response" : "", types.get(Number(type)) || type, get("dns.qry.name")].filter(Boolean).join(" ");
-  }
+  const message = dns(get);
+  if (message) return message;
   if (get("arp.opcode")) return [get("arp.src.proto_ipv4"), get("arp.dst.proto_ipv4")].filter(Boolean).join(" → ");
   for (const p of ["icmp", "icmpv6"]) if (get(p + ".type")) return "Type " + get(p + ".type");
   for (const p of ["tcp", "udp"]) {
@@ -83,7 +95,9 @@ export function summary(cells, field, first, digits, { proto, warning, names = N
   const each = (v, find) => (v ? v.split("|").map((x) => find(x) || x).join("|") : v);
   const host = (name) => each(get(name), names.host);
   const mac = (name) => each(get(name), names.mac);
-  const protocol = get("ntp.flags") ? "NTP" : proto || (get("ipv6.src") ? "IPv6" : get("ip.src") ? "IPv4" : dash);
+  // HTTP over UDP is SSDP (#1243). NTP and SSDP rows keep the UDP color and chip.
+  const ssdp = proto === "UDP" && (get("http.request.method") || get("http.response.code"));
+  const protocol = get("ntp.flags") ? "NTP" : ssdp ? "SSDP" : proto || (get("ipv6.src") ? "IPv6" : get("ip.src") ? "IPv4" : dash);
   return [
     get("frame.number"),
     reference ? referenceTime(cells.timed ? get("frame.time_epoch") : "", reference.ns, reference.offset)

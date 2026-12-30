@@ -555,9 +555,10 @@ one of the top-level `||` operands of the box, so typing by hand keeps working a
 - **Decision: exact-color filters, not plain protocol filters.** A plain `tcp` filter would also list HTTP, DNS-over-TCP
   and warning rows, which have other colors. The filters in `web/legend.mjs` follow the precedence of the row color
   (`classify`): a warning (`tcp.analysis.flags || frame.cap_len < frame.len`) wins over any protocol, then ARP, ICMP
-  (`icmp.type || icmpv6.type`), DNS (`dns.id`), HTTP (`http.request.method || http.response.code`), TCP (`tcp.srcport`),
-  UDP (`udp.srcport`). They test the same fields the table cells show, not protocol names (`http` also matches frames
-  without a request line or status code). Each filter is parenthesized, so `||` composes them.
+  (`icmp.type || icmpv6.type`), DNS (`dns.id`), HTTP (`tcp.srcport && (http.request.method || http.response.code)`),
+  TCP (`tcp.srcport`), UDP (`udp.srcport`). They test the same fields the table cells show, not protocol names (`http`
+  also matches frames without a request line or status code). Each filter is parenthesized, so `||` composes them.
+  SSDP fills the HTTP fields over UDP: such a row has the UDP color and chip, and its Protocol column says SSDP.
 - **The warning chip works.** `tcp.analysis.flags || frame.cap_len < frame.len` compares two fields; the CLI, the Wasm
   filter and tshark agree on it (`tools/oracle/filters.py` runs every chip filter against tshark on the synthetic and
   loopback corpora), so no filter-language gap was found.
@@ -620,6 +621,7 @@ on/off, move up/down, delete) and lets you edit them. `tshark` itself has no suc
 Open **View → Columns** to switch layouts. **Summary** shows the frame number, time since the first captured
 frame (even after filtering), source, destination, protocol, wire length and a short description. Hover over a length
 to see captured bytes. A dash marks unavailable data. Summary exports the complete raw table with epoch time.
+A DNS answer with an error starts its description with the response code (`No such name · A wwww.example.com`).
 
 On a screen up to 620 px wide (a phone), Summary draws each frame on two lines: number, time, protocol and
 source → destination on the first, the description on the second, so the table needs no sideways scroll. Length

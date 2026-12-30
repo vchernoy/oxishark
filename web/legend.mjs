@@ -8,7 +8,8 @@
 // rows, which have other colors. The filters mirror the precedence of `classify`: a warning wins over
 // any protocol, then ARP, ICMP (icmp or icmpv6), DNS, HTTP, TCP, UDP. Each filter tests the same
 // fields the table cells show (arp.opcode, icmp.type, ...), not the protocol name, because `http`
-// also matches frames without a request line or a status code.
+// also matches frames without a request line or a status code. HTTP needs a TCP port: over UDP the same
+// fields are SSDP (#1243), which keeps the UDP color and chip and is named in the Protocol column.
 
 /** Truncated by the capture, or flagged by TCP analysis (the Warning color, first in precedence). */
 export const WARNING = "tcp.analysis.flags || frame.cap_len < frame.len";
@@ -18,7 +19,7 @@ const PROTOCOLS = [
   ["ARP", "arp.opcode"],
   ["ICMP", "icmp.type || icmpv6.type"],
   ["DNS", "dns.id"],
-  ["HTTP", "http.request.method || http.response.code"],
+  ["HTTP", "tcp.srcport && (http.request.method || http.response.code)"],
   ["TCP", "tcp.srcport"],
   ["UDP", "udp.srcport"],
 ];
@@ -45,7 +46,7 @@ export function classify(cells, field) {
   const proto = has("arp.opcode") ? "ARP"
     : has("icmp.type") || has("icmpv6.type") ? "ICMP"
     : has("dns.id") ? "DNS"
-    : has("http.request.method") || has("http.response.code") ? "HTTP"
+    : has("tcp.srcport") && (has("http.request.method") || has("http.response.code")) ? "HTTP"
     : has("tcp.srcport") ? "TCP"
     : has("udp.srcport") ? "UDP" : "";
   const warning = Boolean(has("tcp.analysis.flags")) ||
