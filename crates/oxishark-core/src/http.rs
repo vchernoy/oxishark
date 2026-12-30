@@ -890,9 +890,18 @@ pub(crate) enum Coding {
     Other,
 }
 
+/// Strips HTTP optional whitespace (SP and HTAB only, not form feed `\x0c`, #1110).
+pub(crate) fn trim_ows_start(value: &[u8]) -> &[u8] {
+    let lead = value
+        .iter()
+        .take_while(|&&c| c == b' ' || c == b'\t')
+        .count();
+    value.get(lead..).unwrap_or(&[])
+}
+
 impl Coding {
     pub(crate) fn of(value: &[u8]) -> Self {
-        let chunked = |item: &[u8]| item.trim_ascii_start().starts_with(b"chunked");
+        let chunked = |item: &[u8]| trim_ows_start(item).starts_with(b"chunked");
         if value.split(|&c| c == b',').any(chunked) {
             Self::Chunked
         } else {
@@ -904,7 +913,7 @@ impl Coding {
 /// Whether the reassembly waits for chunks after this `Transfer-Encoding` value: it starts with
 /// `chunked`, in any case.
 fn awaits_chunks(value: &[u8]) -> bool {
-    let value = value.trim_ascii_start();
+    let value = trim_ows_start(value);
     value
         .get(..7)
         .is_some_and(|v| v.eq_ignore_ascii_case(b"chunked"))
