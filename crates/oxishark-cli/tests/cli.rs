@@ -714,6 +714,33 @@ fn shell_completion() {
     }));
 }
 
+/// `tools/oracle/reports.py` compares the types of the glossary with tshark. The fields without a
+/// value in it are those that the filters refuse in a comparison (#1108).
+#[test]
+fn filters_and_glossary_agree_on_the_fields_without_a_value() {
+    use oxishark_filter::registry::{FieldDef, fields, lookup};
+    let (_, glossary, _) = run(&["-G", "fields"], &[]);
+    let types: std::collections::HashMap<&str, &str> = glossary
+        .lines()
+        .filter_map(|row| {
+            let cells: Vec<_> = row.split('\t').collect();
+            (cells[0] == "F").then(|| (cells[2], cells[3]))
+        })
+        .collect();
+    let mut refused = 0;
+    for def in fields() {
+        let Some(&ty) = types.get(def.name) else {
+            continue;
+        };
+        // Bytes from 4.6 on, and no value before.
+        let none = ty == "FT_NONE" || def.name == "tls.handshake.verify_data";
+        assert_eq!(def.has_no_value(), none, "{} {ty}", def.name);
+        refused += usize::from(none);
+    }
+    assert!(refused > 100, "{refused}");
+    assert!(lookup("icmp.no_resp").is_some_and(FieldDef::has_no_value));
+}
+
 #[cfg(unix)]
 const BASH_PROBE: &str = r#"
             eval "$(oxishark --completions bash)" || exit 1

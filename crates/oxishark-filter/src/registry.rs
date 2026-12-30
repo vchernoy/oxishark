@@ -15,8 +15,11 @@ pub(crate) enum Source {
     /// All values the dissector recorded under this name.
     Direct(&'static str),
     /// A field that only says "this was found" (tshark's `FT_NONE`, such as the TCP analysis
-    /// flags): one true value per frame that has the field.
+    /// flags): one true value per frame that has the field. A filter can only ask whether it is
+    /// there (#1108).
     Present(&'static str),
+    /// A Boolean field that is true wherever it stands: `== 1` and `== 0` are allowed.
+    True(&'static str),
     /// Values of several dissector fields, in order (`ip.addr` = `ip.src` then `ip.dst`).
     Union(&'static [&'static str]),
     /// `(value of base & mask) >> shift`, one value per value of `base`. A [`FieldType::Bool`]
@@ -51,13 +54,22 @@ impl FieldDef {
         matches!(self.source, Source::Bits(..) | Source::DnsBits { .. })
     }
 
+    /// Whether the field only says that something is there (tshark's `FT_NONE`): a filter can use
+    /// its name alone and cannot compare it.
+    #[must_use]
+    pub fn has_no_value(&self) -> bool {
+        matches!(self.source, Source::Present(_))
+    }
+
     /// Calls `f` with each dissector field name [`FieldDef::values`] reads (none for the frame
     /// number): a view of a frame that holds every value of all of them gives the same values as
     /// the whole frame.
     pub fn each_dependency(&self, mut f: impl FnMut(&'static str)) {
         match self.source {
             Source::FrameNumber => {}
-            Source::Direct(n) | Source::Present(n) | Source::Bits(n, _, _) => f(n),
+            Source::Direct(n) | Source::Present(n) | Source::True(n) | Source::Bits(n, _, _) => {
+                f(n);
+            }
             Source::Union(names) => names.iter().for_each(|n| f(n)),
             Source::DnsBits { .. } => {
                 for n in ["dns.flags", "udp.srcport", "udp.dstport"] {
@@ -87,7 +99,9 @@ impl FieldDef {
         match self.source {
             Source::FrameNumber => f(Val::Uint(frame_number)),
             Source::Direct(n) => direct(n, f),
-            Source::Present(n) => fields.get_all(n).next().is_some() && f(Val::Bool(true)),
+            Source::Present(n) | Source::True(n) => {
+                fields.get_all(n).next().is_some() && f(Val::Bool(true))
+            }
             Source::Union(names) => names.iter().any(|n| direct(n, f)),
             Source::Bits(base, mask, shift) => any_bits(ty, fields, base, mask, shift, 0, false, f),
             Source::DnsBits {
@@ -105,7 +119,7 @@ impl FieldDef {
         match self.source {
             Source::FrameNumber => vec![Value::Uint(frame_number)],
             Source::Direct(n) => direct(self.ty, n, fields),
-            Source::Present(n) => fields
+            Source::Present(n) | Source::True(n) => fields
                 .get_all(n)
                 .next()
                 .map(|_| vec![Value::Bool(true)])
@@ -3512,17 +3526,17 @@ static FIELDS: &[FieldDef] = &[
     FieldDef {
         name: "arp.isgratuitous",
         ty: FieldType::Bool,
-        source: Source::Present("arp.isgratuitous"),
+        source: Source::True("arp.isgratuitous"),
     },
     FieldDef {
         name: "arp.isprobe",
         ty: FieldType::Bool,
-        source: Source::Present("arp.isprobe"),
+        source: Source::True("arp.isprobe"),
     },
     FieldDef {
         name: "arp.isannouncement",
         ty: FieldType::Bool,
-        source: Source::Present("arp.isannouncement"),
+        source: Source::True("arp.isannouncement"),
     },
     FieldDef {
         name: "ip.version",
@@ -5567,7 +5581,7 @@ static FIELDS: &[FieldDef] = &[
     FieldDef {
         name: "dns.retransmission",
         ty: FieldType::Bool,
-        source: Source::Present("dns.retransmission"),
+        source: Source::True("dns.retransmission"),
     },
     FieldDef {
         name: "dns.retransmit_request_in",
@@ -5861,6 +5875,8 @@ fn complete_fields(
 ) {
     for field in defs {
         let (kind, ops) = match field.ty {
+            // Only the name alone is a test.
+            _ if field.has_no_value() => ("presence", ""),
             FieldType::Int8 => ("integer", "== != < <= > >= in"),
             FieldType::Uint(_) => ("integer", "== != < <= > >= in &"),
             FieldType::Bool => ("boolean", "== !="),
@@ -5888,7 +5904,10 @@ mod tests {
             );
             let names: Vec<&str> = match f.source {
                 Source::FrameNumber => vec![],
-                Source::Direct(n) | Source::Present(n) | Source::Bits(n, _, _) => vec![n],
+                Source::Direct(n)
+                | Source::Present(n)
+                | Source::True(n)
+                | Source::Bits(n, _, _) => vec![n],
                 Source::DnsBits { .. } => vec!["dns.flags"],
                 Source::Union(l) => l.to_vec(),
             };

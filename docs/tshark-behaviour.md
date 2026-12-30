@@ -2162,6 +2162,12 @@ dissected frame; `-Y` runs an optimized evaluator that must give the same answer
   is present and no value equals". For a field with several values (`ip.addr`, repeats in nested ICMP packets) `==`
   is "any equals" and `!=` is "all differ". tshark versions may differ on an absent field, so the oracle's random
   expressions use `!=` only together with a presence check.
+- **A field without a value** (`FT_NONE`: `tcp.analysis.retransmission` and the other flags of the TCP analysis, `icmp.no_resp`,
+  `tls.resumed`, the `*_element` items of certificates) can only stand alone. With `==`, `!=`, `<`, `in`, `contains` or `matches`
+  tshark refuses the filter, "(type=Label) cannot participate in == comparison", with exit status 4, also for `== 0` and on the right
+  side of a Boolean field (4.2.2, 4.4.19, 4.6.4 and 4.6.10, #1108). oxishark refuses the same 126 fields; `arp.isgratuitous`,
+  `arp.isprobe`, `arp.isannouncement` and `dns.retransmission` are Boolean fields and can be compared.
+  `tls.handshake.verify_data` holds bytes from 4.6 on, and comparing them is not supported yet.
 - **A bare field** (`dns.a`) is true if the frame has it; **a bare boolean sub-field** (`tcp.flags.syn`) exists on every
   TCP frame (`tcp.flags.syn == 1` tests the value); **a bare protocol** (`dns`) is true if the protocol was
   dissected. On 4.2.2, 4.4.19 and 4.6.10, varying captured payload lengths after Ethernet,

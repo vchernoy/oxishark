@@ -67,6 +67,11 @@ fn completion_names_are_presence_tests() {
         assert!(json.contains(&format!(r#"["{name}","#)));
         assert!(session::parse_filter(name).is_ok(), "{name}");
     }
+    // A field without a value has no operators, and the app writes no comparison with it (#1108).
+    assert!(json.contains(r#"["tcp.analysis.retransmission","presence",""]"#));
+    assert!(session::parse_filter("tcp.analysis.retransmission == 1").is_err());
+    assert!(json.contains(r#"["arp.isgratuitous","boolean","== !="]"#));
+    assert!(session::parse_filter("arp.isgratuitous == 1").is_ok());
 }
 
 /// Appends `s` as a JSON string literal.
