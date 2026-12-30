@@ -41,8 +41,8 @@ The check also runs in the existing CI change-detection job and inventories all
 PR-triggered workflows. Whenever a runner job or matrix variant is added,
 assign it to a lane and update the expected inventory deliberately. If the
 Release planner changes, reassess the release-only exclusions. The current
-38 possible jobs per PR map to lanes as 10, 9, 10, and 9; six PRs touching all five
-workflows yield at most 60 jobs in any lane even before accounting for dependencies.
+42 possible jobs per PR map to lanes as 11, 10, 11, and 10; six PRs touching all five
+workflows yield at most 66 jobs in any lane even before accounting for dependencies.
 
 After rollout, use the Actions job list to verify that multiple Dependabot PRs
 run at most four covered jobs concurrently, queued checks eventually finish on
@@ -103,8 +103,26 @@ screenshots. Stable artifact names are replaced only within the same exact-run
 rerun. Intermediate artifacts expire after three days. Release continues to
 locate the standalone in a successful push-to-main CI for its exact commit.
 
-The TShark oracle is unchanged. This is a coverage-preserving structural Phase 1
-change, not a measured performance result. Compare actual successful hosted
-runs, including setup, downloads, queue time and total runner minutes, before
-claiming a speedup or starting Phase 2. The four Dependabot concurrency groups
-remain repository-wide, including the new jobs; no new runner class or quota.
+The four Dependabot concurrency groups remain repository-wide, including these jobs;
+no new runner class or quota.
+
+## The comparison with tshark in parts (#1201)
+
+`oracle.py` runs the commands of `make oracle` four at a time, which is one per core.
+CI has three jobs (`oracle-part`) that each run a third of them; the job `oracle` keeps
+the check name `tshark comparison` and passes only if all parts passed, or if the change
+needs none. Locally, `python3 tools/ci/oracle.py` runs all of them on one machine.
+
+- **Nothing is left out.** The list is what `make -n oracle` prints, so a command added to
+  the Makefile needs nothing else. A job gets its part from `strategy.job-index` and
+  `strategy.job-total`: the parts are always as many as the jobs. `test_oracle.py` checks
+  that the parts together are the whole recipe, each command once.
+- **The commands do not depend on each other.** Their temporary files have names of their
+  own, and no command reads what another one writes. Only `live.py` (captures on loopback)
+  and `tools/replay/check.py` (measures how soon alerts come) get the machine for
+  themselves, before the others.
+- **The times** in `oracle.py` only decide the order and the part. The output has the time
+  of every command: when the parts drift apart, copy the new times.
+- After a failure the other commands still run; the end of the output lists what failed.
+
+For more or fewer parts change the matrix, and the lanes in `test_dependabot_lanes.py`.
