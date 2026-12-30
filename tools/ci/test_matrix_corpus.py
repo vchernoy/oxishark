@@ -39,8 +39,8 @@ class MatrixCorpusTest(unittest.TestCase):
     def test_clean_preparation(self):
         matrix.prepare(self.root, self.manifest, runner=fixtures)
         report = json.loads(self.manifest.read_text())
-        self.assertEqual(sum(report["generated_counts"].values()), 39)
-        self.assertEqual(report["count"], 42)
+        self.assertEqual(sum(report["generated_counts"].values()), 40)
+        self.assertEqual(report["count"], 43)
         self.assertEqual(report["seeds"], [1, 2])
         for path, digest in report["sha256"].items():
             self.assertEqual(hashlib.sha256((self.root / path).read_bytes()).hexdigest(), digest)
