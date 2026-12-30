@@ -1005,6 +1005,7 @@ fn scan(
             Extent::Complete(_) => true,
             Extent::More(need) => fin && matches!(need, Need::Fin(_)),
         };
+        // (a message that goes on in the next segment is put together without the blank line)
         if tmp.7.read.blank && shown {
             out.http.push((http::MALFORMED, String::new()));
         }

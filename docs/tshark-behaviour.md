@@ -1798,8 +1798,9 @@ dissection, and the node `_ws.malformed` or `_ws.short` stands at the end of the
   packet is short or its quote. An ICMPv6 error that quotes nothing is an exception. A tunnel or GRE header with nothing behind it is
   complete.
 - **HTTP, empty line.** One CRLF in front of a message has an item, also between two messages of a segment and in front of data that
-  starts no message. The byte behind it has to be printable ASCII, and more than that one byte has to follow. In front of a message over
-  several segments the item stands where the message is shown. Behind a lone line feed or two CRLFs tshark sees no message.
+  starts no message. The byte behind it has to be printable ASCII, and more than that one byte has to follow. A message that needs the
+  next segment has none: tshark puts it together from its first line on, without the empty line. Behind a lone line feed or two CRLFs
+  tshark sees no message.
 - **HTTP, two lengths.** A valid `Content-Length` and any `Transfer-Encoding` in one message, in either order. The item belongs to the
   second of the two lines, so a message that is cut behind it has it too.
 - **SSDP.** The same two. A cut datagram is `_ws.short` when nothing or one byte of it was captured, or a first line that ends in CR.
