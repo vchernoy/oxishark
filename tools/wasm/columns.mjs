@@ -502,7 +502,7 @@ async function checkUntimed(browser, base) {
       const cells = [...document.querySelectorAll(selector)];
       return cells.length === 4 && cells.every(cell => cell.textContent !== "");
     }, time);
-    assert.deepEqual(await page.$eval(time, cells => cells.map(c => c.textContent)), ["—", "0.000000", "1.250000", "—"]);
+    assert.deepEqual(await page.$$eval(time, cells => cells.map(c => c.textContent)), ["—", "0.000000", "1.250000", "—"]);
     await page.fill("#filter", "frame.time_epoch");
     await page.waitForFunction(() => document.querySelector("#displayed").textContent === "2 of 4 displayed");
   } finally {
