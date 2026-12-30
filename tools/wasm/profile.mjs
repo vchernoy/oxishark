@@ -1,7 +1,7 @@
 // Portable display profiles (#882). Run from check.mjs against the current Wasm build.
 import assert from "node:assert/strict";
 import { MAX_COLUMNS, TIME_FORMATS } from "../../web/columns.mjs";
-import { encodeProfile, makeWatchCustomChecker, MAX_FILTER_PROFILE_BYTES, MAX_PROFILE_BYTES, stageProfile } from "../../web/profile.mjs";
+import { encodeProfile, makeWatchCustomChecker, MAX_FILTER_PROFILE_BYTES, MAX_PROFILE_BYTES, stageProfile, stageProfileForApply } from "../../web/profile.mjs";
 import { MAX_FILTER, MAX_NAME, MAX_RULES, PALETTE, toWorker } from "../../web/rules.mjs";
 
 // Synthetic metadata: the codec checks exact agreement, not the current release number.
@@ -66,6 +66,7 @@ export function checkProfileCodec() {
   checkWatchRuleSwitchCodec(context, text);
   checkWatchOptionsCodec(context, text);
   checkWatchCustomCodec(context, text);
+  checkEffectiveWatchCodec(context, text);
 }
 
 
@@ -591,8 +592,80 @@ function checkWatchCustomSessions(Session, first, second, source, destination) {
   const fingerprintRule = { rules: 'rule My::Fingerprint {\n log ssl\n where ja3 == "demo"\n group ja3\n above 0\n}\n', lists: [] };
   assert.deepEqual(stageProfile(encodeProfile({ watchCustom: fingerprintRule }, src), dst).sections.watchCustom,
     fingerprintRule);
+  // A source-valid custom-only profile collides with a destination-enabled
+  // example. Conversely a source-valid switch-only profile collides with a
+  // retained custom rule. Both directions must fail before any mutation.
+  const example = { ...watchCustom, rules: customRules.replace("My::Selected_DNS", "Example::DNS::NXDOMAIN_Storm") };
+  const exampleOn = { off: [], on: ["Example::DNS::NXDOMAIN_Storm"] };
+  const defaults = { off: [], on: [] };
+  const customOnly = encodeProfile({ watchCustom: example }, src);
+  const switchesOnly = encodeProfile({ watchRuleSwitches: exampleOn }, src);
+  assert.deepEqual(stageProfile(customOnly, dst).sections, { watchCustom: example });
+  assert.deepEqual(stageProfile(switchesOnly, dst).sections, { watchRuleSwitches: exampleOn });
+  assert.throws(() => stageProfileForApply(customOnly, dst, { watchRuleSwitches: exampleOn }),
+    /Invalid or incomplete profile custom rules/);
+  assert.throws(() => stageProfileForApply(switchesOnly, dst, { watchCustom: example }),
+    /Invalid or incomplete profile custom rules/);
+  assert.deepEqual(stageProfileForApply(customOnly, dst, { watchRuleSwitches: defaults }).sections, { watchCustom: example });
+  assert.deepEqual(stageProfileForApply(switchesOnly, dst, { watchCustom }).sections, { watchRuleSwitches: exampleOn });
+  // A changed destination after preview is not authorized by the older result.
+  assert.throws(() => stageProfileForApply(customOnly, dst, { watchRuleSwitches: exampleOn }),
+    /Invalid or incomplete profile custom rules/);
+  // Full replacement ignores old alert state and still verifies the new pair.
+  assert.deepEqual(stageProfileForApply(portable, dst, {
+    watchRuleSwitches: exampleOn, watchCustom: example,
+  }).sections, selected);
   assert.equal(second.stats_result(), unchanged, "preview and rejected imports changed active statistics");
   assert.deepEqual(Array.from(second.scan(0, second.frames()), i => i + 1), before.frames);
   assert.deepEqual(run(second, pending.sections), expected);
   assert.equal(first.stats_progress()[2], 1);
+}
+
+function checkEffectiveWatchCodec(context, baseText) {
+  const defaults = { off: [], on: [] };
+  const disabled = { off: ["DNS::NXDOMAIN_Storm"], on: [] };
+  const empty = { rules: "", lists: [] };
+  const customOnly = { watchCustom };
+  const switchesOnly = { watchRuleSwitches: disabled };
+  const both = { ...customOnly, ...switchesOnly };
+  const calls = [];
+  const checked = { ...context, watchLibrary: { ok: true, rules: [
+    { source: "built-in", key: "DNS::NXDOMAIN_Storm" },
+  ] }, checkWatchCustom: (rules, lists, switches) => {
+    calls.push(structuredClone({ rules, lists, switches }));
+    return '{"ok":true,"remark":""}';
+  } };
+  const customText = encodeProfile(customOnly, checked);
+  const switchText = encodeProfile(switchesOnly, checked);
+  const bothText = encodeProfile(both, checked);
+  const target = { watchRuleSwitches: disabled, watchCustom };
+  const oldTarget = structuredClone(target);
+  // Neither a no-alert profile nor a full replacement consults retained alert settings.
+  assert.deepEqual(stageProfileForApply(baseText, context).sections, stageProfile(baseText, context).sections);
+  assert.deepEqual(stageProfileForApply(bothText, checked).sections, both);
+  assert.deepEqual(stageProfileForApply(customText, checked, target).sections, customOnly);
+  assert.deepEqual(calls.at(-1), { ...watchCustom, switches: disabled });
+  assert.deepEqual(stageProfileForApply(switchText, checked, target).sections, switchesOnly);
+  assert.deepEqual(calls.at(-1), { ...watchCustom, switches: disabled });
+  assert.deepEqual(target, oldTarget);
+  const before = calls.length;
+  assert.deepEqual(stageProfileForApply(switchText, checked, { watchCustom: empty }).sections, switchesOnly);
+  assert.equal(calls.length, before, "empty retained custom settings need no custom parser");
+  for (const invalid of [undefined, {}, { watchRuleSwitches: { off: ["private-unknown"], on: [] } }]) {
+    assert.throws(() => stageProfileForApply(customText, checked, invalid));
+  }
+  for (const invalid of [undefined, {}, { watchCustom: { ...empty, lists: [{ name: "private", text: "x" }] } },
+    { watchCustom: { rules: "x".repeat(MAX_FILTER_PROFILE_BYTES + 1), lists: [] } }]) {
+    assert.throws(() => stageProfileForApply(switchText, checked, invalid));
+  }
+  assert.throws(() => stageProfileForApply(switchText, { ...checked, checkWatchCustom: undefined }, target),
+    /validation unavailable/);
+  const conflicting = { ...checked, checkWatchCustom: (rules, lists, switches) =>
+    switches.off.length ? '{"ok":true,"remark":"PRIVATE_RETAINED_SENTINEL"}' : '{"ok":true,"remark":""}' };
+  assert.throws(() => stageProfileForApply(customText, conflicting, target),
+    err => /Invalid or incomplete/.test(err.message) && !err.message.includes("PRIVATE_RETAINED_SENTINEL"));
+  assert.throws(() => stageProfileForApply(switchText, conflicting, target),
+    err => /Invalid or incomplete/.test(err.message) && !err.message.includes("PRIVATE_RETAINED_SENTINEL"));
+  assert.deepEqual(target, oldTarget);
+  assert.deepEqual(stageProfileForApply(customText, checked, { watchRuleSwitches: defaults }).sections, customOnly);
 }
