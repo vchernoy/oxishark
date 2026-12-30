@@ -41,6 +41,7 @@ import { checkRowLabels } from "./row-labels.mjs";
 import { checkRules, checkRulesBig } from "./rules.mjs";
 import { checkColumnProfile } from "./column-profile.mjs";
 import { checkWorkspace } from "./workspace.mjs";
+import { together } from "./together.mjs";
 
 const root = resolve(fileURLToPath(import.meta.url), "../../..");
 const require = createRequire(import.meta.url);
@@ -916,14 +917,13 @@ async function checkSaveFallbacks(browser, base) {
 }
 
 const server = await serve(0);
+// Some checks watch every request to the server: this one has no other pages.
+const quiet = await serve(0);
 const browser = await chromium.launch();
+const base = `http://127.0.0.1:${server.address().port}/`;
 try {
-  if (examples) {
-    await checkColumnProfile(browser, root);
-    await checkWorkspace(browser, server, root, shotDir);
-    await checkInputRouting(browser, `http://127.0.0.1:${server.address().port}/`, root);
-  }
-  for (const c of cases) {
+  /** Every check of one capture, in a page of its own. */
+  const checkCase = async (c) => {
     const page = await browser.newPage({ viewport: { width: 1280, height: 700 }, deviceScaleFactor: 1 });
     await page.addInitScript(() => localStorage.setItem("oxishark.preset", "all"));
     const errors = [];
@@ -931,7 +931,7 @@ try {
     page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
     const requests = [];
     page.on("request", (r) => requests.push(`${r.method()} ${r.url()}`));
-    await page.goto(`http://127.0.0.1:${server.address().port}/`);
+    await page.goto(base);
     // iOS greys out files whose type an `accept` list does not cover (a .pcap in iCloud Drive): the format comes from the content.
     assert.equal(await page.getAttribute("#file", "accept"), null, "the file input must not restrict types with accept");
     if (examples && c === cases[0]) await checkExampleGroups(page, 2);
@@ -1079,20 +1079,37 @@ try {
     if (foreign.length) fail("unexpected requests:", foreign);
     if (requests.some((r) => /\.(pcap|wasm)($|\?)/.test(r))) fail("example or Wasm fetched separately");
     await page.close();
-  }
-  if (!examples) await checkPrivacy(browser, server);
+  };
+  const storage = () => checkStorage(browser, base, join(root, "web/examples/varied.pcap"));
+  // The longest first: the storage and the last two examples.
+  // An error ends the run; the first FAIL names its capture, the later ones only lost their browser.
+  const captures = [...cases].reverse().map((c) => () => checkCase(c).catch((e) => {
+    fail(`[${c.name}] ${e.message.split("\n")[0]}`);
+    throw e;
+  }));
+  await together(examples ? [
+    storage,
+    ...captures,
+    () => checkColumnProfile(browser, root),
+    () => checkWorkspace(browser, quiet, root, shotDir),
+    () => checkInputRouting(browser, base, root),
+    () => checkTaskGuides(browser, base, root),
+    () => checkSummary(browser, base),
+    () => checkRowLabels(browser, base, root),
+    () => checkExercises(browser, base, root),
+    () => checkScope(browser, base),
+    () => checkMobile(browser, base),
+  ] : [
+    storage,
+    ...captures,
+    () => checkPrivacy(browser, quiet),
+    () => checkSaveFallbacks(browser, base),
+  ]);
+  if (examples) await checkOverview(browser, base, root);
   if (!examples) checkLegendFilters();
-  if (examples) await checkTaskGuides(browser, `http://127.0.0.1:${server.address().port}/`, root);
-  if (examples) await checkSummary(browser, `http://127.0.0.1:${server.address().port}/`);
-  if (examples) await checkRowLabels(browser, `http://127.0.0.1:${server.address().port}/`, root);
-  if (examples) await checkExercises(browser, `http://127.0.0.1:${server.address().port}/`, root);
-  if (examples) await checkOverview(browser, `http://127.0.0.1:${server.address().port}/`, root);
-  if (examples) await checkScope(browser, `http://127.0.0.1:${server.address().port}/`);
-  if (examples) await checkMobile(browser, `http://127.0.0.1:${server.address().port}/`);
-  await checkStorage(browser, `http://127.0.0.1:${server.address().port}/`, join(root, "web/examples/varied.pcap"));
-  if (!examples) await checkSaveFallbacks(browser, `http://127.0.0.1:${server.address().port}/`);
 } finally {
   await browser.close();
   server.close();
+  quiet.close();
 }
 process.exit(failed ? 1 : 0);
