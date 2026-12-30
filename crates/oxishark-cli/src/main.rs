@@ -240,6 +240,8 @@ struct Dissection<'f> {
     /// What the conversation table is asked to render.
     flow_plan: FieldPlan,
     taps: bool,
+    /// Ordinary taps need full fields; only the narrow io,phs path may stay selective.
+    stats_selective: bool,
     ssdp: Option<oxishark_core::hierarchy::SsdpConversations>,
     metadata: FilterMetadata,
 }
@@ -344,6 +346,7 @@ impl<'f> Dissection<'f> {
             use_flows,
             flow_plan,
             taps,
+            stats_selective: phs_plan,
             ssdp: track_ssdp.then(oxishark_core::hierarchy::SsdpConversations::default),
             metadata: FilterMetadata { interface, packet },
         }
@@ -366,7 +369,7 @@ impl<'f> Dissection<'f> {
             fr,
             compat,
             dissected,
-            self.taps,
+            self.taps && !self.stats_selective,
             o.udp_ports.clone(),
             Some(info),
         );
