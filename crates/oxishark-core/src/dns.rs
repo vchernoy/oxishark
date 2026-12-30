@@ -288,8 +288,8 @@ fn rdata_parses(d: &[u8], rtype: u16, at: usize, rdlen: usize, fits: bool, f: &m
         16 | 99 => txt_fits(d, at, rdlen, f, rtype == 99),
         28 => {
             let ok = f.check((d.len(), f.12), at + 16);
-            if let Some(a) = slice(d, at, 16).and_then(|b| <[u8; 16]>::try_from(b).ok()) {
-                f.set("dns.aaaa", std::net::Ipv6Addr::from(a));
+            if let Some(a) = slice(d, at, 16) {
+                f.set_text("dns.aaaa", || crate::dissect::ipv6_addr(a));
             }
             ok
         }
@@ -943,5 +943,31 @@ mod tests {
     fn txt_text_stops_at_nul() {
         assert_eq!(txt_text(b"a\0b"), "a");
         assert_eq!(txt_text(b"\x08\xc3"), "\u{8}\u{fffd}");
+    }
+
+    #[test]
+    fn aaaa_formats_ipv4_compatible_addresses_with_dotted_tail() {
+        let cases = [
+            (
+                [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 173, 0, 0, 1],
+                "::173.0.0.1",
+            ),
+            (
+                [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 173, 0, 0, 1],
+                "::ffff:173.0.0.1",
+            ),
+            ([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1], "::1"),
+            ([0; 16], "::"),
+            (
+                [0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
+                "2001:db8::1",
+            ),
+        ];
+        for (addr, expected) in cases {
+            let mut f = Fields::scratch(crate::Compat::V46);
+            f.12 = addr.len();
+            assert!(rdata_parses(&addr, 28, 0, addr.len(), true, &mut f));
+            assert_eq!(f.0, [("dns.aaaa", expected.to_string())]);
+        }
     }
 }
