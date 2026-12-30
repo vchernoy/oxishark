@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "comparable": true,
+  "baseline": {
+    "input_coverage": "complete",
+    "analysis_coverage": "complete",
+    "metrics": {
+      "dns.error_replies": {"status": "complete", "value": "4", "observations": "100"},
+      "tcp.retransmission_frames": {"status": "complete", "value": "3", "observations": "100"},
+      "tcp.explicit_refusals": {"status": "complete", "value": "0", "observations": "10"},
+      "dns.matched_latency_p95_ns": {"status": "complete", "value": "20000000", "observations": "100"},
+      "http1.error_final_responses": {"status": "complete", "value": "1", "observations": "100"},
+      "capture.wire_bytes": {"status": "complete", "value": "100000", "observations": "500"}
+    }
+  },
+  "candidate": {
+    "input_coverage": "complete",
+    "analysis_coverage": "complete",
+    "metrics": {
+      "dns.error_replies": {"status": "complete", "value": "6", "observations": "100"},
+      "tcp.retransmission_frames": {"status": "complete", "value": "4", "observations": "100"},
+      "tcp.explicit_refusals": {"status": "complete", "value": "1", "observations": "10"},
+      "dns.matched_latency_p95_ns": {"status": "complete", "value": "25000000", "observations": "100"},
+      "http1.error_final_responses": {"status": "complete", "value": "2", "observations": "100"},
+      "capture.wire_bytes": {"status": "complete", "value": "110000", "observations": "500"}
+    }
+  }
+}
