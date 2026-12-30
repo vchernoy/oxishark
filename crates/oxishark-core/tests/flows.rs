@@ -385,6 +385,7 @@ fn a_segment_of_unknown_length_shows_the_window_as_sent_up_to_4_4() {
     for (compat, window) in [
         (Compat::V42, "1000"),
         (Compat::V44, "1000"),
+        (Compat::V46Early, "8000"),
         (Compat::V46, "8000"),
     ] {
         let flows = Flows::new(Prefs::default(), Limits::default());
@@ -395,9 +396,9 @@ fn a_segment_of_unknown_length_shows_the_window_as_sent_up_to_4_4() {
 }
 
 /// A SYN without the option turns the scaling off, unless its options throw before the end: a note
-/// about bytes that are not there does so up to 4.4.
+/// about bytes that are not there does so before 4.6.10.
 #[test]
-fn a_note_over_missing_options_ends_the_segment_up_to_4_4() {
+fn a_note_over_missing_options_ends_the_segment_before_4_6_10() {
     let syn = Seg::new(C, S, 100, 0, SYN, 0).shift(3).bytes();
     let ack = Seg::new(C, S, 101, 501, ACK, 0).bytes();
     for options in [[0x47, 69, 1, 1], [0, 1, 1, 1]] {
@@ -409,6 +410,7 @@ fn a_note_over_missing_options_ends_the_segment_up_to_4_4() {
         for (compat, window) in [
             (Compat::V42, "8000"),
             (Compat::V44, "8000"),
+            (Compat::V46Early, "8000"),
             (Compat::V46, "1000"),
         ] {
             let flows = Flows::new(Prefs::default(), Limits::default());

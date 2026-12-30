@@ -37,7 +37,7 @@ pub enum Compat {
     #[default]
     V46,
     /// tshark 4.6.0 to 4.6.9 (what Ubuntu 26.04 ships, and so what CI installs): as `V46`, except
-    /// that two 4.2 behaviours survive until 4.6.10 (see `docs/tshark-behaviour.md`).
+    /// that three 4.2 behaviours survive until 4.6.10 (see `docs/tshark-behaviour.md`).
     V46Early,
 }
 
@@ -4885,8 +4885,8 @@ fn tcp_options(d: &[u8], hl: usize, f: &mut Fields) -> OptionWalk {
     let mut sack = Sack::default();
     let declared = hl - 20;
     let mut eol = false;
-    // A note over bytes that are not there throws up to 4.4.
-    let notes_throw = f.compat().dissects_like_42();
+    // A note over bytes that are not there throws before 4.6.10.
+    let notes_throw = f.compat() != Compat::V46;
     let quoted = f.2.as_deref().is_some_and(|sg| sg.in_error);
     // Reading a byte that the header declares but the capture does not hold throws.
     while pos < declared {

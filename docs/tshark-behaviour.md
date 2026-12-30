@@ -11,8 +11,8 @@ TCP option 21; like 4.6 for `ip.dst` with truncated options and a DNS record run
 UDP ports (853, 3702, 5678, 8472, 30511). Its command line is that of 4.6 (`field#N`, blanks and empty names in `-e`, escaping in
 `-T fields`), but a truncated capture still exits with 2, not 14.
 The boundaries are known only at the versions that were run (4.0.17, 4.2.2, 4.2.6, 4.4.19, 4.6.x); `Compat::parse` maps 4.3 to 4.5 to `V44`.
-`V46Early` differs from `V46` in exactly two rules: an error inside an error and TCP option 21 (4.6.10
-fixed both, see below). So the thresholds in `make oracle` are the same for both versions: on each,
+`V46Early` differs from `V46` in exactly three rules: an error inside an error, TCP option 21 and a note over TCP option bytes
+that are not there (4.6.10 changed all three, see below). So the thresholds in `make oracle` are the same for both versions: on each,
 oxishark is compared with the tshark it imitates. The default version is 4.6, because 4.6 is what CI and
 current distributions have. Each version difference is recorded below with a **[4.2]** / **[4.6]** mark;
 a rule without a mark is the same on both. 4.2.2, 4.6.4 and 4.6.10 were checked against the oracle.
@@ -360,7 +360,7 @@ to a segment whose length is known; **[4.6]** to every segment that is not quote
 a relative `tcp.seq` there. A header quoted in an IPv4 error shows `tcp.seq` raw and has no `tcp.seq_raw`. A header length
 field below 20 ends the dissection after `tcp.hdr_len`: stream and sequence number only.
 
-**The scaled window** (#1241; 4.2.2, 4.4.19 and 4.6.10; `WINDOW_CASES` in `tools/corpus/gen_tcp_cases.py`). `tcp.window_size` is
+**The scaled window** (#1241; 4.2.2, 4.4.19, 4.6.4 and 4.6.10; `WINDOW_CASES` in `tools/corpus/gen_tcp_cases.py`). `tcp.window_size` is
 there whenever `tcp.window_size_value` is: 16 bytes of the header captured and a header length of at least 20, also in a header
 quoted in an ICMP or ICMPv6 error. It is what the Info column prints as `Win=`:
 - A segment with SYN shows the window as sent. Any other one shows it shifted by the window scale of its sender, at most 14
@@ -396,8 +396,8 @@ error with its options cut off by the end of the quote can leave another scale f
 that throws hides it, and the payload dissectors (HTTP, DNS) as well. What throws is described under the TCP options in
 the rules above: options cut by the end of the capture throw only with the right length for fixed-length kinds (MSS 4,
 window scale 3, SACK permitted 2, timestamps 10, MPTCP 18...), non-zero padding after the end-of-options byte and an option
-that reaches past the declared header throw when the capture or the segment ends before that header (**[4.2, 4.4]**; **[4.6]**
-goes on with the analysis), kinds 21 and 30 always throw, and Riverbed's kind 78 with length 16 throws
+that reaches past the declared header throw when the capture or the segment ends before that header (**[4.2, 4.4, 4.6.0-4.6.9]**,
+probed on 4.2.2, 4.4.19 and 4.6.4 with 17,490 option areas; 4.6.10 goes on with the analysis), kinds 21 and 30 always throw, and Riverbed's kind 78 with length 16 throws
 only after the analysis (the analysis is shown, the payload is not dissected). In a header quoted in an ICMP error an option
 of kind 5, 21 or 30 with a length that would throw does not: the options and the payload behind it are read. `tcp.analysis.*` fields exist only if the
 analysis created a result for the segment; `initial_rtt` only then.
