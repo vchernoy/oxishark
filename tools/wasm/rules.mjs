@@ -10,6 +10,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { openCapture } from "./stats-helpers.mjs";
 
 const root = resolve(fileURLToPath(import.meta.url), "../../..");
 const { CHIPS, classify } = await import(pathToFileURL(join(root, "web/legend.mjs")).href);
@@ -118,8 +119,7 @@ async function clearFilter(page, frames) {
 
 /** Opens the capture and unfolds the rules editor. */
 async function pick(page, file, timeout = 30000) {
-  await page.setInputFiles("#file", file);
-  await page.waitForFunction(() => /frames (parsed|restored)/.test(document.getElementById("status").textContent), null, { timeout });
+  await openCapture(page, file, timeout);
   await page.evaluate(() => { document.getElementById("view").open = true; document.getElementById("rules").open = true; });
 }
 

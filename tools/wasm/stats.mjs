@@ -8,10 +8,12 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
+import { release } from "node:os";
 import { join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-import { cli, cliHierarchy, cliIo, cliTable, pageTable, words } from "./stats-helpers.mjs";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { captureReady, openCapture, cli, cliHierarchy, cliIo, cliTable, pageTable, words } from "./stats-helpers.mjs";
 import { serve } from "./serve.mjs";
+import { installStatsFailureTrace } from "./stats-failure-trace.mjs";
 
 const root = resolve(fileURLToPath(import.meta.url), "../../..");
 const playwright = createRequire(import.meta.url)("playwright");
@@ -39,8 +41,7 @@ function same(tag, got, want) {
 
 async function checkFile(page, file) {
   const name = file.split("/").pop();
-  await page.setInputFiles("#file", file);
-  await page.waitForFunction(() => /frames (parsed|restored)|error/.test(document.getElementById("status").textContent), null, { timeout: 60000 });
+  await openCapture(page, file);
   let n = 0;
   for (const filter of filtersFor(files.indexOf(file))) {
     for (const [tab, what] of [["conversations", "conv"], ["endpoints", "endpoints"]]) {
@@ -69,8 +70,7 @@ async function checkFile(page, file) {
 /** A click on a row sets the filter and shows the packets; sorting and cancel work. */
 async function checkInteraction(page, file) {
   await page.click("#tab-packets");
-  await page.setInputFiles("#file", file);
-  await page.waitForFunction(() => /frames (parsed|restored)|error/.test(document.getElementById("status").textContent), null, { timeout: 60000 });
+  await openCapture(page, file);
   await page.fill("#filter", "");
   await pageTable(page, "conversations", { type: "tcp", filter: "" });
   const first = await page.$eval("#stats-table tbody tr", (r) => r.dataset.filter);
@@ -97,14 +97,121 @@ async function checkInteraction(page, file) {
   console.log(`[${browserName}] sorting and tab switching ok`);
 }
 
+/** A delayed header read must not satisfy readiness using the previous capture's status. */
+async function checkCaptureReadiness(browser) {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  page.on("pageerror", (e) => {
+    const message = String(e);
+    if (!message.includes("ResizeObserver loop completed with undelivered notifications")) fail("page error", message);
+  });
+  try {
+    await page.goto(base);
+    await openCapture(page, join(root, "corpus/synthetic/vlan.pcap"));
+    await page.evaluate(() => {
+      const original = File.prototype.slice;
+      File.prototype.slice = function(start, end) {
+        if (this.name !== "tcp_http.pcap" || start !== 0) return original.call(this, start, end);
+        const blob = original.call(this, start, end);
+        return { arrayBuffer: () => new Promise(resolve => {
+          window.releaseStatsRead = () => blob.arrayBuffer().then(resolve);
+          File.prototype.slice = original;
+        }) };
+      };
+    });
+    const file = join(root, "corpus/synthetic/tcp_http.pcap");
+    let completed = false;
+    const opening = openCapture(page, file).then(() => { completed = true; });
+    await page.waitForFunction(() => typeof window.releaseStatsRead === "function");
+    // The old wait predicate is already true, but it describes vlan.pcap.
+    assert.match(await page.textContent("#status"), /frames (parsed|restored)/);
+    assert.equal(await page.textContent("#capture-name"), "vlan.pcap");
+    assert.equal(await page.evaluate(captureReady, "tcp_http.pcap"), false);
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal(completed, false, "accepted the previous capture while routing was pending");
+    await page.evaluate(() => window.releaseStatsRead().then(() => undefined));
+    await opening;
+    assert.equal(await page.textContent("#capture-name"), "tcp_http.pcap");
+    const rows = await pageTable(page, "conversations", { type: "tcp", filter: "" });
+    const want = cliTable(file, "conv", "tcp", "");
+    assert.ok(want.length);
+    assert.deepEqual(rows.map(words), want);
+    console.log(`[${browserName}] async capture readiness: old status rejected; ${want.length} TCP conversation rows equal`);
+  } finally {
+    await page.close();
+  }
+}
+
+/** Resize notifications must not redraw the chart or table synchronously inside observer delivery. */
+async function checkChartResize(browser, url) {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  page.on("pageerror", (e) => {
+    const message = String(e);
+    if (!message.includes("ResizeObserver loop completed with undelivered notifications")) fail("page error", message);
+  });
+  await page.addInitScript(() => {
+    const NativeObserver = window.ResizeObserver;
+    window.statsResize = { callbacks: 0, writes: 0 };
+    window.ResizeObserver = class extends NativeObserver {
+      constructor(callback) {
+        super((entries, observer) => {
+          const stats = entries.some(entry => entry.target.id === "stats");
+          const first = document.getElementById("stats-body")?.firstElementChild;
+          const svg = document.querySelector("#stats-chart svg");
+          callback(entries, observer);
+          if (stats) {
+            window.statsResize.callbacks++;
+            if (first !== document.getElementById("stats-body")?.firstElementChild ||
+                svg !== document.querySelector("#stats-chart svg")) window.statsResize.writes++;
+          }
+        });
+      }
+    };
+  });
+  try {
+    await page.goto(url);
+    await openCapture(page, join(root, "web/examples/varied.pcap"));
+    const rows = await pageTable(page, "io", { interval: "0.1", filter: "udp" });
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await page.press("#io-index", "ArrowRight");
+    const selected = await page.inputValue("#io-index");
+    assert.notEqual(selected, "0");
+    await page.evaluate(() => { window.statsTable = document.getElementById("stats-table"); });
+    for (const width of [390, 1000, 550, 1280]) {
+      await page.setViewportSize({ width, height: 380 });
+      await page.waitForFunction(() => {
+        const box = document.getElementById("stats-chart"), svg = box?.querySelector("svg");
+        return svg && Number(svg.getAttribute("viewBox").split(" ")[2]) === Math.max(280, Math.floor(box.clientWidth));
+      });
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      assert.equal(await page.inputValue("#io-index"), selected);
+      assert.equal(await page.evaluate(() => window.statsTable === document.getElementById("stats-table")), true);
+      assert.equal(await page.$eval("#io-index", input => input === document.activeElement), true);
+    }
+    assert.deepEqual(await page.$$eval("#stats-table tbody tr", tableRows =>
+      tableRows.map(row => [...row.children].map(cell => cell.textContent).join(" "))), rows);
+    await page.click("#tab-packets");
+    await page.setViewportSize({ width: 460, height: 420 });
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal(await page.isHidden("#stats"), true);
+    const trace = await page.evaluate(() => window.statsResize);
+    assert.ok(trace.callbacks >= 4, JSON.stringify(trace));
+    assert.equal(trace.writes, 0, "stats DOM changed during ResizeObserver delivery");
+    console.log(`[${browserName}] chart resize: ${trace.callbacks} observer callbacks, no synchronous writes (${url.startsWith("file:") ? "standalone" : "served"})`);
+  } finally {
+    await page.close();
+  }
+}
+
 /** Phone layout (#172): the tab strip, the tables (inside their own scroll area) and the chart fit 390 px. */
 async function checkPhone(browser, file) {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
-  page.on("pageerror", (e) => fail("page error", String(e)));
+  page.on("pageerror", (e) => {
+    const message = String(e);
+    if (!message.includes("ResizeObserver loop completed with undelivered notifications")) fail("page error", message);
+  });
   try {
     await page.goto(base);
-    await page.setInputFiles("#file", file);
-    await page.waitForFunction(() => /frames (parsed|restored)|error/.test(document.getElementById("status").textContent), null, { timeout: 60000 });
+    await openCapture(page, file);
     for (const [tab, type] of [["conversations", "tcp"], ["endpoints", "ip"], ["protocols", "ip"], ["io", "ip"]]) {
       await pageTable(page, tab, { type, interval: "0.1", filter: "" });
       const m = await page.evaluate(() => {
@@ -131,11 +238,16 @@ const base = `http://127.0.0.1:${server.address().port}/`;
 const browser = await playwright[browserName].launch();
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
-  page.on("pageerror", (e) => fail("page error", String(e)));
+  page.on("pageerror", (e) => {
+    const message = String(e);
+    if (!message.includes("ResizeObserver loop completed with undelivered notifications")) fail("page error", message);
+  });
+  const playwrightVersion = createRequire(import.meta.url)("playwright/package.json").version;
+  await installStatsFailureTrace(page, `${browserName} ${browser.version()}, Playwright ${playwrightVersion}, ${process.platform}/${process.arch} ${release()}`);
   await page.goto(base);
   for (const f of files) await checkFile(page, f);
   await checkInteraction(page, join(root, "corpus/synthetic/tcp_http.pcap"));
-  await page.setInputFiles("#file", join(root, "web/examples/varied.pcap"));
+  await openCapture(page, join(root, "web/examples/varied.pcap"));
   await page.waitForFunction(() => document.querySelector("#displayed").textContent.includes("531"));
   await page.fill("#filter", "udp");
   await page.press("#filter", "Escape");
@@ -161,6 +273,9 @@ try {
   assert.ok(await page.isHidden("#reset-range"));
   await page.close();
   await checkPhone(browser, join(root, "web/examples/varied.pcap"));
+  await checkCaptureReadiness(browser);
+  await checkChartResize(browser, base);
+  await checkChartResize(browser, pathToFileURL(join(root, "web/pkg/oxishark.html")).href);
 } finally {
   await browser.close();
   server.close();
