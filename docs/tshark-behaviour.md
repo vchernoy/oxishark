@@ -1925,6 +1925,27 @@ indeterminate rows against that hypothesis. Its synthetic capture
 digest is `4ba2587ed61b6a00edb1d42911e56dfb0b5d5dcd479e05d576a6fdba2e0ed58f`.
 No production rule or compatibility gate depends on this diagnostic.
 
+The [4.6.4 byte-pattern run](https://github.com/vchernoy/oxishark/actions/runs/52650538689/job/162934755625)
+falsified the three-nonzero-octet candidate (253 matches, 42
+counterexamples, no indeterminate rows). A revised candidate, fitted to
+those same 295 observations, is a nonzero byte 9 and at least two nonzero
+bytes among offsets 10–12, regardless of offset 13. All 295 measured HMAC
+presence cells fit that candidate; this is not independent validation.
+
+A new 288-case holdout varies the session/key bytes and tail, uses counts
+0, 3, 128 and 254, all eight first-three-byte masks, two fourth-byte values,
+two alternate counts (0 and 7), and two complete lengths (43 and 83).
+The remaining 32 cases compare short complete-wire inputs with snapshots
+of the same prefix; these are logged but excluded from the candidate score.
+The capture SHA-256 is
+`c60f698e2c11375a39e3fdee278ad4bd9962c20574d16ad0d4097080bbfce272`.
+The field/exception queries must all succeed before reporting the score;
+an unexpected or missing count is indeterminate, not a plain-layout match.
+The reference holdout result is pending. The existing native CLI build
+at `f3531980000c` selected no malformed or short frames in this fixture;
+the `openvpn` filter is unsupported in that build. No production parser or
+agreement gate has been changed.
+
 ## Display filters (`-Y`, tshark 4.2.2, found by `tools/oracle/filters.py`)
 
 Language and evaluator: `crates/oxishark-filter` (the reference evaluator walks the tree over a fully
