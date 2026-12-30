@@ -1526,8 +1526,11 @@ compares `tshark -z io,stat,...` with oxishark byte for byte).
   **oxishark never crashes**: it prints the table 4.2.2 prints when it survives (and exits 0). Whether to imitate the exit status was decided
   against: a status that depends on a random event cannot be matched, and scripts that read the table need the table.
 - **Rows.** `ceil(duration / interval)` rows. A frame goes to row `time / interval` counted from the first frame; one that falls
-  on the last boundary (or beyond) is not counted at all (`io,stat,0` counts everything). The *current* row only moves forward: a
-  frame stamped before it (a capture out of time order) is counted in the current row. The duration is the largest relative time.
+  on the last boundary (or beyond) is not counted at all (`io,stat,0` counts everything). Every column
+  has a *current* row that only moves forward: a frame stamped before it (a capture out of time order) is counted in the
+  current row, and only the frames that the filter of the column accepts move it (#1282). A frame stamped before the first
+  frame takes the time of the last frame that any column counted. Up to 4.4 that time is one for all `io,stat` of a run;
+  here every one has its own, as on 4.6 (not modelled). The duration is the largest relative time.
 - **Frames.** Every frame of the capture counts, whatever `-Y` says (tshark ignores it), `-c` limits it. A column is `Frames and bytes`,
   with an empty filter or a display filter; the bytes are `frame.len`. Commas split the columns (4.6 keeps `{a,b}` together).
 - **Layout.** The table is drawn between `=` lines whose width follows the widest of: the interval label, the
