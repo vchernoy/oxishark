@@ -1,5 +1,6 @@
 """Offline compatibility report checks. No native tools or captures required."""
 
+import hashlib
 import json
 import tempfile
 import unittest
@@ -14,10 +15,182 @@ from matrix import (
     compare_fields,
     compare_json,
     compare_protocols,
+    fingerprint,
     inputs,
+    main,
     protocol_totals,
 )
 from matrix_page import LOSSY, coverage_notice, render, warning_section
+
+
+class CorpusIdentity(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.synthetic = self.capture("synthetic/one.pcap", b"a")
+        self.loopback = self.capture("loopback/two.pcap", b"bc")
+        self.generated = self.capture("generated/three.pcapng", b"d")
+        self.paths = [self.synthetic, self.loopback, self.generated]
+        for name, value in (
+            ("matrix.ROOT", self.root),
+            ("matrix.filters.ROOT", self.root),
+            ("matrix.metrics.tracked", self.paths[:2]),
+            ("matrix.ALL_INPUTS", ["synthetic", "loopback", "generated"]),
+        ):
+            fixture = (
+                patch(name, return_value=value) if name.endswith(".tracked") else patch(name, value)
+            )
+            fixture.start()
+            self.addCleanup(fixture.stop)
+        self.manifest = self.root / "manifest.json"
+        self.report = self.root / "matrix.json"
+        self.page = self.root / "compatibility.md"
+        self.write_manifest()
+
+    def capture(self, name, data):
+        path = self.root / "corpus" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        return path
+
+    def write_manifest(self):
+        self.hashes = {
+            p.relative_to(self.root).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+            for p in self.paths
+        }
+        self.manifest.write_text(
+            json.dumps({"schema": 1, "count": len(self.hashes), "sha256": self.hashes})
+        )
+
+    def test_manifest_binds_names_and_hashes(self):
+        result = fingerprint(self.manifest)
+        self.assertEqual(result["files"], 3)
+        self.assertEqual(
+            result["manifest_sha256"], hashlib.sha256(self.manifest.read_bytes()).hexdigest()
+        )
+        self.assertEqual(
+            result["paths_sha256"],
+            hashlib.sha256(
+                json.dumps(self.hashes, sort_keys=True, separators=(",", ":")).encode()
+            ).hexdigest(),
+        )
+        self.synthetic.write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "changed=.*synthetic/one.pcap"):
+            fingerprint(self.manifest)
+        self.synthetic.write_bytes(b"a")
+        self.generated.rename(self.generated.with_name("renamed.pcapng"))
+        with self.assertRaisesRegex(ValueError, "missing=.*three.pcapng.*extra=.*renamed.pcapng"):
+            fingerprint(self.manifest)
+
+    def test_same_concatenated_bytes_different_paths(self):
+        old = fingerprint()
+        # Ordered files are generated, loopback and synthetic. Move a byte
+        # across the latter two boundaries, preserving the old concatenated digest.
+        self.loopback.write_bytes(b"b")
+        self.synthetic.write_bytes(b"ca")
+        new = fingerprint()
+        self.assertEqual(old["sha256"], new["sha256"])
+        self.assertNotEqual(old["paths_sha256"], new["paths_sha256"])
+
+    def test_untracked_filter_capture_is_rejected(self):
+        self.capture("synthetic/local.pcap", b"untracked")
+        with self.assertRaisesRegex(ValueError, "Filter inputs outside.*synthetic/local.pcap"):
+            fingerprint(self.manifest)
+
+    def test_invalid_manifest(self):
+        for data in (
+            [],
+            {"schema": 0, "count": 3, "sha256": self.hashes},
+            {"schema": 1, "count": 2, "sha256": self.hashes},
+            {"schema": 1, "count": 0, "sha256": []},
+        ):
+            with self.subTest(data=data):
+                self.manifest.write_text(json.dumps(data))
+                with self.assertRaisesRegex(ValueError, "Invalid matrix corpus manifest"):
+                    fingerprint(self.manifest)
+
+    def measure(self, action):
+        args = [
+            "matrix.py",
+            "--corpus-manifest",
+            str(self.manifest),
+            "--json",
+            str(self.report),
+            "--md",
+            str(self.page),
+        ]
+        with (
+            patch("sys.argv", args),
+            patch("matrix.discover", return_value={"4.6.4": Mock()}),
+            patch("matrix.subprocess.check_output", side_effect=[b"", "a" * 40]),
+            patch("matrix.registry", return_value=[]),
+            patch("matrix.Release"),
+            patch("matrix.make_shim"),
+            patch("matrix.measure", side_effect=action),
+            patch("matrix.render", return_value="report"),
+        ):
+            main()
+
+    def test_changed_input_before_measurement_never_runs_reference(self):
+        self.synthetic.write_bytes(b"changed")
+        action = Mock()
+        with self.assertRaisesRegex(SystemExit, "Cannot identify matrix corpus.*changed="):
+            self.measure(action)
+        action.assert_not_called()
+        self.assertFalse(self.report.exists())
+        self.assertFalse(self.page.exists())
+
+    def test_changed_input_during_measurement_does_not_publish(self):
+        def change(*_):
+            self.synthetic.write_bytes(b"changed")
+            return {}
+
+        with self.assertRaisesRegex(SystemExit, "Cannot identify matrix corpus.*changed="):
+            self.measure(change)
+        self.assertFalse(self.report.exists())
+        self.assertFalse(self.page.exists())
+
+    def test_changed_manifest_during_measurement_does_not_publish(self):
+        def change(*_):
+            self.manifest.write_text(self.manifest.read_text() + "\n")
+            return {}
+
+        with self.assertRaisesRegex(SystemExit, "Matrix inputs changed during measurement"):
+            self.measure(change)
+        self.assertFalse(self.report.exists())
+        self.assertFalse(self.page.exists())
+
+    def test_successful_run_records_identity(self):
+        expected = fingerprint(self.manifest)
+        self.measure(lambda *_: {})
+        self.assertEqual(json.loads(self.report.read_text())["inputs"], expected)
+        self.assertEqual(self.page.read_text(), "report")
+
+    def test_combine_legacy_or_identical_manifest_results_only(self):
+        first = self.root / "first.json"
+        second = self.root / "second.json"
+        args = ["matrix.py", "--from-json", str(first), str(second), "--md", str(self.page)]
+
+        def record(path, identity, ver):
+            path.write_text(
+                json.dumps({"inputs": identity, "revision": "a" * 40, "releases": {ver: {}}})
+            )
+
+        exact = fingerprint(self.manifest)
+        legacy = {key: exact[key] for key in ("files", "sha256")}
+        for identity in (legacy, exact):
+            with self.subTest(identity=identity):
+                record(first, identity, "4.2.2")
+                record(second, identity, "4.6.4")
+                with patch("sys.argv", args), patch("matrix.render", return_value="page") as render:
+                    main()
+                self.assertEqual(set(render.call_args.args[0]["releases"]), {"4.2.2", "4.6.4"})
+
+        record(first, exact, "4.2.2")
+        record(second, exact | {"manifest_sha256": "e" * 64}, "4.6.4")
+        with patch("sys.argv", args), self.assertRaisesRegex(SystemExit, "other inputs"):
+            main()
 
 
 class Measurement(unittest.TestCase):
@@ -139,6 +312,11 @@ class Measurement(unittest.TestCase):
         self.assertIn("capture not compared: synthetic/bad.pcap", page)
         release["failures"] = []
         self.assertNotIn("**Partial measurement.**", render(data))
+        self.assertNotIn("manifest SHA-256", render(data))
+        data["inputs"].update(paths_sha256="c" * 64, manifest_sha256="d" * 64)
+        page = render(data)
+        self.assertIn("canonical path-to-hash map: `" + "c" * 64, page)
+        self.assertIn("Prepared corpus manifest SHA-256: `" + "d" * 64, page)
 
 
 def map_pool():
