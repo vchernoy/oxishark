@@ -619,3 +619,100 @@ class OpenVpnReferenceEvidence(unittest.TestCase):
                 compare.assert_called_once_with(
                     cases, openvpn_evidence.layout_rows(raw, len(cases))
                 )
+
+    def test_layout_holdout_has_independent_full_and_boundary_inputs(self):
+        data, cases = openvpn_evidence.layout_holdout_capture()
+        self.assertEqual(len(cases), 288)
+        self.assertEqual(len(set(cases)), len(cases))
+        self.assertLess(len(data), 48 * 1024)
+        self.assertEqual(data[:4], b"\xd4\xc3\xb2\xa1")
+        full = set()
+        boundaries = {}
+        offset = 24
+        for i, (name, captured, reported) in enumerate(cases):
+            cap, wire = struct.unpack_from("<II", data, offset + 8)
+            self.assertEqual((cap, wire), (62 + captured, 62 + reported))
+            frame = data[offset + 16 : offset + 16 + cap]
+            self.assertEqual(frame[12:14], b"\x86\xdd")
+            self.assertEqual(struct.unpack_from(">H", frame, 18)[0], reported + 8)
+            self.assertEqual(struct.unpack_from(">HHH", frame, 54), (34000 + i, 1194, reported + 8))
+            payload = frame[62:]
+            self.assertEqual(payload[:9], bytes.fromhex("3da9f1276bde845310"))
+            kind, count, identity, alternate = name.split("-")
+            count = int(count.split("=")[1])
+            first_id = bytes.fromhex(identity.split("=")[1])
+            alternate = int(alternate.split("=")[1])
+            self.assertEqual(payload[9:14], bytes([count]) + first_id)
+            if captured >= 38:
+                self.assertEqual(payload[37], alternate)
+            if kind == "full":
+                self.assertEqual(captured, reported)
+                full.add((count, first_id, alternate, reported))
+            else:
+                self.assertEqual(kind, "boundary")
+                boundaries.setdefault((name, captured), {})[reported] = payload
+            offset += cap + 16
+        self.assertEqual(offset, len(data))
+        self.assertEqual(len(full), 256)
+        for count in (0, 3, 128, 254):
+            for mask in range(8):
+                for last in (0, 0x5A):
+                    first_id = bytes(
+                        value if mask & (1 << i) else 0
+                        for i, value in enumerate((0x23, 0xB6, 0x49))
+                    ) + bytes([last])
+                    for alternate in (0, 7):
+                        for length in (43, 83):
+                            self.assertIn((count, first_id, alternate, length), full)
+        self.assertEqual(len(boundaries), 16)
+        for (_, captured), pair in boundaries.items():
+            self.assertEqual(set(pair), {captured, 83})
+            self.assertEqual(pair[captured], pair[83])
+
+    def test_layout_holdout_scores_only_complete_count_verified_rows(self):
+        cases = [
+            ("full-count9=3-id=23004900-count37=7", 43, 43),
+            ("full-count9=3-id=2300495a-count37=0", 83, 83),
+            ("full-count9=3-id=0000495a-count37=7", 43, 43),
+            ("full-count9=0-id=2300495a-count37=7", 43, 43),
+            ("full-count9=3-id=2300495a-count37=7", 43, 43),
+            ("boundary-count9=3-id=2300495a-count37=7", 14, 83),
+        ]
+        rows = [
+            [b"hmac", b"7", b"", b"", b""],
+            [b"hmac", b"0", b"", b"", b""],
+            [b"hmac", b"7", b"", b"", b""],
+            [b"", b"0", b"", b"", b""],
+            [b"hmac", b"3", b"", b"", b""],
+            [b"", b"", b"", b"", b""],
+        ]
+        with patch("builtins.print") as printed:
+            openvpn_evidence.compare_layout_holdout(cases, rows)
+        lines = [call.args[0] for call in printed.call_args_list]
+        self.assertEqual(len(lines), 3)
+        self.assertIn("counterexample frame 3", lines[0])
+        self.assertIn("indeterminate frame 5", lines[1])
+        self.assertIn("3 matches, 1 counterexamples, 1 indeterminate of 5", lines[2])
+        self.assertIn("1 boundary rows excluded", lines[2])
+
+    def test_layout_holdout_requires_complete_reference_queries(self):
+        data, cases = openvpn_evidence.layout_holdout_capture()
+        raw = self.layout_output(len(cases))
+        for short in (b"3\n", None):
+            with (
+                self.subTest(short=short),
+                patch.object(
+                    openvpn_evidence, "reference_output", side_effect=[raw, b"2\n", short]
+                ) as command,
+                patch.object(openvpn_evidence, "compare_layout_holdout") as compare,
+                patch("builtins.print"),
+            ):
+                openvpn_evidence.layout_holdout_evidence({"OXISHARK_COMPAT": "4.6.4"})
+            self.assertEqual(command.call_count, 3)
+            self.assertTrue(all(call.args[0] == data for call in command.call_args_list))
+            if short is None:
+                compare.assert_not_called()
+            else:
+                compare.assert_called_once_with(
+                    cases, openvpn_evidence.layout_rows(raw, len(cases))
+                )
