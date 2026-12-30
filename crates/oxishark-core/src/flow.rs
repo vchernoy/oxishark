@@ -1123,7 +1123,7 @@ impl Annotation {
             Loose::Tail { blank } if !self.drop_chain => {
                 f.note_line("(http.rest)", String::new);
                 if blank {
-                    f.http_malformed();
+                    f.malformed_item();
                 }
                 add_tail(&mut f.11);
             }
@@ -2507,7 +2507,7 @@ impl Conv {
                 self.http_upgraded |= scratch.7.switched;
                 let seen = self.note_messages(scratch.7.read);
                 if scratch.7.read.rest && scratch.7.read.blank && seen {
-                    scratch.http_malformed();
+                    scratch.malformed_item();
                 }
                 let events = std::mem::take(&mut scratch.5.http);
                 ann.bound = (!scratch.0.is_empty() || !events.is_empty()).then(|| {

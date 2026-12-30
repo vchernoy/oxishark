@@ -347,7 +347,12 @@ impl Note {
             return;
         }
         for (name, value) in self.ip.iter().chain(&self.upper) {
-            f.set(name, value);
+            // Not a field that a caller can ask for, so `set` would leave it out.
+            if *name == crate::http::MALFORMED {
+                f.malformed_item();
+            } else {
+                f.set(name, value);
+            }
         }
         f.extend_chain(&self.chain);
     }
