@@ -64,8 +64,13 @@ Method:
 - For complete pairs, the notes use the [field comparison](testing.md) rules and count cells
   populated on either side, excluding the frame number used to pair rows. Cells blank on both
   sides are counted separately. Normalized values can agree even when the bytes differ.
-  These checks cover only the selected fields on this input. The TCP eviction count comes from
-  the source build's separate summary run.
+  The report also lists the exact query arguments, full input and executable SHA-256 identities,
+  and checks that input size and SHA-256 remain unchanged after timing. Separate counts of the
+  selected fields observed in the reference and candidate include the
+  frame number. Per-field populated-row counts distinguish reference-only, candidate-only and
+  unobserved fields; 0/0 means no observation, not a pass. These checks cover only the selected
+  fields on this input, not the registered-field coverage of either analyzer. The TCP eviction
+  count comes from the source build's separate summary run.
 - Median of 5 timed runs (3 for captures over 200 MB). Wall time and peak RSS come from `wait4()` of the
   child, started by a tiny fresh helper interpreter (so the script's own memory is not counted; the helper's
   ~10 MiB is the floor of every RSS figure).

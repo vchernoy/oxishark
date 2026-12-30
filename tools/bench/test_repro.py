@@ -74,6 +74,49 @@ class ReproTests(unittest.TestCase):
             self.assertIn("4/5 populated cells match", notes)
             self.assertIn("eth.type 1", notes)
 
+    def test_separate_observations_and_unobserved_fields(self):
+        fields = [
+            "frame.number",
+            "frame.len",
+            "frame.time_epoch",
+            "eth.type",
+            "ip.src",
+            "http.host",
+        ]
+        paths = {"tshark": self.root / "ref", "oxishark": self.root / "out"}
+        paths["tshark"].write_bytes(b"1\t80\t10\t0x0800\t\t\n2\t90\t11\t\t\t\n")
+        paths["oxishark"].write_bytes(b"1\t80\t10\t\t192.0.2.1\t\n2\t90\t11\t\t\t\n")
+        notes = []
+        status, _ = repro.compare_warmups(paths, fields, 2, "test", notes)
+        report = "\n".join(notes)
+        self.assertEqual(status["oxishark"], "NO")
+        self.assertIn("tshark: 2/2 rows; 4/6 selected fields observed", report)
+        self.assertIn("4/6 selected fields observed in oxishark", report)
+        self.assertIn("`frame.number` 2/2", report)
+        self.assertIn("`eth.type` 1/0", report)
+        self.assertIn("`ip.src` 0/1", report)
+        self.assertIn("`http.host` 0/0", report)
+        self.assertIn("0/0 field is unobserved", report)
+        # A complete reference does not certify an incomplete candidate.
+        paths["oxishark"].write_bytes(b"1\t80\t10\t\t192.0.2.1\t\n")
+        notes = []
+        status, _ = repro.compare_warmups(paths, fields, 2, "test", notes)
+        self.assertEqual(status["oxishark"], "incomplete")
+        self.assertNotIn("observed in oxishark", "\n".join(notes))
+
+    def test_machine_reports_full_executable_digests(self):
+        paths = {name: self.root / name for name in ["tshark", "oxishark", "released"]}
+        for name, path in paths.items():
+            path.write_bytes(name.encode())
+        with (
+            patch.object(repro.shutil, "which", side_effect=lambda name: paths[name]),
+            patch.object(repro.cc, "tshark_compat", return_value="4.6.4"),
+            patch.object(repro, "output", return_value="1"),
+        ):
+            report = "\n".join(repro.machine({name: name for name in paths}, "source"))
+        for name, path in paths.items():
+            self.assertIn(f"{name} executable SHA-256: {repro.sha(path)}", report)
+
     def report(self, build, released, trimmed=None, timed=None):
         calls = {}
 
@@ -110,6 +153,33 @@ class ReproTests(unittest.TestCase):
         ):
             repro.main()
         return output.getvalue()
+
+    def test_report_contains_capture_identity_and_exact_query(self):
+        report = self.report("80", "80", "80")
+        self.assertIn(
+            f"{Path(__file__).stat().st_size} input bytes, SHA-256 {repro.sha(__file__)}",
+            report,
+        )
+        self.assertIn("sessions-on (38 fields):", report)
+        self.assertIn("sessions-off (29 fields):", report)
+        self.assertIn("-o tcp.analyze_sequence_numbers:TRUE", report)
+        self.assertIn("-o tcp.analyze_sequence_numbers:FALSE", report)
+        self.assertIn("-e tcp.segment.count", report)
+        self.assertIn("trimmed tshark additional arguments:", report)
+        self.assertIn("not registered-field support denominators", report)
+
+    def test_changed_capture_rejects_result(self):
+        sha = repro.sha
+        capture_hashes = iter(("first", "changed"))
+
+        def changing(path):
+            return next(capture_hashes) if path == __file__ else sha(path)
+
+        with (
+            patch.object(repro, "sha", side_effect=changing),
+            self.assertRaisesRegex(SystemExit, "capture changed during the benchmark"),
+        ):
+            self.report("80", "80", "80")
 
     def test_release_and_build_agree_but_both_are_wrong(self):
         report = self.report("90", "90", "80")
