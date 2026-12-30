@@ -181,6 +181,91 @@ def layout_selector_capture():
     return bytes(data), rows
 
 
+def id_pattern_capture():
+    """Isolate first-ID zero/nonzero positions, magnitudes, count and tail.
+
+    The candidate layout rule is evaluated only after the reference returns
+    its fields. Both tails have the same wire length and alternate count.
+    Neither is a claim about valid or authenticated traffic.
+    """
+    data = bytearray(struct.pack("<IHH4I", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
+    rows = []
+    original = TEMPLATES[0]
+
+    def add(tail, count, first_id):
+        payload = bytearray(original)
+        payload[9:14] = bytes([count]) + first_id
+        if tail == "plain":
+            # A remote-session ID and message ID, followed by zero padding.
+            # This alternative tail is used with count one only.
+            payload[14:] = (bytes(range(1, 9)) + struct.pack(">I", 3)).ljust(62, b"\0")
+        payload[37] = 60
+        name = f"{tail}-count9={count}-id={first_id.hex()}"
+        rows.append((name, len(payload), len(payload)))
+        data.extend(packet(True, 33000 + len(rows) - 1, 1194, payload))
+
+    # All zero/nonzero position masks, with magnitudes on both sides of
+    # the high-bit boundary, and count zero, small counts and an overrun.
+    ids = sorted(
+        {
+            bytes(value if mask & (1 << i) else 0 for i in range(4))
+            for mask in range(16)
+            for value in (1, 0x7F, 0x80, 0xFF)
+        }
+        | {
+            bytes.fromhex(value)
+            for value in ("0001c00c", "000100ff", "00017fff", "000180ff", "0100ffff", "ff010001")
+        }
+    )
+    for count in (0, 1, 2, 60):
+        for first_id in ids:
+            add("edge", count, first_id)
+
+    # A second tail covers every position mask with mixed, not uniform,
+    # magnitudes, using count one and the same total length.
+    for mask in range(16):
+        first_id = bytes(
+            value if mask & (1 << i) else 0 for i, value in enumerate((1, 0x80, 0x7F, 0xFF))
+        )
+        # Compare the exact same 5-byte prefix with both tails.
+        if first_id not in ids:
+            add("edge", 1, first_id)
+        add("plain", 1, first_id)
+    return bytes(data), rows
+
+
+def compare_id_pattern(cases, rows):
+    """Compare an explicitly tentative hypothesis with measured field cells."""
+    matches = mismatches = unknown = 0
+    for frame, (case, fields) in enumerate(zip(cases, rows, strict=True), 1):
+        name, _, _ = case
+        _, count, first_id = name.split("-")
+        count9 = int(count.removeprefix("count9="))
+        first_id = bytes.fromhex(first_id.removeprefix("id="))
+        predicted_hmac = count9 != 0 and sum(byte != 0 for byte in first_id) >= 3
+        hmac, count_field, *_ = fields
+        # Count a row as evidence only if the reference reports the expected
+        # candidate count location for its actually observed HMAC presence.
+        # An empty/unexpected count is indeterminate, not evidence for plain.
+        observed_hmac = bool(hmac)
+        if count_field != str(60 if observed_hmac else count9).encode():
+            unknown += 1
+            print(f"#726 ID pattern indeterminate frame {frame}: {name}")
+        elif predicted_hmac != observed_hmac:
+            mismatches += 1
+            print(
+                f"#726 ID pattern counterexample frame {frame}: {name} "
+                f"predicted_hmac={int(predicted_hmac)} observed_hmac={int(observed_hmac)}"
+            )
+        else:
+            matches += 1
+    print(
+        f"#726 ID pattern candidate (nonzero count and >=3 nonzero ID octets): "
+        f"{matches} matches, {mismatches} counterexamples, {unknown} indeterminate "
+        f"of {len(cases)}; diagnostic only"
+    )
+
+
 def reference_output(data, env, flags):
     args = ["tshark", "-nr", "-", *flags]
     try:
@@ -305,6 +390,7 @@ def layout_evidence(env, data, cases, label):
         # repr preserves empty cells and escapes any unexpected control bytes.
         fields = " ".join(repr(value) for value in columns)
         print(f"   {frame} {name} {captured} {reported} {flags} {fields}")
+    return rows
 
 
 def control_layout_evidence(env):
@@ -317,6 +403,13 @@ def layout_selector_evidence(env):
     layout_evidence(env, data, cases, "layout selector")
 
 
+def id_pattern_evidence(env):
+    data, cases = id_pattern_capture()
+    rows = layout_evidence(env, data, cases, "first-ID byte patterns")
+    if rows is not None:
+        compare_id_pattern(cases, rows)
+
+
 def observe(env):
     # Fixed synthetic source only, never an arbitrary user capture.
     env = dict(env, LC_ALL="C", TZ="UTC")
@@ -326,3 +419,4 @@ def observe(env):
     boundary_evidence(env)
     control_layout_evidence(env)
     layout_selector_evidence(env)
+    id_pattern_evidence(env)
