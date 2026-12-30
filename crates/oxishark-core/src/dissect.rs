@@ -463,13 +463,14 @@ impl FieldPlan {
         udp_ports: Option<UdpPorts>,
         info: Option<&crate::capture::RecordInfo<'_>>,
     ) {
-        self.extract_with_flags(
+        prepare(fields, compat, collect_stats);
+        self.fill(
             frame,
-            compat,
             fields,
             collect_stats,
             udp_ports,
             info.map_or(0, crate::capture::RecordInfo::packet_flags),
+            info.is_none_or(|info| info.precision.is_some()),
         );
     }
 
@@ -485,6 +486,19 @@ impl FieldPlan {
         flags: u32,
     ) {
         prepare(fields, compat, collect_stats);
+        self.fill(frame, fields, collect_stats, udp_ports, flags, true);
+    }
+
+    /// The dissection remembers positions in the list of fields: what must not be there is left out here.
+    fn fill(
+        &self,
+        frame: &Frame<'_>,
+        fields: &mut Fields,
+        collect_stats: bool,
+        udp_ports: Option<UdpPorts>,
+        flags: u32,
+        timed: bool,
+    ) {
         fields.10 = udp_ports.map(|ports| UdpBinding {
             ports,
             matched: None,
@@ -495,7 +509,7 @@ impl FieldPlan {
         } else if !fields.8.same(self) {
             fields.8 = self.clone();
         }
-        fill(frame, fields, ((flags >> 5) & 15) as usize);
+        fill(frame, fields, ((flags >> 5) & 15) as usize, timed);
     }
 }
 
@@ -896,6 +910,13 @@ const MAX_TREE_ITEMS: usize = 1_000_000;
 const ITEM_SLACK: usize = 127;
 
 impl Fields {
+    /// A frame without a time (a pcapng Simple Packet Block) has no `frame.time_epoch`.
+    /// [`FieldPlan::extract_record`] knows it. Others call this at the end: the notes of the
+    /// conversations refer to positions in the list.
+    pub fn remove_time(&mut self) {
+        self.0.retain(|(name, _)| *name != "frame.time_epoch");
+    }
+
     /// The ARP operation label is absent until all addresses are captured.
     #[must_use]
     pub fn arp_operation(&self) -> Option<ArpOperation> {
@@ -1446,7 +1467,7 @@ pub fn dissect(frame: &Frame<'_>) -> Fields {
 #[must_use]
 pub fn dissect_as(frame: &Frame<'_>, compat: Compat) -> Fields {
     let mut f = Fields::scratch(compat);
-    fill(frame, &mut f, 0);
+    fill(frame, &mut f, 0, true);
     f
 }
 
@@ -1538,12 +1559,14 @@ fn prepare(fields: &mut Fields, compat: Compat, collect_stats: bool) {
     *list_hint = ListHint::default();
 }
 
-fn fill(frame: &Frame<'_>, f: &mut Fields, fcs: usize) {
+fn fill(frame: &Frame<'_>, f: &mut Fields, fcs: usize, timed: bool) {
     f.set("frame.len", frame.orig_len);
     f.set("frame.cap_len", frame.data.len());
-    f.set_text("frame.time_epoch", || {
-        crate::text::seconds(frame.ts_sec, frame.ts_nsec)
-    });
+    if timed {
+        f.set_text("frame.time_epoch", || {
+            crate::text::seconds(frame.ts_sec, frame.ts_nsec)
+        });
+    }
     let rem = frame.orig_len as usize;
     // Behind these link headers there is a layer for the EtherType or LLC (radiotap lists its LLC).
     f.5.unlisted = u16::from(matches!(frame.linktype, 1 | 113 | 276));

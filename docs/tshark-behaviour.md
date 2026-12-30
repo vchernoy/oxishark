@@ -2712,8 +2712,9 @@ earlier releases print `0.000000000`. The same rule applies to the
 first captured delta. Selected times keep nine digits with `-t r`,
 `-t dd` or `-u hms`.
 
-A pcapng Simple Packet Block has none of these fields and interrupts
-the corresponding previous-time sequence. On 4.0.17 it counts as
+A pcapng Simple Packet Block has none of these fields, no
+`frame.time_epoch` either, and interrupts the corresponding
+previous-time sequence. On 4.0.17 it counts as
 epoch zero for later subtraction, including as the initial reference
 if it comes first. Later releases start relative time at the first
 timed frame and treat a missing previous time like the first delta.
