@@ -697,7 +697,8 @@ fn shell_completion() {
             "dhcp",
             "dhcpv6",
             "_ws.malformed",
-            "_ws.short"
+            "_ws.short",
+            "_ws.unreassembled"
         ]
     );
     let (code, _, err) = run(&args, &sample_pcap());
