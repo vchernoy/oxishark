@@ -2051,7 +2051,7 @@ impl Conv {
         self.tls(
             seg,
             dir,
-            (frame, payload),
+            (frame, payload, whole),
             (prefs, tap),
             (plan, streams),
             ann,
@@ -2601,21 +2601,23 @@ impl Conv {
 
     /// TLS: the records of the segment, read with the conversation's state. With reassembly a
     /// record that runs past the end of a segment is held until its last byte, and the frame that
-    /// completes it shows it.
+    /// completes it shows it. A segment the capture cut short takes no part in that: it is read by
+    /// itself, up to the first byte that is missing.
     #[allow(clippy::too_many_lines)]
     fn tls(
         &mut self,
         seg: &TcpSeg,
         dir: usize,
-        (frame, payload): (u32, Option<&[u8]>),
+        (frame, payload, whole): (u32, Option<&[u8]>, Option<&[u8]>),
         (prefs, tap): (Prefs, Option<&mut Option<HttpInput>>),
         (plan, streams): (&FieldPlan, &mut u32),
         ann: &mut Annotation,
     ) {
         use crate::tls_reasm::{Mark, Step};
-        let desegment = prefs.desegment;
+        let cut = payload.is_none();
+        let desegment = prefs.desegment && !cut;
         let flagged = ann.drop_payload;
-        let Some(payload) = payload.filter(|p| !p.is_empty()) else {
+        let Some(payload) = payload.or(whole).filter(|p| !p.is_empty()) else {
             return;
         };
         if self.http_bound && !self.tls_bound() {
@@ -2626,6 +2628,8 @@ impl Conv {
         }
         let mark = Mark::new(flagged, ann.findings(), seg.compat);
         let settled = self.tls.as_deref().is_some_and(crate::tls::State::settled);
+        let wire = seg.seglen.filter(|_| cut).map_or(0, |n| n as usize);
+        let wire = wire.max(payload.len());
         let step = match self.pair(dir).0.tls.as_deref_mut().filter(|_| desegment) {
             Some(held) => held.feed((seg.seq, payload, frame), mark, settled),
             None if mark == Mark::Plain && (desegment || !flagged) => Step::Alone { skip: 0 },
@@ -2654,11 +2658,17 @@ impl Conv {
                 let hart = !desegment && !matches!(seg.hart, crate::http::Hart::No);
                 let bound = seg.tls_data && self.tls_bound() && !text && !hart;
                 ann.marks.mark(SegmentMarks::TLS_DATA, bound);
-                if seg.tls.is_none() && !bound {
+                let short = crate::tls::cut_text(data, wire);
+                let asked = short && seg.tls_data && self.tls_bound() && !hart;
+                if seg.tls.is_none() && !bound && !asked {
                     return;
                 }
-                if ann.drop_chain || skip > 0 {
-                    note.chain.push(if text { "data" } else { "tls" });
+                if ann.drop_chain || skip > 0 || cut && (!text || short) {
+                    note.chain.push(match text {
+                        true if short => "_ws.short",
+                        true => "data",
+                        false => "tls",
+                    });
                 }
                 if text {
                     ann.tls = Some(Box::default());
@@ -2766,7 +2776,10 @@ impl Conv {
             server: registered.then_some(server),
             frame,
         };
-        crate::tls::dissect(data, state, from, &mut sink);
+        let wire = if cut { wire } else { data.len() };
+        if crate::tls::dissect(data, wire, state, from, &mut sink) {
+            note.chain.push("_ws.short");
+        }
         let settled = state.settled();
         if desegment && !matches!(mark, Mark::Flagged { .. }) {
             let (end, cut) = crate::tls::complete_end(data, settled);

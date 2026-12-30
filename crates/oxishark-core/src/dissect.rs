@@ -4755,7 +4755,8 @@ fn saphdb_takes(d: &[u8]) -> bool {
 }
 
 /// Hands a TCP payload to TLS; the flow table redoes this with the conversation's state.
-fn tls_payload(payload: &[u8], registered: bool, ports: (u16, u16), f: &mut Fields) {
+/// `wire`: its bytes before the capture cut it.
+fn tls_payload(payload: &[u8], wire: usize, registered: bool, ports: (u16, u16), f: &mut Fields) {
     let app_port = [ports.0, ports.1]
         .into_iter()
         .find(|&p| registered && crate::tls::port_app(p).is_some())
@@ -4766,8 +4767,9 @@ fn tls_payload(payload: &[u8], registered: bool, ports: (u16, u16), f: &mut Fiel
     }
     let mut state = crate::tls::State::on_port(app_port, f.compat());
     state.alone = true;
-    crate::tls::dissect(
+    let short = crate::tls::dissect(
         payload,
+        wire,
         &mut state,
         crate::tls::Origin {
             dir: 0,
@@ -4776,6 +4778,9 @@ fn tls_payload(payload: &[u8], registered: bool, ports: (u16, u16), f: &mut Fiel
         },
         &mut crate::tls::Sink::Frame(f),
     );
+    if short {
+        f.exception(true);
+    }
 }
 
 /// What a port says about the protocol of a payload.
@@ -5202,6 +5207,76 @@ pub(crate) fn reads_on(d: &[u8], reported: usize) -> bool {
     rest.first().is_none_or(|b| matches!(b, 0x20..=0x7e))
 }
 
+/// A TCP payload that goes to the protocol of its port, or to TLS by its heuristic. `rep`: its bytes
+/// on the wire; `ntp`: whether NTP is enabled.
+#[inline]
+fn tcp_by_port(
+    payload: &[u8],
+    (src, dst): (u16, u16),
+    rep: usize,
+    (owner, ntp): (crate::http::Owner, bool),
+    quote: Quote,
+    f: &mut Fields,
+) {
+    let wire = rep.max(payload.len());
+    match tcp_name(src, dst, f.compat(), ntp) {
+        PortOwner::Named("tls") if quote == Quote::No && crate::tls::is_text(payload) => {
+            // The flow table needs to know the port is TLS's: the bytes may be the
+            // middle of a record.
+            tls_payload(&[], 0, true, (src, dst), f);
+            if crate::tls::cut_text(payload, wire) {
+                f.exception(true);
+            } else {
+                f.proto("data");
+            }
+        }
+        PortOwner::Named(name) => {
+            let takes = name != "saphdb" || saphdb_takes(payload);
+            f.proto(if takes { name } else { "data" });
+            if name == "tls" {
+                tls_payload(payload, wire, true, (src, dst), f);
+            } else if let Some(sg) = f.2.as_deref_mut() {
+                sg.waits = Waits::of(name);
+            }
+            // Observed: the SSH dissector wants more than four bytes.
+            if name == "ssh" && rep <= 4 {
+                f.exception(false);
+            } else if payload.len() < rep && crate::protoports::reads_all(name, true, f.compat()) {
+                f.exception(true);
+            }
+        }
+        // (one byte of two or three is `data` all the same)
+        _ if rep >= 4 && payload.len() < 4 => {
+            if owner == crate::http::Owner::Other {
+                if let Some(sg) = f.2.as_deref_mut() {
+                    sg.tls_data = true;
+                }
+            }
+            f.exception(true);
+        }
+        // An unclaimed payload inside an ICMP quote is not a hierarchy node.
+        _ if quote != Quote::No => {}
+        _ if owner == crate::http::Owner::Other && crate::tls::heuristic(payload) => {
+            f.proto("tls");
+            tls_payload(payload, wire, false, (src, dst), f);
+        }
+        port => {
+            if owner == crate::http::Owner::Other {
+                if let Some(sg) = f.2.as_deref_mut() {
+                    sg.tls_data = true;
+                }
+            }
+            // (RDP is on no port table, its heuristic waits on 3389 only)
+            if port == PortOwner::Unnamed || [src, dst].contains(&3389) {
+                if let Some(sg) = f.2.as_deref_mut() {
+                    sg.waits = Waits::Maybe;
+                }
+            }
+            f.proto("data");
+        }
+    }
+}
+
 /// The payload of a segment. `reported`: its length on the wire.
 #[inline]
 fn tcp_app(
@@ -5268,53 +5343,7 @@ fn tcp_app(
                     sg.waits = Waits::Maybe;
                 }
             }
-            _ => match tcp_name(src, dst, f.compat(), ntp) {
-                PortOwner::Named("tls") if quote == Quote::No && crate::tls::is_text(payload) => {
-                    // The flow table needs to know the port is TLS's: the bytes may be the
-                    // middle of a record.
-                    tls_payload(&[], true, (src, dst), f);
-                    f.proto("data");
-                }
-                PortOwner::Named(name) => {
-                    let takes = name != "saphdb" || saphdb_takes(payload);
-                    f.proto(if takes { name } else { "data" });
-                    if name == "tls" {
-                        tls_payload(payload, true, (src, dst), f);
-                    } else if let Some(sg) = f.2.as_deref_mut() {
-                        sg.waits = Waits::of(name);
-                    }
-                    // Observed: the SSH dissector wants more than four bytes.
-                    if name == "ssh" && rep <= 4 {
-                        f.exception(false);
-                    } else if payload.len() < rep
-                        && crate::protoports::reads_all(name, true, f.compat())
-                    {
-                        f.exception(true);
-                    }
-                }
-                // (one byte of two or three is `data` all the same)
-                _ if rep >= 4 && payload.len() < 4 => f.exception(true),
-                // An unclaimed payload inside an ICMP quote is not a hierarchy node.
-                _ if quote != Quote::No => {}
-                _ if owner == crate::http::Owner::Other && crate::tls::heuristic(payload) => {
-                    f.proto("tls");
-                    tls_payload(payload, false, (src, dst), f);
-                }
-                port => {
-                    if owner == crate::http::Owner::Other {
-                        if let Some(sg) = f.2.as_deref_mut() {
-                            sg.tls_data = true;
-                        }
-                    }
-                    // (RDP is on no port table, its heuristic waits on 3389 only)
-                    if port == PortOwner::Unnamed || [src, dst].contains(&3389) {
-                        if let Some(sg) = f.2.as_deref_mut() {
-                            sg.waits = Waits::Maybe;
-                        }
-                    }
-                    f.proto("data");
-                }
-            },
+            _ => tcp_by_port(payload, (src, dst), rep, (owner, ntp), quote, f),
         }
     }
 }

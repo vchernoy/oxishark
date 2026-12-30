@@ -249,6 +249,17 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
         self.d.get(at..at.checked_add(len).ok_or(Cut)?).ok_or(Cut)
     }
 
+    /// Whether the capture holds a message of the key exchange or a ticket up to its `end`. 4.2 reads
+    /// them only then, and leaves the ones alone that no `known` cipher suite explains; from 4.4 on
+    /// it is the other way round.
+    fn whole(&self, end: usize, known: bool) -> Read<()> {
+        if end > self.d.len() && known == self.compat.is_40_or_42() {
+            Err(Cut)
+        } else {
+            Ok(())
+        }
+    }
+
     /// An item without a value.
     fn node(&mut self, name: &'static str) {
         self.out.put(name, || "1".to_string());
@@ -345,7 +356,7 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
             12 => self.server_key_exchange(at, end),
             13 => self.certificate_request(at, end),
             15 => self.certificate_verify(at, end),
-            16 => self.client_key_exchange(at),
+            16 => self.client_key_exchange(at, end),
             20 => self.finished(at, end),
             21 => self.certificate_url(at),
             22 => self.certificate_status(at, end),
@@ -364,8 +375,7 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
         let version = self.version(start, end, In::ClientHello)?;
         self.collect(version, &CLIENT_PRINTS);
         self.random(start + 2, false)?;
-        let (at, id) = self.session_id(start + 34)?;
-        self.st.offer_session(id);
+        let at = self.session_id(start + 34)?;
         let len = "tls.handshake.cipher_suites_length";
         let Some((s, e)) = self.vector(len, at, end, Bounds(2, 2, 0xffff))? else {
             return Ok(());
@@ -395,15 +405,14 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
 
     fn server_hello(&mut self, start: usize, end: usize) -> Read<()> {
         let version = self.version(start, end, In::ServerHello)?;
-        let body = self.d.get(start..end).unwrap_or_default();
+        let seen = end.min(self.d.len());
+        let body = self.d.get(start..seen).unwrap_or_default();
         let v13 = chosen_version(body).unwrap_or(version) == 0x0304;
         self.st.set_version(v13, version);
         self.random(start + 2, v13)?;
         let retry = v13 && self.d.get(start + 2..start + 34) == Some(&HELLO_RETRY[..]);
-        let (at, id) = self.session_id(start + 34)?;
-        if self.st.resumes(id) {
-            self.node("tls.resumed");
-        }
+        let at = self.session_id(start + 34)?;
+        self.st.may_resume();
         let suite = self.put_hex16("tls.handshake.ciphersuite", at)?;
         self.st.suite = suite;
         self.collect(version, &["tls.handshake.ja3s_full", "tls.handshake.ja3s"]);
@@ -434,8 +443,14 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
     fn version(&mut self, start: usize, end: usize, msg: In) -> Read<u16> {
         let v = self.put_hex16("tls.handshake.version", start)?;
         if !self.compat.is_40_or_42() {
-            let body = self.d.get(start..end).unwrap_or_default();
-            if hello_extensions(body, msg == In::ServerHello).any(|(ty, _)| ty == 43) {
+            let server = msg == In::ServerHello;
+            let found = if end > self.d.len() {
+                find_versions(self.d, start, end, server)?.is_some()
+            } else {
+                let body = self.d.get(start..end).unwrap_or_default();
+                hello_extensions(body, server).any(|(ty, _)| ty == 43)
+            };
+            if found {
                 self.node("tls.handshake.legacy_version");
             }
         }
@@ -456,13 +471,13 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
         Ok(())
     }
 
-    fn session_id(&mut self, at: usize) -> Read<(usize, &'d [u8])> {
+    fn session_id(&mut self, at: usize) -> Read<usize> {
         let len = usize::from(self.put_u8("tls.handshake.session_id_length", at)?);
         let id = self.slice(at + 1, len)?;
         if len > 0 {
             self.out.put("tls.handshake.session_id", || hex(id));
         }
-        Ok((at + 1 + len, id))
+        Ok(at + 1 + len)
     }
 
     /// Starts collecting what JA3, JA3S and JA4 need if one of the `names` is asked for.
@@ -503,10 +518,10 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
             return Ok(end);
         };
         while end.saturating_sub(at) >= 4 {
-            let ty = self.u16(at)?;
+            let (ty, len) = (self.u16(at)?, self.u16(at + 2)?);
             if self.compat.is_40_or_42() {
                 // 4.2 makes the item of the whole extension first.
-                self.slice(at, 4 + usize::from(self.u16(at + 2)?))?;
+                self.slice(at, 4 + usize::from(len))?;
             } else {
                 self.node("tls.handshake.extension");
             }
@@ -1279,6 +1294,7 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
     // ---- the other messages
 
     fn new_session_ticket(&mut self, start: usize, end: usize) -> Read<()> {
+        self.whole(end, true)?;
         self.put_u32("tls.handshake.session_ticket_lifetime_hint", start)?;
         let mut at = start + 4;
         let v13 = self.st.is_v13();
@@ -1438,6 +1454,9 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
             let Some((s, e)) = self.vector(len, at, stop, Bounds(2, 1, 0xffff))? else {
                 return Ok(end);
             };
+            if e > self.d.len() {
+                self.u16(s)?; // (the header of the name)
+            }
             self.node("tls.handshake.dname");
             self.tree(s, e, Structure::Authority)?;
             at = e;
@@ -1524,6 +1543,7 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
         if self.compat.is_40_or_42() && at + 2 + usize::from(self.u16(at)?) != end {
             return Ok(None);
         }
+        self.whole(end, true)?;
         let names = ("tls.handshake.hint_len", "tls.handshake.hint");
         self.part(names, 2, at).map(Some)
     }
@@ -1534,7 +1554,13 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
             ("tls.handshake.exponent_len", "tls.handshake.exponent"),
         ];
         let old = self.compat.is_40_or_42();
-        match kex(self.st.suite) {
+        let kind = kex(self.st.suite);
+        match kind {
+            Kex::Ecdhe | Kex::Dhe(_) | Kex::Rsa | Kex::Sm2 => self.whole(end, true)?,
+            Kex::Other => self.whole(end, false)?,
+            _ => {}
+        }
+        match kind {
             Kex::Ecdhe => {
                 if let Some(at) = self.ecdhe_params(start)?.filter(|&at| at < end) {
                     self.signature(at, end)?;
@@ -1569,8 +1595,9 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
         Ok(())
     }
 
-    fn client_key_exchange(&mut self, start: usize) -> Read<()> {
+    fn client_key_exchange(&mut self, start: usize, end: usize) -> Read<()> {
         let kind = kex(self.st.suite);
+        self.whole(end, kind != Kex::Other)?;
         // 4.2 does not read the messages of the two mixed exchanges.
         if self.compat.is_40_or_42() && matches!(kind, Kex::PskDhe | Kex::PskEcdhe) {
             return Ok(());
@@ -1733,6 +1760,49 @@ fn hello_extensions(b: &[u8], server: bool) -> impl Iterator<Item = (u16, &[u8])
         list = list.get(4 + len..)?;
         Some((ty, value))
     })
+}
+
+/// Where the value of the `supported_versions` extension of the hello from `start` to `end` is.
+/// tshark looks for it before it shows the rest: a capture that ends on the way there ends the
+/// dissection. A hello that has no room for the extension (six bytes) is not searched.
+pub(crate) fn find_versions(
+    d: &[u8],
+    start: usize,
+    end: usize,
+    server: bool,
+) -> Read<Option<usize>> {
+    let u8 = |at: usize| d.get(at).map(|&n| usize::from(n)).ok_or(Cut);
+    let u16 = |at: usize| be16(d, at).map(usize::from).ok_or(Cut);
+    let mut at = start + 34;
+    if start + 46 > end {
+        return Ok(None);
+    }
+    at += 1 + u8(at)?;
+    if server {
+        at += 3;
+    } else {
+        if at + 2 > end {
+            return Ok(None);
+        }
+        at += 2 + u16(at)?;
+        if at >= end {
+            return Ok(None);
+        }
+        at += 1 + u8(at)?;
+    }
+    if at + 8 > end {
+        return Ok(None);
+    }
+    let last = end.min(at + 2 + u16(at)?);
+    at += 2;
+    while at + 6 <= last {
+        let (ty, len) = (u16(at)?, u16(at + 2)?);
+        if ty == 43 {
+            return Ok(Some(at + 4));
+        }
+        at += 4 + len;
+    }
+    Ok(None)
 }
 
 /// The version of the `supported_versions` extension of a `ServerHello` body.

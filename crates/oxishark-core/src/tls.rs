@@ -10,7 +10,7 @@
 //! that could be read before the data ran out.
 
 use crate::dissect::{Compat, FieldPlan, Fields};
-use crate::tls_handshake::{Cut, Msg};
+use crate::tls_handshake::{Cut, Msg, find_versions};
 use std::num::NonZeroU32;
 
 /// The handshake message types tshark names (the others show an empty handshake node).
@@ -38,9 +38,6 @@ pub(crate) struct State {
     /// A segment of the conversation went to TLS by the heuristic: from then on every segment that
     /// is not text is TLS's (see [`is_text`]).
     pub(crate) bound: bool,
-    /// The `session_id` of the last `ClientHello` (a `ServerHello` that repeats it resumes).
-    /// (a hash of it; a clash would show a `tls.resumed` too many).
-    client_sid: u32,
     /// The cipher suite and version the `ServerHello` chose (what a later message is built on).
     pub(crate) suite: u16,
     server_version: u16,
@@ -157,17 +154,10 @@ impl State {
         self.server_version = version;
     }
 
-    /// The session id of a `ClientHello`.
-    pub(crate) fn offer_session(&mut self, id: &[u8]) {
-        self.client_sid = if id.is_empty() { 0 } else { sid_hash(id) };
-    }
-
-    /// Whether a `ServerHello` with this session id resumes the session the client offered. If
-    /// not, the messages that follow may still tell (a session ticket).
-    pub(crate) fn resumes(&mut self, id: &[u8]) -> bool {
-        let same = !id.is_empty() && !self.v13 && self.client_sid == sid_hash(id);
-        self.short = !same && !self.v13;
-        same
+    /// A `ServerHello` was read: whether it resumes a session is told by what follows, not by its
+    /// session id.
+    pub(crate) fn may_resume(&mut self) {
+        self.short = !self.v13;
     }
 
     /// The application protocol a `ServerHello` chose.
@@ -178,13 +168,6 @@ impl State {
             _ => 0,
         };
     }
-}
-
-/// FNV-1a of a session id (never 0, which stands for no id).
-fn sid_hash(b: &[u8]) -> u32 {
-    b.iter().fold(0x811c_9dc5_u32, |h, &c| {
-        (h ^ u32::from(c)).wrapping_mul(0x0100_0193)
-    }) | 1
 }
 
 /// The protocol tshark names for the data of a TLS conversation by the port it runs on
@@ -310,6 +293,12 @@ pub(crate) fn starts_record(d: &[u8], settled: bool) -> bool {
 /// ASCII characters (and has more than the four bytes TLS waits with).
 pub(crate) fn is_text(d: &[u8]) -> bool {
     d.len() > 4 && d.iter().take(4).all(|b| b.is_ascii_graphic() || *b == b' ')
+}
+
+/// Whether the capture leaves too little of a text for the protocols that are asked after TLS: they
+/// want eight bytes.
+pub(crate) fn cut_text(d: &[u8], wire: usize) -> bool {
+    is_text(d) && d.len() < 8 && wire >= 8
 }
 
 /// tshark's heuristic for ports of no TLS dissector: the first record of a segment is a handshake
@@ -490,41 +479,102 @@ pub(crate) fn version_name(version: u16) -> &'static str {
     }
 }
 
-/// Dissects the records of one segment.
-pub(crate) fn dissect(d: &[u8], st: &mut State, from: Origin, out: &mut Sink<'_>) {
+/// Dissects the records of one segment that had `wire` bytes before the capture cut it. Returns
+/// whether the capture ends before a byte that tshark reads: nothing more of the segment is shown.
+pub(crate) fn dissect(
+    d: &[u8],
+    wire: usize,
+    st: &mut State,
+    from: Origin,
+    out: &mut Sink<'_>,
+) -> bool {
     stream(st, out);
     st.over = d.len();
     if st.server_version != 0 || st.v13 {
         out.note_line("(tls.chosen)", || st.name(0).to_owned());
     }
     // Data that ends inside a field ends the dissection of the segment.
-    if records(d, st, from, out).is_err() || st.strange {
+    let stop = records(d, wire, st, from, out).err();
+    if stop.is_some() || st.strange {
         out.note_line("(tls.odd)", String::new);
     }
     out.note_line("(tls.version)", || {
         // Until the server has chosen, the first record of the data tells, once it is all here.
-        let whole = be16(d, 3).is_some_and(|len| d.len() >= 5 + usize::from(len));
+        let whole = be16(d, 3).is_some_and(|len| wire >= 5 + usize::from(len));
         st.name(if whole { be16(d, 1).unwrap_or(0) } else { 0 })
             .to_owned()
     });
+    d.len() < wire && matches!(stop, Some(Stop::Capture))
 }
 
-fn records(d: &[u8], st: &mut State, from: Origin, out: &mut Sink<'_>) -> Result<(), Cut> {
+/// Why nothing more of a segment is shown.
+enum Stop {
+    /// The capture ends (of a segment that was cut), or the data does.
+    Capture,
+    /// A message is too short for what it says it holds.
+    Message,
+}
+
+impl From<Cut> for Stop {
+    fn from(Cut: Cut) -> Self {
+        Self::Capture
+    }
+}
+
+/// What the capture leaves of a record header that is all there on the wire: `Ok` when these bytes
+/// already are no record.
+fn cut_header(rest: &[u8], settled: bool, compat: Compat) -> Result<(), Cut> {
+    let first = *rest.first().ok_or(Cut)?;
+    if (20..=25).contains(&first) || first == 26 && !compat.is_40_or_42() {
+        let version = be16(rest, 1).ok_or(Cut)?;
+        if settled || version_ok(version) {
+            return Err(Cut);
+        }
+    } else if first & 0x80 != 0 && !settled {
+        // (an SSL 2 record is told by its third byte)
+        rest.get(2).ok_or(Cut)?;
+    }
+    Ok(())
+}
+
+fn records(
+    d: &[u8],
+    wire: usize,
+    st: &mut State,
+    from: Origin,
+    out: &mut Sink<'_>,
+) -> Result<(), Stop> {
     st.bound |= from.server.is_none();
+    let cut = d.len() < wire;
     let mut at = 0;
-    while let (Some(&ty), Some(version), Some(len)) = (d.get(at), be16(d, at + 1), be16(d, at + 3))
-    {
-        // (4.4 and later also know the record type of a DTLS acknowledgement)
+    // (what a record that the capture cut leaves behind it is not looked at)
+    while at <= d.len() {
+        let rest = d.get(at..).unwrap_or_default();
+        let left = wire - at;
         let settled = st.settled();
+        let (ty, version, len) = match (rest.first(), be16(rest, 1), be16(rest, 3)) {
+            (Some(&ty), Some(version), Some(len)) => (ty, version, len),
+            _ if !cut || left < 5 => return Ok(()),
+            (first, ..) => {
+                cut_header(rest, settled, st.compat)?;
+                (first.copied().unwrap_or(0), 0, 0)
+            }
+        };
+        // (4.4 and later also know the record type of a DTLS acknowledgement)
         let ack = ty == 26 && !st.compat.is_40_or_42() && (settled || version_ok(version));
-        if !(record_ok(ty, version, settled) || ack) {
-            let rest = d.get(at..).unwrap_or_default();
-            st.strange |= !settled && rest.first().is_some_and(|b| b & 0x80 != 0);
-            if cut_ssl2(rest, settled) {
+        if rest.len() < 5 || !(record_ok(ty, version, settled) || ack) {
+            st.strange |= !settled && ty & 0x80 != 0;
+            if cut && starts_ssl2(rest, settled).is_some_and(|size| size <= left) {
+                return Err(Stop::Capture);
+            }
+            if cut_ssl2(rest, left, settled) {
                 st.strange = true;
                 out.put("tls.segment.data", || hex(rest));
             } else if settled && st.server_version != 0x0300 && !is_text(rest) {
                 out.put("tls.ignored_unknown_record", || "1".to_string());
+                if cut {
+                    return Err(Stop::Capture);
+                }
             } else {
                 out.note_line("(tls.odd)", String::new);
             }
@@ -532,11 +582,12 @@ fn records(d: &[u8], st: &mut State, from: Origin, out: &mut Sink<'_>) -> Result
         }
         let len = usize::from(len);
         let end = at + 5 + len;
-        let Some(body) = d.get(at + 5..end) else {
+        if end > wire {
             // the rest of the record is in another segment
-            out.put("tls.segment.data", || hex(d.get(at..).unwrap_or_default()));
+            out.put("tls.segment.data", || hex(rest));
             return Ok(());
-        };
+        }
+        let body = d.get(at + 5..end.min(d.len())).unwrap_or_default();
         // (the version of a `ClientHello` record says nothing about the connection)
         if st.server_version == 0 && !(ty == 22 && matches!(body.first(), None | Some(1))) {
             st.server_version = version;
@@ -558,6 +609,8 @@ fn records(d: &[u8], st: &mut State, from: Origin, out: &mut Sink<'_>) -> Result
         }
         st.strange |= len == 0;
         match ty {
+            23 if body.len() < len => return Err(Stop::Capture),
+            20 if body.is_empty() && len > 0 => return Err(Stop::Capture),
             20 => {
                 out.put("tls.change_cipher_spec", || "1".to_string());
                 // In TLS 1.3 the message is a compatibility signal and changes nothing.
@@ -569,7 +622,7 @@ fn records(d: &[u8], st: &mut State, from: Origin, out: &mut Sink<'_>) -> Result
                     c.get_or_insert(from.frame);
                 }
             }
-            21 => alert(body, out),
+            21 => alert(body, len, out)?,
             22 => handshake(d, (at + 5, end), st, from, out)?,
             23 => {
                 out.put("tls.app_data", || bytes(body));
@@ -582,6 +635,12 @@ fn records(d: &[u8], st: &mut State, from: Origin, out: &mut Sink<'_>) -> Result
                     out.put("tls.app_data_proto", || name.to_string());
                 }
             }
+            // (4.2.2 to 4.6.10 show no message in TLS 1.3)
+            24 if st.v13 => {
+                if body.is_empty() && len > 0 {
+                    return Err(Stop::Capture);
+                }
+            }
             24 => heartbeat(d, at + 5, end, out)?,
             _ => {}
         }
@@ -590,39 +649,47 @@ fn records(d: &[u8], st: &mut State, from: Origin, out: &mut Sink<'_>) -> Result
     Ok(())
 }
 
-/// Whether the bytes look like an SSL 2 record that goes on in the next segment: two bytes with
-/// its length, the first one with its top bit set, and a message type (in a `settled` connection only
-/// a short `ClientHello`). Whole SSL 2 records are not read.
-fn cut_ssl2(d: &[u8], settled: bool) -> bool {
-    match (d.first(), d.get(1), d.get(2)) {
-        (Some(&a), Some(&b), Some(&ty)) if a & 0x80 != 0 => {
-            let len = usize::from(u16::from_be_bytes([a & 0x7f, b]));
-            (ty == 1 && (a == 0x80 || !settled) || !settled && matches!(ty, 0 | 2 | 4))
-                && d.len() < 2 + len
-        }
-        _ => false,
-    }
+/// The size of the SSL 2 record that the bytes look like: two bytes with its length, the first one
+/// with its top bit set, and a message type (in a `settled` connection only a short `ClientHello`).
+fn starts_ssl2(d: &[u8], settled: bool) -> Option<usize> {
+    let (&a, &b, &ty) = (d.first()?, d.get(1)?, d.get(2)?);
+    let known = ty == 1 && (a == 0x80 || !settled) || !settled && matches!(ty, 0 | 2 | 4);
+    (a & 0x80 != 0 && known).then(|| 2 + usize::from(u16::from_be_bytes([a & 0x7f, b])))
+}
+
+/// Whether the bytes look like an SSL 2 record that goes on in the next segment (`left`: the bytes
+/// up to there). Whole SSL 2 records are not read.
+fn cut_ssl2(d: &[u8], left: usize, settled: bool) -> bool {
+    starts_ssl2(d, settled).is_some_and(|size| left < size)
 }
 
 /// An alert record: its level and description when it has the size of a clear one, else a label.
-fn alert(b: &[u8], out: &mut Sink<'_>) {
+fn alert(b: &[u8], len: usize, out: &mut Sink<'_>) -> Result<(), Cut> {
+    if b.is_empty() && len > 0 {
+        return Err(Cut);
+    }
     out.put("tls.alert_message", || "1".to_string());
-    if let (2, Some(&level), Some(&desc)) = (b.len(), b.first(), b.get(1)) {
+    if len == 2 {
+        let (&level, &desc) = (b.first().ok_or(Cut)?, b.get(1).ok_or(Cut)?);
         out.put("tls.alert_message.level", || level.to_string());
         out.put("tls.alert_message.desc", || desc.to_string());
     }
+    Ok(())
 }
 
 /// RFC 6520. The record from `at` to `end` holds a request or response, its payload and at least
 /// 16 bytes of padding. A payload length that leaves less is shown with an expert item, and the
 /// rest of the record as the payload.
 fn heartbeat(d: &[u8], at: usize, end: usize, out: &mut Sink<'_>) -> Result<(), Cut> {
+    let first = d.get(at).filter(|_| at < end);
+    if first.is_none() && at < end {
+        return Err(Cut);
+    }
     out.put("tls.heartbeat_message", || "1".to_string());
-    let Some(ty) = d
-        .get(at..end)
-        .and_then(<[u8]>::first)
-        .filter(|t| matches!(t, 1 | 2))
-    else {
+    if end > d.len() {
+        be16(d, at + 1).ok_or(Cut)?;
+    }
+    let Some(ty) = first.filter(|t| matches!(t, 1 | 2)) else {
         return Ok(());
     };
     out.put("tls.heartbeat_message.type", || ty.to_string());
@@ -633,9 +700,9 @@ fn heartbeat(d: &[u8], at: usize, end: usize, out: &mut Sink<'_>) -> Result<(), 
     let body = at + 3;
     let split = body + length;
     if split + 16 <= end {
-        let (payload, padding) = (d.get(body..split), d.get(split..end));
-        let (payload, padding) = (payload.ok_or(Cut)?, padding.ok_or(Cut)?);
+        let payload = d.get(body..split).ok_or(Cut)?;
         out.put("tls.heartbeat_message.payload", || bytes(payload));
+        let padding = d.get(split..end).ok_or(Cut)?;
         out.put("tls.heartbeat_message.padding", || bytes(padding));
     } else {
         out.put("tls.heartbeat_message.payload_length.invalid", || {
@@ -653,6 +720,9 @@ struct Fragments {
     data: Vec<u8>,
     /// The frame of every piece.
     frames: Vec<u32>,
+    /// The capture cut the first piece (its rest are zeros here): the message is waited for and
+    /// then not read, and what is behind it in its last record is not either.
+    cut: bool,
 }
 
 impl Fragments {
@@ -690,19 +760,41 @@ fn handshake(
     st: &mut State,
     from: Origin,
     out: &mut Sink<'_>,
-) -> Result<(), Cut> {
-    let Some(record) = d.get(at..end).filter(|r| !r.is_empty()) else {
+) -> Result<(), Stop> {
+    if at >= end {
         return Ok(());
-    };
+    }
+    let record = d.get(at..end.min(d.len())).unwrap_or_default();
+    let cut = at + record.len() < end;
+    if record.is_empty() {
+        return Err(Stop::Capture);
+    }
     let node = |out: &mut Sink<'_>| out.put("tls.handshake", || "1".to_string());
     let mut first = true;
     let side = st.side(from.dir, from.server);
-    if let Some(mut held) = st.begun(side) {
+    // (of two cut pieces the second is read as the start of a message)
+    let begun = st.begun(side).filter(|held| !(cut && held.cut));
+    // Five bytes tell whether a record of 16 bytes and more is encrypted.
+    if cut && record.len() < 5 && end - at >= 16 {
+        return Err(Stop::Capture);
+    }
+    if let Some(mut held) = begun {
+        // (tshark gives up on a whole message behind a piece that the capture cut)
+        if held.cut && be24(record, 1).is_some_and(|n| record.len() >= 4 + n) {
+            st.keep(side, held);
+            return Err(Stop::Message);
+        }
         node(out);
         let (taken, complete) = held.feed(record, from.frame);
+        if cut && !complete {
+            return Ok(());
+        }
         if !complete {
             out.note_line("(tls.odd)", String::new);
             st.keep(side, held);
+            return Ok(());
+        }
+        if held.cut {
             return Ok(());
         }
         at += taken;
@@ -715,15 +807,19 @@ fn handshake(
         });
         node(out);
         let len = held.data.len();
-        message(&held.data, 0, len, st, from.dir, out)?;
+        message(&held.data, 0, len, st, from.dir, out).map_err(|Cut| Stop::Message)?;
         first = false;
-    } else if record.len() >= 16 {
+    } else if end - at >= 16 {
         if looks_encrypted(record) {
             node(out);
             return Ok(());
         }
         let before = |c: &&mut Option<u32>| c.is_some_and(|frame| frame != from.frame);
         if let Some(ccs) = st.ccs.get_mut(side).filter(before) {
+            // (the version of a hello is the sixth byte)
+            if cut && record.len() < 6 && matches!(record.first(), Some(1 | 2)) {
+                return Err(Stop::Capture);
+            }
             if !starts_hello(record) {
                 node(out);
                 return Ok(());
@@ -733,8 +829,20 @@ fn handshake(
         }
     }
     while at < end {
-        let rest = d.get(at..end).unwrap_or_default();
-        let len = be24(rest, 1).filter(|n| rest.len() >= 4 + n);
+        let rest = d.get(at..end.min(d.len())).unwrap_or_default();
+        if cut && rest.len() < 4 && end - at >= 4 {
+            return Err(Stop::Capture);
+        }
+        let len = be24(rest, 1).filter(|n| end - at >= 4 + n);
+        if let (true, Some(2), Some(len)) = (cut, rest.first(), len) {
+            // The versions of a `ServerHello` are looked for before any of it is shown.
+            if len >= 2 {
+                be16(d, at + 4).ok_or(Cut)?;
+            }
+            if let Some(value) = find_versions(d, at + 4, at + 4 + len, true)? {
+                be16(d, value).ok_or(Cut)?;
+            }
+        }
         // An unknown message (tshark takes it for encrypted) has a node only at the start.
         if first || len.is_none() || rest.first().is_some_and(|&t| known_handshake(t)) {
             node(out);
@@ -742,15 +850,21 @@ fn handshake(
         first = false;
         let Some(len) = len else {
             out.note_line("(tls.odd)", String::new); // (named as a part of the message)
+            let mut data = rest.to_vec();
+            data.resize(end - at, 0);
             let begun = Fragments {
-                data: rest.to_vec(),
+                data,
                 frames: vec![from.frame],
+                cut,
             };
             st.keep(side, begun);
             return Ok(());
         };
-        message(d, at, at + 4 + len, st, from.dir, out)?;
-        at += 4 + len;
+        let next = at + 4 + len;
+        let whole = next <= d.len();
+        message(d, at, next, st, from.dir, out)
+            .map_err(|Cut| if whole { Stop::Message } else { Stop::Capture })?;
+        at = next;
     }
     Ok(())
 }
@@ -886,6 +1000,7 @@ mod tests {
         let mut v = Vec::new();
         dissect(
             d,
+            d.len(),
             st,
             Origin {
                 dir,
