@@ -103,6 +103,13 @@ screenshots. Stable artifact names are replaced only within the same exact-run
 rerun. Intermediate artifacts expire after three days. Release continues to
 locate the standalone in a successful push-to-main CI for its exact commit.
 
+The Ubuntu packages that the browsers need (140 MB for WebKit) are kept in a
+cache, because the mirror is slow at times: four installations of 30 December
+2026 took 14 to 40 minutes. The WebKit lane saves them right after the
+installation, under the runner image and the Playwright version; both lanes
+restore them. `apt-get` still reads the lists of the mirror and downloads what is
+new there, so an old cache only means more to download.
+
 The four Dependabot concurrency groups remain repository-wide, including these jobs;
 no new runner class or quota.
 
