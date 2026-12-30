@@ -214,9 +214,12 @@ oracle-versions:
 	python3 tools/oracle/versions.py --md docs/tshark-versions.md
 
 # The compatibility matrix, docs/compatibility.md (#330): parsing, filters, fields, JSON and
-# reassembly on the same tshark versions. Needs `make corpus`; slow, not in `make ci`.
-.PHONY: oracle-matrix
-oracle-matrix:
+# reassembly on the same tshark versions. Slow, not in `make ci`.
+.PHONY: matrix-corpus oracle-matrix
+matrix-corpus:
+	python3 tools/corpus/prepare_matrix.py
+
+oracle-matrix: matrix-corpus
 	cargo build --release
 	python3 -I tools/oracle/fetch_tshark.py
 	python3 tools/oracle/matrix.py --md docs/compatibility.md
