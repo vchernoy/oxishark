@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -195,4 +195,53 @@ test("local CLI comparison is a report, not a pass gate; rejects duplicate JSON 
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+function failedReplay(prepare) {
+  const dir = mkdtempSync(join(tmpdir(), "oxishark-replay-test-"));
+  try {
+    const bin = join(dir, "bin");
+    mkdirSync(bin);
+    const mcp = join(bin, "oxishark-mcp" + (process.platform === "win32" ? ".exe" : ""));
+    prepare(mcp);
+    const result = spawnSync(process.execPath, [
+      fileURLToPath(new URL("evidence-replay.mjs", import.meta.url)),
+    ], {
+      env: { ...process.env, OXISHARK_BIN_DIR: bin, TMPDIR: dir, TEMP: dir, TMP: dir },
+      encoding: "utf8",
+      timeout: 10_000,
+    });
+    assert.equal(result.error, undefined);
+    assert.equal(result.signal, null);
+    assert.notEqual(result.status, 0);
+    assert.equal(result.stdout, "");
+    // Even on failed startup the replay must delete its disposable capture root.
+    assert.deepEqual(readdirSync(dir), ["bin"]);
+    return result.stderr;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test("evidence replay identifies a missing MCP executable", () => {
+  const error = failedReplay(() => {});
+  assert.match(error, /Cannot start local MCP executable \(ENOENT\)/);
+  assert.match(error, /Build oxishark-mcp or set OXISHARK_BIN_DIR/);
+  assert.doesNotMatch(error, /MCP response missing/);
+});
+
+test("evidence replay identifies a non-executable MCP file", {
+  skip: process.platform === "win32",
+}, () => {
+  const error = failedReplay(path => writeFileSync(path, "#!/bin/sh\nexit 0\n", { mode: 0o600 }));
+  assert.match(error, /Cannot start local MCP executable \(EACCES\)/);
+  assert.doesNotMatch(error, /MCP response missing/);
+});
+
+test("evidence replay distinguishes a started server with no response", {
+  skip: process.platform === "win32",
+}, () => {
+  const error = failedReplay(path => writeFileSync(path, "#!/bin/sh\nexit 0\n", { mode: 0o700 }));
+  assert.match(error, /MCP response missing/);
+  assert.doesNotMatch(error, /Cannot start local MCP executable/);
 });
