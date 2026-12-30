@@ -207,7 +207,13 @@ mod tests {
             (0x20, &[][..], Some(6), PacketInterface::default(), empty),
             (0x40, &[][..], Some(9), PacketInterface::default(), empty),
             (0x60, &[3][..], Some(3), PacketInterface::default(), empty),
-            (0x60, &[255][..], Some(NO_TIME), PacketInterface::default(), empty),
+            (
+                0x60,
+                &[255][..],
+                Some(NO_TIME),
+                PacketInterface::default(),
+                empty,
+            ),
             (0x80, &extended[..8], None, interface, empty),
             (0xe0, &extended[..], Some(6), interface, options),
         ] {
