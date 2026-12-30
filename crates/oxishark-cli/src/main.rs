@@ -1548,7 +1548,17 @@ fn table_command(args: &[String]) -> ExitCode {
 }
 
 fn main() -> ExitCode {
-    let argv: Vec<String> = std::env::args().skip(1).collect();
+    let argv: Result<Vec<String>, _> = std::env::args_os()
+        .skip(1)
+        .map(std::ffi::OsString::into_string)
+        .collect();
+    let argv = match argv {
+        Ok(argv) => argv,
+        Err(bad) => {
+            eprintln!("oxishark: {} is not valid UTF-8", bad.to_string_lossy());
+            return ExitCode::from(2);
+        }
+    };
     if let Some(code) = reports::handle(&argv, compat()) {
         return code;
     }

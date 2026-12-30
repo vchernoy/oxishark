@@ -917,3 +917,20 @@ fn messages_about_columns() {
     let rules = Rules::parse("rule A { log http\n where username == password; above 0 }").unwrap();
     assert!(rules.notes()[0].starts_with("line 2: in where: 'password'"));
 }
+
+#[cfg(unix)]
+#[test]
+fn non_utf8_argument_fails_without_panic() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    let bad = OsStr::from_bytes(b"a\xff.pcap");
+    let out = Command::new(env!("CARGO_BIN_EXE_oxiwatch"))
+        .arg("-r")
+        .arg(bad)
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    assert!(err.contains("is not valid UTF-8"), "{err}");
+    assert!(!err.contains("panicked"), "{err}");
+}

@@ -2664,3 +2664,22 @@ fn examples_of_the_help_work() {
     assert!(dir.join("web.pcapng").exists() && dir.join("logs/dns.log").exists());
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[cfg(unix)]
+#[test]
+fn non_utf8_argument_fails_without_panic() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    let bad = OsStr::from_bytes(b"a\xff.pcap");
+    let out = Command::new(env!("CARGO_BIN_EXE_oxishark"))
+        .arg("-r")
+        .arg(bad)
+        .arg("-c")
+        .arg("1")
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "{err}");
+    assert!(err.contains("is not valid UTF-8"), "{err}");
+    assert!(!err.contains("panicked"), "{err}");
+}
