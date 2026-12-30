@@ -1900,6 +1900,31 @@ The same exact field/exception queries are used, with a separate capture
 digest and case labels. No agreement gate or production code changes
 until actual reference results justify them.
 
+The [4.6.4 selector run](https://github.com/vchernoy/oxishark/actions/runs/52642036648/job/162906149063)
+measured all 104 cases, capture SHA-256
+`fbf048a2e23dd59628d7619f3af64ac7f47489189077433930ac09dfede9d6a0`.
+With a nonzero count at offset 9, first-ID values `0001c00c`,
+`00ffffff` and `ffffffff` produced the HMAC and offset-37 count.
+Values `00000001`, `0000ffff`, `00010000` and `01000000` did not.
+Count zero produced no HMAC for all ten tested IDs. The two contrasting
+IDs retained their layout choice when the alternate count was changed
+and when the explicit-ID controls were padded. Complete-wire short
+prefixes and snapshot cuts had different malformed/short outcomes.
+The original capture still differs only at malformed frame 155.
+
+This suggests a testable hypothesis, not a protocol guarantee: the
+reference selects the alternate layout for a nonzero count and at
+least three nonzero octets in the apparent first ID. The hypothesis
+matches HMAC presence in all 60 complete edge-prefix cases of that run
+(frames 1–60); the length and tail constraints remain open. A separate
+295-case reference-only matrix tests every zero/nonzero position mask,
+four nonzero magnitudes, mixed-magnitude and count-zero controls, and
+two tails for identical five-byte prefixes. It records raw field and
+exception observations before counting matches, counterexamples and
+indeterminate rows against that hypothesis. Its synthetic capture
+digest is `4ba2587ed61b6a00edb1d42911e56dfb0b5d5dcd479e05d576a6fdba2e0ed58f`.
+No production rule or compatibility gate depends on this diagnostic.
+
 ## Display filters (`-Y`, tshark 4.2.2, found by `tools/oracle/filters.py`)
 
 Language and evaluator: `crates/oxishark-filter` (the reference evaluator walks the tree over a fully

@@ -524,3 +524,98 @@ class OpenVpnReferenceEvidence(unittest.TestCase):
                 self.assertTrue(lines[2].endswith("0 0 b'' b'0' b'' b'' b'4'"))
                 self.assertTrue(lines[3].endswith("1 0 b'0102' b'1' b'2' b'' b'4'"))
                 self.assertTrue(lines[4].endswith("0 1 b'0102' b'1' b'2' b'' b'4'"))
+
+    def test_first_id_patterns_cover_positions_magnitudes_and_tail(self):
+        data, cases = openvpn_evidence.id_pattern_capture()
+        self.assertEqual(len(cases), 295)
+        self.assertEqual(len(set(cases)), len(cases))
+        self.assertLess(len(data), 48 * 1024)
+        self.assertEqual(data[:4], b"\xd4\xc3\xb2\xa1")
+        masks = set()
+        edge_ids = set()
+        plain_ids = set()
+        offset = 24
+        original = openvpn_evidence.TEMPLATES[0]
+        for i, (name, captured, reported) in enumerate(cases):
+            with self.subTest(case=name):
+                cap, wire = struct.unpack_from("<II", data, offset + 8)
+                self.assertEqual((cap, wire, captured, reported), (138, 138, 76, 76))
+                frame = data[offset + 16 : offset + 16 + cap]
+                self.assertEqual(frame[12:14], b"\x86\xdd")
+                self.assertEqual(struct.unpack_from(">H", frame, 18)[0], 84)
+                self.assertEqual(struct.unpack_from(">HHH", frame, 54), (33000 + i, 1194, 84))
+                tail, count, identity = name.split("-")
+                count = int(count.split("=")[1])
+                first_id = bytes.fromhex(identity.split("=")[1])
+                expected = bytearray(original)
+                expected[9] = count
+                expected[10:14] = first_id
+                expected[37] = 60
+                if tail == "plain":
+                    self.assertEqual(count, 1)
+                    expected[14:26] = bytes.fromhex("010203040506070800000003")
+                    expected[26:37] = bytes(11)
+                    expected[38:] = bytes(38)
+                    plain_ids.add(first_id)
+                else:
+                    self.assertEqual(tail, "edge")
+                    edge_ids.add((count, first_id))
+                    masks.add((count, tuple(byte != 0 for byte in first_id)))
+                self.assertEqual(frame[62:], expected)
+                offset += cap + 16
+        self.assertEqual(offset, len(data))
+        self.assertEqual(len(masks), 4 * 16)
+        for count in (0, 1, 2, 60):
+            for value in (1, 127, 128, 255):
+                for mask in range(16):
+                    identity = bytes(value if mask & (1 << i) else 0 for i in range(4))
+                    self.assertIn((count, identity), edge_ids)
+        self.assertEqual(len(plain_ids), 16)
+        for identity in plain_ids:
+            self.assertIn((1, identity), edge_ids)
+
+    def test_id_pattern_comparison_reports_counterexamples_and_indeterminate_rows(self):
+        # The candidate does not determine the observed fields. In particular,
+        # the deliberately different third row must be a counterexample.
+        cases = [
+            ("edge-count9=0-id=ffffffff", 76, 76),
+            ("edge-count9=1-id=01020300", 76, 76),
+            ("plain-count9=1-id=01020300", 76, 76),
+            ("edge-count9=2-id=00000001", 76, 76),
+        ]
+        rows = [
+            [b"", b"0", b"", b"", b"0"],
+            [b"abcd", b"60", b"1", b"", b""],
+            [b"", b"1", b"1", b"1", b"3"],
+            [b"", b"", b"", b"", b""],
+        ]
+        with patch("builtins.print") as printed:
+            openvpn_evidence.compare_id_pattern(cases, rows)
+        lines = [call.args[0] for call in printed.call_args_list]
+        self.assertEqual(len(lines), 3)
+        self.assertIn("counterexample frame 3", lines[0])
+        self.assertIn("predicted_hmac=1 observed_hmac=0", lines[0])
+        self.assertIn("indeterminate frame 4", lines[1])
+        self.assertIn("2 matches, 1 counterexamples, 1 indeterminate of 4", lines[2])
+
+    def test_id_pattern_summary_requires_complete_reference_queries(self):
+        data, cases = openvpn_evidence.id_pattern_capture()
+        raw = self.layout_output(len(cases))
+        for short in (b"3\n", None):
+            with (
+                self.subTest(short=short),
+                patch.object(
+                    openvpn_evidence, "reference_output", side_effect=[raw, b"2\n", short]
+                ) as command,
+                patch.object(openvpn_evidence, "compare_id_pattern") as compare,
+                patch("builtins.print"),
+            ):
+                openvpn_evidence.id_pattern_evidence({"OXISHARK_COMPAT": "4.6.4"})
+            self.assertEqual(command.call_count, 3)
+            self.assertTrue(all(call.args[0] == data for call in command.call_args_list))
+            if short is None:
+                compare.assert_not_called()
+            else:
+                compare.assert_called_once_with(
+                    cases, openvpn_evidence.layout_rows(raw, len(cases))
+                )
