@@ -5596,7 +5596,11 @@ mod openvpn_tests {
         }
         for (captured, reported) in [(37, 37), (43, 83)] {
             let mut f = Fields::default();
-            openvpn_udp(payload.get(..captured).unwrap_or_default(), reported, &mut f);
+            openvpn_udp(
+                payload.get(..captured).unwrap_or_default(),
+                reported,
+                &mut f,
+            );
             assert_eq!(f.chain(), &["openvpn"]);
         }
         // The alternate count overflows 43 bytes, but is not selected here.
