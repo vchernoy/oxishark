@@ -4627,13 +4627,13 @@ fn openvpn_ack_exception(payload: &[u8], reported: usize) -> Option<bool> {
     if captured == reported {
         // Complete short-wire controls in the 4.6.4 matrices: a missing
         // count after the session ID, an overlong plain ACK array, or
-        // the measured alternate-prefix cuts through 32 payload bytes.
+        // the measured alternate-prefix cuts through 32 payload bytes except the complete 29-byte HMAC.
         // Do not infer the unmeasured alternate tail at lengths 33–36;
         // the measured complete 37-byte controls select neither exception.
         if (9..37).contains(&captured) {
             let malformed = match byte(payload, 9) {
                 None => true,
-                Some(_) if openvpn_alternate_prefix(payload) => captured <= 32,
+                Some(_) if openvpn_alternate_prefix(payload) => captured != 29 && captured <= 32,
                 Some(count) => 10 + 4 * usize::from(count) > reported,
             };
             return malformed.then_some(false);
