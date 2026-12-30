@@ -7,6 +7,7 @@ inputs are the tracked captures and the seeded ones of `make corpus`. Unlike `ma
 is excluded as a known difference and nothing is gated: the page shows the counts as they are.
 
   matrix.py [--dir DIR] [--json PATH] [--md PATH] [--only VERSION ...]
+            [--corpus-manifest PATH]
   matrix.py --from-json PATH ... --md PATH    render the page from earlier runs, one per release set
 
 Releases are the system `tshark` plus <DIR>/<version>/root made by fetch_tshark.py.
@@ -56,6 +57,7 @@ REASSEMBLY = [
 ]
 # Every capture above, for the checks that make no such distinction.
 ALL_INPUTS = list(dict.fromkeys(n for c in [*FIELD_CHECKS, *REASSEMBLY] for n in c[1]))
+FILTER_INPUTS = ("synthetic", "loopback", "generated")
 REFUSED = 4  # exit status of oxishark for a filter it does not accept
 
 
@@ -260,7 +262,7 @@ def compare_filters(release, shim):
     """The fixed expressions of filters.py, through its own report."""
     env = {**os.environ, "PATH": f"{shim}:{os.environ['PATH']}"}
     out = {}
-    for corpus in ("synthetic", "loopback", "generated"):
+    for corpus in FILTER_INPUTS:
         cmd = [sys.executable, f"{ROOT}/tools/oracle/filters.py", "fixed", corpus, "0"]
         text = subprocess.check_output(cmd, env=env, text=True)
         m = re.search(
@@ -311,12 +313,59 @@ def make_shim(directory, release):
     return path
 
 
-def fingerprint():
+def fingerprint(manifest=None):
+    """Identify the actual matrix paths and bytes; optionally verify the preparation manifest."""
     h = hashlib.sha256()
     paths = inputs(sorted(ALL_INPUTS))
+    # filters.py merges all .pcap/.pcapng files in the tracked directories, not just
+    # git-tracked captures. Do not count additional local inputs outside this fingerprint.
+    for corpus in FILTER_INPUTS:
+        extra = {Path(p) for p in filters.corpus_files(corpus)} - set(paths)
+        if extra:
+            names = sorted(p.relative_to(ROOT).as_posix() for p in extra)
+            raise ValueError(f"Filter inputs outside matrix corpus: {names}")
+    hashes = {}
     for p in paths:
-        h.update(p.read_bytes())
-    return len(paths), h.hexdigest()
+        data = p.read_bytes()
+        h.update(data)
+        hashes[p.relative_to(ROOT).as_posix()] = hashlib.sha256(data).hexdigest()
+    if len(hashes) != len(paths):
+        raise ValueError("Duplicate paths in matrix inputs")
+    # Keep the historical concatenated-byte digest, but also bind each path to its bytes.
+    canonical = json.dumps(hashes, sort_keys=True, separators=(",", ":")).encode()
+    result = {
+        "files": len(paths),
+        "sha256": h.hexdigest(),
+        "paths_sha256": hashlib.sha256(canonical).hexdigest(),
+    }
+    if manifest is not None:
+        raw = Path(manifest).read_bytes()
+        recorded = json.loads(raw)
+        if (
+            not isinstance(recorded, dict)
+            or recorded.get("schema") != 1
+            or not isinstance(recorded.get("sha256"), dict)
+            or recorded.get("count") != len(recorded["sha256"])
+        ):
+            raise ValueError("Invalid matrix corpus manifest (schema, count or hashes)")
+        expected = recorded["sha256"]
+        missing = sorted(expected.keys() - hashes.keys())
+        extra = sorted(hashes.keys() - expected.keys())
+        changed = sorted(p for p in hashes.keys() & expected.keys() if hashes[p] != expected[p])
+        if missing or extra or changed:
+            raise ValueError(
+                f"Matrix corpus manifest mismatch: missing={missing}, extra={extra}, "
+                f"changed={changed}"
+            )
+        result["manifest_sha256"] = hashlib.sha256(raw).hexdigest()
+    return result
+
+
+def checked_fingerprint(manifest):
+    try:
+        return fingerprint(manifest)
+    except (OSError, ValueError) as exc:
+        sys.exit(f"Cannot identify matrix corpus: {exc}")
 
 
 def main():
@@ -327,7 +376,12 @@ def main():
     ap.add_argument("--md", help="write the page here (docs/compatibility.md)")
     ap.add_argument("--only", nargs="*", help="these releases only")
     ap.add_argument("--from-json", nargs="+", help="render from these files instead of running")
+    ap.add_argument(
+        "--corpus-manifest", help="verify the prepared capture paths and SHA-256 hashes"
+    )
     a = ap.parse_args()
+    if a.from_json and a.corpus_manifest:
+        ap.error("--corpus-manifest applies to new measurements, not --from-json")
     if a.from_json:
         data = json.loads(Path(a.from_json[0]).read_text())
         for other in a.from_json[1:]:
@@ -343,14 +397,14 @@ def main():
             sys.exit("no tshark found")
         # The last commit that changed the program, not the one that changed this script.
         git = ["git", "-C", ROOT, "log", "-1", "--format=%H", "--", "crates", "Cargo.lock"]
-        files, digest = fingerprint()
+        identity = checked_fingerprint(a.corpus_manifest)
         changed = ["git", "-C", ROOT, "status", "--porcelain", "--", "crates", "Cargo.lock"]
         if subprocess.check_output(changed):
             sys.exit("crates/ has uncommitted changes: the page would name the wrong revision")
         data = {
             "revision": subprocess.check_output(git, text=True).strip(),
             "date": datetime.datetime.now(datetime.timezone.utc).date().isoformat(),
-            "inputs": {"files": files, "sha256": digest},
+            "inputs": identity,
             "registry": registry(),
             "filter_expressions": len(filters.FIXED) + len(filters.BAD),
             "unfiltered": unfiltered(),
@@ -361,6 +415,8 @@ def main():
             for name, version in versions.items():
                 release = Release(version)
                 data["releases"][name] = measure(release, pool, make_shim(tmp, release))
+        if checked_fingerprint(a.corpus_manifest) != identity:
+            sys.exit("Matrix inputs changed during measurement; no new report written")
         Path(a.json).parent.mkdir(parents=True, exist_ok=True)
         Path(a.json).write_text(json.dumps(data, indent=1, default=str))
     data = json.loads(json.dumps(data))
