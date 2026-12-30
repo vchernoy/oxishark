@@ -159,9 +159,10 @@ threshold applies to every release.
   known difference. It is a snapshot for a release (same workflow), not a gate.
   It runs `make matrix-corpus` first, which also works alone from a clean checkout with the Python
   dependencies installed. The existing first-party generators use seeds 1 and 2, with explicit
-  loss-free and edge reassembly profiles, plus the hand-shaped TCP cases. The recipe selects 39
+  loss-free and edge reassembly profiles, plus the hand-shaped TCP cases. The recipe selects 40
   generated captures and the tracked loopback, synthetic and TLS reassembly captures; stale extra
-  capture files in generated matrix directories are rejected. Expected outputs are regenerated.
+  capture files in generated matrix directories are rejected. Expected outputs are regenerated. CI compares
+  the names of the captures it generates with the recipe (`prepare_matrix.py --check`).
   `target/oracle/matrix-corpus.json` records the selected paths, counts, settings, Python/Scapy
   versions and actual SHA-256 hashes; it is included in the manual workflow artifact. Compare
   the hashes rather than assuming byte identity across environments or with the historical snapshot.

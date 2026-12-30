@@ -691,6 +691,7 @@ jobs:
           python3 tools/corpus/gen_random.py corpus/generated 1
           python3 tools/corpus/gen_random.py corpus/generated 2
           python3 tools/corpus/gen_tcp_cases.py corpus/tcp_cases
+          python3 tools/corpus/prepare_matrix.py --check
       # The number of parts is that of the jobs that there are, so no part can be missing.
       - name: This part of `make oracle`
         run: python3 tools/ci/oracle.py ${{ strategy.job-index }} ${{ strategy.job-total }}

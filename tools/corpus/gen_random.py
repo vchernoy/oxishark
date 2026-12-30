@@ -28,6 +28,8 @@ OUT = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "corpus", "genera
 SEED = int(sys.argv[2]) if len(sys.argv) > 2 else 1
 os.makedirs(OUT, exist_ok=True)
 R = random.Random(SEED)
+# Types 13 and 14: Scapy would fill in the time of day, and the file would differ on every run.
+ICMP_TIMES = {"ts_ori": 36_000_000, "ts_rx": 36_000_020, "ts_tx": 36_000_021}
 
 
 def rb(n):
@@ -78,7 +80,8 @@ def l4():
         return "udp", UDP(sport=R.randrange(65536), dport=R.randrange(65536)) / Raw(
             rb(R.choice([0, 8, 100, 700]))
         )
-    return "icmp", ICMP(type=R.randrange(19), code=R.randrange(4)) / Raw(rb(R.choice([0, 8, 56])))
+    head = ICMP(type=R.randrange(19), code=R.randrange(4), **ICMP_TIMES)
+    return "icmp", head / Raw(rb(R.choice([0, 8, 56])))
 
 
 def packet():
