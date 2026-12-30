@@ -99,16 +99,21 @@ class OpenVpnArrayOverrun(unittest.TestCase):
             255,
         ]
 
+        known += [*range(129, 153), *range(161, 169), *range(193, 217), *range(225, 233)]
+        self.assertEqual(len(known), 88)
+
         def select(cmd, *, input, env):
             self.assertEqual(input, data)
             expr = cmd[cmd.index("-Y") + 1]
             frames = known.copy() if expr == "_ws.malformed" else []
             if cmd[0] == "tshark":
-                # Plain-layout overrun and shorter boundary are not gated.
+                # Shorter/snapshot boundary cases are still not gated.
                 if expr == "_ws.malformed":
-                    frames += [129, 193, 288]
+                    frames.append(288)
             elif variant == "missing" and expr == "_ws.malformed":
                 frames.remove(91)
+            elif variant == "missing_plain" and expr == "_ws.malformed":
+                frames.remove(129)
             elif variant == "extra" and expr == "_ws.malformed":
                 frames.append(1)
             elif variant == "short" and expr == "_ws.short":
@@ -131,6 +136,7 @@ class OpenVpnArrayOverrun(unittest.TestCase):
     def test_missed_and_extra_frames_fail_both_evaluators(self):
         for condition, message in (
             ("missing", "missing [91]"),
+            ("missing_plain", "missing [129]"),
             ("extra", "extra [1]"),
             ("short", "extra [91]"),
         ):
