@@ -19,6 +19,7 @@ use oxishark_core::dissect::{Compat, FieldPlan, Fields};
 use oxishark_core::table::COLUMNS;
 use oxishark_core::{ChunkParser, Flows, Frame, Limits, Note, Poll, Prefs};
 use oxishark_filter::{ErrorKind, Filter};
+use spool::{EXTRA_PRECISION, MICRO, NANO, NO_TIME, SPOOL_FORMAT, WITH_OPTIONS, spool_header};
 use std::fmt::Write as _;
 use wasm_bindgen::prelude::wasm_bindgen;
 
@@ -33,6 +34,7 @@ mod packet;
 mod problems;
 pub(crate) mod rules;
 mod share;
+mod spool;
 mod stats_run;
 mod time;
 mod watch;
@@ -99,55 +101,6 @@ impl Meta {
             ts_nsec: self.ts_nsec,
         }
     }
-}
-
-/// Bytes of the record header the spooled stream puts before the captured bytes of each frame:
-/// `ts_sec` (u64), `ts_nsec`, `orig_len`, `linktype`, `len` (u32 each), all little endian. The
-/// header makes the stream self-describing, so a stored capture can be indexed again without the
-/// original file ([`Session::restore`]).
-const SPOOL_HDR: usize = 24;
-/// The spooled stream format, kept in the manifest of a stored capture (`web/store.js`).
-const SPOOL_FORMAT: u32 = 4;
-// Format 4 stores numeric options after a tagged precision byte on timed packets.
-const WITH_OPTIONS: u8 = 0x10;
-const NO_TIME: u8 = 255;
-// Format 3 uses spare length bits for common precisions. A zero tag
-// means legacy storage, where only the manifest may know the digits.
-const MICRO: u32 = 1 << 29;
-const NANO: u32 = 1 << 30;
-const EXTRA_PRECISION: u32 = MICRO | NANO;
-/// In format 2 the high bit of the bounded length marks two extra u32s
-/// (section, interface) before the packet. Format 1 never set this bit.
-const HAS_INTERFACE: u32 = 1 << 31;
-/// A record longer than this is taken as a corrupt stream (a captured frame is far shorter).
-const MAX_RECORD: usize = 1 << 28;
-
-/// The record header of `fr`.
-fn spool_header(fr: &Frame<'_>, interface: PacketInterface, tag: u32) -> [u8; SPOOL_HDR] {
-    let mut h = [0u8; SPOOL_HDR];
-    let (a, rest) = h.split_at_mut(8);
-    a.copy_from_slice(&fr.ts_sec.to_le_bytes());
-    for (chunk, v) in rest.chunks_exact_mut(4).zip([
-        fr.ts_nsec,
-        fr.orig_len,
-        fr.linktype,
-        u32::try_from(fr.data.len()).unwrap_or(u32::MAX)
-            | tag
-            | if interface.section_number == 0 {
-                0
-            } else {
-                HAS_INTERFACE
-            },
-    ]) {
-        chunk.copy_from_slice(&v.to_le_bytes());
-    }
-    h
-}
-
-/// The little-endian u32 at `at`.
-fn le32(b: &[u8], at: usize) -> Option<u32> {
-    let end = at.checked_add(4)?;
-    Some(u32::from_le_bytes(b.get(at..end)?.try_into().ok()?))
 }
 
 /// The frames of a capture: metadata per frame, bytes in a few big segments.
@@ -597,86 +550,22 @@ impl Session {
             let Some(rest) = buf.get(at..) else {
                 break Ok(());
             };
-            let (Some(sec_lo), Some(sec_hi), Some(nsec), Some(orig), Some(link), Some(len)) = (
-                le32(rest, 0),
-                le32(rest, 4),
-                le32(rest, 8),
-                le32(rest, 12),
-                le32(rest, 16),
-                le32(rest, 20),
-            ) else {
-                break Ok(());
+            let record = match spool::read(rest, self.store.len() as u64 + 1) {
+                Ok(Some(record)) => record,
+                Ok(None) => break Ok(()),
+                Err(error) => break Err(error),
             };
-            let (interface, header) = if len & HAS_INTERFACE == 0 {
-                (PacketInterface::default(), SPOOL_HDR)
-            } else {
-                let (Some(section_number), Some(interface_id)) =
-                    (le32(rest, SPOOL_HDR), le32(rest, SPOOL_HDR + 4))
-                else {
-                    break Ok(());
-                };
-                (
-                    PacketInterface {
-                        section_number,
-                        interface_id,
-                    },
-                    SPOOL_HDR + 8,
-                )
-            };
-            let mut packet = PacketMetadata::default();
-            let (precision, header) = match len & EXTRA_PRECISION {
-                MICRO => (Some(6), header),
-                NANO => (Some(9), header),
-                EXTRA_PRECISION => {
-                    let Some(&digits) = rest.get(header) else {
-                        break Ok(());
-                    };
-                    if (WITH_OPTIONS..=WITH_OPTIONS + 9).contains(&digits) {
-                        let Some(&mask) = rest.get(header + 1) else {
-                            break Ok(());
-                        };
-                        if !(1..=15).contains(&mask) {
-                            break Err("the stored capture has invalid packet options".to_owned());
-                        }
-                        let Some((meta, end)) = packet::read(rest, header + 1) else {
-                            break Ok(());
-                        };
-                        packet = meta;
-                        (Some(digits - WITH_OPTIONS), end)
-                    } else if digits <= 9 || digits == NO_TIME {
-                        (Some(digits), header + 1)
-                    } else {
-                        break Err("the stored capture has invalid timestamp precision".to_owned());
-                    }
-                }
-                _ => (None, header),
-            };
-            let len = (len & !(HAS_INTERFACE | EXTRA_PRECISION)) as usize;
-            if len > MAX_RECORD {
-                break Err("the stored capture is corrupt (record too long)".to_owned());
-            }
-            let Some(data) = rest.get(header..header + len) else {
-                break Ok(());
-            };
-            let fr = Frame {
-                number: self.store.len() as u64 + 1,
-                ts_sec: u64::from(sec_hi) << 32 | u64::from(sec_lo),
-                ts_nsec: nsec,
-                orig_len: orig,
-                linktype: link,
-                data,
-            };
-            let off = self.restore_pos + at as u64 + header as u64;
+            let off = self.restore_pos + at as u64 + record.header as u64;
             Self::index_frame(
                 &mut self.flows,
                 &mut self.store,
-                &fr,
-                interface,
-                precision,
+                &record.frame,
+                record.interface,
+                record.precision,
                 Some(off),
-                packet,
+                record.packet,
             );
-            at += header + len;
+            at += record.header + record.frame.data.len();
         };
         buf.drain(..at.min(buf.len()));
         self.restore_pos += at as u64;
@@ -1397,6 +1286,7 @@ impl Session {
 
 #[cfg(test)]
 mod tests {
+    use super::spool::SPOOL_HDR;
     use super::*;
 
     /// pcap header (little endian, Ethernet) plus two Ethernet/IPv4/UDP frames, ports 53 and 9.
