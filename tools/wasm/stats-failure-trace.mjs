@@ -1,6 +1,6 @@
 // Test-only diagnostics for a browser pageerror during a capture/stats transition.
 // No layout reads, packet/table text, network requests, retries, or error suppression.
-export async function installStatsFailureTrace(page, environment) {
+export async function installStatsFailureTrace(page, environment, phase = () => "unspecified") {
   const prefix = "[stats failure trace] ";
   // Pair the browser's synchronous snapshot with Playwright's actual pageerror event.
   // Either event can arrive first; report at most the first three failures.
@@ -9,11 +9,15 @@ export async function installStatsFailureTrace(page, environment) {
   const flush = () => {
     while (reported < 3 && errors.length && traces.length) {
       reported++;
-      console.log(`${prefix}${environment}, ${errors.shift()} ${traces.shift()}`);
+      const error = errors.shift();
+      console.log(`${prefix}${environment}, ${error.kind}, phase=${error.phase} ${traces.shift()}`);
     }
   };
   page.on("pageerror", error => {
-    if (reported + errors.length < 3) errors.push(String(error).includes("ResizeObserver loop") ? "resize-observer" : "other");
+    if (reported + errors.length < 3) errors.push({
+      kind: String(error).includes("ResizeObserver loop") ? "resize-observer" : "other",
+      phase: phase(),
+    });
     flush();
   });
   page.on("console", message => {
@@ -24,7 +28,8 @@ export async function installStatsFailureTrace(page, environment) {
   await page.addInitScript(({ prefix }) => {
     const recent = [];
     const fixtures = new Set(["small.pcap", "varied.pcap", "bad.pcap", "tcp_http.pcap", "arp_icmp.pcap",
-      "ipv4_fragments.pcap", "dns_basic.pcap", "vlan.pcap"]);
+      "ipv4_fragments.pcap", "dns_basic.pcap", "vlan.pcap", "nxdomain.pcap", "retransmission.pcap",
+      "reassembly.pcap", "teardown.pcap", "tls.pcap", "httppipe.pcap"]);
     const byId = id => document.getElementById(id);
     const record = (kind, detail) => {
       const name = byId("capture-name")?.textContent;
