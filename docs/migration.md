@@ -26,9 +26,10 @@ same location.
 
   check() {
     name=$1
-    shift
-    tshark -n "$@" > "$work/$name.tshark.tsv"
-    target/release/oxishark -n "$@" > "$work/$name.oxishark.tsv"
+    capture=$2
+    shift 2
+    tshark -n -r - "$@" < "$capture" > "$work/$name.tshark.tsv"
+    target/release/oxishark -n -r - "$@" < "$capture" > "$work/$name.oxishark.tsv"
     diff -u "$work/$name.expected.tsv" "$work/$name.tshark.tsv"
     diff -u "$work/$name.expected.tsv" "$work/$name.oxishark.tsv"
     cat "$work/$name.oxishark.tsv"
@@ -36,12 +37,12 @@ same location.
 
   printf 'frame.number\tip.src\thttp.request.method\thttp.request.uri\n4\t10.0.0.5\tGET\t/index.html\n' \
     > "$work/basic.expected.tsv"
-  check basic -r corpus/synthetic/tcp_http.pcap -Y 'http.request.method == "GET"' \
+  check basic corpus/synthetic/tcp_http.pcap -Y 'http.request.method == "GET"' \
     -T fields -e frame.number -e ip.src -e http.request.method -e http.request.uri -E header=y
 
   printf 'frame.number\thttp.request.method\thttp.host\thttp.request.uri\n8\tGET\ta.example\t/report\n' \
     > "$work/split.expected.tsv"
-  check split -r docs/samples/tcp_eviction.pcap -Y 'http.request.method == "GET"' \
+  check split docs/samples/tcp_eviction.pcap -Y 'http.request.method == "GET"' \
     -T fields -e frame.number -e http.request.method -e http.host -e http.request.uri -E header=y
 )
 ```
@@ -50,7 +51,10 @@ The first query must produce one GET for `/index.html` from `10.0.0.5` in
 frame 4. The second must produce one GET for `/report` at `a.example` in
 frame 8, when the request split across frames 4 and 8 becomes complete.
 Both programs must match each expected header and row byte for byte, so
-two empty or equally wrong results cannot pass. The split request can be
+two empty or equally wrong results cannot pass. Both tools read the same
+file through standard input (a single-pass query); this also works when
+the reference process cannot open a sandboxed checkout path directly.
+The split request can be
 lost with room for only one conversation; see [TCP history](tcp-history.md).
 
 The block prints the actual reference version and selects the corresponding
@@ -76,9 +80,10 @@ the system time utility accepts `-l`.
   esac
   for tool in tshark target/release/oxishark; do
     echo "$tool"
-    /usr/bin/time "$opt" "$tool" -n -r corpus/synthetic/tcp_http.pcap \
+    /usr/bin/time "$opt" "$tool" -n -r - \
       -Y 'http.request.method == "GET"' -T fields \
-      -e frame.number -e ip.src -e http.request.method -e http.request.uri -E header=y > /dev/null
+      -e frame.number -e ip.src -e http.request.method -e http.request.uri -E header=y \
+      < corpus/synthetic/tcp_http.pcap > /dev/null
   done
 )
 ```
