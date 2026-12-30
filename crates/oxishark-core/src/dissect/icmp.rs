@@ -3,7 +3,7 @@
 //! A field is shown once every byte it covers is captured, in the order of the message, whatever
 //! the reported length says; behaviour observed on tshark 4.2.2 (see `docs/tshark-behaviour.md`).
 
-use super::{Fields, be16, be32, byte, ipv4_addr, ipv6_addr, mac, slice};
+use super::{Compat, Fields, be16, be32, byte, ipv4_addr, ipv6_addr, mac, slice};
 
 /// Lowercase hexadecimal digits of `bytes`, as `-T fields` prints a byte string.
 fn hex(bytes: &[u8]) -> String {
@@ -86,14 +86,59 @@ pub(super) fn message(d: &[u8], reported: usize, context: (bool, bool), f: &mut 
             }
         }
         9 => router_advertisement(d, f),
-        3 | 11 | 12 => {
-            error_header(d, kind, code, f);
-            if !quoted {
-                extension(d, reported, f);
-            }
-        }
+        3 | 11 | 12 => error_header(d, kind, code, f),
         _ => {}
     }
+    if !quoted {
+        extension(d, reported, f);
+    }
+}
+
+/// RFC 4884: where the extension structure of an error starts, from the start of the message: at the
+/// length in its sixth byte (in words, a redirect has its gateway there), or at 128 bytes when that
+/// is zero, from 4.4 on also when it is less. tshark looks for one only when the message reports more
+/// than 128 bytes after its header and the quoted packet at most 128 in its third and fourth byte
+/// (the IPv4 total length, read whatever the version is).
+fn extension_start(d: &[u8], reported: usize, compat: Compat) -> Option<usize> {
+    if !matches!(byte(d, 0)?, 3..=5 | 11 | 12)
+        || reported.saturating_sub(8) <= 128
+        || be16(d, 10)? > 128
+    {
+        return None;
+    }
+    let length = 4 * usize::from(byte(d, 5)?);
+    Some(if length == 0 || !compat.is_40_or_42() {
+        8 + length.max(128)
+    } else {
+        8 + length
+    })
+}
+
+/// Whether the length of the original datagram points past the end of an error message, which tshark
+/// calls malformed (#1242). `ICMPv6` counts units of eight bytes, and tshark reads the byte as a signed
+/// number: a negative one counts back from the end of the message.
+pub(super) fn length_past_end(d: &[u8], reported: usize, v6: bool, compat: Compat) -> bool {
+    if !v6 {
+        return extension_start(d, reported, compat).is_some_and(|start| start > reported);
+    }
+    let (Some(1 | 3), Some(units @ 1..)) = (byte(d, 0), byte(d, 4)) else {
+        return false;
+    };
+    let start = 8 + 8 * i32::from(i8::from_be_bytes([units]));
+    start.unsigned_abs() as usize > reported
+}
+
+/// Whether all of the packet an error quotes is captured, by the length in its header. `false` too
+/// for an ICMP error that quotes IPv6 and when the header gives no length.
+pub(super) fn quote_is_whole(quote: &[u8], v6: bool) -> bool {
+    let end = match (v6, quote.first().map(|b| b >> 4)) {
+        (false, Some(4)) => be16(quote, 2).filter(|&n| n >= 20).map(usize::from),
+        (true, Some(6)) => be16(quote, 4)
+            .filter(|&n| n > 0)
+            .map(|n| 40 + usize::from(n)),
+        _ => None,
+    };
+    end.is_some_and(|end| quote.len() >= end)
 }
 
 fn identifiers(d: &[u8], f: &mut Fields) {
@@ -186,24 +231,21 @@ fn error_header(d: &[u8], kind: u8, code: u8, f: &mut Fields) {
     }
 }
 
-/// RFC 4884: an extension structure after the original datagram of an error message. It starts
-/// at the length given in the header (128 bytes when that is zero) and only exists when the
-/// message reports more than 128 bytes after its header.
+/// RFC 4884: the extension structure after the original datagram of an error message, if there is
+/// one (see [`extension_start`]).
 fn extension(d: &[u8], reported: usize, f: &mut Fields) {
-    if reported.saturating_sub(8) <= 128 {
+    let Some(start) = extension_start(d, reported, f.compat())
+        .filter(|&start| start <= d.len() && start <= reported)
+    else {
         return;
-    }
-    let words = usize::from(byte(d, 5).unwrap_or(0));
-    let start = 8 + if words == 0 { 128 } else { 4 * words };
-    if d.len() < start {
-        return;
-    }
+    };
     f.set("icmp.ext", 1);
     if reported - start < 4 {
         return;
     }
-    if let Some(first) = byte(d, start) {
-        f.set("icmp.ext.version", first >> 4);
+    let version = byte(d, start).map(|first| first >> 4);
+    if let Some(version) = version {
+        f.set("icmp.ext.version", version);
     }
     if let Some(word) = be16(d, start) {
         f.set_text("icmp.ext.res", || format!("0x{:04x}", word & 0x0fff));
@@ -221,6 +263,10 @@ fn extension(d: &[u8], reported: usize, f: &mut Fields) {
     f.set("icmp.ext.checksum.status", status);
     if status == 0 {
         f.set("icmp.ext.checksum_bad", 1);
+    }
+    // The objects of an unknown version are not read.
+    if !matches!(version, Some(1 | 2)) {
+        return;
     }
     let mut at = start + 4;
     while let Some(object) = slice(d, at, 4) {
@@ -531,7 +577,9 @@ fn address_records(d: &[u8], f: &mut Fields) {
 fn error_word(kind: u8, d: &[u8], f: &mut Fields) {
     match kind {
         1 | 3 => {
-            if let Some(r) = slice(d, 4, 4) {
+            // RFC 4884: the first byte is the length of the original datagram when it is not zero.
+            let length = usize::from(byte(d, 4).is_some_and(|units| units != 0));
+            if let Some(r) = slice(d, 4 + length, 4 - length) {
                 f.set_text("icmpv6.reserved", || hex(r));
             }
         }

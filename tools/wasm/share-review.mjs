@@ -23,6 +23,14 @@ export async function checkReviewLimits() {
   assert.equal(all.inspected, 64);
   assert.equal(all.truncated, 1);
   assert.deepEqual(all.groups[2], { count: 64, frames: [1, 3, 5, 7, 9] });
+  // Every bit has its own line; bit 4 is no field.
+  for (const [line, bit] of [1, 2, 4, 8, 32, 64, 128].entries()) {
+    const one = await inspectSelection(new Uint32Array(1), {
+      locate: () => [0, 1], share_indicators: () => bit | 16,
+    }, () => 0, async () => {}, () => true);
+    assert.deepEqual(one.groups.map(({ count }) => count), one.groups.map((_, i) => Number(i === line)));
+    assert.equal(one.truncated, 1);
+  }
   session.locate = (ids) => Array.from(ids).flatMap((id) => [id, 4 * 1024 * 1024]);
   assert.equal((await scan(() => true)).inspected, 2);
   await assert.rejects(inspectSelection(new Uint32Array(4097), session));

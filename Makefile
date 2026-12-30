@@ -166,6 +166,8 @@ oracle:
 	@# IP defragmentation is off on both sides (not implemented, see docs/tshark-behaviour.md).
 	python3 tools/oracle/quoted.py
 	python3 tools/oracle/hierarchy.py
+	@# Control characters, quotes and backslashes in text fields: fields, JSON, EK and filters (#1262).
+	python3 tools/oracle/text_values.py
 	python3 tools/oracle/icmp_srt.py
 	python3 tools/oracle/icmp_pairs.py
 	python3 tools/oracle/run_all.py stats synthetic --min 100

@@ -245,9 +245,8 @@ fn send_pieces(flows: &mut Flows, mut n: u64, port: u16, seq: u32, data: &[u8]) 
     n
 }
 
-/// A request that waits for its body, sent in segments, holds its URI in three places: the bytes,
-/// the event of its message (which will show the URI on the response) and the slot of the
-/// conversation. All count, the table stays within the limit, and the count returns to nothing
+/// A request that waits for its body, sent in segments, holds its URI in two places: its field and
+/// the event of its message (which will show the URI on the response). Both count, the table stays within the limit, and the count returns to nothing
 /// when the messages end (#1066). On main (events not counted) the first check fails.
 #[test]
 fn the_events_of_a_waiting_message_count_too() {
@@ -256,12 +255,8 @@ fn the_events_of_a_waiting_message_count_too() {
     let mut flows = Flows::new(Prefs::default(), Limits::default());
     send_pieces(&mut flows, 1, 40_000, 1, &head);
     let one = flows.reasm_bytes();
-    // (the event and the slot hold the URI once each, the message a little more than the head)
-    assert!(
-        one >= head.len() + 2 * uri - 1000,
-        "{one} held for a {} byte head",
-        head.len()
-    );
+    // (the event and the field of the message hold the URI once each)
+    assert!(one >= 2 * uri, "{one} held for a {} byte head", head.len());
 
     let limit = 200_000;
     let limits = Limits {

@@ -5592,6 +5592,41 @@ static FIELDS: &[FieldDef] = &[
         source: Source::Direct("http.content_length"),
     },
     FieldDef {
+        name: "http.user_agent",
+        ty: FieldType::Str,
+        source: Source::Direct("http.user_agent"),
+    },
+    FieldDef {
+        name: "http.content_type",
+        ty: FieldType::Str,
+        source: Source::Direct("http.content_type"),
+    },
+    FieldDef {
+        name: "http.server",
+        ty: FieldType::Str,
+        source: Source::Direct("http.server"),
+    },
+    FieldDef {
+        name: "http.referer",
+        ty: FieldType::Str,
+        source: Source::Direct("http.referer"),
+    },
+    FieldDef {
+        name: "http.cookie",
+        ty: FieldType::Str,
+        source: Source::Direct("http.cookie"),
+    },
+    FieldDef {
+        name: "http.set_cookie",
+        ty: FieldType::Str,
+        source: Source::Direct("http.set_cookie"),
+    },
+    FieldDef {
+        name: "http.location",
+        ty: FieldType::Str,
+        source: Source::Direct("http.location"),
+    },
+    FieldDef {
         name: "http.request",
         ty: FieldType::Bool,
         source: Source::Direct("http.request"),

@@ -4,10 +4,22 @@ Reproduce the README speed claim: [Reproduce](#reproduce-same-output-tcp-session
 Results of every run over time: [speed history](speed-history.md).
 oxiwatch against Zeek (time and memory): [oxiwatch.md](oxiwatch.md#speed-and-memory-against-zeek).
 Older benchmarks: `make bench` (speed, generated files), `make bench-mem` (peak memory), `make bench-mawi` (real MAWI
-traffic, speed and memory). Not run in CI (noisy, slow); there is a manual `Benchmark (manual)` workflow, for the
+traffic, speed and memory). The large/manual comparisons are not run on every PR (noisy, slow); there is a manual `Benchmark (manual)` workflow, for the
 comparison below on Linux and macOS (`what: compare`) and for MAWI (`what: mawi`, with a cache of the downloaded file). The deterministic regression check (`make perf-check`, nightly `Performance
 check` workflow) is described in [Regular performance check](#regular-performance-check); profiles are in
 [profiling.md](profiling.md).
+
+The **Compressed capture benchmark** workflow also keeps a bounded weekly current-source
+baseline on Ubuntu 24.04 ([scale checkpoint](../tools/bench/large_gzip.md)). Its independent
+mixed-application job measures fixed raw `gen100` (seed 1; 128,799 frames; decoded SHA-256
+`ba825e29e3e6adf5c5cdc6290ed4d841301f77d4cadbb8fbc4476752709d6e0c`) with the same 38/29
+field selections and reference profile (4.2.2). Both weekly jobs run on standard Linux
+runners; only changes to their harness trigger the scoped PR checks. The mixed job uses one
+warm-up and three timed repetitions per tool and mode, separately verifies the fixture
+hash and independently known frame count, and keeps the aggregate Markdown report for 90 days
+rather than uploading PCAPs/TSV. It is not the 1 GB gzip scale run, a real capture, or a
+published-binary benchmark. Compare week-to-week reports only with matching workload,
+profile and build/machine facts; shared-runner variation is not a tight latency gate.
 
 **Every recorded result names what was measured**, or it cannot be compared or bisected later: the commit (short
 SHA, and whether the tree had local changes), the build (`cargo build --release` and `rustc --version`, or the
@@ -28,6 +40,16 @@ python3 tools/bench/repro.py --captures gen10,gen100,gen500,loop20,loop300,bigfl
 `OXISHARK_COMPAT` from `tshark -v`. Options: `--repeats N`, `--tshark PATH`,
 `--oxishark PATH`, and `--released PATH` to time a downloaded release binary next to this build. It runs on Linux
 and macOS; the manual `Benchmark (manual)` workflow runs it on a Linux x86-64 and a macOS arm64 machine.
+For automated source checks, `--require-comparable` rejects missing selected registry declarations,
+a nonzero or unavailable modern source lost-state count, inconsistent source summary counts,
+tool stderr, or any incomplete, unequal or unstable comparison. `--expected-frames N` optionally
+requires an independently known positive count for a single capture. It adds declaration counts
+from both actual binaries' `-G fields`: by reference protocol, unique names, ambiguous owners
+excluded, aliases counted as distinct published names; selected field observations remain separate.
+The summary is an independent scan; its bounded display omissions are reported, not confused with
+discarded state or missing timed TSV rows. A nonzero gate, failed setup or timeout makes the weekly
+job visibly incomplete. The manual (non-strict) benchmark still reports unequal output without
+failing solely on a mismatch.
 Without `--oxishark` the script builds the tree first, so the commit it prints is the one measured. Captures:
 
 | name | what | how it is made |
@@ -64,8 +86,13 @@ Method:
 - For complete pairs, the notes use the [field comparison](testing.md) rules and count cells
   populated on either side, excluding the frame number used to pair rows. Cells blank on both
   sides are counted separately. Normalized values can agree even when the bytes differ.
-  These checks cover only the selected fields on this input. The TCP eviction count comes from
-  the source build's separate summary run.
+  The report also lists the exact query arguments, full input and executable SHA-256 identities,
+  and checks that input size and SHA-256 remain unchanged after timing. Separate counts of the
+  selected fields observed in the reference and candidate include the
+  frame number. Per-field populated-row counts distinguish reference-only, candidate-only and
+  unobserved fields; 0/0 means no observation, not a pass. These checks cover only the selected
+  fields on this input, not the registered-field coverage of either analyzer. The TCP eviction
+  count comes from the source build's separate summary run.
 - Median of 5 timed runs (3 for captures over 200 MB). Wall time and peak RSS come from `wait4()` of the
   child, started by a tiny fresh helper interpreter (so the script's own memory is not counted; the helper's
   ~10 MiB is the floor of every RSS figure).

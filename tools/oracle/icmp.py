@@ -173,6 +173,17 @@ V6 = [
     "icmpv6.opt.pref64.prefix",
 ]
 
+NESTED = [
+    "ip.src",
+    "ip.proto",
+    "ipv6.src",
+    "ipv6.nxt",
+    "icmp.type",
+    "icmpv6.type",
+    "udp.srcport",
+    "dns.id",
+    "dns.qry.name",
+]
 FILTERS = ["icmp", "icmpv6", "icmp.type == 8", "icmp.ext", "icmp.checksum_bad"]
 
 
@@ -255,8 +266,88 @@ def check_short_quotes():
     print(f"ICMP quotes: {len(expected)} short frames match tshark with both evaluators")
 
 
+def check_lengths(v6):
+    """Lengths of the original datagram around the end of an error (#1242): which frames are
+    malformed, also when the snapshot cuts them behind the quote, their fields, the protocol
+    hierarchy and the packet list."""
+    label = "ICMPv6 lengths" if v6 else "ICMP lengths"
+    env = tshark_table.our_env()
+    data = bytearray(struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
+    count = 0
+    for frame, quoted in gen_icmp.length_errors(v6):
+        for cut in sorted({min(quoted, len(frame)), len(frame) - 1, len(frame)}):
+            count += 1
+            data += struct.pack("<IIII", 1700000000 + count, 0, cut, len(frame)) + frame[:cut]
+
+    def run(cmd, args):
+        return subprocess.check_output([*cmd, "-nr-", *args], input=bytes(data), env=env)
+
+    malformed = ["-Y", "_ws.malformed", "-Tfields", "-eframe.number"]
+    fields = ["-Eaggregator=|", "-Eoccurrence=a", *(f"-e{n}" for n in known(V6 if v6 else V4))]
+    found = len(run(["tshark"], malformed).split())
+    for args in (malformed, [*malformed, *fields], ["-q", "-z", "io,phs,_ws.malformed"]):
+        ref = run(["tshark"], args)
+        for cmd in ([CLI], [CLI, "--reference"]):
+            if not found or run(cmd, args) != ref:
+                sys.exit(f"{label}: {cmd} differs from tshark for {args}")
+    lines = list(zip(*(run([tool], []).split(b"\n") for tool in ("tshark", CLI)), strict=True))
+    for ref, got in lines:
+        if ref != got and b"[oxishark] " not in got:
+            sys.exit(f"{label}: tshark lists {ref!r}, oxishark {got!r}")
+    equal = sum(ref == got and ref.endswith(b"[Malformed Packet]") for ref, got in lines)
+    if not equal:
+        sys.exit(f"{label}: every malformed line has the mark")
+    print(f"{label}: {count} frames, {found} malformed like tshark's, {equal} equal list lines")
+
+
+def first_fragment(frame, v6, number):
+    """The frame as the first fragment of a longer datagram."""
+    if not v6:
+        header = bytearray(frame[14:34])
+        header[6], header[10:12] = header[6] | 0x20, b"\0\0"
+        header[10:12] = struct.pack(">H", gen_icmp.csum(bytes(header)))
+        return frame[:14] + header + frame[34:]
+    size = struct.unpack_from(">H", frame, 18)[0] + 8
+    fragment = struct.pack(">BBHI", frame[20], 0, 1, number)
+    return frame[:18] + struct.pack(">HB", size, 44) + frame[21:54] + fragment + frame[54:]
+
+
+def check_first_fragments(v6):
+    """The errors of `check_lengths()` in first fragments that are not put together: tshark calls
+    those unreassembled, not malformed."""
+    label = "ICMPv6 first fragments" if v6 else "ICMP first fragments"
+    env = tshark_table.our_env()
+    pieces = [
+        first_fragment(frame, v6, i) for i, (frame, _) in enumerate(gen_icmp.length_errors(v6))
+    ]
+    option = f"-o{'ipv6' if v6 else 'ip'}.defragment:FALSE"
+
+    def run(cmd, args, frames):
+        data = bytearray(struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
+        for i, piece in enumerate(frames):
+            data += struct.pack("<IIII", 1700000000 + i, 0, len(piece), len(piece)) + piece
+        cmd = [*cmd, "-nr-", option, *args]
+        return subprocess.check_output(cmd, input=bytes(data), env=env)
+
+    numbers = ["-Tfields", "-eframe.number"]
+    found = [int(n) - 1 for n in run(["tshark"], ["-Y_ws.unreassembled", *numbers], pieces).split()]
+    checks = [(["-Y_ws.malformed", *numbers], pieces)]
+    if not v6:
+        # Not for IPv6: io,phs does not take ipv6.defragment:FALSE.
+        checks.append((["-q", "-zio,phs"], [pieces[i] for i in found]))
+    for args, frames in checks:
+        if not found or run([CLI], args, frames) != run(["tshark"], args, frames):
+            sys.exit(f"{label}: oxishark differs from tshark for {args}")
+    print(f"{label}: {len(pieces)} frames, {len(found)} unreassembled and none malformed")
+
+
 if __name__ == "__main__":
     check_short_quotes()
+    for v6 in (False, True):
+        check_lengths(v6)
+        check_first_fragments(v6)
+        label = "ICMPv6 errors in errors" if v6 else "ICMP errors in errors"
+        check(label, gen_icmp.nested_errors(v6), v6, NESTED, filters=["udp", "dns", "icmpv6"])
     check("ICMP", gen_icmp.v4(), False, V4)
     # A quoted whole first fragment is dissected like any other quote without defragmentation.
     check("ICMP, no defragmentation", gen_icmp.v4(), False, V4, ["-o", "ip.defragment:FALSE"])

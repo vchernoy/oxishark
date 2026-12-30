@@ -348,6 +348,34 @@ mod tests {
     }
 
     #[test]
+    fn icmp_lengths_past_the_end_match_in_the_index_and_full_scan() {
+        // Raw IPv4: an error with 140 bytes behind its header, by the length of the quote (in words).
+        let mut file = vec![0xd4, 0xc3, 0xb2, 0xa1, 2, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        file.extend([0xff, 0xff, 0, 0, 228, 0, 0, 0]);
+        let lengths = [0, 35, 36, 255];
+        for (kind, length) in [3, 5, 11, 12, 8]
+            .iter()
+            .flat_map(|k| lengths.map(|l| (*k, l)))
+        {
+            let mut packet = vec![0x45, 0, 0, 168, 0, 1, 0, 0, 64, 1, 0, 0, 192, 0, 2, 1];
+            packet.extend([192, 0, 2, 2, kind, 0, 0, 0, 0, length, 0, 0]);
+            packet.extend([0x45, 0, 0, 92, 0, 1, 0, 0, 1, 17, 0, 0, 192, 0, 2, 2]);
+            packet.resize(168, 0);
+            file.extend([1, 0, 0, 0, 0, 0, 0, 0, 168, 0, 0, 0, 168, 0, 0, 0]);
+            file.extend(packet);
+        }
+        let mut s = Session::from_bytes(&file).unwrap();
+        for indexed in [true, false] {
+            s.set_summary(indexed);
+            assert!(s.set_filter("_ws.malformed").contains("\"ok\":true"));
+            assert_eq!(s.scan(0, s.frames()), [2, 3, 6, 7, 10, 11, 14, 15]);
+            assert!(s.set_filter("!_ws.malformed").contains("\"ok\":true"));
+            assert_eq!(s.scan(0, s.frames()).len(), 12);
+        }
+        assert!(problems(&mut s, "").contains("\"filter\":\"_ws.malformed\",\"count\":8}"));
+    }
+
+    #[test]
     fn radiotap_exceptions_match_in_the_index_and_full_scan() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../corpus/synthetic/radiotap.pcap");

@@ -7,7 +7,8 @@ use wasm_bindgen::prelude::wasm_bindgen;
 impl Session {
     /// Review one zero-based frame. In spooled mode pass the bytes from `locate`.
     /// Bits 0–3 indicate HTTP host, request URI, DNS question and answer owner.
-    /// Bit 4 marks a truncated frame. An unavailable frame returns no mask.
+    /// Bit 4 marks a truncated frame. Bits 5–7 indicate HTTP referer, cookie and
+    /// set-cookie. An unavailable frame returns no mask.
     #[must_use]
     pub fn share_indicators(&self, index: u32, bytes: &[u8]) -> Option<u32> {
         let frame = self.store.selected(index as usize, bytes)?;
@@ -18,14 +19,17 @@ impl Session {
         plan.extract(&frame, Compat::default(), &mut fields, false);
         let mut mask = 0;
         let names = [
-            "http.host",
-            "http.request.uri",
-            "dns.qry.name",
-            "dns.resp.name",
+            ("http.host", 1),
+            ("http.request.uri", 2),
+            ("dns.qry.name", 4),
+            ("dns.resp.name", 8),
+            ("http.referer", 32),
+            ("http.cookie", 64),
+            ("http.set_cookie", 128),
         ];
-        for (bit, name) in names.iter().enumerate() {
+        for (name, bit) in names {
             if fields.get(name).is_some() {
-                mask |= 1 << bit;
+                mask |= bit;
             }
         }
         if frame.data.len() < frame.orig_len as usize {
@@ -71,5 +75,43 @@ mod tests {
         assert_eq!(session.share_indicators(0, &[]), Some(4));
         assert_eq!(session.share_indicators(1, &[]), Some(0));
         assert_eq!(session.share_indicators(2, &[]), Some(4));
+    }
+
+    #[test]
+    fn referers_and_cookies_have_their_own_bits() {
+        let head = b"HTTP/1.1 200 OK\r\n";
+        for (header, bits) in [
+            ("Referer: http://a.example/b", 32),
+            ("Cookie: id=1", 64),
+            ("Set-Cookie: id=1", 128),
+            ("User-Agent: x", 0),
+        ] {
+            let payload = [head, header.as_bytes(), b"\r\n\r\n"].concat();
+            let mut frame = vec![0; 12];
+            frame.extend([
+                8,
+                0,
+                0x45,
+                0,
+                0,
+                40 + payload.len() as u8,
+                0,
+                1,
+                0,
+                0,
+                64,
+                6,
+            ]);
+            frame.extend([0, 0, 192, 0, 2, 1, 192, 0, 2, 2, 0, 80, 0x9c, 0x40]);
+            frame.extend([0, 0, 0, 1, 0, 0, 0, 1, 0x50, 0x18, 1, 0, 0, 0, 0, 0]);
+            frame.extend(payload);
+            let len = (frame.len() as u32).to_le_bytes();
+            let mut capture = vec![0xd4, 0xc3, 0xb2, 0xa1, 2, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+            capture.extend([0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+            capture.extend(len.iter().chain(&len));
+            capture.extend(frame);
+            let session = Session::new(&capture).unwrap();
+            assert_eq!(session.share_indicators(0, &[]), Some(bits), "{header}");
+        }
     }
 }

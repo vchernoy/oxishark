@@ -3,7 +3,7 @@
 
 usage: repro.py [--captures gen10,gen100,loop20,bigflows,file:PATH,...] [--repeats 5]
                 [--oxishark PATH] [--tshark PATH] [--released PATH]
-                [--no-trimmed]
+                [--no-trimmed] [--require-comparable] [--expected-frames N]
 
 Captures (all go to bench-data/, which is in .gitignore; nothing is committed):
   gen10 gen100 gen500  seeded well-formed HTTP/DNS/ICMP/ARP of that many MB (gen_proto.py)
@@ -30,6 +30,10 @@ downloaded release.
 Without --oxishark the script builds this tree first, so the commit it prints is the one measured.
 --no-trimmed leaves out the trimmed tshark (a third less time).
 --released PATH also times a second oxishark binary (a downloaded release) on the same input.
+--require-comparable fails after reporting if any pair is incomplete, unequal or unstable,
+if the source summary reports lost state or selected declarations are missing. Nonzero tool
+stderr or an execution failure stops the run immediately.
+--expected-frames N independently checks the summary count for a single capture.
 Prints markdown, with the commit and the build of what was measured. Runs on Linux and macOS.
 No network access except the bigFlows download on demand.
 """
@@ -40,6 +44,8 @@ import json
 import os
 import platform
 import re
+import shlex
+import shutil
 import statistics
 import subprocess
 import sys
@@ -49,6 +55,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, f"{ROOT}/tools")
 import bigflows  # noqa: E402
+import large_gzip  # noqa: E402
 
 import compare_capture as cc  # noqa: E402
 
@@ -64,11 +71,13 @@ RSS_UNIT = 1 << 20 if sys.platform == "darwin" else 1 << 10  # ru_maxrss: bytes 
 
 # A tiny fresh interpreter forks the tool, so that its peak RSS is not inflated by this script.
 HELPER = (
-    "import os,subprocess,sys,time\n"
-    "t=time.perf_counter()\n"
-    "p=subprocess.Popen(sys.argv[1:],stderr=subprocess.DEVNULL)\n"
-    "_,st,ru=os.wait4(p.pid,0)\n"
-    "print(time.perf_counter()-t,ru.ru_maxrss,os.waitstatus_to_exitcode(st),file=sys.stderr)\n"
+    "import os,subprocess,sys,tempfile,time\n"
+    "with tempfile.TemporaryFile() as err:\n"
+    " t=time.perf_counter()\n"
+    " p=subprocess.Popen(sys.argv[2:],stderr=err if sys.argv[1] == '1' else subprocess.DEVNULL)\n"
+    " _,st,ru=os.wait4(p.pid,0)\n"
+    " wall=time.perf_counter()-t\n"
+    " print(wall,ru.ru_maxrss,os.waitstatus_to_exitcode(st),err.tell(),file=sys.stderr)\n"
 )
 
 
@@ -101,10 +110,10 @@ def cmd(prog, tools, mode):
     return c[:1] + extra + c[1:]
 
 
-def run(command, path, out, env):
+def run(command, path, out, env, *, require_clean=False):
     with open(path, "rb") as fin:
         r = subprocess.run(
-            [sys.executable, "-I", "-S", "-c", HELPER, *command],
+            [sys.executable, "-I", "-S", "-c", HELPER, str(int(require_clean)), *command],
             stdin=fin,
             stdout=out,
             stderr=subprocess.PIPE,
@@ -112,9 +121,11 @@ def run(command, path, out, env):
             env=env,
             check=True,
         )
-    wall, rss, code = r.stderr.split()
+    wall, rss, code, diagnostics = r.stderr.split()
     if int(code) != 0:
         sys.exit(f"{command[0]} exited with {code}")
+    if require_clean and int(diagnostics):
+        sys.exit(f"{command[0]} reported {diagnostics} stderr bytes; no comparable result")
     return float(wall), int(rss) / RSS_UNIT
 
 
@@ -126,13 +137,13 @@ def sha(path):
     return h.hexdigest()
 
 
-def timed_repeats(command, path, env, warmup, scratch, reps):
+def timed_repeats(command, path, env, warmup, scratch, reps, *, require_clean=False):
     """Measure the same local-file output for every program, then verify it outside the timer."""
     expected = sha(warmup)
     runs, changed = [], []
     for number in range(1, reps + 1):
         with open(scratch, "wb") as out:
-            runs.append(run(command, path, out, env))
+            runs.append(run(command, path, out, env, require_clean=require_clean))
         if sha(scratch) != expected:
             changed.append(number)
         os.unlink(scratch)
@@ -171,7 +182,7 @@ def build():
 
 def given(path):
     """What is known of a binary that was not built here."""
-    return f"{output(path, '--version')}, sha256 {sha(path)[:16]}, not built by this script"
+    return f"{output(path, '--version')}, not built by this script"
 
 
 def capture_summary(binary, path, env):
@@ -182,7 +193,75 @@ def capture_summary(binary, path, env):
     frames = data["capture"]["frames"]
     if type(frames) is not int or frames < 0:
         sys.exit("invalid summary frame count")
-    return frames, data["flow_evictions"]
+    return frames, data["flow_evictions"], data, len(r.stderr)
+
+
+def summary_gate(data, diagnostics, expected, notes):
+    """Check loss counters, separate from bounded summary presentation and timed row checks."""
+    failures = []
+    capture = data.get("capture", {})
+    if data.get("schema_version") != "1":
+        failures.append("missing or unsupported summary schema")
+    if expected is not None and capture.get("frames") != expected:
+        failures.append(f"summary input count {capture.get('frames')} does not match {expected}")
+    if diagnostics:
+        failures.append(f"summary reported {diagnostics} stderr bytes")
+    lost = data.get("lost_state")
+    if not isinstance(lost, dict) or not set(large_gzip.LOST_COUNTERS) <= lost.keys():
+        failures.append("modern lost-state counters missing")
+        lost = lost if isinstance(lost, dict) else {}
+    if not lost or any(not large_gzip.is_count(v) or v != 0 for v in lost.values()):
+        failures.append("invalid or nonzero lost-state counter")
+    evicted = data.get("flow_evictions")
+    if not large_gzip.is_count(evicted) or evicted != 0 or evicted != lost.get("tcp_conversations"):
+        failures.append("invalid, inconsistent or nonzero TCP eviction count")
+    # The summary only lists the first 100 streams/conversations/events. These omissions
+    # are display limits, not discarded analysis state or missing timed output rows.
+    omissions = [data.get("omitted_tcp_frames"), data.get("omitted_udp_datagrams")]
+    events = data.get("events")
+    count = data.get("event_count")
+    clipped = (
+        count - len(events) if large_gzip.is_count(count) and isinstance(events, list) else None
+    )
+    if not all(large_gzip.is_count(v) for v in [*omissions, clipped]):
+        failures.append("missing or invalid summary presentation counts")
+    elif data.get("truncated") is not bool(any([*omissions, clipped])):
+        failures.append("inconsistent summary presentation truncation flag")
+    notes.append(
+        f"- Source summary (separate untimed scan): {capture.get('frames')} frames, "
+        f"expected {expected if expected is not None else 'not independently supplied'}, "
+        f"lost_state={json.dumps(lost, sort_keys=True)}, flow_evictions={evicted}; "
+        f"bounded summary list omissions (not timed output): TCP frames {omissions[0]}, "
+        f"UDP datagrams {omissions[1]}, events {clipped}, truncated={data.get('truncated')}."
+    )
+    return failures
+
+
+def registry_report(tools, env, notes):
+    """Compare declarations from the actual matched-profile binaries, not a stale table."""
+    reference, ambiguous_ref = large_gzip.registry(tools["tshark"], env)
+    candidate, ambiguous_oxi = large_gzip.registry(tools["oxishark"], env)
+    notes.append(
+        "- Registry: distinct declared field names from actual binaries' -G fields; "
+        "reference protocol ownership, aliases counted as distinct registered names, "
+        f"ambiguous ownership excluded (reference {len(ambiguous_ref)}, candidate "
+        f"{len(ambiguous_oxi)}); declaration counts are not correctness."
+    )
+    failures = []
+    for mode, (_, fields) in cc.MODES.items():
+        missing = sorted(set(fields) - (reference.keys() & candidate.keys()))
+        if missing:
+            failures.append(f"{mode}: selected declarations missing: {', '.join(missing)}")
+        coverage = large_gzip.coverage(candidate, reference, fields)
+        notes.extend(
+            f"- {mode} {owner}: {row['declared_supported']}/{row['registered']} "
+            f"declared supported/registered; {row['registered_unsupported']} unsupported, "
+            f"{row['selected_count']} selected, {row['supported_not_selected']} "
+            f"supported not selected."
+            for owner, row in coverage.items()
+            if row["selected_count"]
+        )
+    return failures
 
 
 def machine(tools, label):
@@ -207,6 +286,10 @@ def machine(tools, label):
     ]
     if "released" in tools:
         lines.insert(4, f"- released: {given(tools['released'])}")
+    # Resolve PATH names just as subprocess does; do not report a truncated binary identity.
+    for name, command in tools.items():
+        path = shutil.which(command)
+        lines.append(f"- {name} executable SHA-256: {sha(path) if path else 'unavailable'}")
     return lines
 
 
@@ -215,32 +298,43 @@ def inspect_output(path, width, expected):
     digest = hashlib.sha256()
     count = 0
     valid = True
+    populated = [0] * width
     with open(path, "rb") as stream:
         for count, row in enumerate(stream, 1):
             digest.update(row)
             # frame.number is the join key. Require frame.len and frame.time_epoch
             # too, so a pair of identical empty projections cannot earn a ratio.
-            head = row.split(b"\t", 3)
+            cells = row.removesuffix(b"\n").split(b"\t")
             if (
-                row.count(b"\t") != width - 1
+                len(cells) != width
                 or not row.endswith(b"\n")
-                or head[0] != str(count).encode()
-                or not head[1].isdigit()
-                or not head[2].strip()
+                or cells[0] != str(count).encode()
+                or not cells[1].isdigit()
+                or not cells[2].strip()
             ):
                 valid = False
-    return digest.digest(), count, valid and count == expected and count > 0
+                continue
+            for i, cell in enumerate(cells):
+                if cell:
+                    populated[i] += 1
+    return digest.digest(), count, valid and count == expected and count > 0, populated
 
 
 def compare_warmups(outs, fields, expected, label, notes):
     """Gate every ratio on the full reference, never on another candidate."""
     info = {p: inspect_output(path, len(fields), expected) for p, path in outs.items()}
-    reference, rows, complete = info["tshark"]
+    reference, rows, complete, ref_populated = info["tshark"]
     if not complete:
         notes.append(f"- {label}: incomplete tshark reference ({rows}/{expected} rows).")
+    else:
+        observed = sum(n > 0 for n in ref_populated)
+        notes.append(
+            f"- {label} tshark: {rows}/{expected} rows; "
+            f"{observed}/{len(fields)} selected fields observed (including frame.number)."
+        )
     status = {}
     comparisons = {}
-    for prog, (digest, count, valid) in info.items():
+    for prog, (digest, count, valid, candidate_populated) in info.items():
         if prog == "tshark":
             continue
         if not complete or not valid:
@@ -266,6 +360,16 @@ def compare_warmups(outs, fields, expected, label, notes):
             f"- {label} {prog}: {count}/{expected} rows, {matched}/{populated} populated "
             f"cells match, {blank} blank on both sides."
             + (" Differences: " + ", ".join(differences) if differences else "")
+        )
+        observed = sum(n > 0 for n in candidate_populated)
+        notes.append(
+            f"  {observed}/{len(fields)} selected fields observed in {prog}; "
+            "populated rows per field (tshark/candidate): "
+            + ", ".join(
+                f"`{f}` {r}/{c}"
+                for f, r, c in zip(fields, ref_populated, candidate_populated, strict=True)
+            )
+            + ". A 0/0 field is unobserved, not a verified field."
         )
     same_build = "incomplete"
     if "released" in info and info["released"][2] and info["oxishark"][2]:
@@ -297,7 +401,25 @@ def main():
     ap.add_argument("--tshark", default="tshark")
     ap.add_argument("--released", help="also time this oxishark binary")
     ap.add_argument("--no-trimmed", action="store_true", help="leave out the trimmed tshark")
+    ap.add_argument(
+        "--require-comparable",
+        action="store_true",
+        help="fail on unequal, incomplete or unstable output, missing declarations or lost state",
+    )
+    ap.add_argument(
+        "--expected-frames",
+        type=int,
+        help="independently known frame count for a single capture",
+    )
     a = ap.parse_args()
+    if a.repeats < 1:
+        ap.error("--repeats must be positive")
+    if a.expected_frames is not None and (
+        a.expected_frames < 1 or "," in a.captures or not a.require_comparable
+    ):
+        ap.error(
+            "--expected-frames requires one capture, a positive count and --require-comparable"
+        )
     if a.oxishark:
         binary = os.path.abspath(a.oxishark)
         label = given(binary)
@@ -313,24 +435,50 @@ def main():
     compat = cc.tshark_compat(tshark)
     if compat:
         env["OXISHARK_COMPAT"] = compat
+    elif a.require_comparable:
+        sys.exit("cannot identify the reference compatibility version; no comparable result")
     print("\n".join(machine(tools, label)) + "\n")
+    print("Exact query arguments (input on stdin; LC_ALL=C):")
+    for mode, (opts, fields) in cc.MODES.items():
+        print(
+            f"- {mode} ({len(fields)} fields): `{shlex.join(cc.command('TOOL', opts, fields)[1:])}`"
+        )
+    if not a.no_trimmed:
+        print(f"- trimmed tshark additional arguments: `{shlex.join(TRIM)}`")
+    print()
     time_rows, mem_rows, notes, spread = [], [], [], 0.0
-    released_rows = []
+    released_rows, failures = [], []
+    registry_failures = registry_report(tools, env, notes) if a.require_comparable else []
+    failures.extend(registry_failures)
     with tempfile.TemporaryDirectory() as tmp:
         for name in a.captures.split(","):
             path = make_capture(name)
-            mb = os.path.getsize(path) / 1e6
-            frames, evicted = capture_summary(binary, path, env)
+            size = os.path.getsize(path)
+            mb = size / 1e6
+            capture_digest = sha(path)
+            notes.append(f"- {name}: {size} input bytes, SHA-256 {capture_digest}.")
+            frames, evicted, summary, diagnostics = capture_summary(binary, path, env)
+            input_failures = []
+            if a.require_comparable:
+                input_failures = summary_gate(summary, diagnostics, a.expected_frames, notes)
+                failures.extend(f"{name}: {failure}" for failure in input_failures)
             reps = a.repeats if mb <= 200 else min(a.repeats, 3)
+            notes.append(f"- {name}: one warm-up and {reps} timed repetitions per program/mode.")
             for mode in cc.MODES:
                 res, outs, changed = {}, {}, {}
                 for prog in programs:
                     command = cmd(prog, tools, mode)
                     outs[prog] = f"{tmp}/{prog}.out"
                     with open(outs[prog], "wb") as o:
-                        run(command, path, o, env)  # warm-up and output
+                        run(command, path, o, env, require_clean=a.require_comparable)  # warm-up
                     runs, changed[prog] = timed_repeats(
-                        command, path, env, outs[prog], f"{tmp}/timed.out", reps
+                        command,
+                        path,
+                        env,
+                        outs[prog],
+                        f"{tmp}/timed.out",
+                        reps,
+                        require_clean=a.require_comparable,
                     )
                     ws = [r[0] for r in runs]
                     med = statistics.median(ws)
@@ -343,7 +491,16 @@ def main():
                 status, same_build = gate_timed(
                     status, same_build, changed, f"{name} {mode}", notes
                 )
-                eq = status["oxishark"] == "yes"
+                if a.require_comparable:
+                    failures.extend(
+                        f"{name} {mode} {prog}: {value}"
+                        for prog, value in status.items()
+                        if value != "yes"
+                    )
+                    # Preserve the measured output status, but no performance ratio
+                    # from an input whose independently checked summary was incomplete.
+                comparable_input = not input_failures and not registry_failures
+                eq = status["oxishark"] == "yes" and comparable_input
                 trimmed = "tshark-trimmed" in programs
                 eqt = status.get("tshark-trimmed") == "yes"
                 t, o = res["tshark"][0], res["oxishark"][0]
@@ -372,13 +529,15 @@ def main():
                 if a.released:
                     w = res["released"]
                     same = status["released"]
-                    speed = f"{t / w[0]:.1f}x" if same == "yes" else "n/a"
+                    speed = f"{t / w[0]:.1f}x" if same == "yes" and comparable_input else "n/a"
                     released_rows.append(
                         f"| {name} | {mode} | {w[0]:.2f} ({w[1]:.2f}-{w[2]:.2f}) | {o:.2f} "
                         f"| {speed} | {w[3]:.1f} | {same} | {same_build} |"
                     )
                 for p in outs.values():
                     os.unlink(p)
+            if os.path.getsize(path) != size or sha(path) != capture_digest:
+                sys.exit(f"{name}: capture changed during the benchmark; no comparable result")
     print(
         "Wall time, median s (min-max), including local temporary-file output, "
         "excluding verification. Speedup = tshark time / oxishark time. "
@@ -412,10 +571,18 @@ def main():
     if notes:
         print(
             "\nWarm-up vs full tshark (normalized cells excluding frame.number). "
+            "Observation counts include frame.number and cover only these selected fields; "
+            "they are not registered-field support denominators. "
             "Ratios require complete, nonempty, byte-identical output "
             "and every timed repeat matching its warm-up.\n"
         )
         print("\n".join(notes))
+    if a.require_comparable:
+        print("\nStrict comparison status: " + ("INCOMPLETE" if failures else "complete"))
+        for failure in failures:
+            print(f"- {failure}")
+        if failures:
+            sys.exit(1)
 
 
 if __name__ == "__main__":

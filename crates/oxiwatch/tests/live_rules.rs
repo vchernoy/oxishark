@@ -258,6 +258,88 @@ fn row(spec: &LogSpec, cells: &[(&str, String)]) -> Row {
 
 const START: u64 = 1_700_000_000_000_000;
 
+/// Compare the same ordered rules evaluated together and separately. The shared key must not
+/// share counters or conditions, confuse different column orders, or survive into the next row.
+#[test]
+fn same_group_keys_keep_independent_rule_state() {
+    let sources = [
+        "rule A { group id.orig_h, id.resp_h; above 1; suppress 0 }",
+        "rule B { group id.orig_h, id.resp_h; count distinct id.resp_p; above 1; suppress 0 }",
+        "rule C { where conn_state == REJ; group id.orig_h, id.resp_h; sum orig_bytes; above 3; suppress 0 }",
+        "rule D { group id.resp_h, id.orig_h; above 0; suppress 0; msg \"{group}\" }",
+        "rule E { group id.orig_h, id.resp_h; above 0; suppress 0; msg \"{group}\" }",
+        "rule F { above 1; suppress 0 }",
+        "rule G { above 0; suppress 0 }",
+    ];
+    let together = Rules::parse(&sources.join("\n")).unwrap();
+    let separately = sources.map(|s| Rules::parse(s).unwrap());
+    let mut combined = Live::new(&together);
+    let mut independent = separately.iter().map(Live::new).collect::<Vec<_>>();
+    let mut fired = BTreeSet::new();
+    for (i, (src, dst, port, state, bytes)) in [
+        ("10.0.0.1", "10.0.0.2", "80", "REJ", "2"),
+        ("10.0.0.1", "10.0.0.2", "80", "SF", "4"),
+        ("10.0.0.1", "10.0.0.2", "81", "REJ", "3"),
+        ("10.0.0.2", "10.0.0.1", "81", "SF", "2"),
+        (UNSET, "10.0.0.1", UNSET, "REJ", "1"),
+        (UNSET, "10.0.0.1", UNSET, "REJ", "5"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let now = START + u64::try_from(i).unwrap() * 1_000_000;
+        let input = row(
+            &log::SPEC,
+            &[
+                ("ts", format!("{}.000000", now / 1_000_000)),
+                ("id.orig_h", src.into()),
+                ("id.resp_h", dst.into()),
+                ("id.resp_p", port.into()),
+                ("conn_state", state.into()),
+                ("orig_bytes", bytes.into()),
+            ],
+        );
+        let got = combined.row(&log::SPEC, &input, now * 1000);
+        let expected = independent
+            .iter_mut()
+            .flat_map(|rule| rule.row(&log::SPEC, &input, now * 1000))
+            .collect::<Vec<_>>();
+        assert_eq!(got, expected);
+        fired.extend(got.iter().map(|r| cell(&SPEC, r, "note")));
+    }
+    assert_eq!(
+        fired,
+        BTreeSet::from(["A", "B", "C", "D", "E", "F", "G"].map(str::to_owned))
+    );
+    assert_eq!(combined.warnings().count(), 0);
+}
+
+/// Two rules over alerts with the same group must both skip an unset address. The following
+/// alert has an address; it must not reuse the missing key from the previous alert.
+#[test]
+fn shared_notice_key_does_not_reuse_missing_address() {
+    let rules = Rules::parse(
+        "rule Ungrouped { where id.resp_p == 80; above 0; suppress 0 }
+         rule Grouped { where id.resp_p == 81; group id.orig_h; above 0; suppress 0 }
+         rule First { log notice; group src; above 0; suppress 0 }
+         rule Second { log notice; group src; count distinct note; above 0; suppress 0 }",
+    )
+    .unwrap();
+    let mut live = Live::new(&rules);
+    let one = rejected(START, "10.0.0.1", 80);
+    let two = rejected(START + 1_000_000, "10.0.0.2", 81);
+    let got = live.row(&log::SPEC, &one, START * 1000);
+    let names = |rows: &[Row]| {
+        rows.iter()
+            .map(|r| cell(&SPEC, r, "note"))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(names(&got), ["Ungrouped"]);
+    let got = live.row(&log::SPEC, &two, (START + 1_000_000) * 1000);
+    assert_eq!(names(&got), ["Grouped", "First", "Second"]);
+    assert_eq!(live.warnings().count(), 0);
+}
+
 /// Random connections, DNS answers and SSH logins of a few hosts, with a port scan and password guessing
 /// among them: `ts` in microseconds, the time at which the row comes, and the row.
 fn random_rows(random: &mut Random, late: u64) -> Vec<(u64, u64, &'static LogSpec, Row)> {

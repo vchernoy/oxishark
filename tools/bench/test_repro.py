@@ -2,6 +2,7 @@
 
 import io
 import json
+import os
 import struct
 import sys
 import tempfile
@@ -33,7 +34,7 @@ class ReproTests(unittest.TestCase):
     def test_summary_counts_input_independently(self):
         with patch.object(repro.subprocess, "run") as run:
             run.return_value.stdout = '{"capture":{"frames":42},"flow_evictions":3}'
-            self.assertEqual(repro.capture_summary("build", "input", {}), (42, 3))
+            self.assertEqual(repro.capture_summary("build", "input", {})[:2], (42, 3))
             for invalid in ("true", "-1", "1.5", "null"):
                 run.return_value.stdout = (
                     '{"capture":{"frames":' + invalid + '},"flow_evictions":0}'
@@ -74,10 +75,63 @@ class ReproTests(unittest.TestCase):
             self.assertIn("4/5 populated cells match", notes)
             self.assertIn("eth.type 1", notes)
 
-    def report(self, build, released, trimmed=None, timed=None):
+    def test_separate_observations_and_unobserved_fields(self):
+        fields = [
+            "frame.number",
+            "frame.len",
+            "frame.time_epoch",
+            "eth.type",
+            "ip.src",
+            "http.host",
+        ]
+        paths = {"tshark": self.root / "ref", "oxishark": self.root / "out"}
+        paths["tshark"].write_bytes(b"1\t80\t10\t0x0800\t\t\n2\t90\t11\t\t\t\n")
+        paths["oxishark"].write_bytes(b"1\t80\t10\t\t192.0.2.1\t\n2\t90\t11\t\t\t\n")
+        notes = []
+        status, _ = repro.compare_warmups(paths, fields, 2, "test", notes)
+        report = "\n".join(notes)
+        self.assertEqual(status["oxishark"], "NO")
+        self.assertIn("tshark: 2/2 rows; 4/6 selected fields observed", report)
+        self.assertIn("4/6 selected fields observed in oxishark", report)
+        self.assertIn("`frame.number` 2/2", report)
+        self.assertIn("`eth.type` 1/0", report)
+        self.assertIn("`ip.src` 0/1", report)
+        self.assertIn("`http.host` 0/0", report)
+        self.assertIn("0/0 field is unobserved", report)
+        # A complete reference does not certify an incomplete candidate.
+        paths["oxishark"].write_bytes(b"1\t80\t10\t\t192.0.2.1\t\n")
+        notes = []
+        status, _ = repro.compare_warmups(paths, fields, 2, "test", notes)
+        self.assertEqual(status["oxishark"], "incomplete")
+        self.assertNotIn("observed in oxishark", "\n".join(notes))
+
+    def test_machine_reports_full_executable_digests(self):
+        paths = {name: self.root / name for name in ["tshark", "oxishark", "released"]}
+        for name, path in paths.items():
+            path.write_bytes(name.encode())
+        with (
+            patch.object(repro.shutil, "which", side_effect=lambda name: paths[name]),
+            patch.object(repro.cc, "tshark_compat", return_value="4.6.4"),
+            patch.object(repro, "output", return_value="1"),
+        ):
+            report = "\n".join(repro.machine({name: name for name in paths}, "source"))
+        for name, path in paths.items():
+            self.assertIn(f"{name} executable SHA-256: {repro.sha(path)}", report)
+
+    def report(
+        self,
+        build,
+        released,
+        trimmed=None,
+        timed=None,
+        strict=False,
+        summary=None,
+        expected=1,
+        registry_failures=(),
+    ):
         calls = {}
 
-        def run(command, path, out, env):
+        def run(command, path, out, env, **kwargs):
             name = Path(command[0]).name
             if "--disable-protocol" in command:
                 name = "trimmed"
@@ -96,20 +150,152 @@ class ReproTests(unittest.TestCase):
         argv = ["repro", "--captures", "sample", "--released", "release", "--repeats", repeats]
         if trimmed is None:
             argv.append("--no-trimmed")
+        if strict:
+            argv.extend(["--require-comparable", "--expected-frames", str(expected)])
         output = io.StringIO()
         with (
             patch.object(sys, "argv", argv),
             patch.object(repro, "build", return_value=("build", "test")),
             patch.object(repro, "machine", return_value=[]),
-            patch.object(repro.cc, "tshark_compat", return_value=None),
+            patch.object(repro.cc, "tshark_compat", return_value="4.2.2" if strict else None),
             patch.object(repro, "make_capture", return_value=__file__),
-            patch.object(repro, "capture_summary", return_value=(1, 0)),
+            patch.object(
+                repro,
+                "capture_summary",
+                return_value=(1, 0, summary if summary is not None else self.good_summary(), 0),
+            ),
+            patch.object(repro, "registry_report", return_value=list(registry_failures)),
             patch.object(repro, "run", run),
             redirect_stdout(output),
             redirect_stderr(io.StringIO()),
         ):
-            repro.main()
+            try:
+                repro.main()
+            except SystemExit as exc:
+                if not strict:
+                    raise
+                self.assertEqual(exc.code, 1)
+                self.strict_code = 1
+            else:
+                self.strict_code = 0
         return output.getvalue()
+
+    @staticmethod
+    def good_summary():
+        return {
+            "schema_version": "1",
+            "capture": {"frames": 1},
+            "flow_evictions": 0,
+            "lost_state": dict.fromkeys(repro.large_gzip.LOST_COUNTERS, 0),
+            "omitted_tcp_frames": 15,
+            "omitted_udp_datagrams": 2,
+            "event_count": 2,
+            "events": [{}],
+            "truncated": True,
+        }
+
+    def test_strict_summary_accepts_display_clipping_not_state_loss(self):
+        data = self.good_summary()
+        notes = []
+        self.assertEqual(repro.summary_gate(data, 0, 1, notes), [])
+        self.assertIn("bounded summary list omissions (not timed output): TCP frames 15", notes[0])
+        for bad in (
+            {**data, "lost_state": {}},
+            {**data, "lost_state": {**data["lost_state"], "pending_dns": 1}},
+            {**data, "lost_state": {**data["lost_state"], "future_counter": False}},
+            {**data, "flow_evictions": 1},
+            {**data, "event_count": 0},
+            {**data, "truncated": False},
+            {**data, "omitted_tcp_frames": None},
+            {**data, "schema_version": "2"},
+        ):
+            with self.subTest(bad=bad):
+                self.assertTrue(repro.summary_gate(bad, 0, 1, []))
+        self.assertTrue(repro.summary_gate(data, 0, 2, []))
+        self.assertTrue(repro.summary_gate(data, 9, 1, []))
+
+    def test_strict_registry_counts_declarations_from_actual_profile(self):
+        fields = repro.cc.BASE_FIELDS + repro.cc.FLOW_FIELDS
+        reference = {f: f.partition(".")[0] for f in fields}
+        reference["tcp.extra"] = "tcp"
+        candidate = {f: f.partition(".")[0] for f in fields}
+        del candidate["dns.a"]
+        notes = []
+        env = {"OXISHARK_COMPAT": "4.2.2"}
+        with patch.object(
+            repro.large_gzip,
+            "registry",
+            side_effect=[(reference, ["tcp.ambiguous"]), (candidate, [])],
+        ) as registry:
+            failures = repro.registry_report({"tshark": "ref", "oxishark": "build"}, env, notes)
+        self.assertEqual(registry.call_args_list[0].args, ("ref", env))
+        self.assertEqual(registry.call_args_list[1].args, ("build", env))
+        self.assertEqual(len(failures), 2)
+        self.assertIn("dns.a", failures[0])
+        self.assertIn("ambiguous ownership excluded (reference 1, candidate 0)", notes[0])
+        self.assertTrue(
+            any("1 unsupported" in note and "sessions-on tcp:" in note for note in notes)
+        )
+
+    def test_strict_gate_requires_all_pairs_and_expected_input(self):
+        self.assertIn(
+            "Strict comparison status: complete", self.report("80", "80", "80", strict=True)
+        )
+        self.assertEqual(self.strict_code, 0)
+        for kwargs in (
+            {"build": "90"},
+            {"released": None},
+            {"trimmed": "90"},
+            {"timed": {"build": {1: "90"}}},
+            {"summary": {**self.good_summary(), "flow_evictions": 1}},
+            {"expected": 2},
+            {"registry_failures": ["missing tcp.seq"]},
+        ):
+            with self.subTest(kwargs=kwargs):
+                report = self.report(
+                    **({"build": "80", "released": "80", "trimmed": "80"} | kwargs), strict=True
+                )
+                self.assertEqual(self.strict_code, 1)
+                self.assertIn("Strict comparison status: INCOMPLETE", report)
+                if set(kwargs) & {"summary", "expected", "registry_failures"}:
+                    self.assertNotRegex(report, r"\d+x\b")
+
+    @unittest.skipUnless(sys.platform in ("linux", "darwin"), "needs POSIX child RSS")
+    def test_strict_runner_rejects_diagnostics(self):
+        path = self.root / "capture"
+        path.touch()
+        with (self.root / "out").open("wb") as out:
+            run = [sys.executable, "-c", "import sys; print('diagnostic', file=sys.stderr)"]
+            with self.assertRaisesRegex(SystemExit, "reported 11 stderr bytes"):
+                repro.run(run, path, out, os.environ, require_clean=True)
+            self.assertGreater(repro.run(run, path, out, os.environ)[1], 0)
+
+    def test_report_contains_capture_identity_and_exact_query(self):
+        report = self.report("80", "80", "80")
+        self.assertIn(
+            f"{Path(__file__).stat().st_size} input bytes, SHA-256 {repro.sha(__file__)}",
+            report,
+        )
+        self.assertIn("sessions-on (38 fields):", report)
+        self.assertIn("sessions-off (29 fields):", report)
+        self.assertIn("-o tcp.analyze_sequence_numbers:TRUE", report)
+        self.assertIn("-o tcp.analyze_sequence_numbers:FALSE", report)
+        self.assertIn("-e tcp.segment.count", report)
+        self.assertIn("trimmed tshark additional arguments:", report)
+        self.assertIn("not registered-field support denominators", report)
+
+    def test_changed_capture_rejects_result(self):
+        sha = repro.sha
+        capture_hashes = iter(("first", "changed"))
+
+        def changing(path):
+            return next(capture_hashes) if path == __file__ else sha(path)
+
+        with (
+            patch.object(repro, "sha", side_effect=changing),
+            self.assertRaisesRegex(SystemExit, "capture changed during the benchmark"),
+        ):
+            self.report("80", "80", "80")
 
     def test_release_and_build_agree_but_both_are_wrong(self):
         report = self.report("90", "90", "80")
@@ -139,7 +325,7 @@ class ReproTests(unittest.TestCase):
         warmup.write_bytes(original)
         outputs = iter((original, b"", original))
 
-        def run(command, capture, out, env):
+        def run(command, capture, out, env, **kwargs):
             out.write(next(outputs))
             return 2, 4
 

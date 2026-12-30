@@ -286,3 +286,85 @@ fn special_fields_keep_their_own_values() {
         "{json}"
     );
 }
+
+/// A TCP segment from port 40000 to port 80.
+fn segment(seq: u32, payload: &[u8]) -> Vec<u8> {
+    let mut out = vec![0; 12];
+    out.extend([8, 0, 0x45, 0]);
+    out.extend((payload.len() as u16 + 40).to_be_bytes());
+    out.extend([0, 1, 0, 0, 64, 6, 0, 0, 192, 0, 2, 1, 192, 0, 2, 2]);
+    out.extend([0x9c, 0x40, 0, 80]);
+    out.extend(seq.to_be_bytes());
+    out.extend([0, 0, 0, 1, 0x50, 0x18, 0xff, 0xff, 0, 0, 0, 0]);
+    out.extend(payload);
+    out
+}
+
+/// A tab in a text field is written as each format and release writes it, distinct from a backslash
+/// and a `t`, and a filter sees the tab (observed on tshark 4.2.2, 4.4.19 and 4.6.10; #1241, #1262).
+fn check_controls(name: &str, field: &str, data: &[u8]) {
+    let file = format!("oxishark-controls-{name}-{}.pcap", std::process::id());
+    let path = std::env::temp_dir().join(file);
+    std::fs::write(&path, data).unwrap();
+    let ours = |compat: &str, args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_oxishark"))
+            .arg("-r")
+            .arg(&path)
+            .args(["-e", field])
+            .args(args)
+            .env("OXISHARK_COMPAT", compat)
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let filter = format!(r#"-Y{field} contains "a\tb""#);
+    assert_eq!(ours("4.2.2", &[&filter, "-Tfields"]), "a\\tb\x07\\t\n");
+    for compat in ["4.4.19", "4.6.10"] {
+        assert_eq!(ours(compat, &[&filter, "-Tfields"]), "a\\tb\\a\\\\t\n");
+    }
+    for format in ["-Tjson", "-Tek"] {
+        let text = ours("4.6.10", &[&filter, format]);
+        assert!(text.contains(r#""a\tb\u0007\\t""#), "{field}: {text}");
+    }
+    let none = format!(r#"-Y{field} contains "a\\tb""#);
+    assert_eq!(ours("4.6.10", &[&none, "-Tfields"]), "");
+    std::fs::remove_file(path).unwrap();
+}
+
+/// The same when the message is put together from two segments.
+#[test]
+fn control_characters_in_http_fields() {
+    let first = b"GET a\tb\x07\\t HTTP/1.1\r\nHost: a\tb\x07\\t\r\nUser-Agent: a\tb\x07\\t\r\n";
+    let whole = [&first[..], b"\r\n"].concat();
+    let one = pcap(&[segment(1, &whole)]);
+    let two = pcap(&[segment(1, first), segment(1 + first.len() as u32, b"\r\n")]);
+    for field in ["http.request.uri", "http.host", "http.user_agent"] {
+        check_controls(&format!("{field}-one"), field, &one);
+        check_controls(&format!("{field}-two"), field, &two);
+    }
+}
+
+#[test]
+fn control_characters_in_dhcp_fields() {
+    let text = b"a\tb\x07\\t";
+    let mut message = vec![1, 1, 6, 0];
+    message.resize(44, 0);
+    message.extend(text);
+    message.resize(236, 0);
+    message.extend([99, 130, 83, 99, 53, 1, 1, 12, text.len() as u8]);
+    message.extend(text);
+    message.push(255);
+    let mut frame = vec![0; 12];
+    frame.extend([8, 0, 0x45, 0]);
+    frame.extend((message.len() as u16 + 28).to_be_bytes());
+    frame.extend([0, 1, 0, 0, 64, 17, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255]);
+    frame.extend([0, 68, 0, 67]);
+    frame.extend((message.len() as u16 + 8).to_be_bytes());
+    frame.extend([0, 0]);
+    frame.extend(message);
+    let data = pcap(&[frame]);
+    for field in ["dhcp.server", "dhcp.option.hostname"] {
+        check_controls(field, field, &data);
+    }
+}

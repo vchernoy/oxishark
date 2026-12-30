@@ -180,6 +180,10 @@ impl<'r> Live<'r> {
         let start = *self.start.get_or_insert(t);
         let mut row_cells: Vec<Cow<'_, str>> = Vec::with_capacity(spec.fields.len());
         cells(spec, row, &log.shown, &mut row_cells);
+        // Keep just the last count-rule key for this row. Groups with identical ordered columns
+        // can reuse it even if a different condition, aggregation or sequence separates them.
+        // A missing key on an alert is cached too. Nothing is retained across rows or logs.
+        let mut group_key: Option<(&[usize], Option<String>)> = None;
         for reader in &log.readers {
             if reader.cond.is_some_and(|c| !c.matches(&row_cells)) {
                 continue;
@@ -204,7 +208,18 @@ impl<'r> Live<'r> {
                 &mut *out
             };
             match state {
-                State::Count(rule, counts) => counts.row(rule, &seen, run, out),
+                State::Count(rule, counts) => {
+                    let rule = *rule;
+                    let columns = rule.group.as_slice();
+                    if group_key.as_ref().is_none_or(|(prev, _)| *prev != columns) {
+                        group_key =
+                            Some((columns, seen.key(columns.iter().copied(), alert.is_some())));
+                    }
+                    // Alerts without the address they are grouped by have nothing in common.
+                    if let Some((_, Some(key))) = &group_key {
+                        counts.row(rule, &seen, key, run, out);
+                    }
+                }
                 State::Pair(rule, pairs) => pairs.row(rule, reader.first, &seen, run, out),
             }
             if state.cost() > self.limit && state.shrink(self.limit) {

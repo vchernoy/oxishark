@@ -4,6 +4,7 @@
 
 #![allow(clippy::expect_used)]
 
+use oxishark_core::dissect::{FieldPlan, Fields};
 use oxishark_core::hierarchy::Hierarchy;
 use oxishark_core::{Compat, Flows, Frame, Limits, Prefs};
 
@@ -62,8 +63,21 @@ fn chains_as(compat: Compat, packets: &[(Vec<u8>, usize)]) -> Vec<String> {
     chains_with(compat, true, packets)
 }
 
-/// The table's path of every raw IP packet; `cut`: the bytes captured of it.
+/// The table's path of every raw IP packet; `cut`: the bytes captured of it. The same whether every
+/// field is kept or, as for `io,phs` alone, none.
 fn chains_with(compat: Compat, desegment: bool, packets: &[(Vec<u8>, usize)]) -> Vec<String> {
+    let all = chains_planned(&FieldPlan::default(), compat, desegment, packets);
+    let none = FieldPlan::new(std::iter::empty()).with_narrow_stats();
+    assert_eq!(chains_planned(&none, compat, desegment, packets), all);
+    all
+}
+
+fn chains_planned(
+    plan: &FieldPlan,
+    compat: Compat,
+    desegment: bool,
+    packets: &[(Vec<u8>, usize)],
+) -> Vec<String> {
     let mut flows = Flows::new(
         Prefs {
             desegment,
@@ -71,6 +85,7 @@ fn chains_with(compat: Compat, desegment: bool, packets: &[(Vec<u8>, usize)]) ->
         },
         Limits::default(),
     );
+    flows.set_plan(plan.clone());
     let mut out = Vec::new();
     for (i, (packet, cut)) in packets.iter().enumerate() {
         let frame = Frame {
@@ -81,7 +96,11 @@ fn chains_with(compat: Compat, desegment: bool, packets: &[(Vec<u8>, usize)]) ->
             orig_len: u32::try_from(packet.len()).expect("small"),
             data: packet.get(..*cut).expect("cut"),
         };
-        let fields = flows.dissect(&frame, compat);
+        let mut fields = Fields::default();
+        plan.extract_record(&frame, compat, &mut fields, true, None, None);
+        if let Some(note) = flows.annotate(&frame, &fields) {
+            note.apply(&mut fields);
+        }
         let mut table = Hierarchy::new(None).first_fragments(true);
         table.add_frame(&fields, frame.orig_len, compat);
         let mut path = Vec::new();
@@ -125,6 +144,49 @@ fn a_quote_that_ends_early_is_not_malformed() {
     assert_eq!(one(time_exceeded(&request)), "ip:icmp");
     // Outside of a quote the same datagram is malformed.
     assert_eq!(one(short), "ip:udp:_ws.malformed");
+}
+
+#[test]
+fn a_length_past_the_end_of_an_error_is_malformed_behind_the_quote() {
+    let error = |mut quote: Vec<u8>| {
+        quote.resize(140, 0);
+        let mut icmp = vec![11, 0, 0, 0, 0, 36, 0, 0];
+        icmp.extend(quote);
+        ip(3, 1, 1, false, &icmp)
+    };
+    let datagram = ip(1, 2, 17, false, &udp(33434, 12, &[1, 2, 3, 4]));
+    // The segment comes twice: the second one repeats data the conversation has.
+    let segment = ip(1, 2, 6, false, &tcp((40100, 80), 1, 1, 100, GET));
+    let fragment = ip(1, 2, 17, true, &udp(33434, 12, &[1, 2, 3, 4]));
+    let packets = [&datagram, &fragment, &segment, &segment].map(|q| whole(error(q.clone())));
+    for (compat, first) in [
+        (Compat::V42, "ip:icmp:data:_ws.malformed"),
+        (Compat::V44, "ip:icmp:data:_ws.malformed"),
+        (Compat::V46, "ip:icmp:_ws.malformed"),
+    ] {
+        for desegment in [true, false] {
+            let got = chains_with(compat, desegment, &packets);
+            let tcp = "ip:icmp:_ws.malformed";
+            assert_eq!(got, [first, first, tcp, tcp], "{compat:?} {desegment}");
+        }
+    }
+    // With defragmentation nothing of a whole first fragment stays, though its DNS is malformed.
+    let datagram = ip(1, 2, 17, true, &udp(53, 13, b"hello"));
+    let segment = ip(1, 2, 6, true, &tcp((40101, 53), 1, 1, 100, &[0; 7]));
+    for packet in [error(datagram), error(segment)] {
+        let frame = Frame {
+            number: 1,
+            ts_sec: 1,
+            ts_nsec: 0,
+            linktype: 228,
+            orig_len: u32::try_from(packet.len()).expect("small"),
+            data: &packet,
+        };
+        let mut flows = Flows::new(Prefs::default(), Limits::default());
+        flows.set_ip_defrag(true);
+        let fields = flows.dissect(&frame, Compat::V46);
+        assert!(fields.chain().ends_with(&["icmp", "_ws.malformed"]));
+    }
 }
 
 #[test]
@@ -219,8 +281,12 @@ fn a_cut_http_segment_that_starts_with_blank_lines() {
 
 /// Segments of one conversation, `true` for the client's: sequence number and payload.
 fn talk(port: u16, window: u16, segments: &[(bool, u32, &[u8])]) -> Vec<String> {
+    chains(&conversation(port, window, segments))
+}
+
+fn conversation(port: u16, window: u16, segments: &[(bool, u32, &[u8])]) -> Vec<(Vec<u8>, usize)> {
     let (mut client, mut server) = (1, 1);
-    let packets: Vec<(Vec<u8>, usize)> = segments
+    segments
         .iter()
         .map(|&(from_client, seq, payload)| {
             let end = seq + u32::try_from(payload.len()).expect("small");
@@ -244,8 +310,7 @@ fn talk(port: u16, window: u16, segments: &[(bool, u32, &[u8])]) -> Vec<String> 
                 )
             })
         })
-        .collect();
-    chains(&packets)
+        .collect()
 }
 
 #[test]
@@ -292,6 +357,35 @@ fn http_reads_every_segment_after_its_first_message() {
     }
     assert_eq!(talk(80, 9000, &[(true, 1, binary)]), ["ip:tcp"]);
     assert_eq!(talk(5001, 9000, &[(true, 1, binary)]), ["ip:tcp:data"]);
+}
+
+/// The segment that completes an HTTP message in a CONNECT tunnel is `data` before 4.6.
+#[test]
+fn a_message_that_ends_in_a_tunnel_is_data() {
+    let ask = b"CONNECT h.example:443 HTTP/1.1\r\nHost: h\r\n\r\n";
+    let grant = b"HTTP/1.1 200 OK\r\n\r\n";
+    // (the first part holds the whole request line)
+    let (head, tail) = GET.split_at(18);
+    let inside = u32::try_from(ask.len()).expect("small") + 1;
+    let packets = conversation(
+        80,
+        9000,
+        &[
+            (true, 1, &ask[..]),
+            (false, 1, &grant[..]),
+            (true, inside, head),
+            (true, inside + 18, tail),
+        ],
+    );
+    for compat in [Compat::V42, Compat::V44] {
+        let got = chains_as(compat, &packets);
+        assert_eq!(
+            got.get(2..),
+            Some(&["ip:tcp:http".into(), "ip:tcp:http:data:tcp.segments".into()][..])
+        );
+    }
+    let got = chains_as(Compat::V46Early, &packets);
+    assert_eq!(got.last().map(String::as_str), Some("ip:tcp:http:http"));
 }
 
 #[test]
@@ -832,4 +926,39 @@ fn dns_without_reassembly_goes_on_where_the_message_ends() {
     let got = chains_with(Compat::V42, false, &sent);
     let first = "ip:tcp:dns:_ws.unreassembled";
     assert_eq!(got, [first, "ip:tcp", "ip:tcp:dns", "ip:tcp", "ip:tcp:dns"]);
+}
+
+/// What the first fragment lacks is in the others: without defragmentation the same error in it is
+/// no malformed packet (4.2.2, 4.4.19 and 4.6.10).
+#[test]
+fn a_length_past_the_end_of_an_error_in_a_first_fragment_is_unreassembled() {
+    let mut quote = ip(1, 2, 17, false, &udp(33434, 12, &[1, 2, 3, 4]));
+    quote.resize(144, 0);
+    let mut icmp = vec![11, 0, 0, 0, 0, 40, 0, 0];
+    icmp.extend(&quote);
+    let v4 = ip(3, 1, 1, true, &icmp);
+    for (compat, want) in [
+        (Compat::V42, "ip:icmp:data:_ws.unreassembled"),
+        (Compat::V44, "ip:icmp:data:_ws.unreassembled"),
+        (Compat::V46, "ip:icmp:_ws.unreassembled"),
+    ] {
+        assert_eq!(chains_with(compat, true, &[whole(v4.clone())]), [want]);
+    }
+    let mut v6 = vec![0x60, 0, 0, 0, 0, 160, 44, 64];
+    v6.extend([0x20, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]);
+    v6.extend([0x20, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2]);
+    v6.extend([58, 0, 0, 1, 0, 0, 0, 9, 1, 0, 0, 0, 40, 0, 0, 0]);
+    v6.extend(&quote);
+    let frame = Frame {
+        number: 1,
+        ts_sec: 1,
+        ts_nsec: 0,
+        linktype: 229,
+        orig_len: u32::try_from(v6.len()).expect("small"),
+        data: &v6,
+    };
+    // Statistics count such a fragment as data; without them it is dissected.
+    let mut fields = oxishark_core::Fields::default();
+    oxishark_core::dissect::dissect_into(&frame, Compat::V46, &mut fields, false);
+    assert_eq!(fields.chain().last(), Some(&"_ws.unreassembled"));
 }
