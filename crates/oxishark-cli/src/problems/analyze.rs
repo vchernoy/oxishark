@@ -78,9 +78,10 @@ impl Overview {
         self.frames += 1;
         self.facts.observe(frame, info.precision);
         let chain = fields.chain();
-        // A protocol can occur several times within an encapsulated packet.
+        // A protocol can occur several times within an encapsulated packet. `_ws.malformed` and
+        // `_ws.short` are marks: the Problems groups count them, inside a quoted packet too.
         for (i, &name) in chain.iter().enumerate() {
-            if !chain.iter().take(i).any(|previous| *previous == name) {
+            if !name.starts_with("_ws.") && !chain.iter().take(i).any(|seen| *seen == name) {
                 *self.protocols.entry(name).or_default() += 1;
             }
         }
@@ -175,7 +176,7 @@ impl Overview {
             out.extend_from_slice(
                 b",\"notices\":{\"status\":\"unsupported\",\"count\":null},\"problems\":",
             );
-            out.extend(data.render_json("", compat));
+            out.extend_from_slice(data.render_json("", compat).trim_ascii_end());
             out.extend_from_slice(b"}\n");
         } else {
             let _ = writeln!(

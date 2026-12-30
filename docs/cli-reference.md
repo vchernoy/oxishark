@@ -981,8 +981,10 @@ wire lengths. Duration is earliest-to-latest valid timestamp, independent of
 file order; if no timestamp is valid it is unavailable; if only part of the
 capture has valid timing, it is partial. Bytes and nanosecond span are decimal
 strings for exact interoperability. Protocol counts count each named dissection
-layer once per frame; protocols can overlap. These are not mutually exclusive
-packet totals.
+layer once per frame, as `-z io,phs` names them; protocols can overlap. These are
+not mutually exclusive packet totals, and a display filter with the same name can
+select a few more frames, such as those with a damaged header. Malformed and cut
+packets are only among the Problems, not in this list.
 
 Connection counts use OxiWatch's connection rows (same metrics as web Capture
 Overview). The connection pass accepts up to 100,000 records, 64 MiB of
