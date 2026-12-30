@@ -954,18 +954,17 @@ def openvpn_session_boundary():
 
 
 def openvpn_array_overrun():
-    """Gate the measured alternate-layout array boundary, not later fields."""
+    """Gate both measured complete array layouts, not later fields."""
     env = our_env()
     if env["OXISHARK_COMPAT"] != "4.6.4":
         return
     data, rows = openvpn_evidence.layout_holdout_capture()
     # Exact 4.6.4 selections from the independent holdout run (288 cases).
-    # Exclude the 32 shorter/snapshot controls and the 64 known plain-layout
-    # overruns, which remain outside the production change.
-    unsupported = set(range(129, 153)) | set(range(161, 169))
-    unsupported |= set(range(193, 217)) | set(range(225, 233))
+    # Exclude only the 32 shorter/snapshot controls. The four ranges below
+    # are the 64 measured plain-layout overruns, independent of the new code.
     scope = {n for n, (name, _, _) in enumerate(rows, 1) if name.startswith("full-")}
-    scope -= unsupported
+    plain_overruns = set(range(129, 153)) | set(range(161, 169))
+    plain_overruns |= set(range(193, 217)) | set(range(225, 233))
     malformed = {
         91,
         95,
@@ -991,7 +990,7 @@ def openvpn_array_overrun():
         247,
         251,
         255,
-    }
+    } | plain_overruns
     for expr, expected in (("_ws.malformed", malformed), ("_ws.short", set())):
         args = ["-nr-", "-Y", expr, "-Tfields", "-eframe.number"]
         for cmd in (["tshark"], [OURS], [OURS, "--reference"]):
@@ -1002,7 +1001,7 @@ def openvpn_array_overrun():
                     f"#726 OpenVPN complete array boundary: {cmd} {expr}: "
                     f"missing {sorted(expected - actual)}, extra {sorted(actual - expected)}"
                 )
-    print("#726 OpenVPN: 192 complete array boundary cases checked with both evaluators")
+    print("#726 OpenVPN: 256 complete array boundary cases checked with both evaluators")
 
 
 def capture_exceptions():
