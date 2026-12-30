@@ -5664,6 +5664,12 @@ mod openvpn_tests {
                 assert!(f.fieldless_protocol("_ws.malformed"));
                 assert!(!f.fieldless_protocol("_ws.short"));
             }
+            // A complete alternate-prefix HMAC ends at 29 bytes and is not malformed.
+            let complete_hmac = payload;
+            let mut f = Fields::scratch(compat);
+            openvpn_udp(&complete_hmac[..29], 29, &mut f);
+            assert_eq!(f.chain(), &["openvpn"]);
+
             let mut plain = payload;
             plain[12] = 0;
             let mut f = Fields::scratch(compat);
