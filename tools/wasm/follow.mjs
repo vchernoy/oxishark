@@ -323,6 +323,57 @@ async function checkFilteredConnections(page) {
   console.log(`[${browserName}] filtered connection across two TCP streams is unavailable; a single-stream row still follows`);
 }
 
+// Interleave two different TCP handshakes, then repeat each final ACK. Both
+// examples start with three 54-byte Ethernet frames in little-endian pcap.
+function interleavedStreams(count) {
+  const streams = ["retransmission", "teardown"].map(name =>
+    readFileSync(join(root, "web/examples", name + ".pcap")));
+  const size = 16 + 54;
+  const buffer = Buffer.alloc(24 + 2 * count * size);
+  streams[0].copy(buffer, 0, 0, 24);
+  for (const [stream, source] of streams.entries()) {
+    assert.deepEqual(source.subarray(0, 24), buffer.subarray(0, 24));
+    for (let i = 0; i < 3; i++) assert.equal(source.readUInt32LE(24 + i * size + 8), 54);
+    for (let i = 0; i < count; i++) {
+      const start = 24 + Math.min(i, 2) * size;
+      const index = 2 * i + stream;
+      const offset = 24 + index * size;
+      source.copy(buffer, offset, start, start + size);
+      buffer.writeUInt32LE(index, offset + 4); // one microsecond between packets
+    }
+  }
+  return { name: "interleaved.pcap", mimeType: "application/octet-stream", buffer };
+}
+
+async function checkLongSequence(browser) {
+  for (const count of [256, 8192]) {
+    const page = await browser.newPage({ offline: true });
+    try {
+      await page.goto(pathToFileURL(join(root, "web/pkg/oxishark.html")).href);
+      await open(page, interleavedStreams(count));
+      // Follow the last packet of the second stream, even outside the rendered prefix.
+      await inspect(page, 2 * count);
+      const start = performance.now();
+      await page.click("#follow-stream");
+      const rows = await sequenceRows(page);
+      const elapsed = Math.round(performance.now() - start);
+      const caption = await page.textContent("#follow-sequence caption");
+      assert.ok(caption.includes(`Showing 256 of ${count} TCP segments`));
+      assert.equal(caption.includes("View truncated."), count > 256);
+      assert.deepEqual(rows.map(row => Number(row[0])), Array.from({ length: 256 }, (_, i) => 2 * i + 2));
+      assert.equal(rows[255][1], "0.000510000");
+      await page.locator("#follow-sequence button").first().press("End");
+      assert.equal(await page.evaluate(() => document.activeElement.textContent), "512");
+      await page.keyboard.press("Enter");
+      assert.equal(await page.inputValue("#filter"), "frame.number == 512");
+      await page.waitForFunction(() => document.querySelector("#rows .r .c")?.textContent === "512");
+      console.log(`[${browserName}] ${count} segments: Follow to sequence rows in ${elapsed} ms`);
+    } finally {
+      await page.close();
+    }
+  }
+}
+
 async function checkOfflineSequence(browser) {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, offline: true });
   const requests = [];
@@ -405,6 +456,7 @@ try {
   await page.close();
   await checkPhone(browser);
   await checkOfflineSequence(browser);
+  await checkLongSequence(browser);
 } finally {
   await browser.close();
   server.close();

@@ -16,9 +16,10 @@
 //! ```
 
 use flate2::read::MultiGzDecoder;
-use lz4_flex::frame::FrameDecoder;
+use flate2::write::GzEncoder;
+use lz4_flex::frame::{FrameDecoder, FrameEncoder};
 use std::fmt;
-use std::io::{self, BufRead, BufReader, Read};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use zstd::stream::raw::{Decoder as ZstdDecoder, InBuffer, Operation, OutBuffer};
 
 /// The compression of an input, as recognised by its first bytes.
@@ -326,5 +327,70 @@ impl<R: Read> Read for Zstd<R> {
                 }
             }
         }
+    }
+}
+
+/// Streaming writer that optionally compresses bytes as gzip or an LZ4 frame.
+pub enum Encoder<W: Write> {
+    /// Writes bytes directly without compression.
+    Plain(W),
+    /// Writes a gzip stream with the default compression level.
+    Gzip(Box<GzEncoder<W>>),
+    /// Writes an LZ4 frame stream.
+    Lz4(Box<FrameEncoder<W>>),
+}
+
+impl<W: Write> Encoder<W> {
+    /// Wraps `out` without compression.
+    #[must_use]
+    pub const fn plain(out: W) -> Self {
+        Self::Plain(out)
+    }
+
+    /// Wraps `out` in a gzip encoder using the default compression level.
+    #[must_use]
+    pub fn gzip(out: W) -> Self {
+        Self::Gzip(Box::new(GzEncoder::new(
+            out,
+            flate2::Compression::default(),
+        )))
+    }
+
+    /// Wraps `out` in an LZ4 frame encoder.
+    #[must_use]
+    pub fn lz4(out: W) -> Self {
+        Self::Lz4(Box::new(FrameEncoder::new(out)))
+    }
+
+    fn stream(&mut self) -> &mut dyn Write {
+        match self {
+            Self::Plain(out) => out,
+            Self::Gzip(out) => out.as_mut(),
+            Self::Lz4(out) => out.as_mut(),
+        }
+    }
+
+    /// Finishes the compressed stream, propagating errors from the final block and trailer.
+    ///
+    /// # Errors
+    /// Returns any I/O or codec error raised while finalizing or flushing `out`.
+    pub fn finish(self) -> io::Result<W> {
+        let mut out = match self {
+            Self::Plain(out) => out,
+            Self::Gzip(out) => out.finish()?,
+            Self::Lz4(out) => out.finish().map_err(io::Error::other)?,
+        };
+        out.flush()?;
+        Ok(out)
+    }
+}
+
+impl<W: Write> Write for Encoder<W> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.stream().write(bytes)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.stream().flush()
     }
 }

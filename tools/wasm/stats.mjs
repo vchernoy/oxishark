@@ -8,10 +8,12 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
+import { release } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { captureReady, openCapture, cli, cliHierarchy, cliIo, cliTable, pageTable, words } from "./stats-helpers.mjs";
 import { serve } from "./serve.mjs";
+import { installStatsFailureTrace } from "./stats-failure-trace.mjs";
 
 const root = resolve(fileURLToPath(import.meta.url), "../../..");
 const playwright = createRequire(import.meta.url)("playwright");
@@ -228,6 +230,8 @@ const browser = await playwright[browserName].launch();
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   page.on("pageerror", (e) => fail("page error", String(e)));
+  const playwrightVersion = createRequire(import.meta.url)("playwright/package.json").version;
+  await installStatsFailureTrace(page, `${browserName} ${browser.version()}, Playwright ${playwrightVersion}, ${process.platform}/${process.arch} ${release()}`);
   await page.goto(base);
   for (const f of files) await checkFile(page, f);
   await checkInteraction(page, join(root, "corpus/synthetic/tcp_http.pcap"));

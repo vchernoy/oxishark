@@ -11,7 +11,7 @@ report against the latest official release or current `main`:
 
 | Version | Supported |
 | --- | --- |
-| Latest release (`0.2.x`) and `main` | Yes |
+| Latest official release and `main` | Yes |
 | Older `0.x` releases | No (please upgrade) |
 
 ## Reporting a Vulnerability

@@ -9,6 +9,7 @@ use crate::Fields;
 /// This much of a body that comes in several segments is kept to be looked at.
 const START: usize = 1024;
 /// This much of a packed body is unpacked.
+#[cfg(feature = "compression")]
 const UNPACKED: u64 = 1 << 16;
 
 /// How a body is packed.

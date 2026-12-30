@@ -1347,11 +1347,9 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
         !self.st.alone && self.out.wants_certificates()
     }
 
-    /// Reads the DER element at the start of an entry from `at` to `end`, if its fields are asked for.
+    /// Reads the DER element at the start of an entry from `at` to `end`, emitting its fields
+    /// when requested or checking that it does not cut the frame short.
     fn tree(&mut self, at: usize, end: usize, what: Structure) -> Read<()> {
-        if !self.reads_trees() && !self.out.has_lines() {
-            return Ok(());
-        }
         let (der, whole) = Der::element(self.d, at, end, &mut self.st.over).ok_or(Cut)?;
         match whole {
             true if self.reads_trees() => self.show(der, what),
@@ -1360,12 +1358,11 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
         }
     }
 
-    /// For the packet list: whether the structure can be read, which the line tells.
+    /// Checks whether the DER structure can be read so later handshake messages stop in the same
+    /// place regardless of which fields are requested.
     fn check(&mut self, der: Der<'_>, what: Structure) -> Read<()> {
         let mut nothing = Sink::Nothing;
-        if !self.out.has_lines()
-            || Tree::new(&mut nothing, self.compat, timestamp_list).read(what, der)
-        {
+        if Tree::new(&mut nothing, self.compat, timestamp_list).read(what, der) {
             Ok(())
         } else {
             Err(Cut)
