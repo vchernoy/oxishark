@@ -28,30 +28,39 @@ pub fn inspect_logs(bytes: &[u8], sizes: &[u32]) -> Result<String, String> {
         return Err("extra bytes after log selection".into());
     }
 
-    let logs = oxiwatch::read::import(&files)?;
+    let logs = oxiwatch::read::inspect_selection(&files)?;
     let mut out = String::from("[");
     for (i, log) in logs.iter().enumerate() {
         if i != 0 {
             out.push(',');
         }
-        let spec = log.output.spec;
+        let standard = log.spec.map_or(&[][..], |spec| spec.fields);
         out.push_str("{\"path\":");
-        push_json_str(&mut out, spec.path);
+        push_json_str(&mut out, log.path);
         let _ = write!(out, ",\"closed\":{},\"columns\":[", log.closed);
         for (j, (name, kind)) in log.columns.iter().enumerate() {
             if j != 0 {
                 out.push(',');
             }
-            let known = spec.fields.iter().any(|(field, _)| *field == name);
+            let known = standard.iter().any(|(field, _)| *field == name);
             out.push('[');
             push_json_str(&mut out, name);
             out.push(',');
             push_json_str(&mut out, kind);
             let _ = write!(out, ",{known}]");
         }
-        out.push_str("],\"missing\":[");
+        out.push_str("],\"flavor\":");
+        push_json_str(
+            &mut out,
+            if log.spec.is_some() {
+                "known"
+            } else {
+                "generic"
+            },
+        );
+        out.push_str(",\"missing\":[");
         let mut comma = "";
-        for &(field, _) in spec.fields {
+        for &(field, _) in standard {
             if !log.columns.iter().any(|(name, _)| name == field) {
                 out.push_str(comma);
                 push_json_str(&mut out, field);

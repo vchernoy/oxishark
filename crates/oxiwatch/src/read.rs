@@ -7,7 +7,7 @@ use std::io::{self, BufRead, BufReader};
 use std::path::Path;
 
 mod selected;
-pub use selected::{Imported, import};
+pub use selected::{Imported, ViewerLog, import, inspect_selection};
 
 fn specs() -> Vec<&'static LogSpec> {
     [&log::SPEC, &rules::SPEC]
