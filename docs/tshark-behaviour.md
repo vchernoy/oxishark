@@ -1941,10 +1941,35 @@ The capture SHA-256 is
 `c60f698e2c11375a39e3fdee278ad4bd9962c20574d16ad0d4097080bbfce272`.
 The field/exception queries must all succeed before reporting the score;
 an unexpected or missing count is indeterminate, not a plain-layout match.
-The reference holdout result is pending. The existing native CLI build
-at `f3531980000c` selected no malformed or short frames in this fixture;
-the `openvpn` filter is unsupported in that build. No production parser or
-agreement gate has been changed.
+The [4.6.4 holdout run](https://github.com/vchernoy/oxishark/actions/runs/52658876592/job/162962104905)
+records 256/256 complete HMAC/count layout matches, no counterexamples
+or indeterminate rows, and 32 excluded boundary rows. The existing native
+CLI build at `f3531980000c` selected no malformed or short frames in this
+fixture; its `openvpn` filter was unsupported.
+
+A separate check of the logged reference exception selections against
+the PCAP payloads identifies a narrower supported structural test. Restrict
+to complete opcode-7 datagrams, at least 38 payload bytes, byte 9 nonzero
+and at least two nonzero octets among offsets 10–12. When the count at
+offset 37 requires an ACK array longer than the reported payload
+(`38 + 4 * count > reported`), the reference selects malformed, not short.
+Of the 96 complete holdout cases with this prefix, all 24 overruns
+are malformed and the remaining 72 are not; comparing all complete
+cases with this prefix and minimum length in the four logged matrices
+(including complete shorter boundary controls) yields 198 overruns and
+94 non-overruns, with no conflicting exception selections. This
+does not establish a general OpenVPN layout or verify authentication.
+
+The 4.6-family implementation uses only this complete-datagram
+array-overrun check after its existing session-ID boundary, skipping
+fragment/segment continuations and captured/reported length mismatches.
+The default 4.6 profile shares this check; the evidence is from 4.6.4.
+Unmeasured later reads, plain-layout overruns, other opcode classes,
+and other releases remain outside this change. The 4.6.4 oracle now
+gates the exact holdout selections on 192 complete cases (excluding
+64 known plain-layout overruns and 32 short-wire/snapshot controls)
+and requires frame 155 in the original capture's malformed selection.
+The historical 97/98 measurement above is the pre-change result.
 
 ## Display filters (`-Y`, tshark 4.2.2, found by `tools/oracle/filters.py`)
 

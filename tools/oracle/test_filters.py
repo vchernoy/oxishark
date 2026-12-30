@@ -39,20 +39,20 @@ class CaptureExceptions(unittest.TestCase):
                 expert.assert_not_called()
             return failures
 
-    def test_known_misses_can_shrink(self):
+    def test_measured_selections_must_match(self):
         self.assertTrue(self.compare([178, 918], [918]))
         self.assertFalse(self.compare([178, 918], [178, 918]))
-        self.assertFalse(self.compare([120, 155], [120], "_ws.malformed"))
+        self.assertTrue(self.compare([120, 155], [120], "_ws.malformed"))
 
     def test_resolved_tcp_wire_header_frame_cannot_regress(self):
         self.assertTrue(self.compare([120, 155], [155], "_ws.malformed"))
-        self.assertFalse(self.compare([120, 155], [120], "_ws.malformed"))
+        self.assertTrue(self.compare([120, 155], [120], "_ws.malformed"))
 
     def test_resolved_udp_wire_length_frames_cannot_regress(self):
         for frame in (160, 162, 179, 182):
             with self.subTest(frame=frame):
                 self.assertTrue(self.compare([155, frame], [155], "_ws.malformed"))
-                self.assertFalse(self.compare([155, frame], [frame], "_ws.malformed"))
+                self.assertTrue(self.compare([155, frame], [frame], "_ws.malformed"))
 
     def test_same_count_different_frame(self):
         self.assertTrue(self.compare([178, 918], [178]))
@@ -66,6 +66,79 @@ class CaptureExceptions(unittest.TestCase):
         self.assertFalse(self.compare([178, 918], [178], version="4.2.2"))
         self.assertTrue(self.compare([680, 918], [918], version="4.2.2"))
         self.assertTrue(self.compare([79, 918], [918], "_ws.malformed", "4.2.2"))
+
+
+class OpenVpnArrayOverrun(unittest.TestCase):
+    def check(self, variant=None, version="4.6.4"):
+        data, rows = openvpn_evidence.layout_holdout_capture()
+        self.assertEqual(len(rows), 288)
+        known = [
+            91,
+            95,
+            107,
+            111,
+            115,
+            119,
+            123,
+            127,
+            155,
+            159,
+            171,
+            175,
+            179,
+            183,
+            187,
+            191,
+            219,
+            223,
+            235,
+            239,
+            243,
+            247,
+            251,
+            255,
+        ]
+
+        def select(cmd, *, input, env):
+            self.assertEqual(input, data)
+            expr = cmd[cmd.index("-Y") + 1]
+            frames = known.copy() if expr == "_ws.malformed" else []
+            if cmd[0] == "tshark":
+                # Plain-layout overrun and shorter boundary are not gated.
+                if expr == "_ws.malformed":
+                    frames += [129, 193, 288]
+            elif variant == "missing" and expr == "_ws.malformed":
+                frames.remove(91)
+            elif variant == "extra" and expr == "_ws.malformed":
+                frames.append(1)
+            elif variant == "short" and expr == "_ws.short":
+                frames.append(91)
+            return b"".join(b"%d\n" % frame for frame in sorted(frames))
+
+        with (
+            patch.object(filters, "FAILURES", []) as failures,
+            patch.object(filters, "our_env", return_value={"OXISHARK_COMPAT": version}),
+            patch.object(filters.subprocess, "check_output", side_effect=select) as run,
+            patch("builtins.print"),
+        ):
+            filters.openvpn_array_overrun()
+            return failures, run.call_count
+
+    def test_measured_complete_cases_only(self):
+        self.assertEqual(self.check(), ([], 6))
+        self.assertEqual(self.check(version="4.2.2"), ([], 0))
+
+    def test_missed_and_extra_frames_fail_both_evaluators(self):
+        for condition, message in (
+            ("missing", "missing [91]"),
+            ("extra", "extra [1]"),
+            ("short", "extra [91]"),
+        ):
+            with self.subTest(condition=condition):
+                failures, calls = self.check(variant=condition)
+                self.assertEqual(calls, 6)
+                self.assertEqual(len(failures), 2)
+                self.assertTrue(all(message in failure for failure in failures))
 
 
 class OpenVpnSessionBoundary(unittest.TestCase):
