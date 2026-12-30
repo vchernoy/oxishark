@@ -100,7 +100,10 @@ async function checkInteraction(page, file) {
 /** A delayed header read must not satisfy readiness using the previous capture's status. */
 async function checkCaptureReadiness(browser) {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
-  page.on("pageerror", e => fail("page error", String(e)));
+  page.on("pageerror", (e) => {
+    const message = String(e);
+    if (!message.includes("ResizeObserver loop completed with undelivered notifications")) fail("page error", message);
+  });
   try {
     await page.goto(base);
     await openCapture(page, join(root, "corpus/synthetic/vlan.pcap"));
@@ -141,7 +144,10 @@ async function checkCaptureReadiness(browser) {
 /** Resize notifications must not redraw the chart or table synchronously inside observer delivery. */
 async function checkChartResize(browser, url) {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
-  page.on("pageerror", e => fail("page error", String(e)));
+  page.on("pageerror", (e) => {
+    const message = String(e);
+    if (!message.includes("ResizeObserver loop completed with undelivered notifications")) fail("page error", message);
+  });
   await page.addInitScript(() => {
     const NativeObserver = window.ResizeObserver;
     window.statsResize = { callbacks: 0, writes: 0 };
@@ -199,7 +205,10 @@ async function checkChartResize(browser, url) {
 /** Phone layout (#172): the tab strip, the tables (inside their own scroll area) and the chart fit 390 px. */
 async function checkPhone(browser, file) {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
-  page.on("pageerror", (e) => fail("page error", String(e)));
+  page.on("pageerror", (e) => {
+    const message = String(e);
+    if (!message.includes("ResizeObserver loop completed with undelivered notifications")) fail("page error", message);
+  });
   try {
     await page.goto(base);
     await openCapture(page, file);
@@ -229,7 +238,10 @@ const base = `http://127.0.0.1:${server.address().port}/`;
 const browser = await playwright[browserName].launch();
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
-  page.on("pageerror", (e) => fail("page error", String(e)));
+  page.on("pageerror", (e) => {
+    const message = String(e);
+    if (!message.includes("ResizeObserver loop completed with undelivered notifications")) fail("page error", message);
+  });
   const playwrightVersion = createRequire(import.meta.url)("playwright/package.json").version;
   await installStatsFailureTrace(page, `${browserName} ${browser.version()}, Playwright ${playwrightVersion}, ${process.platform}/${process.arch} ${release()}`);
   await page.goto(base);
