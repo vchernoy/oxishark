@@ -108,8 +108,8 @@ impl Decoder {
         info: &RecordInfo<'_>,
     ) -> Result<Fields, String> {
         let ports = self.udp_ports.clone();
-        let mut fields =
-            table::record_fields_with(frame, info, &mut self.flows, self.compat, ports);
+        let (flows, ssdp) = (&mut self.flows, self.ssdp.is_some());
+        let mut fields = table::record_fields_with(frame, info, flows, self.compat, ports, ssdp);
         if let Some(ssdp) = &mut self.ssdp {
             if !ssdp.observe(&mut fields, Limits::default().max_flows) {
                 return Err("too many SSDP conversations".into());
