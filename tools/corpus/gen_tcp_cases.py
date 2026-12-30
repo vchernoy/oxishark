@@ -1270,6 +1270,10 @@ CARRY_SHAPES = [
     (OK + CHUNKED + b"HTTP/1.1 304 NM\r\n" + END, b""),
     (OK + CHUNKED + OK + b"Content-Length: 2\r\n" + END, b"ab"),
     (OK + b"Content-Length: 4\r\n" + OK + CHUNKED + END, b"2\r\nab\r\n0\r\n\r\n"),
+    (
+        b"HTTP/1.1 304 NM\r\n" + b"Content-Length: 4\r\n" + OK + CHUNKED + END,
+        b"2\r\nab\r\n0\r\n\r\n",
+    ),
     (OK + b"Transfer-Encoding: gzip\r\n" + OK + END, b"abcd"),
 ]
 

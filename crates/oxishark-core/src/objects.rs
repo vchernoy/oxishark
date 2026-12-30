@@ -461,13 +461,16 @@ impl Out<'_> {
         // (observed, #1035).
         // (a message that has no complete chunk size line behind its headers is no chunked body
         // and no other: the reassembly did not wait for chunks after a first line with no body,
-        // and what comes in a later segment is read on its own)
+        // and what comes in a later segment is read on its own — whether the chunked coding was
+        // carried from ahead, #1035, or is the last message's own, #1151)
         let said = Parsed::coding_of(ahead);
         let carried = said.0 && !matches!(parsed.kind, Kind::Headers);
         parsed.chunked |= carried;
         parsed.packed |= said.1;
         Self::track(sh, m, &mut parsed, frame);
-        if carried && !parsed.body.contains(&b'\n') {
+        if (carried || parsed.chunked && http::starts_no_body(ahead, reply))
+            && !parsed.body.contains(&b'\n')
+        {
             return;
         }
         // A body read as chunked is an object even when it holds no data (an empty file); any
