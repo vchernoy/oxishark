@@ -1,5 +1,5 @@
 """Compare IPv6 extension and fragment boundaries in per-frame io,phs, and the UDP conversations
-behind routing headers (#671)."""
+behind routing headers (#671), and which routing headers `_ws.malformed` matches (#892)."""
 
 import struct
 import subprocess
@@ -109,6 +109,42 @@ def routing():
     compare(data, args, 2 * number, env)
 
 
+def marks():
+    """Which frames `_ws.malformed` and `_ws.short` match: routing headers of every type and
+    length, captured up to every byte, in the quote of an ICMPv6 error and in a reassembled
+    datagram; also in the protocol hierarchy."""
+    data = bytearray(struct.pack("<IHH4I", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
+    env = tshark_table.our_env()
+    udp = struct.pack(">HHHH", 62000, 62001, 24, 1) + b"\xee" * 16
+    number = 0
+    for kind in range(8):
+        for length in range(6):
+            for entry in (0, 1, 0x88) if kind in (3, 4) else (0,):
+                routing = bytes([17, length, kind, 0, entry]) + bytes(3 + 8 * length)
+                packet = routing + udp
+                for cut in range(len(routing) + 9):
+                    data.extend(record(True, 43, packet, cut))
+                quoted = struct.pack(">IHBB", 6 << 28, len(packet), 43, 64) + bytes(32) + packet
+                error = bytes([1, 4, 0, 0, 0, 0, 0, 0]) + quoted
+                data.extend(record(True, 58, error, len(error)))
+                number += len(routing) + 10
+                for start, more in ((0, 1), (16, 0)):
+                    part = packet[:16] if more else packet[16:]
+                    fragment = struct.pack(">BBHI", 43, 0, start | more, number) + part
+                    data.extend(record(True, 44, fragment, len(fragment)))
+                    number += 1
+    runs = [["-Y", mark, "-Tfields", "-eframe.number"] for mark in ("_ws.malformed", "_ws.short")]
+    for args in (*runs, ["-q", "-z", "io,phs"]):
+        want, got = [
+            subprocess.check_output([exe, "-n", "-r", "-", *args], input=data, env=env)
+            for exe in ("tshark", CLI)
+        ]
+        if want != got:
+            differ = sorted(set(want.split(b"\n")) ^ set(got.split(b"\n")))[:20]
+            raise SystemExit(f"IPv6 routing headers, {args}: {differ}")
+    print(f"IPv6 routing headers: marks of {number} frames on {env['OXISHARK_COMPAT']}")
+
+
 def compare(data, args, number, env):
     want = subprocess.check_output(["tshark", *args], input=data, env=env)
     got = subprocess.check_output([CLI, *args], input=data, env=env)
@@ -121,3 +157,4 @@ if __name__ == "__main__":
     check()
     options()
     routing()
+    marks()

@@ -6086,6 +6086,68 @@ mod presence_tests {
         }
     }
 
+    /// Routing headers whose length is wrong for their type (#892) or whose contents take more
+    /// than they have, by captured bytes; `tools/oracle/ipv6_extensions.py` has all of them.
+    #[test]
+    fn malformed_routing_headers() {
+        let packet = |kind: u8, units: u8, left: u8, fill: u8| {
+            let mut data = vec![0u8; 40];
+            (data[0], data[5], data[6]) = (0x60, 16 + units * 8, 43);
+            (data[23], data[39]) = (1, 2);
+            data.extend([17, units, kind, left]);
+            data.resize(48 + usize::from(units) * 8, fill);
+            data.extend([0x20, 1, 0x20, 2, 0, 8, 0, 0]);
+            data
+        };
+        let mut fields = Fields::default();
+        let mut marks = |data: &[u8], cap: usize, compat: Compat| {
+            let frame = Frame {
+                number: 1,
+                ts_sec: 0,
+                ts_nsec: 0,
+                orig_len: data.len() as u32,
+                linktype: 101,
+                data: &data[..cap],
+            };
+            dissect_into(&frame, compat, &mut fields, false);
+            let [malformed, short] =
+                ["_ws.malformed", "_ws.short"].map(|n| protocol_present(n, &fields));
+            (malformed, short, fields.chain().contains(&"udp"))
+        };
+        for compat in [Compat::V42, Compat::V46Early, Compat::V46] {
+            // (type, length, malformed, whether UDP follows)
+            for (kind, units, malformed, udp) in [
+                (0, 0, false, true),
+                (0, 1, true, true),
+                (0, 2, false, true),
+                (0, 3, true, true),
+                (2, 1, true, false),
+                (2, 2, false, true),
+                (2, 3, true, true),
+                (4, 1, true, false),
+                (4, 2, false, true),
+            ] {
+                let data = packet(kind, units, 0, 0);
+                let got = marks(&data, data.len(), compat);
+                assert_eq!(got, (malformed, false, udp), "{kind} {units} {compat:?}");
+                // Seven bytes do not say it yet; after eight the exception does not wait for the
+                // rest, which the length alone does.
+                assert_eq!(marks(&data, 47, compat), (false, true, false));
+                if units > 0 {
+                    let short = !malformed || udp;
+                    assert_eq!(marks(&data, 48, compat), (malformed, short, false));
+                }
+            }
+            // Three identifiers of four bytes, none of them zero: up to 4.6.9 tshark looks for a
+            // zero one behind them (#1049).
+            let data = packet(6, 1, 2, 9);
+            let before = compat != Compat::V46;
+            assert_eq!(marks(&data, data.len(), compat), (before, false, !before));
+            let data = packet(6, 1, 3, 9);
+            assert_eq!(marks(&data, data.len(), compat), (true, false, false));
+        }
+    }
+
     #[test]
     fn malformed_sack_precedes_a_cut_in_the_rest_of_the_tcp_header() {
         let mut data = [0u8; 52];

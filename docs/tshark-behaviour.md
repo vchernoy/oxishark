@@ -1413,6 +1413,12 @@ tunnel (GRE with protocol 0x6558) is a second hit; we do not dissect tunnels yet
   the segments up to its Last Entry do not fit (`Hdr Ext Len` 2 and Last Entry 1); type 3 of 16 bytes that leaves nothing out of its address.
   Types 5 and 6 (RFC 9631, identifiers of 2 and 4 bytes from the fifth byte on) are read up to the one that Segments Left
   counts to and up to one that is zero, whichever comes later: 8 bytes of type 5 fit segments left 1 and not 2, 40 bytes of type 6 not 9.
+  4.6.10 does not look for a zero one, only for the one Segments Left counts to (#1049; 1,021 headers on 4.2.2, 4.4.19, 4.6.4 and 4.6.10).
+  The contents are read in order and end the packet at the first address that does not fit, so a capture that ends in the header is
+  `_ws.short` before that place and `_ws.malformed` from it on: with type 2 of 16 bytes from the eighth byte on.
+- A routing header of type 0 with an odd `Hdr Ext Len`, or of type 2 with one that is not 2, matches `-Y _ws.malformed` as soon as its
+  first eight bytes are captured, also in the quote of an ICMPv6 error and in a reassembled datagram (#892; 4.2.2, 4.4.19, 4.6.4 and
+  4.6.10, `marks` in the same script). This is no exception: what follows is dissected, and `io,phs` does not show it.
 - TCP: a conversation is a `tcp.stream`, so a reused port pair is two rows. **[4.2]** a segment reaches the tap only if
   its options were read without an exception, **[4.4, 4.6]** as soon as the header length is at least 20. A bogus
   header length never does.

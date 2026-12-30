@@ -139,6 +139,12 @@ impl Compat {
         !self.is_40_or_42()
     }
 
+    /// Releases before 4.6.10 read the identifiers of a compact routing header up to a zero one
+    /// (#1049; 4.6.4 still does).
+    pub(crate) fn reads_compact_ids_to_zero(self) -> bool {
+        self != Self::V46
+    }
+
     /// Releases before 4.6.10 unpack an ICMP error quoted inside an error, to any depth. (All do
     /// so for `ICMPv6`.)
     pub(crate) fn follows_nested_errors(self) -> bool {
@@ -1039,8 +1045,9 @@ impl Fields {
         self.9.0 &= !HeaderPresence::TLS_MALFORMED;
     }
 
-    /// Notes an expert item of HTTP in the group "malformed" (see [`crate::http::MALFORMED`]).
-    pub(crate) fn http_malformed(&mut self) {
+    /// Notes an expert item in the group "malformed" among the fields, with which it moves to
+    /// another frame (see [`crate::http::MALFORMED`]).
+    pub(crate) fn malformed_item(&mut self) {
         self.0.push((crate::http::MALFORMED, String::new()));
     }
 
@@ -3293,6 +3300,10 @@ pub(crate) fn dissect_reassembled(
         f.5.udp_hdr = None;
         note.apply(&mut f);
     }
+    // The mark of an odd header has no place of its own in the result: it goes with the fields.
+    if f.9.0 & HeaderPresence::MALFORMED != 0 {
+        f.malformed_item();
+    }
     Reassembled {
         udp: f.5.udp_hdr,
         echo: f.5.echo,
@@ -3317,15 +3328,20 @@ fn reassembled_extensions<'a>(proto: u8, data: &'a [u8], f: &mut Fields) -> Opti
         }
         let size = (usize::from(byte(rest, 1)?) + 1) * 8;
         ipv6_ext_fields(nh, rest, size, f);
+        if nh == 43 {
+            if odd_routing_length(rest) {
+                f.9.mark(HeaderPresence::MALFORMED);
+            }
+            if routing_overrun(rest, size, f.1) {
+                f.exception(false);
+                return None;
+            }
+        }
         if !f.check(sizes, size) {
             return None;
         }
         if nh == 43 {
             let header = rest.get(..size)?;
-            if routing_need(header) > size {
-                f.exception(false);
-                return None;
-            }
             let dst = hop.or_else(|| f.3.map(|(_, dst)| dst));
             hop = dst.and_then(|dst| routing_hop(header, dst)).or(hop);
         } else if !check_ipv6_options(rest, rest.len(), size, f) {
@@ -3567,32 +3583,62 @@ fn ipv6_ext_fields(nh: u8, h: &[u8], size: usize, f: &mut Fields) {
     }
 }
 
-/// How many bytes of a routing header `h` tshark reads; more than there are is an exception (swept
-/// on 4.2.2, 4.4.7 and 4.6.4 for lengths, segments left and contents).
-fn routing_need(h: &[u8]) -> usize {
+/// How many bytes of a routing header `h` of `size` bytes tshark reads; more than that is an
+/// exception (swept on 4.2.2, 4.4.7 and 4.6.4 for lengths, segments left and contents).
+fn routing_need(h: &[u8], size: usize, compat: Compat) -> usize {
     let first = usize::from(byte(h, 4).unwrap_or(0));
     match byte(h, 2) {
         Some(2) => 24,
-        Some(3) => rpl_last(h).map_or(0, |(at, kept)| at + kept),
+        Some(3) => rpl_last(h, size).map_or(0, |(at, kept)| at + kept),
         // RFC 8754: as many segments as the last entry says.
         Some(4) => 8 + 16 * (first + 1),
-        // RFC 9631: 2 or 4 byte segment identifiers up to the current one, and up to a zero one.
+        // RFC 9631: 2 or 4 byte segment identifiers up to the current one; before 4.6.10 up to a
+        // zero one as well.
         Some(kind @ (5 | 6)) => {
             let size = if kind == 5 { 2 } else { 4 };
             let ids = h.get(4..).unwrap_or_default().chunks_exact(size);
-            let count = ids.take_while(|id| id.iter().any(|&b| b != 0)).count();
+            let count = if compat.reads_compact_ids_to_zero() {
+                ids.take_while(|id| id.iter().any(|&b| b != 0)).count()
+            } else {
+                0
+            };
             4 + size * (count.max(usize::from(byte(h, 3).unwrap_or(0))) + 1)
         }
         _ => 0,
     }
 }
 
-/// Where the last address of a type 3 header lies and how many bytes of it are there (RFC 6554),
-/// if there is one. The addresses in front of the last one leave out another number of bytes.
-fn rpl_last(h: &[u8]) -> Option<(usize, usize)> {
+/// Whether the length of a routing header is wrong for its type: an address of type 0 takes two
+/// units and type 2 has exactly one (#892). That matches `_ws.malformed` without an exception, once
+/// the first eight bytes are captured, also in the quote of an ICMP error.
+fn odd_routing_length(h: &[u8]) -> bool {
+    h.first_chunk::<8>()
+        .is_some_and(|[_, units, kind, ..]| match kind {
+            0 => units % 2 == 1,
+            2 => *units != 2,
+            _ => false,
+        })
+}
+
+/// Whether tshark leaves the routing header of `size` bytes at the start of `h`, which ends with the
+/// capture, because its contents take more: they are read in order, so the capture must reach the
+/// first address that does not fit.
+fn routing_overrun(h: &[u8], size: usize, compat: Compat) -> bool {
+    let first = match byte(h, 2) {
+        Some(2) => 8,
+        Some(3) => rpl_last(h, size).map_or(size, |(at, _)| at),
+        Some(4) => 8 + size.saturating_sub(8) / 16 * 16,
+        _ => size,
+    };
+    h.len() >= first.max(8) && routing_need(h.get(..size).unwrap_or(h), size, compat) > size
+}
+
+/// Where the last address of a type 3 header of `size` bytes lies and how many bytes of it are there
+/// (RFC 6554), if there is one. The addresses in front of the last one leave out another number of bytes.
+fn rpl_last(h: &[u8], size: usize) -> Option<(usize, usize)> {
     let (shared, missing) = (byte(h, 4)? >> 4, byte(h, 4)? & 0x0f);
     let (step, kept) = (16 - i32::from(shared), 16 - i32::from(missing));
-    let room = i32::try_from(h.len()).ok()? - 8;
+    let room = i32::try_from(size).ok()? - 8;
     // The rounding is towards zero: a header with too little room for the padding and the last
     // address still has one if less than another address is missing.
     let before = (room - i32::from(byte(h, 5)? >> 4) - kept) / step;
@@ -3618,7 +3664,7 @@ fn routing_hop(h: &[u8], dst: Addr) -> Option<Addr> {
         0 => Addr::new(h.get(8..)?.chunks_exact(16).last()?),
         2 | 4 => Addr::new(slice(h, 8, 16)?),
         3 => {
-            let (at, kept) = rpl_last(h)?;
+            let (at, kept) = rpl_last(h, h.len())?;
             let mut full = dst.bytes().get(..16 - kept)?.to_vec();
             full.extend(slice(h, at, kept)?);
             Addr::new(&full)
@@ -3824,17 +3870,24 @@ fn ipv6_headers<'a>(
                 if let Some(h) = d.get(off..) {
                     ipv6_ext_fields(nh, h, size, f);
                 }
+                if nh == 43 {
+                    // (a quote may say that it ends before the header)
+                    let header = d.get(off..end).unwrap_or_default();
+                    let over = !quoted && routing_overrun(header, size, f.1);
+                    // (the overrun is malformed in a first fragment too, where the exception is not)
+                    if over || odd_routing_length(header) {
+                        f.9.mark(HeaderPresence::MALFORMED);
+                    }
+                    if over {
+                        f.exception(false);
+                        return None;
+                    }
+                }
                 if !quoted && !f.check((end, claimed), off + size) {
                     return None;
                 }
                 if nh == 43 && !quoted {
                     let header = d.get(off..off + size)?;
-                    if routing_need(header) > size {
-                        // (malformed in a first fragment too, where the exception is not)
-                        f.9.mark(HeaderPresence::MALFORMED);
-                        f.exception(false);
-                        return None;
-                    }
                     let dst = hop.or_else(|| Addr::new(d.get(24..40)?));
                     hop = dst.and_then(|dst| routing_hop(header, dst)).or(hop);
                 }
