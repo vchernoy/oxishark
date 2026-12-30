@@ -52,7 +52,7 @@ impl Seen<'_> {
     }
 
     /// The cells at `columns` as the log shows them, joined with tabs in the order of `columns`.
-    fn key(&self, columns: impl Iterator<Item = usize>, need: bool) -> Option<String> {
+    pub(super) fn key(&self, columns: impl Iterator<Item = usize>, need: bool) -> Option<String> {
         let mut key = String::new();
         for i in columns {
             let cell = self.cells.get(i).map_or(UNSET, Cow::as_ref);
@@ -306,11 +306,14 @@ fn alert(rule: &Rule, seen: &Seen<'_>, n: f64, t: i64, number: &mut u64) -> Rc<A
 
 impl Counts {
     /// Adds a row for which the condition of the rule holds.
-    pub(super) fn row(&mut self, rule: &Rule, seen: &Seen<'_>, run: Run, out: &mut Vec<Raised>) {
-        // Alerts without the address they are grouped by have nothing in common.
-        let Some(key) = seen.key(rule.group.iter().copied(), seen.alert.is_some()) else {
-            return;
-        };
+    pub(super) fn row(
+        &mut self,
+        rule: &Rule,
+        seen: &Seen<'_>,
+        key: &str,
+        run: Run,
+        out: &mut Vec<Raised>,
+    ) {
         let cell = |i: usize| seen.cells.get(i).map_or(UNSET, Cow::as_ref);
         // What the row adds, and what makes it count only once.
         let id = seen.alert.map(|(id, _)| id);
@@ -320,7 +323,7 @@ impl Counts {
             Agg::Distinct(i) if expr::is_set(cell(i)) => (1.0, Some(cell(i))),
             Agg::Distinct(_) => return,
         };
-        if !self.groups.contains_key(key.as_str()) {
+        if !self.groups.contains_key(key) {
             let sliding = rule.window.as_ref().is_some_and(|w| !w.fixed);
             let rows = if sliding {
                 Rows::Sliding(Series::default())
@@ -333,9 +336,9 @@ impl Counts {
                 raised: Raises::default(),
                 fresh: false,
             };
-            self.groups.insert(key.as_str().into(), group);
+            self.groups.insert(key.into(), group);
         }
-        let Some(group) = self.groups.get_mut(key.as_str()) else {
+        let Some(group) = self.groups.get_mut(key) else {
             return;
         };
         group.fresh |= seen.alert.is_none_or(|(_, again)| !again);
