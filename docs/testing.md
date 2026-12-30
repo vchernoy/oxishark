@@ -164,8 +164,14 @@ threshold applies to every release.
   capture files in generated matrix directories are rejected. Expected outputs are regenerated. CI compares
   the names of the captures it generates with the recipe (`prepare_matrix.py --check`).
   `target/oracle/matrix-corpus.json` records the selected paths, counts, settings, Python/Scapy
-  versions and actual SHA-256 hashes; it is included in the manual workflow artifact. Compare
-  the hashes rather than assuming byte identity across environments or with the historical snapshot.
+  versions and actual SHA-256 hashes; it is included in the manual workflow artifact.
+  The matrix checks the selected paths and hashes against this manifest before and after measuring,
+  rejects additional filter inputs outside that set, and writes no new report if the inputs drift.
+  The JSON and page identify both the canonical path/hash map (SHA-256 of compact, key-sorted JSON)
+  and the exact manifest bytes. Use
+  `--corpus-manifest target/oracle/matrix-corpus.json` for direct matrix runs with prepared inputs;
+  legacy JSON remains renderable, but combining runs requires matching input identities.
+  Compare the hashes rather than assuming byte identity across environments or with the historical snapshot.
 - To check your own capture against another version, point the script at the binary:
   `LD_LIBRARY_PATH=<libdir> tools/compare.sh your.pcap --tshark <path-to-tshark>`
   (`fetch_tshark.py` prints the path and libdir).
