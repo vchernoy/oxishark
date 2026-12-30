@@ -3781,6 +3781,21 @@ interface and two enhanced packets (any block type gives the same message):
   was read before it; 2 for a packet block (also the first one), a custom
   block, and any block after the first packet.
 
+### Two passes over a damaged file (#1106)
+
+Observed on 4.2.2, 4.4.19, 4.6.4 and 4.6.10 with pcap, pcapng and gzip files
+that end inside a record or have a record of 900,000,000 bytes:
+
+- With `-2` the packets before the damage are printed, then the same message
+  and exit status as without it follow. It does not matter whether `-R` or
+  `-Y` keeps any packet.
+- `-c N` with a packet in front of the damage ends the reading there: no
+  message, status 0.
+- Up to 4.4 an impossible length in the second or third record of a pcap file
+  gives three rows with wrong times, with and without `-2`: tshark takes the
+  file for another pcap variant. 4.6.10 prints the one or two good packets.
+  oxishark does that for every release.
+
 ### pcapng: options that do not fit, and cuts before the first packet (#858, #919)
 
 Observed on 4.2.2 and 4.6.10 (4.6.10 exits with 14 where 4.2.2 exits with
