@@ -4032,6 +4032,11 @@ fn quoted_packet(d: &[u8], rem: usize, v6_error: bool, f: &mut Fields) {
     } else if !v6_error {
         ipv4(d, rem, true, f);
     }
+    // The capture ends in what the quoted packet carries: the statistics do not see the frame, as
+    // when a header of it is cut (#1345).
+    if !f.5.disabled && f.11.iter().skip(depth).any(|&name| name == "_ws.short") {
+        f.5.io_skipped = true;
+    }
     // An error quotes the start of a packet, so its lengths may well point past the end. tshark
     // ends the quoted packet there and does not call the frame malformed (#650).
     if f.11.len() > depth && matches!(f.11.last(), Some(&("_ws.malformed" | "_ws.unreassembled"))) {
@@ -4236,7 +4241,13 @@ fn quote_needed_v6(quote: &[u8], reported: usize, compat: Compat) -> Option<usiz
     // 4 to 31 bytes (a zero tail after the first byte); a longer one is outside what was observed.
     if let Some(payload) = reported.checked_sub(48).filter(|p| (4..32).contains(p)) {
         let length = u16::try_from(8 + payload).ok();
-        if quote.get(6) == Some(&17) && be16(quote, 4) == length && be16(quote, 44) == length {
+        // (SSDP reads its datagrams itself)
+        let ssdp = [be16(quote, 40), be16(quote, 42)].contains(&Some(1900));
+        if quote.get(6) == Some(&17)
+            && be16(quote, 4) == length
+            && be16(quote, 44) == length
+            && !ssdp
+        {
             if let Some(&start) = quote.get(48) {
                 let tail = quote.get(49..).unwrap_or_default();
                 let third = tail.get(1).copied().unwrap_or(0);
@@ -4468,6 +4479,10 @@ fn udp(d: &[u8], on_wire: Option<usize>, (v6, quoted): (bool, bool), f: &mut Fie
         }
         if reported == 0 {
             return f.exception(false);
+        }
+        // Of a quoted datagram the capture has to hold one byte of data at least.
+        if quoted && payload.is_empty() {
+            return;
         }
         let depth = f.11.len();
         udp_app(payload, reported, cut, (src, dst), f);
@@ -5366,9 +5381,14 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
     f.6.options = (area.as_ptr() as usize, area.len());
     let options = tcp_options(d, hl, reported.unwrap_or(d.len()), f);
     if options != OptionWalk::Done {
+        let cut =
+            options == OptionWalk::Cut && d.len() < hl && reported.is_some_and(|r| r > d.len());
         if quote == Quote::No {
-            let rep = reported.unwrap_or(d.len());
-            f.exception(options == OptionWalk::Cut && d.len() < hl && rep > d.len());
+            f.exception(cut);
+        } else if cut {
+            // The statistics do not see the frame, as when its fixed header is cut (#1345).
+            f.5.io_skipped = !f.5.disabled;
+            f.9.mark(HeaderPresence::SHORT);
         }
         mark_end(f);
         return;

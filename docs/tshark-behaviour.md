@@ -1609,6 +1609,11 @@ compares `tshark -z io,stat,...` with oxishark byte for byte).
   min(n, 13), 4 and min(n, 5). Later bytes matter in more ways than this (byte 3 changes the count for the 0x24
   group); payloads of 32 bytes and more (the first byte 4 needs 16 there) are not modelled. `tools/oracle/quoted.py`
   covers the modelled layouts.
+- The frames that `-Y _ws.short` selects because of what an ICMP error quotes are the frames that the tap does not see (#1345;
+  4.2.2, 4.4.19, 4.6.4 and 4.6.10). So it matters where tshark reads. A quoted TCP segment has to be there up to the last
+  option it reads (see "What is read of a TCP option" in this file). Its data may be missing as a whole; on a port without a
+  protocol the first four bytes have to be there otherwise. The same holds for the data of a quoted UDP datagram: nothing, or
+  what the protocol of the port reads.
 - For link headers, `tools/oracle/link_aggregates.py` compares four
   columns per field on seven synthetic captures. On `radiotap.pcap`,
   `SUM(radiotap.length)radiotap.length` gives 611 over 47 occurrences
