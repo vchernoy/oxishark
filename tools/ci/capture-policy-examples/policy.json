@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "checks": {
+    "dns.error_replies": {"mode": "rate", "min_observations": "100", "max_increase": "20000", "max_relative_increase_bps": "5000"},
+    "tcp.retransmission_frames": {"mode": "rate", "min_observations": "100", "max_increase": "10000"},
+    "tcp.explicit_refusals": {"mode": "value", "min_observations": "10", "max_increase": "1"},
+    "dns.matched_latency_p95_ns": {"mode": "value", "min_observations": "20", "max_increase": "5000000"},
+    "http1.error_final_responses": {"mode": "rate", "min_observations": "10", "max_increase": "10000"},
+    "capture.wire_bytes": {"mode": "value", "min_observations": "100", "max_relative_increase_bps": "1000"}
+  }
+}
