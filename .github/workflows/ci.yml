@@ -97,6 +97,8 @@ jobs:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
         if: needs.changes.outputs.rust == 'true'
+        with:
+          key: test-opt-1 # the automatic key ignores [profile.test]
       - run: cargo fmt --all --check
         if: needs.changes.outputs.rust == 'true'
       - run: cargo clippy --workspace --all-targets -- -D warnings
@@ -154,6 +156,8 @@ jobs:
         if: needs.changes.outputs.rust == 'true'
       - uses: Swatinem/rust-cache@v2
         if: needs.changes.outputs.rust == 'true'
+        with:
+          key: test-opt-1 # the automatic key ignores [profile.test]
       - run: bash --version | head -1
         if: needs.changes.outputs.rust == 'true'
       - run: cargo test --locked -p oxishark --test cli load_completion_scripts
@@ -179,6 +183,8 @@ jobs:
         if: needs.changes.outputs.rust == 'true'
       - uses: Swatinem/rust-cache@v2
         if: needs.changes.outputs.rust == 'true'
+        with:
+          key: test-opt-1 # the automatic key ignores [profile.test]
       - run: cargo build --locked -p oxishark -p oxiwatch
         if: needs.changes.outputs.rust == 'true'
       - run: python tools/windows/ctrl_c.py
