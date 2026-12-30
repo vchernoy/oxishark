@@ -844,7 +844,7 @@ def link_exceptions():
 # See docs/tshark-behaviour.md. A fix can remove a miss but cannot trade it for another.
 EDGE_MISSING = {
     "4.6.4": {
-        "_ws.malformed": {155},
+        "_ws.malformed": set(),
         "_ws.short": set(),
     },
 }
@@ -951,6 +951,58 @@ def openvpn_session_boundary():
                     f"missing {sorted(expected - actual)}, extra {sorted(actual - expected)}"
                 )
     print("#726 OpenVPN: 36 initial session-ID boundary cases checked with both evaluators")
+
+
+def openvpn_array_overrun():
+    """Gate the measured alternate-layout array boundary, not later fields."""
+    env = our_env()
+    if env["OXISHARK_COMPAT"] != "4.6.4":
+        return
+    data, rows = openvpn_evidence.layout_holdout_capture()
+    # Exact 4.6.4 selections from the independent holdout run (288 cases).
+    # Exclude the 32 shorter/snapshot controls and the 64 known plain-layout
+    # overruns, which remain outside the production change.
+    unsupported = set(range(129, 153)) | set(range(161, 169))
+    unsupported |= set(range(193, 217)) | set(range(225, 233))
+    scope = {n for n, (name, _, _) in enumerate(rows, 1) if name.startswith("full-")}
+    scope -= unsupported
+    malformed = {
+        91,
+        95,
+        107,
+        111,
+        115,
+        119,
+        123,
+        127,
+        155,
+        159,
+        171,
+        175,
+        179,
+        183,
+        187,
+        191,
+        219,
+        223,
+        235,
+        239,
+        243,
+        247,
+        251,
+        255,
+    }
+    for expr, expected in (("_ws.malformed", malformed), ("_ws.short", set())):
+        args = ["-nr-", "-Y", expr, "-Tfields", "-eframe.number"]
+        for cmd in (["tshark"], [OURS], [OURS, "--reference"]):
+            raw = subprocess.check_output([*cmd, *args], input=data, env=env)
+            actual = openvpn_evidence.selected_frames(raw, len(rows)) & scope
+            if actual != expected:
+                FAILURES.append(
+                    f"#726 OpenVPN complete array boundary: {cmd} {expr}: "
+                    f"missing {sorted(expected - actual)}, extra {sorted(actual - expected)}"
+                )
+    print("#726 OpenVPN: 192 complete array boundary cases checked with both evaluators")
 
 
 def capture_exceptions():
@@ -1158,6 +1210,7 @@ def main():
         link_exceptions()
         capture_exceptions()
         openvpn_session_boundary()
+        openvpn_array_overrun()
         openvpn_evidence.observe(our_env())
         cmd_unsupported()
         for sub in ("synthetic", "loopback", "generated"):

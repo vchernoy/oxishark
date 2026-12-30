@@ -266,6 +266,76 @@ def compare_id_pattern(cases, rows):
     )
 
 
+def layout_holdout_capture():
+    """New artificial inputs, not fitted to the earlier edge-prefix matrix."""
+    data = bytearray(struct.pack("<IHH4I", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
+    rows = []
+
+    def add(kind, count9, first_id, count37, length, captured=None):
+        # Independent key ID, session ID, tail, lengths and alternate count.
+        payload = bytearray(bytes.fromhex("3da9f1276bde845310"))
+        payload.extend(bytes([count9]) + first_id)
+        payload.extend(bytes((17 * i + 29) % 256 for i in range(14, 83)))
+        payload[37] = count37
+        payload = payload[:length]
+        captured = length if captured is None else captured
+        name = f"{kind}-count9={count9}-id={first_id.hex()}-count37={count37}"
+        data.extend(packet(True, 34000 + len(rows), 1194, payload, captured))
+        rows.append((name, captured, length))
+
+    for count9 in (0, 3, 128, 254):
+        for mask in range(8):
+            for last in (0, 0x5A):
+                first_id = bytes(
+                    value if mask & (1 << i) else 0 for i, value in enumerate((0x23, 0xB6, 0x49))
+                ) + bytes([last])
+                for count37 in (0, 7):
+                    for length in (43, 83):
+                        add("full", count9, first_id, count37, length)
+
+    # Excluded from the full-length candidate score: report raw fields
+    # for equivalent short complete-wire packets and truncated snapshots.
+    for count9 in (0, 3):
+        for first_id in (bytes.fromhex("2300495a"), bytes.fromhex("0000495a")):
+            for cut in (14, 37, 38, 42):
+                add("boundary", count9, first_id, 7, cut)
+                add("boundary", count9, first_id, 7, 83, cut)
+    return bytes(data), rows
+
+
+def compare_layout_holdout(cases, rows):
+    """Score the revised candidate on new complete inputs only."""
+    matches = mismatches = unknown = boundaries = 0
+    for frame, (case, fields) in enumerate(zip(cases, rows, strict=True), 1):
+        name, _, _ = case
+        kind, count, identity, alternate_count = name.split("-")
+        if kind == "boundary":
+            boundaries += 1
+            continue
+        count9 = int(count.removeprefix("count9="))
+        first_id = bytes.fromhex(identity.removeprefix("id="))
+        count37 = int(alternate_count.removeprefix("count37="))
+        predicted_hmac = count9 != 0 and sum(byte != 0 for byte in first_id[:3]) >= 2
+        hmac, count_field, *_ = fields
+        observed_hmac = bool(hmac)
+        if count_field != str(count37 if observed_hmac else count9).encode():
+            unknown += 1
+            print(f"#726 layout holdout indeterminate frame {frame}: {name}")
+        elif predicted_hmac != observed_hmac:
+            mismatches += 1
+            print(
+                f"#726 layout holdout counterexample frame {frame}: {name} "
+                f"predicted_hmac={int(predicted_hmac)} observed_hmac={int(observed_hmac)}"
+            )
+        else:
+            matches += 1
+    print(
+        "#726 layout holdout candidate (nonzero count and >=2 nonzero first-three ID octets): "
+        f"{matches} matches, {mismatches} counterexamples, {unknown} indeterminate "
+        f"of {len(cases) - boundaries}; {boundaries} boundary rows excluded; diagnostic only"
+    )
+
+
 def reference_output(data, env, flags):
     args = ["tshark", "-nr", "-", *flags]
     try:
@@ -410,6 +480,13 @@ def id_pattern_evidence(env):
         compare_id_pattern(cases, rows)
 
 
+def layout_holdout_evidence(env):
+    data, cases = layout_holdout_capture()
+    rows = layout_evidence(env, data, cases, "layout holdout")
+    if rows is not None:
+        compare_layout_holdout(cases, rows)
+
+
 def observe(env):
     # Fixed synthetic source only, never an arbitrary user capture.
     env = dict(env, LC_ALL="C", TZ="UTC")
@@ -420,3 +497,4 @@ def observe(env):
     control_layout_evidence(env)
     layout_selector_evidence(env)
     id_pattern_evidence(env)
+    layout_holdout_evidence(env)

@@ -390,6 +390,7 @@ docs/                  notes on tshark behavior, benchmarks, profiling, the brow
   random mutations, random bytes and garbage files. `cargo-fuzz` targets live in `fuzz/` (nightly toolchain, run by a
   nightly workflow and `make fuzz-smoke`, not by `make ci`).
 - `cargo deny` (licenses, advisories), `ruff` for Python, `rustfmt`, `.editorconfig`.
+- **How this code is written:** Most code and documentation in this repository is written by AI agents under the maintainer's direction and checked against automated differential oracles, fuzzing targets, and CI; commits carry co-author attribution.
 
 ## Plans
 
@@ -397,4 +398,4 @@ See [Planned next](#planned-next) and, in detail, [`ROADMAP.md`](ROADMAP.md).
 
 ## License
 
-`MIT OR Apache-2.0`, at your option.
+`MIT OR Apache-2.0`, at your option. See [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md) for third-party notices (including Zeek's BSD-3-Clause notice for `oxiwatch`).
