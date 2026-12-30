@@ -1,4 +1,4 @@
-"""Check capture-relative and displayed deltas across skipped or untimed packets."""
+"""Check the time and its deltas across skipped or untimed packets."""
 
 import struct
 import subprocess
@@ -19,6 +19,7 @@ def check():
     )
     fields = [
         "-eframe.number",
+        "-eframe.time_epoch",
         "-eframe.time_relative",
         "-eframe.time_delta",
         "-eframe.time_delta_displayed",
@@ -44,6 +45,9 @@ def check():
             ["-Tfields", "-Y", "frame.number == 1 || frame.time_delta_displayed > 0"],
             ["-Tjson", "-Y", "frame.time_delta != frame.time_relative"],
             ["-Tek", "-Y", "frame.time_relative && frame.time_delta >= 0"],
+            ["-Tfields", "-Y", "frame.time_epoch"],
+            ["-Tfields", "-Y", "!frame.time_epoch"],
+            ["-Tfields", "-Y", "frame.time_epoch < 5"],
         ):
             args = ["-n", "-r", "-", *extra, *fields]
             expected = subprocess.check_output(["tshark", *args], input=data, env=env)

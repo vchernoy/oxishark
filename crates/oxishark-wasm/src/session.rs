@@ -317,6 +317,9 @@ impl Store {
         if let Some(meta) = self.metas.get(i) {
             meta.interface.add_fields(&mut f);
             packet.add_fields(&mut f);
+            if meta.precision == Some(NO_TIME) {
+                f.remove_time();
+            }
         }
         f
     }
@@ -523,6 +526,9 @@ impl Session {
             ts_sec: fr.ts_sec,
             ts_nsec: fr.ts_nsec,
         };
+        if precision == Some(NO_TIME) {
+            fields.remove_time();
+        }
         if store.counter.interface {
             interface.add_fields(&mut fields);
         }
@@ -1324,6 +1330,49 @@ mod tests {
         assert_eq!(s.reference_epoch(0).as_deref(), Some("42.000123000"));
         s.set_columns("frame.number");
         assert_eq!(s.reference_epoch(0).as_deref(), Some("42.000123000"));
+    }
+
+    /// A pcapng file with a Simple, an Enhanced and a Simple Packet Block.
+    fn untimed() -> Vec<u8> {
+        let block = |kind: u32, body: &[u8]| {
+            let len = body.len() as u32 + 12;
+            [
+                &kind.to_le_bytes()[..],
+                &len.to_le_bytes(),
+                body,
+                &len.to_le_bytes(),
+            ]
+            .concat()
+        };
+        let mut section = 0x1A2B_3C4Du32.to_le_bytes().to_vec();
+        section.extend([1, 0, 0, 0]);
+        section.extend([0xff; 8]);
+        let simple = block(3, &[1, 0, 0, 0, 0, 0, 0, 0]);
+        let mut enhanced = [0u8; 24];
+        enhanced[12] = 1; // both lengths
+        enhanced[16] = 1;
+        [
+            block(0x0A0D_0D0A, &section),
+            block(1, &[1, 0, 0, 0, 0, 0, 0, 0]),
+            simple.clone(),
+            block(6, &enhanced),
+            simple,
+        ]
+        .concat()
+    }
+
+    #[test]
+    fn a_frame_without_a_time_has_no_time_field() {
+        let mut s = Session::from_bytes(&untimed()).unwrap();
+        s.set_columns("frame.number\nframe.time_epoch");
+        let rows = s.rows(&[0, 1, 2]);
+        assert!(
+            rows.contains(r#"["1","""#) && rows.contains(r#"["3","""#),
+            "{rows}"
+        );
+        assert!(rows.contains(r#"["2","0.000000000""#), "{rows}");
+        s.set_filter("frame.time_epoch");
+        assert_eq!(s.scan(0, 3), [1]);
     }
 
     #[test]
