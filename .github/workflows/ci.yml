@@ -23,6 +23,8 @@ env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: -D warnings
 
+# Every job has a limit of about twice its longest successful run or more, so that a hung browser or
+# capture does not block a pull request for six hours, the default (#1271).
 jobs:
   # Which groups of checks a pull request can affect: tools/ci/changes.py has the rules. The jobs
   # themselves always run and skip their steps, so every check name keeps reporting. Anything the
@@ -30,6 +32,7 @@ jobs:
   changes:
     name: detect what the change affects
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     concurrency:
       group: >-
         ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' &&
@@ -63,6 +66,7 @@ jobs:
   conflict-markers:
     name: no merge-conflict markers
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     concurrency:
       group: >-
         ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' &&
@@ -77,6 +81,7 @@ jobs:
   rust:
     name: fmt, clippy, test, doc
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     concurrency:
       group: >-
         ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' &&
@@ -105,6 +110,7 @@ jobs:
   msrv:
     name: MSRV (1.85)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     concurrency:
       group: >-
         ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' &&
@@ -134,6 +140,7 @@ jobs:
     # load there (#603); live capture (#908).
     name: shell completion and live capture on macOS
     runs-on: macos-15
+    timeout-minutes: 15
     concurrency:
       group: >-
         ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' &&
@@ -158,6 +165,7 @@ jobs:
     # A live capture has a code path of its own on Windows: no poll and no signals (#1005).
     name: Ctrl+C in a live capture on Windows
     runs-on: windows-2022
+    timeout-minutes: 15
     concurrency:
       group: >-
         ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' &&
@@ -180,6 +188,7 @@ jobs:
   deny:
     name: cargo-deny
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     concurrency:
       group: >-
         ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' &&
@@ -194,6 +203,7 @@ jobs:
   python:
     name: ruff
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     concurrency:
       group: >-
         ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' &&
@@ -220,6 +230,7 @@ jobs:
   wasm:
     name: wasm32 build preparation
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     concurrency:
       group: >-
         ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' &&
@@ -280,6 +291,7 @@ jobs:
   wasm-node:
     name: Wasm in Node vs native CLI
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     concurrency:
       group: >-
         ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' &&
@@ -323,6 +335,7 @@ jobs:
   wasm-chromium:
     name: Wasm browser checks (Chromium)
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     concurrency:
       group: >-
         ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' &&
@@ -419,6 +432,7 @@ jobs:
   wasm-webkit:
     name: Wasm browser checks (WebKit)
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     concurrency:
       group: >-
         ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' &&
@@ -502,6 +516,7 @@ jobs:
     # Keep the original required check context. Every enabled child must succeed.
     name: wasm32 build, Node and browser check
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     concurrency:
       group: >-
         ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' &&
@@ -588,6 +603,7 @@ jobs:
   oracle:
     name: tshark comparison
     runs-on: ubuntu-latest
+    timeout-minutes: 120
     concurrency:
       group: >-
         ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' &&
