@@ -334,6 +334,101 @@ class OpenVpnReferenceEvidence(unittest.TestCase):
         self.assertIn(("plain-shape-count=1", 26, 26), rows)
         self.assertIn(("auth-shape-count=1", 54, 54), rows)
 
+    def test_layout_selector_capture_is_a_bounded_independent_mutation_matrix(self):
+        data, rows = openvpn_evidence.layout_selector_capture()
+        self.assertEqual(len(rows), 104)
+        self.assertEqual(len(set(rows)), 104)
+        self.assertLess(len(data), 20 * 1024)
+        self.assertEqual(data[:4], b"\xd4\xc3\xb2\xa1")
+        original = openvpn_evidence.TEMPLATES[0]
+        offset = 24
+        edge_parameters = set()
+        length_parameters = set()
+        plain_parameters = set()
+        for i, (name, captured, reported) in enumerate(rows):
+            with self.subTest(frame=i + 1, case=name):
+                cap, wire = struct.unpack_from("<II", data, offset + 8)
+                self.assertEqual((cap, wire), (62 + captured, 62 + reported))
+                frame = data[offset + 16 : offset + 16 + cap]
+                self.assertEqual(frame[12:14], b"\x86\xdd")
+                self.assertEqual(struct.unpack_from(">H", frame, 18)[0], 8 + reported)
+                self.assertEqual(
+                    struct.unpack_from(">HHH", frame, 54), (32000 + i, 1194, 8 + reported)
+                )
+                parts = name.split("-")
+                count9 = int(parts[1].split("=")[1])
+                first_id = int(parts[2].split("=")[1], 16)
+                if parts[0] in ("edge", "length"):
+                    count37 = int(parts[3].split("=")[1])
+                    expected = bytearray(original)
+                    expected[9] = count9
+                    expected[10:14] = first_id.to_bytes(4, "big")
+                    expected[37] = count37
+                    if parts[0] == "edge":
+                        self.assertEqual((captured, reported, count37), (76, 76, 60))
+                        edge_parameters.add((count9, first_id))
+                    else:
+                        self.assertEqual(count9, 1)
+                        length_parameters.add((first_id, count37, captured, reported))
+                        self.assertIn(reported, (captured, 76))
+                else:
+                    self.assertEqual(parts[0], "plain")
+                    expected = bytearray(original[:9])
+                    expected.append(count9)
+                    expected.extend(first_id.to_bytes(4, "big"))
+                    if count9 == 2:
+                        expected.extend(b"\0\0\0\2")
+                    expected.extend(bytes(range(1, 9)))
+                    expected.extend(b"\0\0\0\3")
+                    padded = len(parts) == 5
+                    if padded:
+                        expected.extend(bytes(76 - len(expected)))
+                        expected[37] = 60
+                    self.assertEqual(captured, len(expected))
+                    self.assertEqual(reported, captured)
+                    plain_parameters.add((count9, first_id, padded))
+                self.assertEqual(frame[62:], expected[:captured])
+                offset += cap + 16
+        self.assertEqual(offset, len(data))
+        self.assertEqual(
+            edge_parameters,
+            {
+                (count, first_id)
+                for count in (0, 1, 2, 10, 60, 255)
+                for first_id in (
+                    0,
+                    1,
+                    255,
+                    256,
+                    65535,
+                    65536,
+                    114700,
+                    16777215,
+                    16777216,
+                    4294967295,
+                )
+            },
+        )
+        self.assertEqual(
+            length_parameters,
+            {
+                (first_id, count37, cap, wire)
+                for first_id in (1, 114700)
+                for count37 in (0, 60)
+                for cap in (14, 26, 37, 38, 76)
+                for wire in (cap, 76)
+            },
+        )
+        self.assertEqual(
+            plain_parameters,
+            {
+                (count, first_id, padded)
+                for count in (1, 2)
+                for first_id in (1, 114700)
+                for padded in (False, True)
+            },
+        )
+
     @staticmethod
     def layout_output(count):
         return b"".join(b"%d\t0102\t1\t2\t\t4\n" % frame for frame in range(1, count + 1))
@@ -403,3 +498,29 @@ class OpenVpnReferenceEvidence(unittest.TestCase):
             self.assertFalse(
                 any("control layout matrix:" in c.args[0] for c in printed.call_args_list)
             )
+
+    def test_selector_evidence_retains_independent_field_and_exception_cells(self):
+        data, cases = openvpn_evidence.layout_selector_capture()
+        env = {"OXISHARK_COMPAT": "4.6.4"}
+        raw = self.layout_output(len(cases))
+        # No HMAC, count 0 and no array are evidence, not missing rows.
+        raw = raw.replace(b"1\t0102\t1\t2\t\t4\n", b"1\t\t0\t\t\t4\n", 1)
+        for malformed, short in ((b"2\n", b"3\n"), (b"", None)):
+            with (
+                self.subTest(short=short),
+                patch.object(
+                    openvpn_evidence, "reference_output", side_effect=[raw, malformed, short]
+                ) as command,
+                patch("builtins.print") as printed,
+            ):
+                openvpn_evidence.layout_selector_evidence(env)
+            self.assertEqual(command.call_count, 3)
+            self.assertTrue(all(c.args[:2] == (data, env) for c in command.call_args_list))
+            lines = [c.args[0] for c in printed.call_args_list]
+            if short is None:
+                self.assertFalse(any("layout selector matrix:" in line for line in lines))
+            else:
+                self.assertEqual(len(lines), 2 + len(cases))
+                self.assertTrue(lines[2].endswith("0 0 b'' b'0' b'' b'' b'4'"))
+                self.assertTrue(lines[3].endswith("1 0 b'0102' b'1' b'2' b'' b'4'"))
+                self.assertTrue(lines[4].endswith("0 1 b'0102' b'1' b'2' b'' b'4'"))
