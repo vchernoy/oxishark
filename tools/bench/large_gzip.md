@@ -91,8 +91,17 @@ A zero-difference projection is not global compatibility. See also
 One sequential run per query; no tight regression threshold is imposed on
 shared-runner wall time. Shared-runner load/cache, default internal
 analysis, and repeated segments limit interpretation. Record measured exact
-versions, decoded and archive size/hash, generation and verification time
-separately, wall time and GNU time peak RSS. Each process is bounded to
+versions, resolved executable paths and SHA-256 hashes, decoded and archive
+size/hash, generation and verification time separately, wall time and GNU
+time peak RSS. The tool paths are selected once before any version or field
+query; the file identity (including the selected symlink and its target)
+is checked around hashing and again after the last measurement. A changed
+or unavailable executable leaves the report incomplete, even if every
+output row is byte-identical. The incremental report retains raw timings
+and per-query output checks for diagnostics, but only a complete report
+with verified executable identity publishes decoded throughput. These
+checks detect ordinary file drift, not hostile swap-and-restore races
+or changes to dynamically loaded dependencies. Each process is bounded to
 6 GiB virtual address space, 512 MiB per output file and 30 minutes by
 default (5 minutes in the weekly run, 90 seconds for each smoke operation);
 a killed process may lack an RSS value, explicitly null and never treated
