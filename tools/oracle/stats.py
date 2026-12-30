@@ -201,6 +201,28 @@ def transport_types():
             sys.exit(f"{name} differs for SCTP and DCCP capture cuts")
 
 
+def io_time_order():
+    """`io,stat` on frames that are not in time order, also before the first one (#1282)."""
+    filters = [f"udp.srcport == {port}" for port in (1000, 2000)]
+    for frames in (
+        [(0, 1000), (30, 2000), (10, 1000)],
+        [(0, 1000), (35, 2000), (15, 2000), (-10, 1000)],
+        [(0, 1000), (35, 2000), (15, 3000), (-10, 1000)],
+        [(0, 1000), (15, 2000), (35, 3000), (-10, 1000), (22, 1000), (-20, 2000), (12, 2000)],
+        [(0, 1000), (-10, 1000), (25, 2000), (-10, 1000), (15, 1000)],
+    ):
+        data = bytearray(struct.pack("<IHH4I", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
+        for tenths, port in frames:
+            record = ah.record(False, 17, struct.pack(">4H", port, 9, 8, 0), 8)
+            data += struct.pack("<II", 100 + tenths // 10, tenths % 10 * 100_000) + record[8:]
+        count = "COUNT(udp.srcport)" + filters[0]
+        for columns in ([], filters[:1], filters, ["", filters[0]], [count]):
+            args = ["-nr", "-", "-q", "-z", ",".join(["io,stat,1", *columns])]
+            want, got = [run([exe, *args], data) for exe in ("tshark", OURS)]
+            if want[0] or want != got:
+                sys.exit(f"{frames} {args[-1]}: {first_diff(want[1], got[1])}")
+
+
 def dns_tree():
     """Check question types, label depths, empty selections and tap-local filters."""
     data = bytearray(struct.pack("<IHH4I", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
@@ -235,6 +257,7 @@ def main(subdir, minimum):
     ver = tshark_table.version()
     if subdir == "synthetic":
         dns_tree()
+        io_time_order()
         ipv4_versions()
         ipv6_versions()
     files = sorted(

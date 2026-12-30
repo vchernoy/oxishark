@@ -202,8 +202,10 @@ pub struct IoStat {
     base: Option<i128>,
     /// Time of the last frame relative to the first, microseconds (the duration).
     last_us: i64,
-    /// The current interval: the highest one any frame reached so far.
-    cur: u64,
+    /// The current interval of each column: the highest one a frame that its filter accepts reached.
+    cur: Vec<u64>,
+    /// Time of the last frame that a column counted, but one before the first frame, microseconds.
+    counted_us: i64,
     /// Interval number -> (frames, bytes) per column; only intervals that hold a frame.
     buckets: BTreeMap<u64, Vec<[u64; 2]>>,
 }
@@ -252,10 +254,11 @@ impl IoStat {
                         .map(|(op, name, _)| (op, name.to_owned(), op.title().len()))
                 })
                 .collect(),
+            cur: vec![0; spec.columns.len()],
             spec,
             base: None,
             last_us: 0,
-            cur: 0,
+            counted_us: 0,
             buckets: BTreeMap::new(),
         }
     }
@@ -283,21 +286,29 @@ impl IoStat {
             return; // the frame sets the time reference, nothing else
         }
         self.last_us = self.last_us.max(us);
-        // tshark keeps a current interval that only moves forward: a frame stamped before it (a
-        // capture that is not in time order) is counted in the current one.
+        // Every column has a current interval that only moves forward: a frame stamped before it (a
+        // capture that is not in time order) is counted in the current one. Only the frames that
+        // the filter of the column accepts move it. A frame before the first one takes the time of
+        // the last frame that any column counted.
+        let us = if ns < base { self.counted_us } else { us };
+        if matches.contains(&true) {
+            self.counted_us = us;
+        }
         let idx = if self.spec.interval_us == 0 {
             0
         } else {
             u64::try_from(us).map_or(0, |u| u / self.spec.interval_us)
         };
-        let idx = idx.max(self.cur);
-        self.cur = idx;
         let n = self.spec.columns.len();
-        let cells = self.buckets.entry(idx).or_insert_with(|| vec![[0, 0]; n]);
-        for ((cell, &m), agg) in cells.iter_mut().zip(matches).zip(&mut self.aggregates) {
-            if !m {
+        for (i, (cur, agg)) in self.cur.iter_mut().zip(&mut self.aggregates).enumerate() {
+            if !matches.get(i).is_some_and(|m| *m) {
                 continue;
             }
+            *cur = idx.max(*cur);
+            let cells = self.buckets.entry(*cur).or_insert_with(|| vec![[0, 0]; n]);
+            let Some(cell) = cells.get_mut(i) else {
+                continue;
+            };
             if let Some((op, name, width)) = agg {
                 op.update(cell, fr, fields, name);
                 // MIN and AVG can shrink after the column has already widened.
@@ -763,6 +774,53 @@ fn wrap(text: &str, max: usize) -> impl Iterator<Item = &str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every column has its own current interval, and a frame before the first one takes the time
+    /// of the last counted one.
+    #[test]
+    fn a_frame_out_of_time_order_counts_in_the_current_interval_of_its_column() {
+        type Case = (&'static [(i64, usize)], [&'static [u64]; 2]);
+        let cases: [Case; 5] = [
+            (&[(0, 0), (30, 1), (10, 0)], [&[1, 1, 0], &[0, 0, 0]]),
+            (&[(0, 0), (35, 1), (15, 0)], [&[1, 1, 0, 0], &[0, 0, 0, 1]]),
+            (
+                &[(0, 0), (35, 1), (15, 1), (-10, 0)],
+                [&[1, 1, 0, 0], &[0, 0, 0, 2]],
+            ),
+            (
+                &[(0, 0), (35, 1), (15, 2), (-10, 0)],
+                [&[1, 0, 0, 1], &[0, 0, 0, 1]],
+            ),
+            (
+                &[(0, 0), (-10, 0), (25, 1), (-10, 0), (15, 0)],
+                [&[2, 0, 2], &[0, 0, 1]],
+            ),
+        ];
+        for (frames, want) in cases {
+            let spec = IoSpec::parse("io,stat,1,ip,udp", Compat::V46)
+                .and_then(Result::ok)
+                .unwrap_or_else(|| unreachable!());
+            let mut io = IoStat::new(spec);
+            for (number, (tenths, column)) in (1..).zip(frames) {
+                let frame = Frame {
+                    number,
+                    ts_sec: u64::try_from(100 + tenths.div_euclid(10)).unwrap(),
+                    ts_nsec: u32::try_from(tenths.rem_euclid(10)).unwrap() * 100_000_000,
+                    orig_len: 42,
+                    linktype: 1,
+                    data: &[],
+                };
+                io.add(&frame, &[*column == 0, *column == 1], true);
+            }
+            for (column, want) in want.into_iter().enumerate() {
+                let rows = 0..u64::try_from(want.len()).unwrap();
+                let got: Vec<_> = rows
+                    .map(|row| io.buckets.get(&row).map_or(0, |cells| cells[column][0]))
+                    .collect();
+                assert_eq!(got, want, "{frames:?} column {column}");
+            }
+        }
+    }
 
     /// Two sparse frames can imply arbitrarily many empty intervals.
     #[test]
