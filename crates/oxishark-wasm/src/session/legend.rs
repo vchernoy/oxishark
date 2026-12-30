@@ -29,10 +29,10 @@ impl Default for Counter {
     }
 }
 
-/// The plan for the summary of a frame, which has nothing of certificates, and these filters.
+/// The plan for the summary of a frame and these filters.
 fn indexing(filters: &[Filter]) -> FieldPlan {
     let filters = filters.iter().map(super::plan_of);
-    FieldPlan::all_but_unread(filters.chain([FieldPlan::without_certificates()]))
+    FieldPlan::all_but_unread(filters.chain([FieldPlan::for_summary()]))
 }
 
 impl Counter {

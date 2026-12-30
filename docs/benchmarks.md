@@ -501,10 +501,12 @@ tcp.desegment_tcp_streams:FALSE -T fields -e frame.number -e tcp.stream -e tcp.s
 | 600,000 | 42 | oxishark, no bound | 543.9 | 2.0 |
 | 600,000 | 42 | oxishark, default bound | 136.1 | 1.8 |
 
-- **Cost per conversation.** `Conv` is 288 bytes (both directions: sequence state, window, the list of segments not
-  yet acknowledged), its hash key 40, plus the table's control bytes and spare slots; each unacknowledged segment is
+- **Cost per conversation.** `Conv` is 416 bytes (288 when the table above was measured; both directions: sequence
+  state, window, the list of segments not yet acknowledged, and the times of the first and the last segment), its hash
+  key 42, plus the table's control bytes and spare slots; each unacknowledged segment is
   24 bytes in a list that doubles as it grows. Measured: about 540 bytes per conversation with three unacknowledged
-  segments (100,000 conversations: 69.9 - 12.6 MiB), about 620 bytes with none (200,000 conversations, handshake only, no bound). tshark needs
+  segments (100,000 conversations: 69.9 - 12.6 MiB), about 620 bytes with none (200,000 conversations, handshake only, no bound). With 416 bytes the
+  100,000 conversations take 75.7 - 14.5 MiB, about 640 bytes each. tshark needs
   about 1.9 KiB per conversation here (600,000: 1157 MiB).
 - **The bound.** With no bound memory grows with the number of conversations (544 MiB for 600,000, no file-size
   dependence otherwise: the 1,000-conversation file is 490 MB and runs in 12.6 MiB, the floor of this harness). With
@@ -516,7 +518,8 @@ tcp.desegment_tcp_streams:FALSE -T fields -e frame.number -e tcp.stream -e tcp.s
   (0 = no bound).
 - **Speed.** tshark with the analysis on is 6 to 86 times slower than oxishark here (172 s against 2 s on the 490 MB
   file; why tshark takes so long on that file was not investigated). A run that asks for no field
-  the table can change (no `tcp.stream`, `tcp.seq`, `tcp.ack`, `tcp.nxtseq`, `tcp.analysis.*`, `http.*`, `dns.*`, and no
+  the table can change (no `tcp.stream`, `tcp.seq`, `tcp.ack`, `tcp.nxtseq`, `tcp.window_size`, `tcp.time_relative`,
+  `tcp.time_delta`, `tcp.analysis.*`, `http.*`, `dns.*`, and no
   display filter) skips the table: the 13-field benchmark above on 1M generated frames (every TCP frame there a new
   random 5-tuple, the worst case for a table) takes 3.29 s against 3.16 s before this change (+4%, the segment
   record kept for each TCP frame). With a flow field requested on the same file it takes 4.67 s (+48%): all 600,000 TCP

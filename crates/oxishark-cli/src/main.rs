@@ -312,7 +312,8 @@ impl<'f> Dissection<'f> {
                 format.is_some() && o.hex.is_none(),
             )
         });
-        let (phs_plan, tapped) = tapped_plan(o, format, selectors, taps, filters);
+        let (phs_plan, read) = read_plan(o, format, selectors, filters);
+        let tapped = taps.then(|| read.clone());
         let flow_plan = tapped.clone().unwrap_or_else(|| {
             lazy.as_ref()
                 .map_or_else(|| plan.clone(), filter::Lazy::flow_plan)
@@ -332,7 +333,7 @@ impl<'f> Dissection<'f> {
             let plan = if alone {
                 oxishark_core::info::plan()
             } else {
-                FieldPlan::default().with_lines()
+                read.with_lines()
             };
             (plan.clone(), plan)
         } else {
@@ -381,15 +382,17 @@ impl<'f> Dissection<'f> {
     }
 }
 
-fn tapped_plan<'f>(
+/// The plan for what a frame is dissected for besides the output (statistics, filters), and whether
+/// it is the one of `io,phs` alone.
+fn read_plan<'f>(
     o: &Options,
     format: Option<&str>,
     selectors: &[output::Selector<'_>],
-    taps: bool,
     filters: impl Iterator<Item = &'f oxishark_filter::Filter>,
-) -> (bool, Option<FieldPlan>) {
+) -> (bool, FieldPlan) {
     // io,phs reads only protocol chains, taps and SSDP's two HTTP fields (included in every
-    // selective FieldPlan); other taps read fields that no list has, except TLS.
+    // selective FieldPlan); other taps read fields that no list has, except TLS and the scaled
+    // window and the times of TCP (the packet list asks for its own).
     let phs_plan = o.phs_only()
         && !o.reference
         && format.is_none()
@@ -398,19 +401,16 @@ fn tapped_plan<'f>(
         && !o.write_names
         && !o.text_summary()
         && !o.ox_log.on();
-    let plan = taps.then(|| {
-        if phs_plan {
-            filters
-                .fold(FieldPlan::new(std::iter::empty()), |acc, f| {
-                    acc.union(&filter::plan(f))
-                })
-                .with_narrow_stats()
-        } else {
-            let shown =
-                (format.is_some() || !selectors.is_empty()).then(|| field_plan(format, selectors));
-            FieldPlan::all_but_unread(filters.map(filter::plan).chain(shown))
-        }
-    });
+    let filters = filters.map(filter::plan);
+    let plan = if phs_plan {
+        filters
+            .fold(FieldPlan::new(std::iter::empty()), |acc, f| acc.union(&f))
+            .with_narrow_stats()
+    } else {
+        let shown = (format.is_some() && !o.text_summary() || !selectors.is_empty())
+            .then(|| field_plan(format, selectors));
+        FieldPlan::all_but_unread(filters.chain(shown))
+    };
     (phs_plan, plan)
 }
 
@@ -897,7 +897,7 @@ fn state_message(lost: &oxishark_core::LostState) -> String {
     add(
         lost.tcp_conversations,
         ("TCP conversation", "TCP conversations"),
-        "tcp.stream, tcp.seq, tcp.analysis.*, tcp.reassembled.* and the HTTP, DNS and TLS fields read from reassembled TCP data",
+        "tcp.stream, tcp.seq, tcp.window_size, tcp.time_relative, tcp.time_delta, tcp.analysis.*, tcp.reassembled.* and the HTTP, DNS and TLS fields read from reassembled TCP data",
         "OXISHARK_MAX_FLOWS, OXISHARK_MAX_SEGMENTS or OXISHARK_MAX_REASM_BYTES",
     );
     add(

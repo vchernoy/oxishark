@@ -114,11 +114,7 @@ fn header(out: &mut Out<'_>) {
         let _ = write!(out.info, " Ack={ack}");
     }
     let raw = out.number("tcp.window_size_value").unwrap_or(0);
-    let shift = if flags & 2 != 0 {
-        0
-    } else {
-        out.fields.list_hint().scale
-    };
+    let shift = out.fields.list_hint().scale;
     let _ = write!(out.info, " Win={}", u64::from(raw) << shift.min(14));
     if flags & 0x20 != 0 {
         let urgent = out.field("tcp.urgent_pointer");
@@ -178,11 +174,7 @@ fn options(mut rest: &[u8], out: &mut Out<'_>) {
                 Ok(())
             }
         };
-        // (a scale that is not in a SYN may count or not)
-        let first = out.number("tcp.flags").is_some_and(|flags| flags & 2 != 0);
-        if kind == 3 && (!first || opt.get(2).is_some_and(|s| *s > 14)) {
-            out.exact = false;
-        }
+        out.exact &= kind != 3 || opt.get(2).is_none_or(|s| *s <= 14);
         rest = rest.get(len..).unwrap_or_default();
     }
 }

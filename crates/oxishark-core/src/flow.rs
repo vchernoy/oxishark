@@ -297,6 +297,8 @@ pub struct TcpSeg {
     pub(crate) compat: Compat,
     /// The window field was captured (it is what the sequence analysis needs).
     pub(crate) has_window: bool,
+    /// The 20 bytes in front of the options were read (the times are shown only then).
+    pub(crate) timed: bool,
     /// The segment is the copy quoted inside an ICMP error.
     pub(crate) in_error: bool,
     /// A SACK option was reached while reading the options.
@@ -592,6 +594,9 @@ struct Conv {
     cut: bool,
     handshake_rtt: Ns,
     last_syn_ts: Ns,
+    /// The times of the first segment and of the last one, whichever direction.
+    first_ts: Ns,
+    last_ts: Ns,
     /// [`Conv::reasm_size`] after the last segment.
     held: usize,
     /// The frame that last touched the conversation (for eviction).
@@ -605,6 +610,10 @@ struct Bound {
     http: Vec<(&'static str, String)>,
     events: Vec<crate::http::Msg>,
 }
+
+/// See [`Annotation::uris`]: few frames have any, so the others only pay for one pointer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Uris(Vec<(usize, String)>);
 
 /// The URI of the request a response is going to show.
 type Asked = Option<String>;
@@ -715,8 +724,8 @@ struct Ta {
     ambiguous: bool,
 }
 
-/// Marks of a segment, together with what only the packet list reads: the shift that turns the
-/// window field into the window (0 when it is not known, at most 14).
+/// Marks of a segment, which only the packet list reads, together with the shift that turns the
+/// window field into the window (0 when it is sent as it is or not known, at most 14).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct SegmentMarks(u16);
 
@@ -742,6 +751,10 @@ impl SegmentMarks {
         self.0 |= u16::try_from(shift).unwrap_or(0).min(15);
     }
 
+    fn shift(self) -> u8 {
+        (self.0 & 15) as u8
+    }
+
     fn mark(&mut self, mark: u16, on: bool) {
         self.0 |= if on { mark } else { 0 };
     }
@@ -761,7 +774,7 @@ pub struct Annotation {
     stream: u32,
     seq: u32,
     ack: u32,
-    nxtseq: Option<u32>,
+    /// Also says that `tcp.nxtseq` is shown.
     show_ack: bool,
     show_analysis: bool,
     /// The analysis marked the segment as one whose payload is not dissected (a retransmission,
@@ -779,6 +792,9 @@ pub struct Annotation {
     loose: Loose,
     ta: TaOut,
     initial_rtt: Ns,
+    /// The time since the first segment of the conversation and since the one before.
+    since_first: Ns,
+    since_last: Ns,
     /// The segment took part in an HTTP message that spans segments: the HTTP fields of its own
     /// bytes are replaced by the ones of the messages that end in it.
     strip_http: bool,
@@ -788,7 +804,7 @@ pub struct Annotation {
     bound: Option<Box<Bound>>,
     /// The URIs of requests that responses of the plain dissection show (#64), and where they go in
     /// its fields.
-    uris: Option<Box<[(usize, String)]>>,
+    uris: Option<Box<Uris>>,
     /// The TLS fields of the segment, read with the conversation's state.
     tls: Option<Box<crate::tls::Packed>>,
 }
@@ -948,10 +964,22 @@ impl Annotation {
         self.ack
     }
 
+    /// (The segment inside a CONNECT tunnel shows neither: they are those of the one around it.)
+    fn window_and_times(&self, seg: &TcpSeg, out: &mut Wanted<'_>) {
+        if seg.has_window && !seg.bogus_header {
+            let window = u32::from(seg.window) << self.marks.shift();
+            out.add("tcp.window_size", || window.text());
+        }
+        if seg.timed {
+            out.add("tcp.time_relative", || rel_time(self.since_first));
+            out.add("tcp.time_delta", || rel_time(self.since_last));
+        }
+    }
+
     /// Adds the fields to a frame's list, right after its TCP fields.
     pub fn apply(&self, f: &mut Fields) {
         if f.wants("http.request.uri") {
-            for (at, uri) in self.uris.iter().flat_map(|u| u.iter()).rev() {
+            for (at, uri) in self.uris.iter().flat_map(|u| &u.0).rev() {
                 f.0.insert((*at).min(f.0.len()), ("http.request.uri", uri.clone()));
             }
         }
@@ -963,11 +991,17 @@ impl Annotation {
         if self.show_seq {
             out.add("tcp.seq", || self.seq.text());
         }
-        if let Some(n) = self.nxtseq {
-            out.add("tcp.nxtseq", || n.text());
-        }
+        let seg = f.segment();
         if self.show_ack {
+            if let Some((len, flags)) = seg.and_then(|s| s.seglen.zip(Some(s.flags))) {
+                let adv = u32::from(flags & (SYN | FIN) != 0);
+                let next = self.seq.wrapping_add(len).wrapping_add(adv);
+                out.add("tcp.nxtseq", || next.text());
+            }
             out.add("tcp.ack", || self.ack.text());
+        }
+        if let Some(s) = seg.filter(|_| f.wants_on_request()) {
+            self.window_and_times(s, &mut out);
         }
         if self.analyze && self.show_analysis && self.ta.exists {
             self.analysis_fields(&mut out);
@@ -989,7 +1023,7 @@ impl Annotation {
             .min(f.11.len());
         let tunnel = reasm.is_some_and(|r| r.tunnel);
         if f.has_lines() {
-            f.6.scale = (self.marks.0 & 15) as u8;
+            f.6.scale = self.marks.shift();
             f.6.was_messy = self.marks.has(SegmentMarks::WAS_MESSY);
             f.6.counts_ce = self.marks.has(SegmentMarks::COUNTS_CE);
             f.6.tls = self.marks.has(SegmentMarks::TLS | SegmentMarks::TLS_DATA);
@@ -1187,6 +1221,9 @@ pub fn depends_on_flows(name: &str) -> bool {
             | "tcp.seq"
             | "tcp.ack"
             | "tcp.nxtseq"
+            | "tcp.window_size"
+            | "tcp.time_relative"
+            | "tcp.time_delta"
             | "udp.stream"
             | "udp.time_relative"
             | "udp.time_delta"
@@ -1636,6 +1673,7 @@ impl Flows {
         });
         // (one that starts here is known from its start, but not whether it had another before)
         let resumed = fresh && self.evicted > 0;
+        let mut starts = fresh;
         if resumed && flags & SYN == 0 {
             conv.dirs[0].marks.set(Marks::RESUMED, true);
         }
@@ -1675,6 +1713,7 @@ impl Flows {
         let mut before = conv.dirs.iter().map(|d| d.unacked.len()).sum::<usize>();
         let mut before_reasm = conv.held;
         if start_new {
+            starts = true;
             // The old conversation (and its unacknowledged segments) is replaced.
             **conv = Conv::new(next_stream(), seg.compat);
             self.segments = self.segments.saturating_sub(before);
@@ -1688,6 +1727,7 @@ impl Flows {
             fresh = true;
         }
         conv.last_frame = frame;
+        let (since_first, since_last) = conv.tick(ts, starts);
         let lines = self.plan.has_lines();
         if lines {
             conv.note_ce(flags);
@@ -1697,6 +1737,7 @@ impl Flows {
             }
         }
         let mut ann = conv.segment(seg, dir, frame, ts, prefs, ta, fresh);
+        (ann.since_first, ann.since_last) = (since_first, since_last);
         if lines {
             conv.mark_lines_start(resumed, flags, seg.payload_len, prefs, &mut ann);
         }
@@ -1878,7 +1919,7 @@ impl Conv {
             }
         }
         let [on_plain, on_reasm, on_bound] = shown;
-        ann.uris = (!on_plain.is_empty()).then(|| on_plain.into_boxed_slice());
+        ann.uris = (!on_plain.is_empty()).then(|| Box::new(Uris(on_plain)));
         if let Some(r) = ann.reasm.as_deref_mut() {
             for (at, uri) in on_reasm.into_iter().rev() {
                 r.http
@@ -2827,6 +2868,8 @@ impl Conv {
             cut: false,
             handshake_rtt: 0,
             last_syn_ts: 0,
+            first_ts: 0,
+            last_ts: 0,
             held: 0,
             last_frame: 0,
         }
@@ -2890,7 +2933,6 @@ impl Conv {
         let flags = s.flags;
         let mut seq = s.seq;
         let mut ack = s.ack;
-        let mut nxtseq = None;
         let seglen = s.seglen;
         {
             let (fwd, _) = self.pair(dir);
@@ -2939,10 +2981,6 @@ impl Conv {
                 ack = s.ack.wrapping_sub(rev.base_seq);
             }
         }
-        if let Some(len) = seglen {
-            let adv = u32::from(flags & (SYN | FIN) != 0);
-            nxtseq = Some(seq.wrapping_add(len).wrapping_add(adv));
-        }
         let mut out = Annotation {
             marks: SegmentMarks(if prefs.desegment {
                 0
@@ -2954,7 +2992,6 @@ impl Conv {
             stream: self.stream,
             seq,
             ack,
-            nxtseq: None,
             show_ack: false,
             show_analysis: false,
             drop_payload: false,
@@ -2964,6 +3001,8 @@ impl Conv {
             loose: Loose::None,
             ta: TaOut::default(),
             initial_rtt: 0,
+            since_first: 0,
+            since_last: 0,
             strip_http: false,
             reasm: None,
             bound: None,
@@ -2973,8 +3012,12 @@ impl Conv {
         if s.bogus_header {
             return out;
         }
-        out.nxtseq = nxtseq;
         out.show_ack = true;
+        // The window of a SYN is not scaled, and an option counts from the next segment of its
+        // direction on. Up to 4.4 a segment of unknown length shows the window as it was sent.
+        if flags & SYN == 0 && (seglen.is_some() || !s.compat.dissects_like_42()) {
+            out.marks.scaled(self.pair(dir).0.scale);
+        }
         self.track(s, dir, ts, prefs, fresh, seglen);
         {
             let (fwd, _) = self.pair(dir);
@@ -2989,7 +3032,6 @@ impl Conv {
         if flags & SYN != 0 {
             self.verify_window_scaling(flags & ACK != 0, dir);
         }
-        out.marks.scaled(self.pair(dir).0.scale);
         out.show_analysis = true;
         let found = if prefs.analyze {
             ta.map_or(0, |t| t.flags)
@@ -3043,6 +3085,18 @@ impl Conv {
             };
         }
         out
+    }
+
+    /// Moves the clock to a segment at `ts`, which may be the first one (`starts`), and returns the
+    /// time since the first segment and since the one before. Every segment counts, also one that
+    /// shows no times and one quoted in an ICMP error. Both are negative when the capture goes
+    /// back in time.
+    fn tick(&mut self, ts: Ns, starts: bool) -> (Ns, Ns) {
+        if starts {
+            (self.first_ts, self.last_ts) = (ts, ts);
+        }
+        let before = std::mem::replace(&mut self.last_ts, ts);
+        (ts.saturating_sub(self.first_ts), ts.saturating_sub(before))
     }
 
     /// The per-conversation bookkeeping after the TCP header was found sane: completeness, the
@@ -3460,7 +3514,7 @@ mod tests {
             std::mem::size_of::<Unacked>(),
             std::mem::size_of::<Annotation>()
         );
-        assert!(std::mem::size_of::<Conv>() <= 400);
+        assert!(std::mem::size_of::<Conv>() <= 416);
         assert!(std::mem::size_of::<Unacked>() <= 32);
         assert!(std::mem::size_of::<Annotation>() <= 128);
     }
