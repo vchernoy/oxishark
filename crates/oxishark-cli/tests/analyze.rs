@@ -74,6 +74,22 @@ fn exact_example_overview_and_problems() {
     assert_eq!(v["connections"]["tcp_connections"], 1);
 }
 
+/// Malformed frames have one count, that of their Problems group (#1353), and the object is a line.
+#[test]
+fn marks_are_not_protocols() {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/synthetic/tls_messages.pcap");
+    let bytes = std::fs::read(path).unwrap();
+    let out = pipe(&bytes);
+    assert!(out.status.success(), "{out:?}");
+    let v = report(&out);
+    assert_eq!(group(&v, "malformed")["count"], 3);
+    let protocols = v["protocols"].as_object().unwrap();
+    assert!(protocols.contains_key("tls"));
+    assert!(protocols.keys().all(|name| !name.starts_with("_ws.")));
+    assert_eq!(String::from_utf8(out.stdout).unwrap().lines().count(), 1);
+}
+
 #[test]
 fn partial_empty_gzip_and_representative_cap() {
     let bytes = fixture("nxdomain.pcap");

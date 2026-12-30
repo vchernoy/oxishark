@@ -31,6 +31,8 @@ from scapy.all import (
 )
 
 N = 1200
+# Types 13 and 14: Scapy would fill in the time of day, and the file would differ on every run.
+ICMP_TIMES = {"ts_ori": 36_000_000, "ts_rx": 36_000_020, "ts_tx": 36_000_021}
 
 
 def generate(out_dir, seed):
@@ -103,7 +105,7 @@ def generate(out_dir, seed):
             return (
                 eth
                 / IP(src=ip4(), dst=ip4(), ttl=rnd.randrange(1, 256), id=rnd.randrange(65536))
-                / (ICMP(type=typ, code=rnd.randrange(4)) / quoted)
+                / (ICMP(type=typ, code=rnd.randrange(4), **ICMP_TIMES) / quoted)
             )
         msg = rnd.choice(
             [

@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Prepare and identify the exact generated inputs used by the compatibility matrix."""
+"""Prepare and identify the exact generated inputs used by the compatibility matrix.
+
+`--check` only compares the names in the generated directories with the recipe: CI runs it after the
+generators, so that a new capture cannot break the recipe unnoticed.
+"""
 
 import hashlib
 import importlib.metadata
@@ -33,7 +37,8 @@ def expected():
             for seed in SEEDS
             for link in ("101", "228", "229", "dlt12", "dlt14")
         }
-        | {f"rawip_seed{seed}.pcapng" for seed in SEEDS},
+        | {f"rawip_seed{seed}.pcapng" for seed in SEEDS}
+        | {"options_scan.pcap"},
         "tcp_cases": {"tcp_cases.pcap"},
     }
     names.update({name: {f"{name}_seed{seed}.pcap" for seed in SEEDS} for name in SCENARIOS})
@@ -138,4 +143,9 @@ def prepare(root, manifest, *, runner=generate):
 
 
 if __name__ == "__main__":
-    prepare(ROOT, ROOT / "target/oracle/matrix-corpus.json")
+    if sys.argv[1:] == ["--check"]:
+        validate(ROOT / "corpus")
+    elif sys.argv[1:]:
+        sys.exit(__doc__)
+    else:
+        prepare(ROOT, ROOT / "target/oracle/matrix-corpus.json")
