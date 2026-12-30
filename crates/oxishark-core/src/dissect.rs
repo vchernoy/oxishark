@@ -829,6 +829,9 @@ pub(crate) struct Taps {
     /// The frame is an ICMP error whose quoted packet the capture cut short: tshark's `io,stat` tap
     /// does not see such a frame (see `docs/tshark-behaviour.md`).
     pub(crate) io_skipped: bool,
+    /// The frame is an ICMP error whose length of the quote points past its end (#1242): malformed
+    /// behind all that is quoted, whatever becomes of that.
+    pub(crate) past_end: bool,
     /// The SCTP port type is known before the common header fields.
     pub(crate) sctp_destination: Option<u16>,
 }
@@ -1418,6 +1421,7 @@ fn prepare(fields: &mut Fields, compat: Compat, collect_stats: bool) {
             unlisted,
             eth,
             io_skipped,
+            past_end,
             sctp_destination,
         },
         raw_escapes,
@@ -1459,6 +1463,7 @@ fn prepare(fields: &mut Fields, compat: Compat, collect_stats: bool) {
     *unlisted = 0;
     eth.clear();
     *io_skipped = false;
+    *past_end = false;
     *sctp_destination = None;
     raw_escapes.clear();
     *http_switch = crate::http::Switch::default();
@@ -3938,16 +3943,27 @@ fn icmp(d: &[u8], reported: Option<usize>, context: (bool, bool), f: &mut Fields
             matches!(t, 3 | 4 | 5 | 11 | 12)
         }
     });
+    let quote = d.get(8..).unwrap_or_default();
+    // The length of the quote (RFC 4884) is used once the quote is dissected, so a capture that cuts
+    // the quote is short. Which cuts of it tshark notices is not known for every protocol: only a
+    // whole quote is decided here.
+    let past_end = !quoted
+        && d.len() >= 8
+        && reported.is_some_and(|n| {
+            icmp::length_past_end(d, n, v6, f.compat())
+                && (d.len() >= n || icmp::quote_is_whole(quote, v6))
+        });
     // tshark before 4.6.10 also unpacks an error quoted inside an error (`4|4|3`, to any depth); later
     // releases stop after one level and shows the rest as data.
     if carries_packet && !quoted && d.len() >= 8 {
-        let misses_tap = quote_cut_short(
-            d.get(8..).unwrap_or_default(),
-            reported.map(|r| r.saturating_sub(8)),
-            v6,
-            kind,
-            f.compat(),
-        );
+        let misses_tap = (!past_end || quote.is_empty())
+            && quote_cut_short(
+                quote,
+                reported.map(|r| r.saturating_sub(8)),
+                v6,
+                kind,
+                f.compat(),
+            );
         if !f.5.disabled {
             f.5.io_skipped = misses_tap;
         }
@@ -3970,6 +3986,22 @@ fn icmp(d: &[u8], reported: Option<usize>, context: (bool, bool), f: &mut Fields
             }
             quoted_packet(inner, rem, v6, f);
         }
+    }
+    if past_end {
+        // (quoted DNS over TCP leaves an exception for each of its messages)
+        while matches!(f.11.last(), Some(&("_ws.malformed" | "_ws.unreassembled"))) {
+            f.11.pop();
+        }
+        // This one is behind a quoted fragment, no part of it.
+        if let Some((_, end)) = &mut f.5.quoted_fragment {
+            end.1 = end.1.min(f.11.len());
+        }
+        f.exception(false);
+        f.5.past_end = true;
+    } else if v6 && !quoted && matches!(kind, Some(1 | 3)) && d.get(4).is_some_and(|&n| n > 127) {
+        // tshark takes such a length for a negative one and goes on in the wrong place: the line of
+        // the packet list then names no message.
+        f.note_line("(odd)", String::new);
     }
 }
 

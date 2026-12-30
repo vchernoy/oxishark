@@ -3023,7 +3023,8 @@ next paragraph for probes.
 per frame on hand-made captures; `python3 tools/oracle/hierarchy.py` compares about 5000 of them. The releases agree
 except where a version is named.
 - *Quotes in ICMP and ICMPv6 errors.* A quoted packet that ends before its lengths say
-  (`udp.length` 40 with the header alone) is no exception, in the tree or for `-Y _ws.malformed`. A quoted datagram still
+  (`udp.length` 40 with the header alone) is no exception, in the tree or for `-Y _ws.malformed`. (The length of the
+  original datagram in the error itself can be one: see "ICMP and ICMPv6 fields".) A quoted datagram still
   shows its application protocol up to 4.4 (`icmp:dns`), **[4.6]** none (`icmp`); a quoted TCP segment shows none, although `http.*`, `dns.*` and
   `tls.*` fields are there. A quote the capture cut keeps the frame out of the tap (as for `io,stat`); a protocol
   number without a dissector needs only the IP header, UDP, ICMP and ESP eight bytes, TCP 20. What the others need was swept for all 256
@@ -4707,11 +4708,31 @@ Observed on tshark 4.2.2 and 4.6.10 with `tools/oracle/icmp.py`: every message o
 - Types 3, 11 and 12 (RFC 4884): a non-zero byte 5 is `icmp.length` (words) with `icmp.length.original_datagram` (bytes), and the
   `icmp.unused` bytes around it are split in two. Type 3 code 4 shows `icmp.mtu`, type 12 `icmp.pointer`. Router advertisements
   show addresses and preferences only when the entry size is 2.
-- An extension structure (`icmp.ext`) exists when the message reports more than 128 bytes after its header; it starts at 4 times the length
-  byte (128 when zero) and the item appears once the capture reaches that offset. `icmp.ext.version` needs 1 captured byte,
-  `.res` 2, and `.checksum`, `.checksum.status` the whole structure (status 3 when the checksum is zero). Objects: length, class and
+- An extension structure (`icmp.ext`) exists when the message reports more than 128 bytes after its header and the third and fourth
+  byte of the quoted packet (its IPv4 total length, whatever the version is) say at most 128 (#1242). Types 4 and 5 can have one too; a redirect
+  has the second byte of its gateway where the others have the length. It starts at 4 times the length byte (128 when zero;
+  **[4.4, 4.6]** also when less than 128) and the item appears once the capture reaches that offset. `icmp.ext.version` needs 1 captured byte,
+  `.res` 2, and `.checksum`, `.checksum.status` the whole structure (status 3 when the checksum is zero). Objects are shown for
+  versions 1 and 2: length, class and
   type (an unknown type of class 0 or 1 shows the type twice), MPLS label stack entries (class 1, type 1), interface information
   (class 2) and identification (class 3).
+- **A length of the original datagram that points past the end of the message** (#1242; `check_lengths()` in `tools/oracle/icmp.py`, 4.0.17,
+  4.2.2, 4.2.6, 4.4.19, 4.6.4 and 4.6.10 alike). P is what the message reports after its 8-byte header, Q the length in the third and fourth byte
+  of the quoted packet, w the length byte. Types 3, 4, 5, 11 and 12 are malformed when P is more than 128, Q at most 128 and 4 * w more
+  than P: P=140 and Q=92 with w=35 is fine and with w=36 malformed; P=128 is never malformed and P=129 is with w=33; Q=128 with w=255 is
+  malformed and Q=129 is not. All 256 types were tried, and all codes of 3, 11 and 12.
+  - ICMPv6 types 1 and 3 have neither limit, and count units of eight bytes in a signed byte: malformed when the distance `|8 + 8 * w|` is
+    more than the size of the message, never for w=0. A message of 236 bytes is malformed for w of 29 to 225 and not for 226 to 255,
+    where tshark reads an extension counted back from the end (not reproduced; the packet list names no message then, and its line has
+    the mark `[oxishark]`). Types 2 and 4 are not affected.
+  - The frame has no `icmp.ext`, and everything else a frame with a valid length has: the quoted headers, `icmp.length` and
+    `icmp.length.original_datagram`. The line of the packet list ends in `[Malformed Packet]`, `io,phs` has `_ws.malformed` behind what is
+    counted of the quote (`icmp:data:_ws.malformed` up to 4.4, `icmp:_ws.malformed` on 4.6), and `io,stat` counts the frame.
+  - An error quoted in an error and an error in a fragment have no such exception; one that is put together from its fragments does.
+  - A snapshot that cuts the frame behind the quoted packet changes nothing. One that cuts the quoted packet leaves the frame short where the
+    dissection of the quote runs into the cut, and malformed elsewhere (P=140, Q=92, w=36 with a quoted UDP datagram: 36 captured bytes of
+    the message and 46 to 148 malformed, the other cuts short). Which cuts those are is known for few protocols: oxishark calls the frame
+    malformed only when the whole quoted packet is captured.
 - Booleans of the ICMP extension objects (`icmp.mpls.s`, `icmp.int_info.ifindex`, `ipaddr`, `name_present`, `mtu_present`) print as `True`/`False` in `-T fields` output on 4.2 and later and as `1`/`0` on 4.0.17, like every other boolean field (#1000; `tools/oracle/icmp.py`).
 - Echo pairing (#626; `tools/oracle/icmp_pairs.py`, 4.0.17 to 4.6.10 alike): an echo reply (`icmp` types 8 and 0, `icmpv6` 128 and 129)
   shows `resp_to` (the number of its request) and `resptime` (milliseconds) right after the sequence number, for both families
@@ -4759,7 +4780,8 @@ Observed on tshark 4.2.2 and 4.6.10 with `tools/oracle/icmp.py`: every message o
   The records are read to the end of the message, whatever number of them it announces (4.2.2).
 - Options 8, 37 and 38 (#627): `icmpv6.opt.captive_portal` ends at a NUL, and every byte from 0x80 is U+FFFD; `icmpv6.opt.pref64.plc`
   of 6 and 7 has no `icmpv6.opt.pref64.prefix`.
-- ICMPv6 errors: type 1 and 3 show `icmpv6.reserved` (four bytes, hex), type 2 `icmpv6.mtu` and type 4 `icmpv6.pointer`, before the quoted packet.
+- ICMPv6 errors: type 1 and 3 show `icmpv6.reserved` (four bytes, hex; the last three when the first one, the length of the original datagram, is not zero: #1242), type 2 `icmpv6.mtu` and type 4 `icmpv6.pointer`, before the quoted packet.
+  Not done: `icmpv6.length` and the `icmp.ext` fields of an ICMPv6 error.
 
 ## DNS over TCP: flagged segments (#245)
 

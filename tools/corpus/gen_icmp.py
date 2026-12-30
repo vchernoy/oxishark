@@ -89,6 +89,39 @@ def with_extension(kind, code, ext, quote=None):
     return Raw(body[:2] + struct.pack(">H", csum(body)) + body[4:])
 
 
+def length_errors(v6=False):
+    """Errors whose length of the original datagram (RFC 4884) ends before, at and behind the end
+    of the message (#1242), on both sides of the 128 bytes that decide whether there is an
+    extension. For `tools/oracle/icmp.py`, in no capture of the corpus. Yields the frame and how
+    many bytes of it hold the headers and the quoted packet."""
+    if v6:
+        head = {"src": "2001:db8:5::2", "dst": "2001:db8:5::1", "hlim": 7}
+        for size in (60, 100, 228):
+            units = {0, 7, 8, size // 8, size // 8 + 1, 127, 128, 200, 225, 226, 255}
+            quote = bytes(IPv6(**head) / UDP(sport=40000, dport=33434) / Raw(b"hello"))
+            for kind in (1, 2, 3, 4):
+                for n in sorted(units):
+                    body = bytes([n, 1, 2, 3]) + quote.ljust(size, b"\x5a")
+                    yield v6_message(kind, body), 14 + 40 + 8 + len(quote)
+        return
+    datagram = IP(src=B, dst=A, id=7, ttl=1) / UDP(sport=40000, dport=33434)
+    segment = IP(src=B, dst=A, id=8, ttl=1) / TCP(sport=40000, dport=80, seq=1000, flags="PA")
+    quotes = [bytes(datagram / Raw(b"\x5a" * n)) for n in (4, 100, 101)]
+    quotes.append(bytes(segment / Raw(b"GET / HTTP/1.1\r\n\r\n")))
+    quotes.append(quoted_first_fragment(17, 0))
+    # A first fragment of DNS over TCP: messages of length zero.
+    fragment53 = IP(src=B, dst=A, id=9, ttl=1, flags="MF") / TCP(sport=40001, dport=53, flags="PA")
+    quotes.append(bytes(fragment53 / Raw(bytes(7))))
+    for quote in quotes:
+        for size in (128, 129, 140, 200):
+            words = {0, 1, 31, 32, size // 4, size // 4 + 1, 255}
+            for kind in (3, 4, 5, 8, 11, 12):
+                for n in sorted(words):
+                    body = bytes([kind, 0, 0, 0, 0, n, 0, 0]) + quote.ljust(size, b"\x5a")
+                    message = Raw(body[:2] + struct.pack(">H", csum(body)) + body[4:])
+                    yield frame(M2, M1, message), 14 + 20 + 8 + len(quote)
+
+
 def frame(src, dst, icmp, ttl=64, ip_id=1):
     return bytes(
         Ether(src=src, dst=dst)

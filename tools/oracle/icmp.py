@@ -255,8 +255,44 @@ def check_short_quotes():
     print(f"ICMP quotes: {len(expected)} short frames match tshark with both evaluators")
 
 
+def check_lengths(v6):
+    """Lengths of the original datagram around the end of an error (#1242): which frames are
+    malformed, also when the snapshot cuts them behind the quote, their fields, the protocol
+    hierarchy and the packet list."""
+    label = "ICMPv6 lengths" if v6 else "ICMP lengths"
+    env = tshark_table.our_env()
+    data = bytearray(struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
+    count = 0
+    for frame, quoted in gen_icmp.length_errors(v6):
+        for cut in sorted({min(quoted, len(frame)), len(frame) - 1, len(frame)}):
+            count += 1
+            data += struct.pack("<IIII", 1700000000 + count, 0, cut, len(frame)) + frame[:cut]
+
+    def run(cmd, args):
+        return subprocess.check_output([*cmd, "-nr-", *args], input=bytes(data), env=env)
+
+    malformed = ["-Y", "_ws.malformed", "-Tfields", "-eframe.number"]
+    fields = ["-Eaggregator=|", "-Eoccurrence=a", *(f"-e{n}" for n in known(V6 if v6 else V4))]
+    found = len(run(["tshark"], malformed).split())
+    for args in (malformed, [*malformed, *fields], ["-q", "-z", "io,phs,_ws.malformed"]):
+        ref = run(["tshark"], args)
+        for cmd in ([CLI], [CLI, "--reference"]):
+            if not found or run(cmd, args) != ref:
+                sys.exit(f"{label}: {cmd} differs from tshark for {args}")
+    lines = list(zip(*(run([tool], []).split(b"\n") for tool in ("tshark", CLI)), strict=True))
+    for ref, got in lines:
+        if ref != got and b"[oxishark] " not in got:
+            sys.exit(f"{label}: tshark lists {ref!r}, oxishark {got!r}")
+    equal = sum(ref == got and ref.endswith(b"[Malformed Packet]") for ref, got in lines)
+    if not equal:
+        sys.exit(f"{label}: every malformed line has the mark")
+    print(f"{label}: {count} frames, {found} malformed like tshark's, {equal} equal list lines")
+
+
 if __name__ == "__main__":
     check_short_quotes()
+    check_lengths(False)
+    check_lengths(True)
     check("ICMP", gen_icmp.v4(), False, V4)
     # A quoted whole first fragment is dissected like any other quote without defragmentation.
     check("ICMP, no defragmentation", gen_icmp.v4(), False, V4, ["-o", "ip.defragment:FALSE"])

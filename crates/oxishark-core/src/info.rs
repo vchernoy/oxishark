@@ -349,8 +349,9 @@ pub fn line(frame: &Frame<'_>, fields: &Fields, context: Context) -> Line {
         };
         out.exact &= data && end.is_none_or(|end| frame.data.len() < end);
     }
-    // What is written of a packet that ends too early depends on where it ends.
-    out.exact &= thrown.is_none();
+    // What is written of a packet that ends too early depends on where it ends. It is known for an
+    // ICMP error whose length points past its end, which comes behind all the texts.
+    out.exact &= thrown.is_none() || thrown == Some("_ws.malformed") && fields.5.past_end;
     out.exact &= !["(odd)", "(http.odd)", "(tls.odd)"]
         .iter()
         .any(|note| fields.get(note).is_some());

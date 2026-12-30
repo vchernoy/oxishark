@@ -128,6 +128,49 @@ fn a_quote_that_ends_early_is_not_malformed() {
 }
 
 #[test]
+fn a_length_past_the_end_of_an_error_is_malformed_behind_the_quote() {
+    let error = |mut quote: Vec<u8>| {
+        quote.resize(140, 0);
+        let mut icmp = vec![11, 0, 0, 0, 0, 36, 0, 0];
+        icmp.extend(quote);
+        ip(3, 1, 1, false, &icmp)
+    };
+    let datagram = ip(1, 2, 17, false, &udp(33434, 12, &[1, 2, 3, 4]));
+    // The segment comes twice: the second one repeats data the conversation has.
+    let segment = ip(1, 2, 6, false, &tcp((40100, 80), 1, 1, 100, GET));
+    let fragment = ip(1, 2, 17, true, &udp(33434, 12, &[1, 2, 3, 4]));
+    let packets = [&datagram, &fragment, &segment, &segment].map(|q| whole(error(q.clone())));
+    for (compat, first) in [
+        (Compat::V42, "ip:icmp:data:_ws.malformed"),
+        (Compat::V44, "ip:icmp:data:_ws.malformed"),
+        (Compat::V46, "ip:icmp:_ws.malformed"),
+    ] {
+        for desegment in [true, false] {
+            let got = chains_with(compat, desegment, &packets);
+            let tcp = "ip:icmp:_ws.malformed";
+            assert_eq!(got, [first, first, tcp, tcp], "{compat:?} {desegment}");
+        }
+    }
+    // With defragmentation nothing of a whole first fragment stays, though its DNS is malformed.
+    let datagram = ip(1, 2, 17, true, &udp(53, 13, b"hello"));
+    let segment = ip(1, 2, 6, true, &tcp((40101, 53), 1, 1, 100, &[0; 7]));
+    for packet in [error(datagram), error(segment)] {
+        let frame = Frame {
+            number: 1,
+            ts_sec: 1,
+            ts_nsec: 0,
+            linktype: 228,
+            orig_len: u32::try_from(packet.len()).expect("small"),
+            data: &packet,
+        };
+        let mut flows = Flows::new(Prefs::default(), Limits::default());
+        flows.set_ip_defrag(true);
+        let fields = flows.dissect(&frame, Compat::V46);
+        assert!(fields.chain().ends_with(&["icmp", "_ws.malformed"]));
+    }
+}
+
+#[test]
 fn a_first_fragment_lacks_what_the_others_hold() {
     let cut = udp(53, 20, &[0, 1, 1, 0, 0, 1]);
     assert_eq!(one(ip(1, 2, 17, false, &cut)), "ip:udp:dns:_ws.malformed");
