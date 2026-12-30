@@ -4,6 +4,7 @@
 // 1 byte, and on every truncation of the small files. Usage: node tools/wasm/check.mjs [dir-or-file ...]
 // Needs: tools/wasm/build.sh and `cargo build --release` (target/release/oxishark).
 import { checkProfileCodec, checkProfileSessions } from "./profile.mjs";
+import { checkProblemsCompleteness } from "./problems-completeness.mjs";
 import { lz4 } from "./lz4.mjs";
 import { gzipSync } from "node:zlib";
 import assert from "node:assert/strict";
@@ -88,6 +89,8 @@ function checkProblems() {
   console.log(`Problems: ${comparisons} actual WASM/native CLI group comparisons; exact selector frames match`);
 }
 checkProblems();
+checkProblemsCompleteness(Session, cli, readFileSync(join(root, "web/examples/nxdomain.pcap")),
+  readFileSync(join(root, "docs/samples/tcp_eviction.pcap")));
 checkProfileCodec();
 checkProfileSessions(Session, readFileSync(join(root, "web/examples/nxdomain.pcap")));
 
