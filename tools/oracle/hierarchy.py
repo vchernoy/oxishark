@@ -6,7 +6,7 @@ Every case is a conversation of its own, and every frame gets its own table
 releases in `OBSERVED` (docs/tshark-behaviour.md, "The chain of single frames"): there every table
 has to be the same. On other releases the differing frames are only reported.
 
-Issues #650, #658, #659.
+Issues #650, #658, #659, #1276.
 """
 
 import itertools
@@ -398,6 +398,21 @@ def messages():
             yield from conversation(label, port, client, [*steps, ("c", data), ("s", data)])
 
 
+def tunnels():
+    """Requests inside a CONNECT tunnel, whole and in two segments."""
+    client = 40000
+    grant = b"HTTP/1.1 200 OK\r\n\r\n"
+    for port in (80, 5001):
+        for to in (443, 80, 8443):
+            ask = b"CONNECT h.example:%d HTTP/1.1\r\nHost: h\r\n\r\n" % to
+            for message in (GET, POST):
+                for cut in (len(message), 10, 18, len(message) - 1):
+                    parts = [("c", part) for part in (message[:cut], message[cut:]) if part]
+                    client += 1
+                    steps = [("c", ask), ("s", grant), *parts]
+                    yield from conversation("tunnel", port, client, steps)
+
+
 def chains(command, data, numbers, options):
     """The table of every frame, as printed."""
     args = [command, "-n", "-q", "-r", "-", *options]
@@ -447,7 +462,17 @@ def check(name, cases, options=(), counts=None):
 
 def main():
     differ = 0
-    for part in (quoted, cuts, tags, fragments, conversations, several, spurious, messages):
+    for part in (
+        quoted,
+        cuts,
+        tags,
+        fragments,
+        conversations,
+        several,
+        spurious,
+        messages,
+        tunnels,
+    ):
         differ += check(part.__name__, part())
     talks = list(probes())
     last = list(itertools.accumulate(len(talk) for talk in talks))

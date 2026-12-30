@@ -2202,6 +2202,8 @@ impl Conv {
         if !seg.compat.is_40_or_42() {
             tunnel.conv.show_uris(&f, &mut note);
         }
+        // (whatever fields are kept: the chain and the reassembly do not depend on them)
+        let completes = note.reasm.as_ref().is_some_and(|r| !r.tcp.is_empty());
         note.apply(&mut f);
         let (mut tcp, mut fields) = (Vec::new(), Vec::new());
         for pair in std::mem::take(&mut f.0) {
@@ -2214,7 +2216,7 @@ impl Conv {
         let mut chain = vec!["http"; passed.len()];
         if bound {
             fields.clear();
-            if !tcp.is_empty() {
+            if completes {
                 chain.extend(["data", "tcp.segments"]);
                 tunnel.conv.pair(dir).0.reasm = None;
             }
