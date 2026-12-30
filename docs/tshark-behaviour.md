@@ -1767,6 +1767,15 @@ These destination-unreachable messages have a complete eight-byte ICMP or ICMPv6
 The snapshot contains 0–27 bytes of the quoted IPv4/UDP packet or 0–47 bytes of
 the quoted IPv6/UDP packet. Run `python3 tools/oracle/icmp.py` to compare both ranges.
 
+## Unreassembled data in display filters (#1281)
+
+`-Y _ws.unreassembled` selects the packets with data that goes on in another one which is not put together: the first
+fragment of a datagram with `-o ip.defragment:FALSE` or `-o ipv6.defragment:FALSE`, and a DNS or HTTP message cut by the
+end of a segment with `-o tcp.desegment_tcp_streams:FALSE`. In `web/examples/reassembly.pcap` the latter gives frames 4,
+5, 9 and 18 on 4.2.2, 4.4.19 and 4.6.10; without the option there is none. The filter oracle compares six captures. The
+frames are those whose last node in `-z io,phs` is `_ws.unreassembled`, so what is missing there is missing here: a TLS
+record cut by a segment, and protocols that are only named by their port.
+
 ## Malformed expert items in display filters (#726)
 
 The [4.2.2 observations in #726](https://github.com/vchernoy/oxishark/issues/726) include

@@ -274,9 +274,11 @@ pub const PROTOCOLS: &[&str] = &[
     "x509sat",
     "pkix1explicit",
     "pkix1implicit",
-    // Malformed expert items and exceptions, or data cut by the capture length.
+    // Malformed expert items and exceptions, data cut by the capture length, and data that is in
+    // the other fragments of a datagram.
     "_ws.malformed",
     "_ws.short",
+    "_ws.unreassembled",
 ];
 
 /// `pkcs-1` is a name tshark 4.0, 4.2 and 4.4 accept in a filter (and that matches no frame); 4.6.4
@@ -353,7 +355,7 @@ pub fn protocol_present(name: &str, fields: &Fields) -> bool {
         "tls" => fields.chain().contains(&"tls") || has_prefix(fields, "tls"),
         "x509af" | "x509ce" | "x509if" | "x509sat" | "pkix1explicit" | "pkix1implicit"
         | "pkcs-1" => false,
-        "_ws.malformed" | "_ws.short" => {
+        "_ws.malformed" | "_ws.short" | "_ws.unreassembled" => {
             fields.fieldless_protocol(name) || fields.chain().contains(&name)
         }
         _ => fields.fieldless_protocol(name) || has_prefix(fields, name),
