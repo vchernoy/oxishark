@@ -1061,8 +1061,12 @@ fn stream_run(
         .v6_fragments()
         .then(oxishark_core::StatsFragments::default);
     let limit = o.count.map_or(u64::MAX, u64::from);
-    // The second pass ends with the last packet that the first one kept.
-    let limit = selection.map_or(limit, |keep| keep.kept);
+    // The second pass ends with the last packet that the first one kept, or goes on to the damage
+    // that the first one met and reports it (#1106).
+    let limit = selection.map_or(
+        limit,
+        |keep| if keep.damaged { u64::MAX } else { keep.kept },
+    );
     let mut out = flush::Out::new(OUT_BUF, o.flush_policy(path), stdout(o));
     let mut row = Vec::new();
     let mut matched: Vec<bool> = Vec::new();

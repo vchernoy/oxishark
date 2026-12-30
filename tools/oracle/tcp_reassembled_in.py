@@ -2,7 +2,8 @@
 
 Two passes over a file: the frame that ends a message is known only after the first pass. Compared
 with tshark frame by frame on generated TLS conversations (in order, damaged) and on every
-capture of the corpus that is a plain file, through `-T fields -e tcp.reassembled_in`.
+capture of the corpus that is a plain file, through `-T fields -e tcp.reassembled_in`. Also
+check filter-only selection on a known HTTP capture in fields, JSON and EK.
 
     tcp_reassembled_in.py            the gate of `make oracle`
     tcp_reassembled_in.py --show N   print N conversations that differ, frame by frame
@@ -15,6 +16,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+import json_output
 import tls_segments
 import tshark_table
 
@@ -41,6 +43,91 @@ def run(tool, path, options, env, filters=()):
         result.returncode,
         result.stdout.decode().splitlines(),
         result.stderr.decode(),
+    )
+
+
+# The completing frame is not one of its earlier contributing segments. The HTTP fixture's
+# reassembly rows are already covered by the unfiltered corpus comparison and the native tests.
+FILTER_CASES = (
+    ("tcp.reassembled_in", ("4", "5", "9", "10", "12", "13", "15", "18", "19", "23")),
+    ("tcp.reassembled_in == 7", ("4", "5")),
+    ("tcp.reassembled_in == 7 && frame.time_relative > 0.035", ("5",)),
+    ("tcp.reassembled_in == 999999", ()),
+)
+
+
+def frame_numbers(fmt, data):
+    """Read only the selected frame numbers; reject malformed or incomplete projections."""
+    if fmt == "fields":
+        numbers = data.decode().splitlines()
+        if data and not data.endswith(b"\n"):
+            raise ValueError("incomplete fields row")
+    else:
+        packets = json_output.packets(fmt, data)
+        if not isinstance(packets, list):
+            raise ValueError("expected a packet list")
+        numbers = []
+        key = "frame.number" if fmt == "json" else "frame_number"
+        for packet in packets:
+            if fmt == "ek":
+                index, event = packet
+                if not isinstance(index.get("index"), dict):
+                    raise ValueError("missing EK index")
+                layers = event["layers"]
+            else:
+                layers = packet["_source"]["layers"]
+            if not isinstance(layers, dict) or set(layers) != {key}:
+                raise ValueError("expected only selected frame.number")
+            values = layers[key]
+            if not isinstance(values, list) or len(values) != 1:
+                raise ValueError("expected one frame number")
+            numbers.extend(values)
+    if any(
+        not isinstance(n, str) or not n.isascii() or not n.isdecimal() or n.startswith("0")
+        for n in numbers
+    ):
+        raise ValueError("invalid frame number")
+    return tuple(numbers)
+
+
+def filter_only_projections(folder, env):
+    """Gate filter-only planning, including selected JSON/EK, without relaxing the corpus gate."""
+    path = Path(folder) / "filter-only-http.pcap"
+    shutil.copyfile(ROOT / "corpus/synthetic/http_reassembly.pcap", path)
+    commands = (
+        ("tshark", [TSHARK], None),
+        ("oxishark", [CLI], env),
+        ("oxishark --reference", [CLI, "--reference"], env),
+    )
+    for expr, expected in FILTER_CASES:
+        for fmt in ("fields", "json", "ek"):
+            for label, tool, run_env in commands:
+                command = [
+                    *tool,
+                    "-n",
+                    "-2",
+                    "-r",
+                    str(path),
+                    "-Y",
+                    expr,
+                    "-T",
+                    fmt,
+                    "-e",
+                    "frame.number",
+                ]
+                result = subprocess.run(command, capture_output=True, env=run_env, check=False)
+                diagnostic = f"tcp.reassembled_in filter-only {label}, {fmt}, {expr!r}"
+                if result.returncode:
+                    error = result.stderr.decode(errors="replace").strip()[-300:]
+                    raise SystemExit(f"{diagnostic}: exit {result.returncode}: {error}")
+                try:
+                    actual = frame_numbers(fmt, result.stdout)
+                except (ValueError, KeyError, TypeError, AttributeError) as error:
+                    raise SystemExit(f"{diagnostic}: invalid output: {error}") from error
+                if actual != expected:
+                    raise SystemExit(f"{diagnostic}: expected {expected}, got {actual}")
+    print(
+        "tcp.reassembled_in: 12 filter-only projections agree with fixed frame IDs (3 evaluators)"
     )
 
 
@@ -130,6 +217,7 @@ def main():
                 print(f"  tshark (exit {tcode}): {want[:3]} {terror.strip()[-300:]}")
                 print(f"  ours:   {got[:3]}")
         print(f"tcp.reassembled_in: {same} corpus captures agree")
+        filter_only_projections(folder, env)
     if failed:
         raise SystemExit("tcp.reassembled_in differs")
 
