@@ -120,7 +120,7 @@ fn main() -> ExitCode {
     };
     let o = match parse(&mut args.into_iter()) {
         Ok(o) => o,
-        Err(e) => return fail(format!("{e}\n{USAGE}")),
+        Err(e) => return fail(format!("{e}; see oxishark-mcp -h")),
     };
     match o.command {
         Command::Help => return print(USAGE),
@@ -128,7 +128,7 @@ fn main() -> ExitCode {
         Command::Serve | Command::Call(..) => {}
     }
     let Some(root) = o.root else {
-        return fail(format!("--root is missing\n{USAGE}"));
+        return fail("--root is missing; see oxishark-mcp -h".to_string());
     };
     let root = match Root::new(Path::new(&root)) {
         Ok(root) => root,

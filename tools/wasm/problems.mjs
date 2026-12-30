@@ -1,11 +1,13 @@
 // Problems tab (issue #701) against the CLI: on each capture, with and without a display filter, every
 // group's count must equal the number of frames `oxishark -Y <its filter>` shows (the page's filter
 // joined with `&&`), and a group with no frames must match none. A click on a group must put its
-// filter in the box and show that many packets. At 390 px the tab must fit the screen.
+// filter in the box and show that many packets. For malformed and short frames (#726) also compare
+// the full ordered frame list on two regression captures. At 390 px the tab must fit the screen.
 // Usage: node tools/wasm/problems.mjs [chromium|webkit] [file.pcap ...]
 // Needs `playwright` with the browser, and target/release/oxishark.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -23,7 +25,11 @@ const FILTERS = ["", "tcp", "ip.addr == 10.0.0.0/8"];
 
 let failed = false;
 const fail = (msg, extra) => { failed = true; console.log(`FAIL ${msg}`, extra ?? ""); };
-const shown = (file, filter) => execFileSync(cli, ["-r", file, "-Y", filter, "-T", "fields", "-e", "frame.number"], { encoding: "utf8", maxBuffer: 1 << 28 }).split("\n").filter(Boolean).length;
+function cliFrames(file, filter) {
+  const args = ["-r", file, "-Y", filter, "-T", "fields", "-e", "frame.number"];
+  return execFileSync(cli, args, { encoding: "utf8", maxBuffer: 1 << 28 }).split("\n").filter(Boolean).map(Number);
+}
+const shown = (file, filter) => cliFrames(file, filter).length;
 const opened = (page) => page.waitForFunction(() => /frames (parsed|restored)|error/.test(document.getElementById("status").textContent), null, { timeout: 60000 });
 
 /** Opens the Problems tab with `filter`; returns the groups found and those with no frames. */
@@ -86,6 +92,41 @@ async function checkClick(page) {
   }
 }
 
+// The packet grid is virtualized. Read the entire applied selection through the
+// browser's JSON export so a substitution outside the viewport cannot hide behind an equal count.
+async function checkExceptionFrames(page, name, limit) {
+  const file = join(root, "corpus/synthetic", name);
+  if (await page.isVisible("#tab-packets")) await page.click("#tab-packets");
+  await page.setInputFiles("#file", file);
+  await opened(page);
+  for (const id of ["malformed", "short"]) {
+    const group = "_ws." + id;
+    const frames = cliFrames(file, group);
+    assert.ok(frames.length > 0, `${name} must exercise ${group}`);
+    for (const scope of ["", `frame.number <= ${limit}`]) {
+      const filter = scope ? `(${scope}) && (${group})` : group;
+      const expected = scope ? cliFrames(file, filter) : frames;
+      if (scope) assert.deepEqual(expected, frames.filter(n => n <= limit), `${name} CLI intersection for ${filter}`);
+      const { found } = await pageProblems(page, scope);
+      const row = found.find(g => g.id === id);
+      assert.equal(row?.filter, filter, name);
+      assert.equal(row.count, expected.length, `${name} ${filter}`);
+      await page.click(`#stats-table tr[data-group="${id}"]`);
+      await page.waitForFunction(expr => !document.getElementById("grid").hidden &&
+        document.getElementById("scanbar").hidden && document.getElementById("export-filter").textContent === expr, filter);
+      assert.equal(await page.inputValue("#filter"), filter);
+      await page.click("#downloads > summary");
+      await page.selectOption("#export-format", "json");
+      const [download] = await Promise.all([page.waitForEvent("download"), page.click("#export")]);
+      const rows = JSON.parse(readFileSync(await download.path(), "utf8"));
+      await download.delete();
+      assert.deepEqual(rows.map(r => Number(r["frame.number"])), expected, `${name} ${filter}`);
+      await page.click("#dismiss-export");
+      console.log(`[${browserName}] ${name} ${filter}: all ${expected.length} frame numbers agree`);
+    }
+  }
+}
+
 async function checkPhone(browser) {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   page.on("pageerror", (e) => fail("page error", String(e)));
@@ -116,6 +157,8 @@ try {
   await page.goto(base);
   for (const f of files) await checkFile(page, f);
   await checkClick(page);
+  await checkExceptionFrames(page, "dns_tcp_retrans.pcap", 45);
+  await checkExceptionFrames(page, "edge_seed100.pcap", 700);
   await page.close();
   await checkPhone(browser);
 } catch (e) {

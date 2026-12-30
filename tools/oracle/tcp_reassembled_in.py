@@ -116,6 +116,12 @@ def main():
                     f"tcp.reassembled_in: tshark failed on {path.name} (exit {tcode}): "
                     f"{terror.strip()[-300:]}"
                 )
+            elif code != 0:
+                failed = True
+                print(
+                    f"tcp.reassembled_in: oxishark failed on {path.name} (exit {code}): "
+                    f"{error.strip()[-300:]}"
+                )
             elif want == got:
                 same += 1
             else:

@@ -46,7 +46,7 @@ test("refuse partial/non-packet scans, unsupported fields, layouts, formats and 
     { columns: ["bad.field"] }, { columns: ["-r"], availableFields: ["-r"] },
     { availableFields: null }, { time: "bogus" },
     { columns: ["frame.time_epoch"], time: "dd" }, { output: "json" }, { output: "csv,quote=n" },
-    { shell: "powershell" }, { cli: "tshark" }, { appliedFilter: null },
+    { shell: "powershell" }, { cli: "tshark" }, { cli: "other" }, { appliedFilter: null },
     { appliedFilter: "dns\nhttp" }, { appliedFilter: "dns\u0000" },
     { appliedFilter: "dns\u202e" },
   ]) {
@@ -54,6 +54,47 @@ test("refuse partial/non-packet scans, unsupported fields, layouts, formats and 
     assert.equal(result.ok, false, JSON.stringify(change));
     assert.equal(typeof result.reason, "string");
     assert.equal("command" in result, false);
+  }
+});
+
+test("TShark 4.6.4 raw TSV is restricted to the exact reference queries", () => {
+  const cases = [
+    ["dns.flags.rcode == 3", ["dns.qry.name", "frame.number"]],
+    ["http.request.method", ["http.request.uri", "frame.number", "http.request.method"]],
+    ["http.request.method", ["frame.number", "tcp.segment", "http.request.method"]],
+  ];
+  for (const [appliedFilter, columns] of cases) {
+    const result = buildPacketCommand({
+      ...snapshot, cli: "tshark", referenceVersion: "4.6.4",
+      appliedFilter, columns, availableFields: [...snapshot.availableFields, "tcp.segment"],
+    });
+    assert.equal(result.ok, true);
+    assert.deepEqual(result.argv, [
+      "tshark", "-n", "-r", "CAPTURE.pcap", "-Y", appliedFilter,
+      "-T", "fields", "-E", "header=y", "-E", "separator=/t", "-E", "occurrence=a",
+      "-E", "aggregator=|", "-E", "quote=n", ...columns.flatMap(field => ["-e", field]),
+    ]);
+    assert.equal(result.command, result.argv.map(arg => "'" + arg + "'").join(" "));
+    assert.match(result.note, /TShark 4\.6\.4/);
+    assert.match(result.note, /other captures, settings or versions may differ/);
+  }
+});
+
+test("TShark rejects unverified profiles, options and query shapes", () => {
+  const reference = { ...snapshot, cli: "tshark", referenceVersion: "4.6.4" };
+  for (const change of [
+    { referenceVersion: undefined }, { referenceVersion: "4.6" }, { referenceVersion: "4.6.5" },
+    { output: "csv" }, { time: "r" }, { appliedFilter: "" },
+    { appliedFilter: "dns.flags.rcode == 3 " }, { appliedFilter: "dns.flags.rcode == 0" },
+    { columns: ["frame.number", "dns.qry.name"] }, { columns: ["dns.qry.name"] },
+    { columns: [...snapshot.columns, "http.request.method"] },
+    { availableFields: ["frame.number"] }, { scope: "filtered-log" },
+    { complete: false }, { layout: "summary" }, { shell: "powershell" },
+  ]) {
+    const result = buildPacketCommand({ ...reference, ...change });
+    assert.equal(result.ok, false, JSON.stringify(change));
+    assert.equal("command" in result, false);
+    assert.equal("argv" in result, false);
   }
 });
 

@@ -285,8 +285,11 @@ impl<'f> Dissection<'f> {
                 && !packet
                 && !time_fields::needed(f)
         });
-        let use_flows = if o.two_pass || lazy_filter.is_some() {
+        let use_flows = if lazy_filter.is_some() {
             output_flows
+        } else if o.two_pass {
+            // Without Lazy, a filter alone can need the first pass's TCP or echo answers.
+            output_flows || filter.is_some_and(|f| f.needs().flows)
         } else {
             filter.is_some() || needs_flows(o) || o.text_summary()
         };

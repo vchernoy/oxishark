@@ -26,6 +26,7 @@ mod hart;
 pub mod hierarchy;
 mod http;
 pub mod info;
+pub mod investigation_report;
 pub mod iostat;
 mod ipdefrag;
 pub mod lengths;

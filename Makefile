@@ -100,6 +100,7 @@ oracle:
 	python3 tools/oracle/lz4_input.py
 	python3 tools/oracle/first_dns.py
 	python3 tools/oracle/readme_examples.py
+	python3 tools/oracle/packet_command.py
 	python3 tools/agents/check.py
 	python3 tools/agents/packets.py
 	python3 tools/oracle/dns_hierarchy.py
@@ -133,6 +134,7 @@ oracle:
 	@# Lost, late, repeated and tiny segments inside TLS records (#819, #820, #823), generated.
 	python3 tools/oracle/tls_segments.py
 	@# tcp.reassembled_in on earlier segments with -2 (#89).
+	python3 -m unittest discover -s tools/oracle -p 'test_tcp_reassembled_in.py'
 	python3 tools/oracle/tcp_reassembled_in.py
 	@# Protocol detection (#32): HTTP and DNS where tshark picks them by heuristics and conversation, on
 	@# ports of other dissectors and free ones, with and without reassembly (the two seeds of the corpus).

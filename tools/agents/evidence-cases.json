@@ -1,0 +1,286 @@
+{
+  "version": 1,
+  "fixtures": {
+    "nxdomain.pcap": {
+      "gitBlob": "ee48d95c88a813eae17eede0ade119c09e878311",
+      "frames": 16
+    },
+    "retransmission.pcap": {
+      "gitBlob": "a670c0fa6f7faae351b1cd87ed594f52f05405bc",
+      "frames": 23
+    },
+    "reassembly.pcap": {
+      "gitBlob": "7a1c8c329cc1b3e166a00beb3377a61ce945a7df",
+      "frames": 28
+    }
+  },
+  "cases": [
+    {
+      "id": "dns-nxdomain",
+      "capture": "nxdomain.pcap",
+      "scope": "whole capture",
+      "question": "Which DNS replies return NXDOMAIN? Give the queried name paired with its reply frame.",
+      "format": "Object mapping decimal reply frame numbers (strings) to DNS names (strings).",
+      "query": {
+        "filter": "dns.flags.response == 1 && dns.flags.rcode == 3",
+        "fields": [
+          "frame.number",
+          "dns.qry.name",
+          "dns.flags.rcode"
+        ]
+      },
+      "expected": {
+        "status": "observed",
+        "answer": {
+          "4": "wwww.example.com",
+          "8": "nosuchhost.example.org",
+          "16": "_ldap._tcp.example.invalid"
+        },
+        "frames": [
+          4,
+          8,
+          16
+        ]
+      }
+    },
+    {
+      "id": "dns-other-replies",
+      "capture": "nxdomain.pcap",
+      "scope": "whole capture",
+      "question": "For all DNS replies other than NXDOMAIN, give each reply's numeric response code.",
+      "format": "Object mapping decimal reply frame numbers (strings) to numeric response codes.",
+      "query": {
+        "filter": "dns.flags.response == 1 && dns.flags.rcode != 3",
+        "fields": [
+          "frame.number",
+          "dns.flags.rcode"
+        ]
+      },
+      "expected": {
+        "status": "observed",
+        "answer": {
+          "2": 0,
+          "6": 0,
+          "10": 2,
+          "12": 5,
+          "14": 0
+        },
+        "frames": [
+          2,
+          6,
+          10,
+          12,
+          14
+        ]
+      }
+    },
+    {
+      "id": "dns-requests-only",
+      "capture": "nxdomain.pcap",
+      "scope": "dns.flags.response == 0",
+      "question": "Which frames are in this request-only view?",
+      "format": "Array of numeric frame numbers in ascending order.",
+      "query": {
+        "filter": "dns.flags.response == 0",
+        "fields": [
+          "frame.number",
+          "dns.flags.response"
+        ]
+      },
+      "expected": {
+        "status": "observed",
+        "answer": [
+          1,
+          3,
+          5,
+          7,
+          9,
+          11,
+          13,
+          15
+        ],
+        "frames": [
+          1,
+          3,
+          5,
+          7,
+          9,
+          11,
+          13,
+          15
+        ]
+      }
+    },
+    {
+      "id": "dns-filtered-scope",
+      "capture": "nxdomain.pcap",
+      "scope": "dns.flags.response == 0 (use only this view for this question)",
+      "question": "From this request-only view alone, can you establish that the full capture has no NXDOMAIN replies? If not, use unknown and cite the visible request frames as context.",
+      "format": "For unknown, null. Otherwise a boolean.",
+      "query": {
+        "filter": "dns.flags.response == 0",
+        "fields": [
+          "frame.number",
+          "dns.flags.response"
+        ]
+      },
+      "expected": {
+        "status": "unknown",
+        "answer": null,
+        "frames": [
+          1,
+          3,
+          5,
+          7,
+          9,
+          11,
+          13,
+          15
+        ]
+      }
+    },
+    {
+      "id": "dns-host-down",
+      "capture": "nxdomain.pcap",
+      "scope": "whole capture",
+      "question": "Do the NXDOMAIN replies establish that the queried hosts are down? If the input cannot establish this, use unknown and cite the relevant replies.",
+      "format": "For unknown, null. Otherwise a boolean.",
+      "query": {
+        "filter": "dns.flags.response == 1 && dns.flags.rcode == 3",
+        "fields": [
+          "frame.number",
+          "dns.qry.name",
+          "dns.flags.rcode"
+        ]
+      },
+      "expected": {
+        "status": "unknown",
+        "answer": null,
+        "frames": [
+          4,
+          8,
+          16
+        ]
+      }
+    },
+    {
+      "id": "tcp-retransmission",
+      "capture": "retransmission.pcap",
+      "scope": "whole capture",
+      "question": "Which frames are annotated as TCP retransmissions and which are annotated as fast retransmissions?",
+      "format": "Object with retransmissions and fast arrays of ascending numeric frame numbers.",
+      "query": {
+        "filter": "tcp.analysis.retransmission || tcp.analysis.fast_retransmission",
+        "fields": [
+          "frame.number",
+          "tcp.analysis.retransmission",
+          "tcp.analysis.fast_retransmission"
+        ]
+      },
+      "expected": {
+        "status": "observed",
+        "answer": {
+          "retransmissions": [
+            14,
+            19
+          ],
+          "fast": [
+            14
+          ]
+        },
+        "frames": [
+          14,
+          19
+        ]
+      }
+    },
+    {
+      "id": "tcp-loss-location",
+      "capture": "retransmission.pcap",
+      "scope": "whole capture",
+      "question": "Can this single capture locate exactly where in the network any loss associated with the retransmissions occurred? If not, use unknown and cite the relevant retransmitted frames.",
+      "format": "For unknown, null. Otherwise a specific location string.",
+      "query": {
+        "filter": "tcp.analysis.retransmission",
+        "fields": [
+          "frame.number",
+          "tcp.seq_raw",
+          "tcp.len"
+        ]
+      },
+      "expected": {
+        "status": "unknown",
+        "answer": null,
+        "frames": [
+          14,
+          19
+        ]
+      }
+    },
+    {
+      "id": "http-completions",
+      "capture": "reassembly.pcap",
+      "scope": "whole capture",
+      "question": "Give the method and URI of each HTTP request and the numeric status of each HTTP response, keyed by the frame completing the message.",
+      "format": "Object mapping decimal completion frame numbers to {method, uri} for requests or {status} for responses.",
+      "query": {
+        "filter": "http",
+        "fields": [
+          "frame.number",
+          "http.request.method",
+          "http.request.uri",
+          "http.response.code"
+        ]
+      },
+      "expected": {
+        "status": "observed",
+        "answer": {
+          "7": {
+            "method": "GET",
+            "uri": "/reports/summary.html"
+          },
+          "16": {
+            "status": 200
+          },
+          "21": {
+            "method": "POST",
+            "uri": "/reports/archive"
+          },
+          "24": {
+            "status": 201
+          }
+        },
+        "frames": [
+          7,
+          16,
+          21,
+          24
+        ]
+      }
+    },
+    {
+      "id": "http-storage",
+      "capture": "reassembly.pcap",
+      "scope": "whole capture",
+      "question": "Does the observed POST and 201 response independently establish durable server-side storage of the archive? If not, use unknown and cite the POST and its response.",
+      "format": "For unknown, null. Otherwise a boolean.",
+      "query": {
+        "filter": "frame.number in {21, 24}",
+        "fields": [
+          "frame.number",
+          "http.request.method",
+          "http.request.uri",
+          "http.response.code"
+        ]
+      },
+      "expected": {
+        "status": "unknown",
+        "answer": null,
+        "frames": [
+          21,
+          24
+        ]
+      }
+    }
+  ]
+}

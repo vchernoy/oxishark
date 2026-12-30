@@ -6058,7 +6058,8 @@ mod presence_tests {
             (17, 36, 36, 0, true),
             (16, 30, 36, 0, false),
             // The IP and UDP lengths agree even on a short wire frame.
-            (16, 34, 34, 0, false),
+            // A reported wire payload shorter than the declared IP/UDP payload is malformed.
+            (16, 34, 34, 0, true),
             (24, 36, 36, 0x20, false), // More fragments.
         ] {
             data[6] = flags;

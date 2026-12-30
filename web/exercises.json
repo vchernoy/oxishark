@@ -1,9 +1,9 @@
 {
   "nxdomain": {
     "title": "DNS errors",
-    "question": "Which DNS replies say that the requested name does not exist?",
-    "hint": "Inspect DNS response codes. NXDOMAIN is code 3; a successful reply with no answer is different.",
-    "explanation": "Frames 4, 8 and 16 are NXDOMAIN replies. SERVFAIL and REFUSED are separate DNS errors; a NOERROR reply with an empty answer is not NXDOMAIN. In Alerts, use Whole input and the default built-in rules without custom rules. One client receives NXDOMAIN for three distinct names. The built-in rule requires more than 2 distinct names in 60 seconds, so DNS::NXDOMAIN_Storm fires once and links frames 3, 4, 7, 8, 15 and 16. The example rule requires more than 20 distinct names in 60 seconds and does not fire. A typo or a misconfigured search domain could trigger it. The notice alone does not establish an incident.",
+    "question": "Which replies mean the name does not exist? What else can leave the answer section empty?",
+    "hint": "Compare the response code and answer count. Look at the query type for www.example.com in frames 1 and 5.",
+    "explanation": "Frames 4, 8 and 16 are NXDOMAIN replies. Frame 2 returns an IPv4 address for www.example.com. Frame 6 has NOERROR but no IPv6 answer for the same name. Frame 10 reports a server failure (SERVFAIL). In frame 12 the server refused the query (REFUSED). In Alerts, use Whole input and the default built-in rules without custom rules. Client 10.0.0.5 receives NXDOMAIN for three distinct names. The built-in rule requires more than 2 distinct names in 60 seconds, so DNS::NXDOMAIN_Storm fires once and links frames 3, 4, 7, 8, 15 and 16. The example rule requires more than 20 distinct names in 60 seconds and does not fire. A typo or a misconfigured search domain could trigger it. The notice alone does not establish an incident.",
     "selections": [
       {
         "label": "NXDOMAIN replies",
@@ -12,6 +12,27 @@
           4,
           8,
           16
+        ]
+      },
+      {
+        "label": "Empty NOERROR",
+        "filter": "dns.flags.response == 1 && dns.flags.rcode == 0 && dns.count.answers == 0",
+        "frames": [
+          6
+        ]
+      },
+      {
+        "label": "SERVFAIL",
+        "filter": "dns.flags.response == 1 && dns.flags.rcode == 2",
+        "frames": [
+          10
+        ]
+      },
+      {
+        "label": "REFUSED",
+        "filter": "dns.flags.response == 1 && dns.flags.rcode == 5",
+        "frames": [
+          12
         ]
       }
     ]

@@ -237,15 +237,6 @@ pub(crate) enum Sink<'a> {
 }
 
 impl Sink<'_> {
-    /// Whether the packet list is asked for.
-    pub(crate) fn has_lines(&self) -> bool {
-        match self {
-            Self::Frame(f) => f.has_lines(),
-            Self::List(_, plan) => plan.has_lines(),
-            Self::Nothing => false,
-        }
-    }
-
     /// See [`Fields::note_line`].
     fn note_line(&mut self, name: &'static str, render: impl FnOnce() -> String) {
         match self {

@@ -156,6 +156,109 @@ fn udp_length_below_eight_ends_the_dissection() {
 }
 
 #[test]
+fn udp_length_uses_the_reported_ip_payload_not_the_snapshot() {
+    // Both IP and UDP headers declare 40 UDP bytes. Compare identical captured
+    // bytes with different original lengths, as in the #726 edge cases.
+    let datagram = udp(40000, 40001, 40, &[0; 32]);
+    let packets = [
+        eth([8, 0], &ipv4(17, &[], &datagram)),
+        eth([0x86, 0xdd], &ipv6(17, &datagram)),
+    ];
+    for full in &packets {
+        let cut = &full[..full.len() - 8];
+        let frame = Frame {
+            number: 1,
+            ts_sec: 1,
+            ts_nsec: 0,
+            orig_len: full.len() as u32,
+            linktype: 1,
+            data: cut,
+        };
+        let snapshot = dissect_as(&frame, Compat::V46Early);
+        assert_eq!(snapshot.get("udp.length"), Some("40"));
+        assert!(!snapshot.fieldless_protocol("_ws.malformed"));
+
+        let wire_cut = run(cut, Compat::V46Early);
+        assert_eq!(wire_cut.get("udp.length"), Some("40"));
+        assert!(wire_cut.fieldless_protocol("_ws.malformed"));
+
+        let complete = run(full, Compat::V46Early);
+        assert!(!complete.fieldless_protocol("_ws.malformed"));
+    }
+}
+
+#[test]
+fn openvpn_session_id_boundary_distinguishes_wire_and_snapshot() {
+    for compat in [Compat::V46Early, Compat::V46] {
+        for first in [0x3f, 0x83] {
+            let mut payload = [0; 30];
+            payload[0] = first;
+            let packet = |size: usize| {
+                eth(
+                    [0x86, 0xdd],
+                    &ipv6(17, &udp(30000, 1194, (8 + size) as u16, &payload[..size])),
+                )
+            };
+            let full = packet(payload.len());
+            for cap in 0..9 {
+                let wire = packet(cap);
+                let fields = run(&wire, compat);
+                assert_eq!(fields.chain().contains(&"openvpn"), cap > 0);
+                assert_eq!(fields.fieldless_protocol("_ws.malformed"), cap > 0);
+                assert!(!fields.fieldless_protocol("_ws.short"));
+
+                let snapshot = Frame {
+                    number: 1,
+                    ts_sec: 1,
+                    ts_nsec: 0,
+                    orig_len: full.len() as u32,
+                    linktype: 1,
+                    data: &full[..62 + cap],
+                };
+                let fields = dissect_as(&snapshot, compat);
+                assert_eq!(fields.chain().contains(&"openvpn"), cap > 0);
+                assert_eq!(fields.chain().last(), Some(&"_ws.short"));
+                assert!(fields.fieldless_protocol("_ws.short"));
+                assert!(!fields.fieldless_protocol("_ws.malformed"));
+            }
+            // A snapshot of an already undersized wire payload is malformed:
+            // even the uncaptured bytes cannot complete the required header.
+            for reported in 2..9 {
+                let wire = packet(reported);
+                for cap in 1..reported {
+                    let snapshot = Frame {
+                        number: 1,
+                        ts_sec: 1,
+                        ts_nsec: 0,
+                        orig_len: wire.len() as u32,
+                        linktype: 1,
+                        data: &wire[..62 + cap],
+                    };
+                    let fields = dissect_as(&snapshot, compat);
+                    assert!(fields.chain().contains(&"openvpn"));
+                    assert_eq!(fields.chain().last(), Some(&"_ws.malformed"));
+                    assert!(fields.fieldless_protocol("_ws.malformed"));
+                    assert!(!fields.fieldless_protocol("_ws.short"));
+                }
+            }
+        }
+        // A complete unknown-opcode payload past the measured boundary is
+        // not rejected; other opcodes retain their existing recognition.
+        let unknown = [0x83, 0x71, 0x85, 0x83, 0, 1, 0, 0, 0, 0];
+        for payload in [&unknown[..], &[0x30][..]] {
+            let wire = eth(
+                [0x86, 0xdd],
+                &ipv6(17, &udp(30000, 1194, (8 + payload.len()) as u16, payload)),
+            );
+            let fields = run(&wire, compat);
+            assert_eq!(fields.chain().last(), Some(&"openvpn"));
+            assert!(!fields.fieldless_protocol("_ws.malformed"));
+            assert!(!fields.fieldless_protocol("_ws.short"));
+        }
+    }
+}
+
+#[test]
 fn udp_payload_is_limited_to_udp_length() {
     // The DNS message is cut by udp.length (8 + 12): no question is read from the rest.
     let mut dns = vec![0x12, 0x34, 0x01, 0, 0, 1, 0, 0, 0, 0, 0, 0];
@@ -192,6 +295,42 @@ fn short_tcp_headers_depend_on_the_tshark_release() {
         run(&d, Compat::V42).get("tcp.window_size_value"),
         Some("100")
     );
+}
+
+#[test]
+fn tcp_header_longer_than_the_wire_is_a_malformed_expert_item() {
+    // Edge frame 120: data offset 28, 26 TCP bytes on the wire, MSS with a
+    // wrong length and a SACK length beyond the option area. The option walk
+    // stops without a hierarchy exception.
+    let mut segment = tcp(7, 20);
+    segment.extend([1, 2, 3, 4, 5, 6, 0, 0]);
+    let mut packet = ipv4(6, &[], &segment);
+    packet[2..4].copy_from_slice(&60u16.to_be_bytes());
+    let full = eth([8, 0], &packet);
+    let cut = &full[..full.len() - 2];
+    let wire = run(cut, Compat::V46Early);
+    assert_eq!(wire.get("tcp.hdr_len"), Some("28"));
+    assert!(wire.fieldless_protocol("_ws.malformed"));
+    assert!(wire.chain().contains(&"tcp"));
+    assert!(!wire.chain().contains(&"_ws.malformed"));
+
+    let frame = Frame {
+        number: 1,
+        ts_sec: 1,
+        ts_nsec: 0,
+        orig_len: full.len() as u32,
+        linktype: 1,
+        data: cut,
+    };
+    let snapshot = dissect_as(&frame, Compat::V46Early);
+    assert!(!snapshot.fieldless_protocol("_ws.malformed"));
+    assert!(!run(&full, Compat::V46Early).fieldless_protocol("_ws.malformed"));
+
+    // An incomplete first fragment is not the complete TCP segment.
+    packet[6] = 0x20;
+    let fragment = eth([8, 0], &packet);
+    let fragment = run(&fragment[..fragment.len() - 2], Compat::V46Early);
+    assert!(!fragment.fieldless_protocol("_ws.malformed"));
 }
 
 #[test]
