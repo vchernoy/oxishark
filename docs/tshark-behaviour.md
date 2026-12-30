@@ -360,6 +360,38 @@ to a segment whose length is known; **[4.6]** to every segment that is not quote
 a relative `tcp.seq` there. A header quoted in an IPv4 error shows `tcp.seq` raw and has no `tcp.seq_raw`. A header length
 field below 20 ends the dissection after `tcp.hdr_len`: stream and sequence number only.
 
+**The scaled window** (#1241; 4.2.2, 4.4.19 and 4.6.10; `WINDOW_CASES` in `tools/corpus/gen_tcp_cases.py`). `tcp.window_size` is
+there whenever `tcp.window_size_value` is: 16 bytes of the header captured and a header length of at least 20, also in a header
+quoted in an ICMP or ICMPv6 error. It is what the Info column prints as `Win=`:
+- A segment with SYN shows the window as sent. Any other one shows it shifted by the window scale of its sender, at most 14
+  (an option of 15 or 255 counts as 14).
+- When a SYN-ACK arrives and one of the two sides has not offered a scale, neither side is scaled. With only the SYN or only the
+  SYN-ACK in the capture, the side that is known is scaled and the other is not; a conversation seen from the middle is not.
+- A repeated SYN or SYN-ACK with the option replaces the scale, one without it keeps the old one.
+- The option also counts in a segment that is not a SYN, from the next segment of that direction on. One in front of an
+  option that throws counts, one behind it does not.
+- **[4.2, 4.4]** a segment whose length is not known (an IP fragment, a header length beyond the segment, a header quoted in
+  an ICMP error) shows the window as sent; **[4.6]** scales it as well.
+
+**The times of the conversation** (#1241, the same releases). `tcp.time_relative` is the time since the first segment of the
+conversation, `tcp.time_delta` the time since the one before it in the file, whichever direction; both are 0.000000000 on the first
+one and negative when the capture goes back in time.
+- They need the 20 fixed bytes of the header captured and a header length of at least 20. They are read before the options,
+  so an option that throws does not hide them.
+- A segment that shows no times still moves the clock if it has a stream number: a header cut behind the window, a header length
+  below 20, a header quoted in an ICMP error (that one shows times as well).
+- A new conversation on the same ports starts again at 0.
+- `tcp.relative_sequence_numbers`, `tcp.analyze_sequence_numbers`, `tcp.desegment_tcp_streams` and a display filter change
+  nothing. `tcp.calculate_timestamps` and `tcp.default_window_scaling`, which do in tshark, are not supported here.
+
+Known gaps: a segment in a reassembled IP datagram has none of the three (it has no conversation analysis at all, see
+"TCP over fragmented datagrams" below), and the segment behind it counts from the one before the datagram. Times beyond the
+year 2262 do not fit. Whether a SACK option shorter than 10 bytes throws depends on the ACK number, for which tshark takes the
+relative one (with `tcp.relative_sequence_numbers:TRUE`) and oxishark the one in the header, because it reads the options before
+it knows the conversation: a window scale behind such an option can count in one and not in the other. A SYN quoted in an ICMP
+error with its options cut off by the end of the quote can leave another scale for the segments that follow (not worked out;
+7 of 202,999 random segments, most of them broken on purpose). `-2` refuses the three fields, as it does `tcp.stream`.
+
 **When the analysis is shown.** The analysis runs before the options are read but is shown after them, so a TCP option
 that throws hides it, and the payload dissectors (HTTP, DNS) as well. What throws is described under the TCP options in
 the rules above: options cut by the end of the capture throw only with the right length for fixed-length kinds (MSS 4,

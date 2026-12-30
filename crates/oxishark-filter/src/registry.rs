@@ -4557,6 +4557,21 @@ static FIELDS: &[FieldDef] = &[
         source: Source::Direct("tcp.nxtseq"),
     },
     FieldDef {
+        name: "tcp.window_size",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("tcp.window_size"),
+    },
+    FieldDef {
+        name: "tcp.time_relative",
+        ty: FieldType::Time,
+        source: Source::Direct("tcp.time_relative"),
+    },
+    FieldDef {
+        name: "tcp.time_delta",
+        ty: FieldType::Time,
+        source: Source::Direct("tcp.time_delta"),
+    },
+    FieldDef {
         name: "tcp.analysis.acks_frame",
         ty: FieldType::Uint(32),
         source: Source::Direct("tcp.analysis.acks_frame"),

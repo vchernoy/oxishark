@@ -2,7 +2,8 @@
 //! flags and the bounds of the table. The oracle (`make oracle`, `--mode flows`) checks the same
 //! rules against real tshark on large generated captures.
 
-use oxishark_core::{Compat, Flows, Frame, Limits, Prefs};
+use oxishark_core::dissect::FieldPlan;
+use oxishark_core::{Compat, Fields, Flows, Frame, Limits, Prefs};
 
 const SYN: u8 = 0x02;
 const ACK: u8 = 0x10;
@@ -41,6 +42,12 @@ impl Seg {
         self
     }
 
+    /// With a window scale option.
+    fn shift(mut self, shift: u8) -> Self {
+        self.options = vec![3, 3, shift, 1];
+        self
+    }
+
     fn bytes(&self) -> Vec<u8> {
         let hl = 20 + self.options.len();
         let mut tcp = Vec::new();
@@ -70,18 +77,27 @@ const S: (u8, u16) = (2, 5001);
 
 /// The values of `names` for each segment, "" where the field is absent.
 fn run(prefs: Prefs, compat: Compat, segs: &[(u64, Seg)], names: &[&str]) -> Vec<Vec<String>> {
-    let mut flows = Flows::new(prefs, Limits::default());
-    segs.iter()
+    let frames: Vec<_> = segs.iter().map(|(t, s)| (*t, s.bytes())).collect();
+    run_frames(Flows::new(prefs, Limits::default()), compat, &frames, names)
+}
+
+fn run_frames(
+    mut flows: Flows,
+    compat: Compat,
+    frames: &[(u64, Vec<u8>)],
+    names: &[&str],
+) -> Vec<Vec<String>> {
+    frames
+        .iter()
         .enumerate()
-        .map(|(i, (t, s))| {
-            let data = s.bytes();
+        .map(|(i, (t, data))| {
             let fr = Frame {
                 number: i as u64 + 1,
                 ts_sec: 1000 + t / 1000,
                 ts_nsec: u32::try_from(t % 1000).unwrap_or(0) * 1_000_000,
                 orig_len: data.len() as u32,
                 linktype: 1,
-                data: &data,
+                data,
             };
             let f = flows.dissect(&fr, compat);
             names
@@ -320,6 +336,207 @@ fn a_fin_is_one_byte_of_sequence_space() {
         &["tcp.seq", "tcp.nxtseq"],
     );
     assert_eq!(r[3], ["1", "2"]);
+}
+
+/// The windows of `segs`, each sent as 1000.
+fn windows(compat: Compat, segs: Vec<Seg>) -> Vec<String> {
+    let segs: Vec<_> = segs.into_iter().map(|s| (0, s)).collect();
+    let rows = run(Prefs::default(), compat, &segs, &["tcp.window_size"]);
+    rows.into_iter().flatten().collect()
+}
+
+#[test]
+fn the_window_is_scaled_behind_a_handshake_that_offers_it_on_both_sides() {
+    let syn = || Seg::new(C, S, 100, 0, SYN, 0);
+    let syn_ack = || Seg::new(S, C, 500, 101, SYN | ACK, 0);
+    let c = || Seg::new(C, S, 101, 501, ACK, 0);
+    let s = || Seg::new(S, C, 501, 101, ACK, 0);
+    for compat in [Compat::V42, Compat::V44, Compat::V46] {
+        let both = vec![syn().shift(3), syn_ack().shift(7), c(), s()];
+        assert_eq!(windows(compat, both), ["1000", "1000", "8000", "128000"]);
+        for one in [
+            vec![syn().shift(3), syn_ack(), c(), s()],
+            vec![syn(), syn_ack().shift(7), c(), s()],
+        ] {
+            assert_eq!(windows(compat, one), ["1000"; 4]);
+        }
+        // RFC 7323: a shift above 14 counts as 14.
+        let far = vec![syn().shift(15), syn_ack().shift(0), c(), s()];
+        assert_eq!(windows(compat, far), ["1000", "1000", "16384000", "1000"]);
+        // Half of the handshake is missing: only the side that is known is scaled.
+        let half = vec![syn_ack().shift(7), c(), s()];
+        assert_eq!(windows(compat, half), ["1000", "1000", "128000"]);
+        // Anywhere else the option counts from the next segment of its direction on.
+        let late = vec![c().shift(2), s(), c().shift(3), c()];
+        assert_eq!(windows(compat, late), ["1000", "1000", "4000", "8000"]);
+    }
+}
+
+#[test]
+fn a_segment_of_unknown_length_shows_the_window_as_sent_up_to_4_4() {
+    let mut segs = handshake();
+    segs[0].1 = Seg::new(C, S, 100, 0, SYN, 0).shift(3);
+    segs[1].1 = Seg::new(S, C, 500, 101, SYN | ACK, 0).shift(7);
+    let mut frames: Vec<_> = segs.iter().map(|(t, s)| (*t, s.bytes())).collect();
+    let whole = frames[2].clone();
+    // A header of 36 bytes in a datagram that ends behind 20 of them.
+    frames[2].1[14 + 20 + 12] = 9 << 4;
+    frames.push(whole);
+    for (compat, window) in [
+        (Compat::V42, "1000"),
+        (Compat::V44, "1000"),
+        (Compat::V46, "8000"),
+    ] {
+        let flows = Flows::new(Prefs::default(), Limits::default());
+        let rows = run_frames(flows, compat, &frames, &["tcp.window_size", "tcp.nxtseq"]);
+        assert_eq!(rows[2], [window, ""], "{compat:?}");
+        assert_eq!(rows[3], ["8000", "1"], "{compat:?}");
+    }
+}
+
+/// Puts the IPv4 packet of `frame` into an ICMP error from 10.0.0.2 to 10.0.0.1.
+fn quoted(frame: &[u8]) -> Vec<u8> {
+    let (ethernet, packet) = frame.split_at(14);
+    let mut error = ethernet.to_vec();
+    let total = (28 + packet.len()) as u8;
+    error.extend([0x45, 0, 0, total, 0, 1, 0, 0, 64, 1, 0, 0]);
+    error.extend([10, 0, 0, 2, 10, 0, 0, 1, 3, 1, 0, 0, 0, 0, 0, 0]);
+    error.extend(packet);
+    error
+}
+
+#[test]
+fn the_times_count_from_the_first_and_the_previous_segment_of_the_conversation() {
+    let mut segs = handshake();
+    segs.push((5, Seg::new((1, 40001), S, 1, 0, SYN, 0))); // another conversation
+    segs.push((15, Seg::new(S, C, 501, 101, ACK, 0))); // back in time
+    segs.push((2015, Seg::new(S, C, 501, 101, ACK, 0)));
+    segs.push((2020, Seg::new(C, S, 9000, 0, SYN, 0))); // a new one on the same ports
+    segs.push((2021, Seg::new(S, C, 501, 9001, ACK, 0)));
+    let names = ["tcp.stream", "tcp.time_relative", "tcp.time_delta"];
+    for compat in [Compat::V42, Compat::V46] {
+        let rows = run(Prefs::default(), compat, &segs, &names);
+        assert_eq!(rows[0], ["0", "0.000000000", "0.000000000"]);
+        assert_eq!(rows[1], ["0", "0.010000000", "0.010000000"]);
+        assert_eq!(rows[2], ["0", "0.020000000", "0.010000000"]);
+        assert_eq!(rows[3], ["1", "0.000000000", "0.000000000"]);
+        assert_eq!(rows[4], ["0", "0.015000000", "-0.005000000"]);
+        assert_eq!(rows[5], ["0", "2.015000000", "2.000000000"]);
+        assert_eq!(rows[6], ["2", "0.000000000", "0.000000000"]);
+        assert_eq!(rows[7], ["2", "0.001000000", "0.001000000"]);
+    }
+}
+
+#[test]
+fn a_segment_without_times_moves_the_clock_of_its_conversation() {
+    let ack = |cut: usize, words: u8| {
+        let mut data = Seg::new(C, S, 101, 501, ACK, 0).bytes();
+        data[14 + 20 + 12] = words << 4;
+        data.truncate(14 + 20 + cut);
+        data
+    };
+    let names = ["tcp.window_size", "tcp.time_relative", "tcp.time_delta"];
+    let none = ["", "", ""];
+    // A header length below 20, a header cut behind the window, one cut in front of it.
+    for (compat, first, shown, started) in [
+        (Compat::V42, ack(20, 4), none, true),
+        (Compat::V46, ack(20, 4), none, true),
+        (Compat::V42, ack(16, 5), ["1000", "", ""], true),
+        (Compat::V46, ack(19, 5), ["1000", "", ""], true),
+        (Compat::V42, ack(14, 5), none, false),
+        (Compat::V46, ack(14, 5), none, true),
+    ] {
+        let flows = Flows::new(Prefs::default(), Limits::default());
+        let frames = [(10, first), (17, ack(20, 5))];
+        let rows = run_frames(flows, compat, &frames, &names);
+        assert_eq!(rows[0], shown);
+        let since = if started {
+            "0.007000000"
+        } else {
+            "0.000000000"
+        };
+        assert_eq!(rows[1], ["1000", since, since]);
+    }
+}
+
+#[test]
+fn a_header_quoted_in_an_icmp_error_has_a_window_and_times() {
+    let mut segs = handshake();
+    segs[0].1 = Seg::new(C, S, 100, 0, SYN, 0).shift(3);
+    segs[1].1 = Seg::new(S, C, 500, 101, SYN | ACK, 0).shift(7);
+    let mut frames: Vec<_> = segs.iter().map(|(t, s)| (*t, s.bytes())).collect();
+    frames.push((25, quoted(&frames[2].1)));
+    frames.push((29, frames[2].1.clone()));
+    let names = ["tcp.window_size", "tcp.time_relative", "tcp.time_delta"];
+    for (compat, window) in [(Compat::V42, "1000"), (Compat::V46, "8000")] {
+        let flows = Flows::new(Prefs::default(), Limits::default());
+        let rows = run_frames(flows, compat, &frames, &names);
+        assert_eq!(rows[3], [window, "0.025000000", "0.005000000"]);
+        assert_eq!(rows[4], ["8000", "0.029000000", "0.004000000"]);
+    }
+}
+
+/// Statistics and the summary of a frame read any field but these, and each is a text per segment.
+#[test]
+fn the_window_and_the_times_are_only_rendered_for_a_reader() {
+    let data = Seg::new(C, S, 1, 1, ACK, 0).bytes();
+    let frame = Frame {
+        number: 1,
+        ts_sec: 1,
+        ts_nsec: 0,
+        orig_len: data.len() as u32,
+        linktype: 1,
+        data: &data,
+    };
+    let names = ["tcp.window_size", "tcp.time_relative", "tcp.time_delta"];
+    let shown = |plan: FieldPlan, taps: bool| {
+        let mut f = Fields::default();
+        plan.extract(&frame, Compat::V46, &mut f, taps);
+        let mut flows = Flows::new(Prefs::default(), Limits::default());
+        let note = flows.annotate(&frame, &f);
+        note.expect("a TCP segment").apply(&mut f);
+        assert!(f.get("tcp.window_size_value").is_some());
+        names.map(|n| f.get(n).is_some())
+    };
+    let reader = |name: &'static str| FieldPlan::new([name].into_iter());
+    let bare = FieldPlan::with_protocols([].into_iter(), ["tcp"].into_iter());
+    for taps in [false, true] {
+        assert_eq!(shown(FieldPlan::default(), taps), [true; 3]);
+        assert_eq!(shown(FieldPlan::for_summary(), taps), [false; 3]);
+        let unread = FieldPlan::all_but_unread([FieldPlan::for_summary(), reader("tcp.len")]);
+        assert_eq!(shown(unread, taps), [false; 3]);
+        for asks in names.map(reader).into_iter().chain([bare.clone()]) {
+            let plan = FieldPlan::all_but_unread([reader("tcp.len"), asks]);
+            assert_eq!(shown(plan, taps), [true; 3]);
+        }
+    }
+}
+
+#[test]
+fn a_forgotten_conversation_starts_a_new_clock_and_loses_the_scale() {
+    let limits = Limits {
+        max_flows: 1,
+        ..Limits::default()
+    };
+    let ack = || Seg::new(C, S, 101, 501, ACK, 0).bytes();
+    let frames = [
+        (0, Seg::new(C, S, 100, 0, SYN, 0).shift(3).bytes()),
+        (1, ack()),
+        (2, Seg::new((1, 40001), S, 1, 0, SYN, 0).bytes()),
+        (9, ack()),
+        (10, ack()),
+    ];
+    let names = ["tcp.window_size", "tcp.time_relative", "tcp.time_delta"];
+    let run = |limits| {
+        let flows = Flows::new(Prefs::default(), limits);
+        run_frames(flows, Compat::V46, &frames, &names)
+    };
+    let (kept, forgotten) = (run(Limits::default()), run(limits));
+    assert_eq!(kept[1], ["8000", "0.001000000", "0.001000000"]);
+    assert_eq!(kept[3], ["8000", "0.009000000", "0.008000000"]);
+    assert_eq!(forgotten[1], kept[1]);
+    assert_eq!(forgotten[3], ["1000", "0.000000000", "0.000000000"]);
+    assert_eq!(forgotten[4], ["1000", "0.001000000", "0.001000000"]);
 }
 
 #[test]

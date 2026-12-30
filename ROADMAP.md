@@ -55,8 +55,8 @@ offline use and incomplete input.
 - **Protocol detection** ([#32](../../issues/32)): which application protocol takes a TCP or UDP payload (port ownership,
   heuristics, bound conversations), including HART-IP on 5094, AllJoyn on 9955 and the payload-dependent ports 500 and 199.
 
-- **TCP conversations** ([#31](../../issues/31)): `tcp.stream` numbering, relative `tcp.seq`/`tcp.ack`/`tcp.nxtseq`
-  and the `tcp.analysis.*` fields (retransmission, fast and spurious retransmission, out-of-order, lost segment,
+- **TCP conversations** ([#31](../../issues/31)): `tcp.stream` numbering, relative `tcp.seq`/`tcp.ack`/`tcp.nxtseq`,
+  the scaled `tcp.window_size`, `tcp.time_relative`/`tcp.time_delta` and the `tcp.analysis.*` fields (retransmission, fast and spurious retransmission, out-of-order, lost segment,
   duplicate ACK, zero window, window update/full, keep-alive, reused ports, RTT, bytes in flight, partial and
   ambiguous ACK on 4.6). 100% on the generated conversation corpus (`flows_seed*.pcap`, an option scan) against tshark
   4.2.2 and 4.6.10 (`compare --mode flows`); `-o tcp.analyze_sequence_numbers` and `-o tcp.relative_sequence_numbers`

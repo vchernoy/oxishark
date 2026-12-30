@@ -142,7 +142,13 @@ pub struct FieldPlan(
     bool,
     /// Keep taps enabled without promoting a narrow statistics plan to all fields.
     bool,
+    /// Leave out the fields of [`ON_REQUEST`], which nothing reads, although the plan keeps the rest.
+    bool,
 );
+
+/// What a conversation adds to nearly every TCP segment and neither a statistic nor the summary of a
+/// frame reads: their texts are only made for an output or a filter that has one of them.
+const ON_REQUEST: [&str; 3] = ["tcp.window_size", "tcp.time_relative", "tcp.time_delta"];
 
 /// What a [`FieldPlan`] leaves out although it keeps everything else.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -233,7 +239,13 @@ impl FieldPlan {
             NameTable::new(names.chain(internal)),
             NameTable::new(protocols),
         );
-        Self(Some(Arc::new(selection)), Unread::Nothing, false, false)
+        Self(
+            Some(Arc::new(selection)),
+            Unread::Nothing,
+            false,
+            false,
+            false,
+        )
     }
 
     /// Keeps what either plan keeps.
@@ -300,7 +312,7 @@ impl FieldPlan {
     /// same result.
     #[must_use]
     pub fn certificates_later() -> Self {
-        Self(None, Unread::Later, false, false)
+        Self(None, Unread::Later, false, false, false)
     }
 
     /// Whether a field of TLS is kept.
@@ -308,20 +320,32 @@ impl FieldPlan {
         self.unread() != Unread::Tls
     }
 
-    /// The plan that keeps every field but those of certificates (see
-    /// [`depends_on_certificates`]), which take longer to read than all the rest of a handshake.
+    /// Whether the plan keeps a field of [`ON_REQUEST`].
+    pub(crate) fn wants_on_request(&self) -> bool {
+        !self.4 && ON_REQUEST.iter().any(|name| self.wants(name))
+    }
+
+    /// The plan for the summary of a frame. It keeps every field but those of certificates (see
+    /// [`depends_on_certificates`]), which take longer to read than all the rest of a handshake, and
+    /// the scaled window and the times of a TCP segment.
     #[must_use]
-    pub fn without_certificates() -> Self {
-        Self(None, Unread::Certificates, false, false)
+    pub fn for_summary() -> Self {
+        Self(None, Unread::Certificates, false, false, true)
     }
 
     /// The plan that keeps every field, those of TLS only when one of `readers` keeps any, and those
-    /// of certificates only when one of them does. For what reads other fields than the plans say,
-    /// but none of TLS (statistics do).
+    /// of certificates only when one of them does; the scaled window and the times of a TCP segment
+    /// likewise. For what reads other fields than the plans say, but none of these (statistics do).
     #[must_use]
     pub fn all_but_unread(readers: impl IntoIterator<Item = Self>) -> Self {
-        let unread = readers.into_iter().map(|plan| plan.unread()).min();
-        Self(None, unread.unwrap_or(Unread::Tls), false, false)
+        let (unread, asked) =
+            readers
+                .into_iter()
+                .fold((Unread::Tls, false), |(unread, asked), plan| {
+                    let asked = asked || plan.wants_on_request();
+                    (unread.min(plan.unread()), asked)
+                });
+        Self(None, unread, false, false, !asked)
     }
 
     /// The same plan for a run that prints the packet list ([`crate::info`]).
@@ -348,8 +372,10 @@ impl FieldPlan {
     /// Whether both are the same plan object (or keep everything).
     fn same(&self, other: &Self) -> bool {
         match (&self.0, &other.0) {
-            (None, None) => self.1 == other.1 && self.2 == other.2 && self.3 == other.3,
-            (Some(a), Some(b)) => Arc::ptr_eq(a, b) && self.2 == other.2 && self.3 == other.3,
+            (None, None) => {
+                (self.1, self.2, self.3, self.4) == (other.1, other.2, other.3, other.4)
+            }
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b) && (self.2, self.3) == (other.2, other.3),
             _ => false,
         }
     }
@@ -448,7 +474,7 @@ impl FieldPlan {
         });
         // The plan stays in the buffer from frame to frame.
         if collect_stats && !self.2 && !self.3 {
-            fields.8 = Self(None, Unread::Nothing, false, false);
+            fields.8 = Self(None, Unread::Nothing, false, false, self.4);
         } else if !fields.8.same(self) {
             fields.8 = self.clone();
         }
@@ -496,7 +522,7 @@ pub struct Fields(
 #[derive(Debug, Clone, Copy, Default)]
 #[allow(clippy::struct_excessive_bools)]
 pub(crate) struct ListHint {
-    /// The shift that turns the window field into the window.
+    /// The shift that turns the window field into the window, 0 for a SYN.
     pub(crate) scale: u8,
     /// The flags AE, CWR and ECE are a counter (accurate ECN).
     pub(crate) counts_ce: bool,
@@ -1060,6 +1086,11 @@ impl Fields {
     /// See [`FieldPlan::wants_tls`].
     pub(crate) fn wants_tls(&self) -> bool {
         self.8.wants_tls()
+    }
+
+    /// See [`FieldPlan::wants_on_request`].
+    pub(crate) fn wants_on_request(&self) -> bool {
+        self.8.wants_on_request()
     }
 
     /// Notes a text for the packet list among the fields, when the plan is for one. No field has a
@@ -5070,6 +5101,9 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
     }
     if let Some(v) = be16(d, 18) {
         f.set("tcp.urgent_pointer", v);
+        if let Some(sg) = f.2.as_deref_mut() {
+            sg.timed = true;
+        }
     }
     let Some(hl) = hl else {
         mark_end(f);

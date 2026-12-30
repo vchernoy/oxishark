@@ -2024,6 +2024,44 @@ fn udp_conversation_fields_survive_a_display_filter() {
     assert_eq!(out, "2\t0\t0.010000000\n");
 }
 
+/// The scaled window and the times of a TCP conversation count the frames the filter rejects, and a
+/// statistic next to them does not take them away (it leaves them out when nothing asks for them).
+#[test]
+fn tcp_windows_and_times_survive_a_display_filter() {
+    let small = include_bytes!("../../../corpus/loopback/http_small.pcapng");
+    let back = include_bytes!("../../../corpus/synthetic/tcp_back_ooo.pcap");
+    let fields = ["frame.number", "tcp.window_size", "tcp.time_relative"];
+    let cases: [(&[u8], &str, &str); 2] = [
+        (
+            small,
+            "tcp.window_size > 65535 && tcp.time_delta > 0.0001",
+            "6\t65536\t0.002638929\t0.002558739\n",
+        ),
+        (
+            back,
+            "tcp.time_delta < 0",
+            "5\t65535\t0.090000000\t-0.010000000\n",
+        ),
+    ];
+    for (data, filter, want) in cases {
+        let mut args = vec!["-r", "-", "-T", "fields", "-Y", filter];
+        for name in fields.iter().chain(&["tcp.time_delta"]) {
+            args.extend(["-e", name]);
+        }
+        let (code, out, err) = run(&args, data);
+        assert_eq!(code, Some(0), "{err}");
+        assert_eq!(out, want);
+        args.extend(["-z", "io,phs"]);
+        let (code, out, err) = run(&args, data);
+        assert_eq!(code, Some(0), "{err}");
+        assert!(out.starts_with(want), "{out}");
+        let count = format!("io,stat,0,{filter}");
+        let (code, table, err) = run(&["-r", "-", "-q", "-z", &count], data);
+        assert_eq!(code, Some(0), "{err}");
+        assert!(table.contains("|      1 |"), "{table}");
+    }
+}
+
 #[test]
 fn red_hat_records_are_recognised_in_a_file_and_not_on_a_pipe() {
     // Two records with eight extra bytes after each header; the magic is that of plain pcap.
