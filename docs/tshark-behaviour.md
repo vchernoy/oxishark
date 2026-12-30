@@ -11,8 +11,8 @@ TCP option 21; like 4.6 for `ip.dst` with truncated options and a DNS record run
 UDP ports (853, 3702, 5678, 8472, 30511). Its command line is that of 4.6 (`field#N`, blanks and empty names in `-e`, escaping in
 `-T fields`), but a truncated capture still exits with 2, not 14.
 The boundaries are known only at the versions that were run (4.0.17, 4.2.2, 4.2.6, 4.4.19, 4.6.x); `Compat::parse` maps 4.3 to 4.5 to `V44`.
-`V46Early` differs from `V46` in exactly two rules: an error inside an error and TCP option 21 (4.6.10
-fixed both, see below). So the thresholds in `make oracle` are the same for both versions: on each,
+`V46Early` differs from `V46` in exactly three rules: an error inside an error, TCP option 21 and a note over TCP option bytes
+that are not there (4.6.10 changed all three, see below). So the thresholds in `make oracle` are the same for both versions: on each,
 oxishark is compared with the tshark it imitates. The default version is 4.6, because 4.6 is what CI and
 current distributions have. Each version difference is recorded below with a **[4.2]** / **[4.6]** mark;
 a rule without a mark is the same on both. 4.2.2, 4.6.4 and 4.6.10 were checked against the oracle.
@@ -360,12 +360,46 @@ to a segment whose length is known; **[4.6]** to every segment that is not quote
 a relative `tcp.seq` there. A header quoted in an IPv4 error shows `tcp.seq` raw and has no `tcp.seq_raw`. A header length
 field below 20 ends the dissection after `tcp.hdr_len`: stream and sequence number only.
 
+**The scaled window** (#1241; 4.2.2, 4.4.19, 4.6.4 and 4.6.10; `WINDOW_CASES` in `tools/corpus/gen_tcp_cases.py`). `tcp.window_size` is
+there whenever `tcp.window_size_value` is: 16 bytes of the header captured and a header length of at least 20, also in a header
+quoted in an ICMP or ICMPv6 error. It is what the Info column prints as `Win=`:
+- A segment with SYN shows the window as sent. Any other one shows it shifted by the window scale of its sender, at most 14
+  (an option of 15 or 255 counts as 14).
+- When a SYN-ACK arrives and one of the two sides has not offered a scale, neither side is scaled. With only the SYN or only the
+  SYN-ACK in the capture, the side that is known is scaled and the other is not; a conversation seen from the middle is not.
+- A repeated SYN or SYN-ACK with the option replaces the scale, one without it keeps the old one.
+- The option also counts in a segment that is not a SYN, from the next segment of that direction on. One in front of an
+  option that throws counts, one behind it does not.
+- **[4.2, 4.4]** a segment whose length is not known (an IP fragment, a header length beyond the segment, a header quoted in
+  an ICMP error) shows the window as sent; **[4.6]** scales it as well.
+
+**The times of the conversation** (#1241, the same releases). `tcp.time_relative` is the time since the first segment of the
+conversation, `tcp.time_delta` the time since the one before it in the file, whichever direction; both are 0.000000000 on the first
+one and negative when the capture goes back in time.
+- They need the 20 fixed bytes of the header captured and a header length of at least 20. They are read before the options,
+  so an option that throws does not hide them.
+- A segment that shows no times still moves the clock if it has a stream number: a header cut behind the window, a header length
+  below 20, a header quoted in an ICMP error (that one shows times as well).
+- A new conversation on the same ports starts again at 0.
+- `tcp.relative_sequence_numbers`, `tcp.analyze_sequence_numbers`, `tcp.desegment_tcp_streams` and a display filter change
+  nothing. `tcp.calculate_timestamps` and `tcp.default_window_scaling`, which do in tshark, are not supported here.
+
+Known gaps: a segment in a reassembled IP datagram has none of the three (it has no conversation analysis at all, see
+"TCP over fragmented datagrams" below), and the segment behind it counts from the one before the datagram. Times beyond the
+year 2262 do not fit. Whether a SACK option shorter than 10 bytes throws depends on the ACK number, for which tshark takes the
+relative one (with `tcp.relative_sequence_numbers:TRUE`) and oxishark the one in the header, because it reads the options before
+it knows the conversation: a window scale behind such an option can count in one and not in the other. A SYN quoted in an ICMP
+error with its options cut off by the end of the quote can leave another scale for the segments that follow (not worked out;
+7 of 202,999 random segments, most of them broken on purpose). `-2` refuses the three fields, as it does `tcp.stream`.
+
 **When the analysis is shown.** The analysis runs before the options are read but is shown after them, so a TCP option
 that throws hides it, and the payload dissectors (HTTP, DNS) as well. What throws is described under the TCP options in
 the rules above: options cut by the end of the capture throw only with the right length for fixed-length kinds (MSS 4,
-window scale 3, SACK permitted 2, timestamps 10, MPTCP 18...), non-zero padding after the end-of-options byte throws when
-the capture ends before the declared header, kinds 21 and 30 always throw, and Riverbed's kind 78 with length 16 throws
-only after the analysis (the analysis is shown, the payload is not dissected). `tcp.analysis.*` fields exist only if the
+window scale 3, SACK permitted 2, timestamps 10, MPTCP 18...), non-zero padding after the end-of-options byte and an option
+that reaches past the declared header throw when the capture or the segment ends before that header (**[4.2, 4.4, 4.6.0-4.6.9]**,
+probed on 4.2.2, 4.4.19 and 4.6.4 with 17,490 option areas; 4.6.10 goes on with the analysis), kinds 21 and 30 always throw, and Riverbed's kind 78 with length 16 throws
+only after the analysis (the analysis is shown, the payload is not dissected). In a header quoted in an ICMP error an option
+of kind 5, 21 or 30 with a length that would throw does not: the options and the payload behind it are read. `tcp.analysis.*` fields exist only if the
 analysis created a result for the segment; `initial_rtt` only then.
 **[4.6]** the analysis runs only if the window field is captured (16 bytes of TCP).
 
@@ -1527,8 +1561,11 @@ compares `tshark -z io,stat,...` with oxishark byte for byte).
   **oxishark never crashes**: it prints the table 4.2.2 prints when it survives (and exits 0). Whether to imitate the exit status was decided
   against: a status that depends on a random event cannot be matched, and scripts that read the table need the table.
 - **Rows.** `ceil(duration / interval)` rows. A frame goes to row `time / interval` counted from the first frame; one that falls
-  on the last boundary (or beyond) is not counted at all (`io,stat,0` counts everything). The *current* row only moves forward: a
-  frame stamped before it (a capture out of time order) is counted in the current row. The duration is the largest relative time.
+  on the last boundary (or beyond) is not counted at all (`io,stat,0` counts everything). Every column
+  has a *current* row that only moves forward: a frame stamped before it (a capture out of time order) is counted in the
+  current row, and only the frames that the filter of the column accepts move it (#1282). A frame stamped before the first
+  frame takes the time of the last frame that any column counted. Up to 4.4 that time is one for all `io,stat` of a run;
+  here every one has its own, as on 4.6 (not modelled). The duration is the largest relative time.
 - **Frames.** Every frame of the capture counts, whatever `-Y` says (tshark ignores it), `-c` limits it. A column is `Frames and bytes`,
   with an empty filter or a display filter; the bytes are `frame.len`. Commas split the columns (4.6 keeps `{a,b}` together).
 - **Layout.** The table is drawn between `=` lines whose width follows the widest of: the interval label, the
@@ -1766,6 +1803,15 @@ selects frames 918–945 and 994–1041 with `-nr- -Y _ws.short -Tfields -eframe
 These destination-unreachable messages have a complete eight-byte ICMP or ICMPv6 header.
 The snapshot contains 0–27 bytes of the quoted IPv4/UDP packet or 0–47 bytes of
 the quoted IPv6/UDP packet. Run `python3 tools/oracle/icmp.py` to compare both ranges.
+
+## Unreassembled data in display filters (#1281)
+
+`-Y _ws.unreassembled` selects the packets with data that goes on in another one which is not put together: the first
+fragment of a datagram with `-o ip.defragment:FALSE` or `-o ipv6.defragment:FALSE`, and a DNS or HTTP message cut by the
+end of a segment with `-o tcp.desegment_tcp_streams:FALSE`. In `web/examples/reassembly.pcap` the latter gives frames 4,
+5, 9 and 18 on 4.2.2, 4.4.19 and 4.6.10; without the option there is none. The filter oracle compares six captures. The
+frames are those whose last node in `-z io,phs` is `_ws.unreassembled`, so what is missing there is missing here: a TLS
+record cut by a segment, and protocols that are only named by their port.
 
 ## Malformed expert items in display filters (#726)
 
@@ -3020,6 +3066,15 @@ udp.len 8 with nothing captured is `_ws.short`; with nothing reported `_ws.malfo
 `llmnr`, `ssdp`, ...) is scanned from the binary by `tools/oracle/scan_protocols.py`, which writes
 `crates/oxishark-core/src/protoports.rs` (per version bits 4.2, 4.4, 4.6). The lower port is tried
 first; an unnamed claimed port ends the search. `ssh` with 4 or fewer reported bytes is malformed.
+
+**Cut payloads of these protocols (#1286).** Swept on 4.2.2, 4.4.19 and 4.6.10 with every protocol of the tables, eight payloads
+of 100 bytes and 14 cuts (34,384 frames). A UDP payload of which nothing was captured is `udp:_ws.short`, whatever the port.
+Some protocols read their whole payload, so any cut of it puts `_ws.short` behind the name: over TCP `ssh`, `rtsp`, `rsync`,
+`memcache`, `discard` and `chargen`, over UDP `who`, `bfd_echo`, `discard`, `chargen` and, from 4.4 on, `syslog`. TCP with
+nothing captured of the payload is `tcp`. `echo`, `daytime`, `time`, `rpc`, `gopher`, `pop`, `nntp`, `nbss`, `lpd`, `socks`,
+`irc`, `vnc` and `resp` never got an exception. What the others read depends on the payload; oxishark shows their bare name
+(#891). **[4.6]** a cut `rsync` payload in a first fragment has no exception with TCP reassembly on (not modelled).
+See `ports()` in `tools/oracle/hierarchy.py`.
 
 **IP protocols** with their own name: igmp 2, igrp 9, dccp 33, xtp 36, rsvp 46/134, dsr 48, esp 50,
 swipe 53, nhrp 54, mipv6 62/135, clnp 80, vines_frp 83, eigrp 88, ospf 89, ax25 93, etherip 97,

@@ -1,5 +1,6 @@
 *|P|Short Frame|_ws.short
 *|P|Malformed Packet|_ws.malformed
+*|P|Unreassembled Fragmented Packet|_ws.unreassembled
 *|P|Address Resolution Protocol|arp
 *|F|Hardware type|arp.hw.type|FT_UINT16|arp|BASE_DEC|0x0|
 *|F|Protocol type|arp.proto.type|FT_UINT16|arp|BASE_HEX|0x0|
@@ -881,6 +882,7 @@
 *|F|Syn|tcp.flags.syn|FT_BOOLEAN|tcp|12|0x2|
 *|F|Fin|tcp.flags.fin|FT_BOOLEAN|tcp|12|0x1|
 *|F|Window|tcp.window_size_value|FT_UINT16|tcp|BASE_DEC|0x0|The window size value from the TCP header
+*|F|Calculated window size|tcp.window_size|FT_UINT32|tcp|BASE_DEC|0x0|The scaled window size (if scaling has been used)
 *|F|Checksum|tcp.checksum|FT_UINT16|tcp|BASE_HEX|0x0|Details at: https://www.wireshark.org/docs/wsug_html_chunked/ChAdvChecksums.html
 *|F|TCP Analysis Flags|tcp.analysis.flags|FT_NONE|tcp||0x0|This frame has some of the TCP analysis flags set
 *|F|Duplicate ACK|tcp.analysis.duplicate_ack|FT_NONE|tcp||0x0|This is a duplicate ACK
@@ -904,6 +906,8 @@
 *|F|MSS Value|tcp.options.mss_val|FT_UINT16|tcp|BASE_DEC|0x0|
 *|F|Shift count|tcp.options.wscale.shift|FT_UINT8|tcp|BASE_DEC|0x0|Logarithmically encoded power of 2 scale factor
 *|F|Timestamp value|tcp.options.timestamp.tsval|FT_UINT32|tcp|BASE_DEC|0x0|Value of sending machine's timestamp clock
+*|F|Time since first frame in this TCP stream|tcp.time_relative|FT_RELATIVE_TIME|tcp||0x0|Time relative to first frame in this TCP stream
+*|F|Time since previous frame in this TCP stream|tcp.time_delta|FT_RELATIVE_TIME|tcp||0x0|Time delta from previous frame in this TCP stream
 *|F|This frame is a (suspected) retransmission|tcp.analysis.retransmission|FT_NONE|tcp||0x0|
 *|F|This frame is a (suspected) fast retransmission|tcp.analysis.fast_retransmission|FT_NONE|tcp||0x0|
 *|F|This frame is a (suspected) spurious retransmission|tcp.analysis.spurious_retransmission|FT_NONE|tcp||0x0|

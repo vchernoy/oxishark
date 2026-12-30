@@ -37,7 +37,7 @@ pub enum Compat {
     #[default]
     V46,
     /// tshark 4.6.0 to 4.6.9 (what Ubuntu 26.04 ships, and so what CI installs): as `V46`, except
-    /// that two 4.2 behaviours survive until 4.6.10 (see `docs/tshark-behaviour.md`).
+    /// that three 4.2 behaviours survive until 4.6.10 (see `docs/tshark-behaviour.md`).
     V46Early,
 }
 
@@ -142,7 +142,13 @@ pub struct FieldPlan(
     bool,
     /// Keep taps enabled without promoting a narrow statistics plan to all fields.
     bool,
+    /// The fields of [`ON_REQUEST`] are left out: nothing reads them.
+    bool,
 );
+
+/// What a conversation adds to nearly every TCP segment and neither a statistic nor the summary of a
+/// frame reads: their texts are only made for an output or a filter that has one of them.
+const ON_REQUEST: [&str; 3] = ["tcp.window_size", "tcp.time_relative", "tcp.time_delta"];
 
 /// What a [`FieldPlan`] leaves out although it keeps everything else.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -233,7 +239,16 @@ impl FieldPlan {
             NameTable::new(names.chain(internal)),
             NameTable::new(protocols),
         );
-        Self(Some(Arc::new(selection)), Unread::Nothing, false, false)
+        let asked = ON_REQUEST
+            .iter()
+            .any(|name| selection.keeps(name_hash(name), name));
+        Self(
+            Some(Arc::new(selection)),
+            Unread::Nothing,
+            false,
+            false,
+            !asked,
+        )
     }
 
     /// Keeps what either plan keeps.
@@ -300,7 +315,7 @@ impl FieldPlan {
     /// same result.
     #[must_use]
     pub fn certificates_later() -> Self {
-        Self(None, Unread::Later, false, false)
+        Self(None, Unread::Later, false, false, false)
     }
 
     /// Whether a field of TLS is kept.
@@ -308,20 +323,32 @@ impl FieldPlan {
         self.unread() != Unread::Tls
     }
 
-    /// The plan that keeps every field but those of certificates (see
-    /// [`depends_on_certificates`]), which take longer to read than all the rest of a handshake.
+    /// Whether the plan keeps a field of [`ON_REQUEST`].
+    pub(crate) fn wants_on_request(&self) -> bool {
+        !self.4
+    }
+
+    /// The plan for the summary of a frame. It keeps every field but those of certificates (see
+    /// [`depends_on_certificates`]), which take longer to read than all the rest of a handshake, and
+    /// the scaled window and the times of a TCP segment.
     #[must_use]
-    pub fn without_certificates() -> Self {
-        Self(None, Unread::Certificates, false, false)
+    pub fn for_summary() -> Self {
+        Self(None, Unread::Certificates, false, false, true)
     }
 
     /// The plan that keeps every field, those of TLS only when one of `readers` keeps any, and those
-    /// of certificates only when one of them does. For what reads other fields than the plans say,
-    /// but none of TLS (statistics do).
+    /// of certificates only when one of them does; the scaled window and the times of a TCP segment
+    /// likewise. For what reads other fields than the plans say, but none of these (statistics do).
     #[must_use]
     pub fn all_but_unread(readers: impl IntoIterator<Item = Self>) -> Self {
-        let unread = readers.into_iter().map(|plan| plan.unread()).min();
-        Self(None, unread.unwrap_or(Unread::Tls), false, false)
+        let (unread, asked) =
+            readers
+                .into_iter()
+                .fold((Unread::Tls, false), |(unread, asked), plan| {
+                    let asked = asked || plan.wants_on_request();
+                    (unread.min(plan.unread()), asked)
+                });
+        Self(None, unread, false, false, !asked)
     }
 
     /// The same plan for a run that prints the packet list ([`crate::info`]).
@@ -348,8 +375,10 @@ impl FieldPlan {
     /// Whether both are the same plan object (or keep everything).
     fn same(&self, other: &Self) -> bool {
         match (&self.0, &other.0) {
-            (None, None) => self.1 == other.1 && self.2 == other.2 && self.3 == other.3,
-            (Some(a), Some(b)) => Arc::ptr_eq(a, b) && self.2 == other.2 && self.3 == other.3,
+            (None, None) => {
+                (self.1, self.2, self.3, self.4) == (other.1, other.2, other.3, other.4)
+            }
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b) && (self.2, self.3) == (other.2, other.3),
             _ => false,
         }
     }
@@ -448,7 +477,7 @@ impl FieldPlan {
         });
         // The plan stays in the buffer from frame to frame.
         if collect_stats && !self.2 && !self.3 {
-            fields.8 = Self(None, Unread::Nothing, false, false);
+            fields.8 = Self(None, Unread::Nothing, false, false, self.4);
         } else if !fields.8.same(self) {
             fields.8 = self.clone();
         }
@@ -496,7 +525,7 @@ pub struct Fields(
 #[derive(Debug, Clone, Copy, Default)]
 #[allow(clippy::struct_excessive_bools)]
 pub(crate) struct ListHint {
-    /// The shift that turns the window field into the window.
+    /// The shift that turns the window field into the window, 0 for a SYN.
     pub(crate) scale: u8,
     /// The flags AE, CWR and ECE are a counter (accurate ECN).
     pub(crate) counts_ce: bool,
@@ -1060,6 +1089,11 @@ impl Fields {
     /// See [`FieldPlan::wants_tls`].
     pub(crate) fn wants_tls(&self) -> bool {
         self.8.wants_tls()
+    }
+
+    /// See [`FieldPlan::wants_on_request`].
+    pub(crate) fn wants_on_request(&self) -> bool {
+        self.8.wants_on_request()
     }
 
     /// Notes a text for the packet list among the fields, when the plan is for one. No field has a
@@ -4578,7 +4612,11 @@ fn udp_app(payload: &[u8], reported: usize, cut: bool, (src, dst): (u16, u16), f
                     f.compat(),
                 ) {
                     Some("openvpn") => openvpn_udp(payload, reported, f),
-                    Some(name) => f.proto(name),
+                    Some(name) => {
+                        let all = crate::protoports::reads_all(name, false, f.compat());
+                        let need = if all { reported } else { 1 };
+                        f.layer(name, (payload.len(), reported), 1, need);
+                    }
                     None => f.udp_data(payload.len(), reported),
                 };
             }
@@ -4851,6 +4889,9 @@ fn tcp_options(d: &[u8], hl: usize, f: &mut Fields) -> OptionWalk {
     let mut sack = Sack::default();
     let declared = hl - 20;
     let mut eol = false;
+    // A note over bytes that are not there throws before 4.6.10.
+    let notes_throw = f.compat() != Compat::V46;
+    let quoted = f.2.as_deref().is_some_and(|sg| sg.in_error);
     // Reading a byte that the header declares but the capture does not hold throws.
     while pos < declared {
         let Some(&kind) = opts.get(pos) else {
@@ -4859,7 +4900,7 @@ fn tcp_options(d: &[u8], hl: usize, f: &mut Fields) -> OptionWalk {
         if eol && kind != 0 {
             // "Non-zero header padding" is noted over the whole rest of the options: a capture
             // that ends before them throws.
-            if opts.len() < declared {
+            if notes_throw && opts.len() < declared {
                 return OptionWalk::Cut;
             }
             break;
@@ -4886,7 +4927,7 @@ fn tcp_options(d: &[u8], hl: usize, f: &mut Fields) -> OptionWalk {
                 if pos + olen > declared {
                     // Noted over the rest of the options except the two bytes read: a capture
                     // that ends before that throws.
-                    if opts.len() + 2 < declared {
+                    if notes_throw && opts.len() + 2 < declared {
                         return OptionWalk::Cut;
                     }
                     break;
@@ -4910,7 +4951,8 @@ fn tcp_options(d: &[u8], hl: usize, f: &mut Fields) -> OptionWalk {
                 } else {
                     option_throws(kind, olen, opt, f.compat())
                 };
-                if threw {
+                // (in a header quoted in an ICMP error only the end of the capture stops it)
+                if threw && (cut || !quoted) {
                     return if cut {
                         OptionWalk::Cut
                     } else {
@@ -5070,6 +5112,9 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
     }
     if let Some(v) = be16(d, 18) {
         f.set("tcp.urgent_pointer", v);
+        if let Some(sg) = f.2.as_deref_mut() {
+            sg.timed = true;
+        }
     }
     let Some(hl) = hl else {
         mark_end(f);
@@ -5241,6 +5286,10 @@ fn tcp_app(
                     // Observed: the SSH dissector wants more than four bytes.
                     if name == "ssh" && rep <= 4 {
                         f.exception(false);
+                    } else if payload.len() < rep
+                        && crate::protoports::reads_all(name, true, f.compat())
+                    {
+                        f.exception(true);
                     }
                 }
                 // (one byte of two or three is `data` all the same)

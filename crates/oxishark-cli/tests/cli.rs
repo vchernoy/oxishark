@@ -697,7 +697,8 @@ fn shell_completion() {
             "dhcp",
             "dhcpv6",
             "_ws.malformed",
-            "_ws.short"
+            "_ws.short",
+            "_ws.unreassembled"
         ]
     );
     let (code, _, err) = run(&args, &sample_pcap());
@@ -1962,6 +1963,23 @@ fn follow_tcp_standalone() {
     }
 }
 
+/// Data whose rest is in another segment (#1281): nothing when the segments are put together.
+#[test]
+fn the_filter_for_unreassembled_data_finds_the_messages_that_a_segment_cuts() {
+    let data = include_bytes!("../../../web/examples/reassembly.pcap");
+    let args = ["-r", "-", "-Y", "_ws.unreassembled", "-T", "fields", "-e"];
+    let off = ["-o", "tcp.desegment_tcp_streams:FALSE"];
+    for compat in ["4.2", "4.4", "4.6"] {
+        let whole = [&args[..], &["frame.number"]].concat();
+        assert_eq!(run_as(compat, &whole, data).1, "");
+        let (code, out, _) = run_as(compat, &[&off[..], &whole].concat(), data);
+        assert_eq!((code, out.as_str()), (Some(0), "4\n5\n9\n18\n"));
+        // A test for filters only, like `_ws.short`.
+        let (code, _, err) = run_as(compat, &[&args[..], &["_ws.unreassembled"]].concat(), data);
+        assert_eq!(code, Some(1), "{err}");
+    }
+}
+
 #[test]
 fn follow_tcp_retransmissions_print_once() {
     let data = include_bytes!("../../../web/examples/retransmission.pcap");
@@ -2022,6 +2040,44 @@ fn udp_conversation_fields_survive_a_display_filter() {
     let (code, out, err) = run(&args, data);
     assert_eq!(code, Some(0), "{err}");
     assert_eq!(out, "2\t0\t0.010000000\n");
+}
+
+/// The scaled window and the times of a TCP conversation count the frames the filter rejects, and a
+/// statistic next to them does not take them away (it leaves them out when nothing asks for them).
+#[test]
+fn tcp_windows_and_times_survive_a_display_filter() {
+    let small = include_bytes!("../../../corpus/loopback/http_small.pcapng");
+    let back = include_bytes!("../../../corpus/synthetic/tcp_back_ooo.pcap");
+    let fields = ["frame.number", "tcp.window_size", "tcp.time_relative"];
+    let cases: [(&[u8], &str, &str); 2] = [
+        (
+            small,
+            "tcp.window_size > 65535 && tcp.time_delta > 0.0001",
+            "6\t65536\t0.002638929\t0.002558739\n",
+        ),
+        (
+            back,
+            "tcp.time_delta < 0",
+            "5\t65535\t0.090000000\t-0.010000000\n",
+        ),
+    ];
+    for (data, filter, want) in cases {
+        let mut args = vec!["-r", "-", "-T", "fields", "-Y", filter];
+        for name in fields.iter().chain(&["tcp.time_delta"]) {
+            args.extend(["-e", name]);
+        }
+        let (code, out, err) = run(&args, data);
+        assert_eq!(code, Some(0), "{err}");
+        assert_eq!(out, want);
+        args.extend(["-z", "io,phs"]);
+        let (code, out, err) = run(&args, data);
+        assert_eq!(code, Some(0), "{err}");
+        assert!(out.starts_with(want), "{out}");
+        let count = format!("io,stat,0,{filter}");
+        let (code, table, err) = run(&["-r", "-", "-q", "-z", &count], data);
+        assert_eq!(code, Some(0), "{err}");
+        assert!(table.contains("|      1 |"), "{table}");
+    }
 }
 
 #[test]

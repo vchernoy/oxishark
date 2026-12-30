@@ -6,7 +6,7 @@ Every case is a conversation of its own, and every frame gets its own table
 releases in `OBSERVED` (docs/tshark-behaviour.md, "The chain of single frames"): there every table
 has to be the same. On other releases the differing frames are only reported.
 
-Issues #650, #658, #659, #1276.
+Issues #650, #658, #659, #1276, #1286.
 """
 
 import itertools
@@ -180,6 +180,35 @@ def cuts():
             frame = ethernet(ip(v6, 1, 2, 58 if v6 else 1, message))
             for cut in {8, min(size - 1, wire), wire}:
                 yield f"icmp type {kind} size {wire} cut {cut}", frame, len(frame) - wire + cut
+
+
+def ports():
+    """A cut payload of a protocol that only its port names (#1286)."""
+    line, port = b"SSH-2.0-x a line of text\r\n", 41000
+    for protocol, numbers in (
+        (6, (7, 9, 13, 19, 22, 37, 70, 110, 119, 554, 873, 6379, 11211)),
+        (17, (7, 9, 13, 19, 37, 69, 111, 161, 389, 500, 513, 514, 1701, 3784, 3785, 5060, 5351)),
+    ):
+        for number, payload in itertools.product(numbers, (bytes(24), line, b"\xff" * 24)):
+            port += 1
+            if protocol == 6:
+                content = tcp(port, number, 1, 1, 0x18, payload)
+            else:
+                content = struct.pack(">HHHH", port, number, 8 + len(payload), 0) + payload
+            # Where the payload matters, only one without any byte captured is the same.
+            whole_read = number in (9, 19) + (
+                (22, 554, 873, 11211) if protocol == 6 else (514, 3785)
+            )
+            # (4.6.10 shows a cut rsync in a first fragment without the exception)
+            for flags in (0, 0x2000)[: 1 if number == 873 else 2]:
+                frame = ethernet(ip(False, 1, 2, protocol, content, flags=flags))
+                for cut in (0, 1, 5, 23, len(payload)) if whole_read else (0,):
+                    at = len(frame) - len(payload) + cut
+                    yield f"port {number} over {protocol} cut {cut} flags {flags}", frame, at
+            if whole_read:
+                for size in (len(content), len(content) - 3, len(content) - len(payload)):
+                    quote = ip(False, 1, 2, protocol, content[:size], len(content))
+                    yield whole(f"port {number} over {protocol} quoted {size}", error(False, quote))
 
 
 def tags():
@@ -465,6 +494,7 @@ def main():
     for part in (
         quoted,
         cuts,
+        ports,
         tags,
         fragments,
         conversations,

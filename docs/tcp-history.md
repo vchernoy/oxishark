@@ -92,6 +92,8 @@ packet 8 on.
 |---|---|
 | `tcp.stream` | One conversation gets a second number. Numbers stay unique. |
 | `tcp.seq`, `tcp.ack`, `tcp.nxtseq` | Counted from the first packet after the eviction. |
+| `tcp.time_relative`, `tcp.time_delta` | Counted from the first packet after the eviction, which shows 0. |
+| `tcp.window_size` | As sent: the window scale of the handshake is forgotten. |
 | `tcp.analysis.*` | Missing or different: a retransmission or a lost segment is judged only against what came after. |
 | `tcp.segment*`, `tcp.reassembled.*` | Missing for a message that began before. |
 | `http.*`, `dns.*` over TCP, `tls.*` | Missing for a message that began before. |

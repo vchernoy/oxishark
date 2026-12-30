@@ -45,6 +45,7 @@ Simple Service Discovery Protocol	SSDP	ssdp	T	T	T
 Transmission Control Protocol	TCP	tcp	T	T	T
 Transport Layer Security	TLS	tls	T	T	T
 User Datagram Protocol	UDP	udp	T	T	T
+Unreassembled Fragmented Packet	Unreassembled fragmented packet	_ws.unreassembled	T	T	F
 802.1Q Virtual LAN	VLAN	vlan	T	T	T
 Virtual Router Redundancy Protocol	VRRP	vrrp	T	T	T
 4.2,4.4,4.6|X.509 Authentication Framework	X509AF	x509af	T	T	T
