@@ -324,6 +324,27 @@ def snapshot_cases():
         yield name, data, len(rows), scope, malformed
 
 
+def short_complete_cases():
+    """Exact 4.6.4 exception IDs for complete opcode-7 payloads of 9–37 bytes.
+
+    These selections include the measured 37-byte controls and are from
+    reference output, not predictions by the structural model.
+    """
+    for name, fixture, malformed in (
+        ("artificial", boundary_capture, set(range(19, 38, 2))),
+        ("control layout", control_layout_capture, set()),
+        ("layout selector", layout_selector_capture, {79, 81, 88, 90, 99, 103}),
+        ("layout holdout", layout_holdout_capture, {273, 281}),
+    ):
+        data, rows = fixture()
+        scope = {
+            n
+            for n, (label, cap, wire) in enumerate(rows, 1)
+            if 9 <= cap == wire < 38 and (name != "artificial" or label >> 3 == 7)
+        }
+        yield name, data, len(rows), scope, malformed
+
+
 def compare_layout_holdout(cases, rows):
     """Score the revised candidate on new complete inputs only."""
     matches = mismatches = unknown = boundaries = 0

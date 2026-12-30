@@ -2014,6 +2014,27 @@ three malformed frame selections across the four fixtures, with both
 native evaluators. The Node/Wasm gate checks those same exact frame
 selections in both storage modes with summaries on and off.
 
+The [subsequent 4.6.4 verification](https://github.com/vchernoy/oxishark/actions/runs/52703476744/job/163108678368)
+reports the same fixture digests and complete short-wire controls. In the
+48 complete opcode-7 datagrams with 9–37 payload bytes, the reference
+selects 18 malformed and zero short; the other 30 select neither. Exact
+IDs are pinned in `short_complete_cases()`: ten artificial rows
+(19–37 odd), six selector rows (79, 81, 88, 90, 99, 103), two independent
+holdout rows (273, 281) and no control-layout rows. The prior native
+binary (CI artifact 18221880106, checkout `f209e180cbda`) missed all 18.
+
+The limited complete-wire extension identifies the missing count at nine
+payload bytes, the plain count whose four-byte ACK elements would extend
+past the reported length at lengths 10–36, and the measured alternate
+prefix cuts through 32 payload bytes. All 48 observations fit this
+candidate; the original 256 full and 92 snapshot gates are unchanged.
+Complete 37-byte controls remain unchanged; alternate-prefix lengths
+33–36, short reported snapshots, other opcodes/profiles and later reads
+are not inferred from this evidence. No authentication or field layout
+claim is made. The 4.6.4 oracle compares exact scoped IDs with both native
+evaluators; Node/Wasm checks the same IDs in all four scan modes.
+
+
 ## Display filters (`-Y`, tshark 4.2.2, found by `tools/oracle/filters.py`)
 
 Language and evaluator: `crates/oxishark-filter` (the reference evaluator walks the tree over a fully

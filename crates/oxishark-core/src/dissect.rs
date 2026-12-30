@@ -4566,7 +4566,7 @@ fn udp_app(payload: &[u8], reported: usize, cut: bool, (src, dst): (u16, u16), f
 }
 
 /// The initial opcode/key and session-ID boundary, plus the measured complete
-/// control-reset V2 (7) ACK array and snapshot read-order boundaries (#726).
+/// control-reset V2 (7) complete-wire and snapshot read-order boundaries (#726).
 /// Other opcodes and later reads remain unmodelled; no authentication is verified.
 fn openvpn_udp(payload: &[u8], reported: usize, f: &mut Fields) {
     if f.thrown() {
@@ -4599,16 +4599,21 @@ fn openvpn_udp(payload: &[u8], reported: usize, f: &mut Fields) {
     }
 }
 
+/// Measured alternate prefix, not an authentication or format detector.
+fn openvpn_alternate_prefix(payload: &[u8]) -> bool {
+    byte(payload, 9).is_some_and(|count| count != 0)
+        && payload
+            .get(10..13)
+            .is_some_and(|id| id.iter().filter(|&&b| b != 0).count() >= 2)
+}
+
 /// 4.6.4 observations: the measured alternate prefix selects count offset 37;
 /// otherwise offset 9. The second value is the end of the declared ACK array.
 fn openvpn_ack_bounds(payload: &[u8]) -> Option<(usize, usize)> {
     if payload.len() < 38 {
         return None;
     }
-    let alternate = byte(payload, 9).is_some_and(|count| count != 0)
-        && payload
-            .get(10..13)
-            .is_some_and(|id| id.iter().filter(|&&b| b != 0).count() >= 2);
+    let alternate = openvpn_alternate_prefix(payload);
     let offset = if alternate { 37 } else { 9 };
     let count = byte(payload, offset)?;
     let start = offset + 1;
@@ -4620,6 +4625,19 @@ fn openvpn_ack_bounds(payload: &[u8]) -> Option<(usize, usize)> {
 fn openvpn_ack_exception(payload: &[u8], reported: usize) -> Option<bool> {
     let captured = payload.len();
     if captured == reported {
+        // Complete short-wire controls in the 4.6.4 matrices: a missing
+        // count after the session ID, an overlong plain ACK array, or
+        // the measured alternate-prefix cuts through 32 payload bytes.
+        // Do not infer the unmeasured alternate tail at lengths 33–36;
+        // the measured complete 37-byte controls select neither exception.
+        if (9..37).contains(&captured) {
+            let malformed = match byte(payload, 9) {
+                None => true,
+                Some(_) if openvpn_alternate_prefix(payload) => captured <= 32,
+                Some(count) => 10 + 4 * usize::from(count) > reported,
+            };
+            return malformed.then_some(false);
+        }
         return openvpn_ack_bounds(payload)
             .filter(|&(_, end)| end > reported)
             .map(|_| false);
@@ -5633,6 +5651,55 @@ mod openvpn_tests {
             assert_eq!(f.chain(), &["openvpn"]);
             assert!(!f.fieldless_protocol("_ws.malformed"));
         }
+    }
+
+    #[test]
+    fn measured_short_complete_boundaries() {
+        let mut payload = control();
+        for compat in [Compat::V46Early, Compat::V46] {
+            for length in [9, 10, 11, 12, 14, 16, 20, 24, 26, 28, 30, 32] {
+                let mut f = Fields::scratch(compat);
+                openvpn_udp(&payload[..length], length, &mut f);
+                assert_eq!(f.chain(), &["openvpn", "_ws.malformed"]);
+                assert!(f.fieldless_protocol("_ws.malformed"));
+                assert!(!f.fieldless_protocol("_ws.short"));
+            }
+            let mut plain = payload;
+            plain[12] = 0;
+            let mut f = Fields::scratch(compat);
+            openvpn_udp(&plain[..14], 14, &mut f);
+            assert_eq!(f.chain(), &["openvpn", "_ws.malformed"]);
+
+            plain[9] = 1;
+            for (bytes, length) in [
+                (&plain[..14], 14),
+                (&payload[..33], 33),
+                (&payload[..36], 36),
+                (&payload[..37], 37),
+            ] {
+                let mut f = Fields::scratch(compat);
+                openvpn_udp(bytes, length, &mut f);
+                assert_eq!(f.chain(), &["openvpn"]);
+            }
+
+            let mut f = Fields::scratch(compat);
+            openvpn_udp(&payload[..14], 37, &mut f);
+            assert_eq!(f.chain(), &["openvpn"]);
+        }
+
+        let mut f = Fields::scratch(Compat::V42);
+        openvpn_udp(&payload[..14], 14, &mut f);
+        assert_eq!(f.chain(), &["openvpn"]);
+
+        let mut f = Fields::scratch(Compat::V46);
+        f.16 = Some(14);
+        openvpn_udp(&payload[..14], 14, &mut f);
+        assert_eq!(f.chain(), &["openvpn"]);
+
+        payload[0] = 0x83;
+        let mut f = Fields::scratch(Compat::V46);
+        openvpn_udp(&payload[..14], 14, &mut f);
+        assert_eq!(f.chain(), &["openvpn"]);
     }
 
     #[test]
