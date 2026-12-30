@@ -94,8 +94,7 @@ async function checkClick(page) {
 async function checkExceptionFrames(page, name, limit) {
   const file = join(root, "corpus/synthetic", name);
   if (await page.isVisible("#tab-packets")) await page.click("#tab-packets");
-  await page.setInputFiles("#file", file);
-  await opened(page);
+  await openCapture(page, file);
   for (const id of ["malformed", "short"]) {
     const group = "_ws." + id;
     const frames = cliFrames(file, group);
