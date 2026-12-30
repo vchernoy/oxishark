@@ -1,7 +1,7 @@
 // Portable display profiles (#882). Run from check.mjs against the current Wasm build.
 import assert from "node:assert/strict";
 import { MAX_COLUMNS, TIME_FORMATS } from "../../web/columns.mjs";
-import { encodeProfile, MAX_FILTER_PROFILE_BYTES, MAX_PROFILE_BYTES, stageProfile } from "../../web/profile.mjs";
+import { encodeProfile, makeWatchCustomChecker, MAX_FILTER_PROFILE_BYTES, MAX_PROFILE_BYTES, stageProfile } from "../../web/profile.mjs";
 import { MAX_FILTER, MAX_NAME, MAX_RULES, PALETTE, toWorker } from "../../web/rules.mjs";
 
 // Synthetic metadata: the codec checks exact agreement, not the current release number.
@@ -65,6 +65,7 @@ export function checkProfileCodec() {
   checkFilterProfileCodec(context, text);
   checkWatchRuleSwitchCodec(context, text);
   checkWatchOptionsCodec(context, text);
+  checkWatchCustomCodec(context, text);
 }
 
 
@@ -172,6 +173,7 @@ export function checkProfileSessions(Session, bytes) {
     checkFilterProfileSessions(Session, first, second, ids, source, destination);
     checkWatchRuleSwitchSessions(first, second, source, destination);
     checkWatchOptionsSessions(Session, first, second, source, destination);
+    checkWatchCustomSessions(Session, first, second, source, destination);
   } finally {
     first.free();
     second.free();
@@ -444,4 +446,153 @@ function checkWatchOptionsSessions(Session, first, second, source, destination) 
   } finally {
     parser.free();
   }
+}
+
+const customRules = [
+  'set selected domain from "intel/targets.txt"',
+  'rule My::Selected_DNS {',
+  '    log dns',
+  '    where query in $selected',
+  '    group query',
+  '    above 0',
+  '}',
+  '',
+].join("\n");
+const watchCustom = { rules: customRules, lists: [{ name: "targets.txt", text: "wwww.example.com\n" }] };
+
+function checkWatchCustomCodec(context, baseText) {
+  const calls = [];
+  const checkWatchCustom = (rules, lists, switches) => {
+    calls.push({ rules, lists: lists.map(list => ({ ...list })), switches });
+    return '{"ok":true,"remark":""}';
+  };
+  const checked = { ...context, checkWatchCustom };
+  const selected = { columns, watchCustom };
+  const text = encodeProfile(selected, checked);
+  const staged = stageProfile(text, checked);
+  assert.deepEqual(staged.sections, selected);
+  assert.deepEqual(calls.at(-1), { ...watchCustom, switches: { off: [], on: [] } });
+  staged.sections.watchCustom.rules = "";
+  staged.sections.watchCustom.lists[0].text = "changed";
+  assert.equal(encodeProfile(selected, checked), text);
+  assert.doesNotMatch(text, /private\.pcap|selectors|triggers|watchRuleSwitches/);
+  assert.equal(Object.hasOwn(stageProfile(baseText, checked).sections, "watchCustom"), false);
+  assert.throws(() => stageProfile(text, context), /validation unavailable/);
+  assert.throws(() => encodeProfile(selected, context), /validation unavailable/);
+  const clear = { watchCustom: { rules: "", lists: [] } };
+  assert.deepEqual(stageProfile(encodeProfile(clear, checked), checked).sections, clear);
+  const reject = value => {
+    const count = calls.length;
+    assert.throws(() => encodeProfile({ watchCustom: value }, checked));
+    assert.throws(() => stageProfile(JSON.stringify({ ...JSON.parse(baseText),
+      sections: { watchCustom: value } }), checked));
+    assert.equal(calls.length, count, "structurally invalid input must not reach the engine");
+  };
+  for (const v of [
+    null, [], {}, { rules: "", lists: "" }, { rules: 3, lists: [] },
+    { ...watchCustom, rows: [] }, { ...watchCustom, rules: "\u0000" },
+    { ...watchCustom, rules: "\ud800" }, { ...watchCustom, rules: " " },
+    { ...watchCustom, lists: Array.from({ length: 17 }, (_, i) => ({ name: "a" + i, text: "" })) },
+    { ...watchCustom, lists: [watchCustom.lists[0], watchCustom.lists[0]] },
+    { ...watchCustom, lists: [{ name: "", text: "" }] },
+    { ...watchCustom, lists: [{ name: "..", text: "" }] },
+    { ...watchCustom, lists: [{ name: "a/b", text: "" }] },
+    { ...watchCustom, lists: [{ name: "a\\b", text: "" }] },
+    { ...watchCustom, lists: [{ name: "a\n", text: "" }] },
+    { ...watchCustom, lists: [{ name: "a", text: 5 }] },
+    { ...watchCustom, lists: [{ name: "a", text: "\u001b" }] },
+    { ...watchCustom, lists: [{ name: "a", text: "", path: "/private/a" }] },
+    { rules: "é".repeat(MAX_FILTER_PROFILE_BYTES / 2), lists: [{ name: "a", text: "x" }] },
+  ]) reject(v);
+  assert.throws(() => encodeProfile({ watchCustom: { ...watchCustom, lists: Array(1) } }, checked));
+  assert.throws(() => stageProfile(text.replace('"name":', '"name":"duplicate","\\u006eame":'), checked), /Duplicate/);
+  for (const result of ["not JSON", '{"ok":false,"message":"PRIVATE_LIST_SENTINEL"}',
+    '{"ok":true,"remark":"PRIVATE_LIST_SENTINEL"}', '{"ok":true}', '{"ok":1,"remark":""}']) {
+    assert.throws(() => stageProfile(text, { ...checked, checkWatchCustom: () => result }),
+      error => /custom rule|custom rules/.test(error.message) && !error.message.includes("PRIVATE_LIST_SENTINEL"));
+  }
+  assert.throws(() => stageProfile(text, {
+    ...checked, checkWatchCustom: () => { throw new Error("PRIVATE_LIST_SENTINEL"); },
+  }), /Profile custom rule validation unavailable$/);
+  // A profile with explicitly selected multi-line/Unicode content may exceed
+  // the column-only limit, but must still stay within the total UTF-8 cap.
+  const large = { watchCustom: { rules: "# café\r\n" + customRules,
+    lists: [{ name: "targets.txt", text: "example.test\n".repeat(3000) }] } };
+  const big = encodeProfile(large, checked);
+  assert.ok(new TextEncoder().encode(big).length > MAX_PROFILE_BYTES);
+  assert.deepEqual(stageProfile(big, checked).sections, large);
+  assert.throws(() => stageProfile(big, context), /oversized/);
+  assert.throws(() => stageProfile(" ".repeat(MAX_FILTER_PROFILE_BYTES + 1), checked), /oversized/);
+  // JSON escaping has its own cost even below the raw byte cap.
+  assert.throws(() => encodeProfile({ watchCustom: { rules: "# " + "\n".repeat(140000), lists: [] } }, checked),
+    /Oversized profile/);
+}
+
+function checkWatchCustomSessions(Session, first, second, source, destination) {
+  const ready = (session, base) => {
+    assert.ok(JSON.parse(session.stats_begin("conn,0,fingerprints", "")).ok);
+    while (session.stats_progress()[2] === 0) assert.ok(session.stats_step(5) > 0);
+    assert.equal(session.stats_progress()[2], 1);
+    return { ...base, watchLibrary: JSON.parse(session.stats_library()),
+      checkWatchCustom: makeWatchCustomChecker(Session) };
+  };
+  const src = ready(first, source), dst = ready(second, destination);
+  const switches = { off: ["DNS::NXDOMAIN_Storm"], on: [] };
+  const selected = { watchRuleSwitches: switches, watchCustom };
+  const baseline = { watchRuleSwitches: switches, watchCustom: { rules: customRules,
+    lists: [{ name: "targets.txt", text: "nosuchhost.example.org\n" }] } };
+  const run = (session, sections) => {
+    const { off, on } = sections.watchRuleSwitches;
+    const { rules, lists } = sections.watchCustom;
+    const result = JSON.parse(session.stats_notices(off.join("\n"), on.join("\n"), rules,
+      lists.map(list => list.name), lists.map(list => list.text)));
+    assert.equal(result.ok, true);
+    assert.equal(result.remark, "");
+    assert.deepEqual(result.rows.map(row => row[result.fields.indexOf("note")]), ["My::Selected_DNS"]);
+    assert.deepEqual(result.triggers, [1]);
+    assert.equal(result.selectors.length, 1);
+    assert.ok(JSON.parse(session.set_filter(result.selectors[0])).ok);
+    const frames = Array.from(session.scan(0, session.frames()), i => i + 1);
+    return { rows: result.rows, selectors: result.selectors, triggers: result.triggers, frames };
+  };
+  const expected = run(first, selected);
+  assert.deepEqual(expected.frames, [3, 4]);
+  const before = run(second, baseline);
+  assert.deepEqual(before.frames, [7, 8]);
+  const unchanged = second.stats_result();
+  const portable = encodeProfile(selected, src);
+  const pending = stageProfile(portable, dst);
+  assert.deepEqual(pending.sections, selected);
+
+  // The actual parser returns ok:true plus a remark when a required list
+  // was not picked. That must be an atomic rejection, not a successful import.
+  const missing = JSON.parse(dst.checkWatchCustom(customRules, [], switches));
+  assert.equal(missing.ok, true);
+  assert.match(missing.remark, /wait for targets\.txt/);
+  const reject = custom => {
+    assert.throws(() => encodeProfile({ watchRuleSwitches: switches, watchCustom: custom }, src),
+      /Invalid or incomplete profile custom rules/);
+    assert.throws(() => stageProfile(JSON.stringify({ ...JSON.parse(portable),
+      sections: { watchRuleSwitches: switches, watchCustom: custom } }), dst),
+    /Invalid or incomplete profile custom rules/);
+  };
+  reject({ rules: customRules, lists: [] });
+  reject({ rules: customRules, lists: [{ name: "other.txt", text: watchCustom.lists[0].text }] });
+  reject({ rules: customRules.replace("above 0", "not_a_rule_key 0"), lists: watchCustom.lists });
+  reject({ rules: customRules, lists: [{ name: "targets.txt", text: "invalid domain !\n" }] });
+  reject({ rules: 'set a domain from "one/targets.txt"\n' + customRules, lists: watchCustom.lists });
+  // Disabling a built-in and explicitly supplying a custom rule with that
+  // name is valid together, but invalid against default active switches.
+  const renamed = { ...watchCustom, rules: customRules.replace("My::Selected_DNS", "DNS::NXDOMAIN_Storm") };
+  assert.throws(() => encodeProfile({ watchCustom: renamed }, src), /Invalid or incomplete profile custom rules/);
+  assert.deepEqual(stageProfile(encodeProfile({ watchRuleSwitches: switches, watchCustom: renamed }, src),
+    dst).sections.watchCustom, renamed);
+  // The scratch parser enables fingerprints without altering real passes.
+  const fingerprintRule = { rules: 'rule My::Fingerprint {\n log ssl\n where ja3 == "demo"\n group ja3\n above 0\n}\n', lists: [] };
+  assert.deepEqual(stageProfile(encodeProfile({ watchCustom: fingerprintRule }, src), dst).sections.watchCustom,
+    fingerprintRule);
+  assert.equal(second.stats_result(), unchanged, "preview and rejected imports changed active statistics");
+  assert.deepEqual(Array.from(second.scan(0, second.frames()), i => i + 1), before.frames);
+  assert.deepEqual(run(second, pending.sections), expected);
+  assert.equal(first.stats_progress()[2], 1);
 }

@@ -9,10 +9,11 @@ import { MAX_FILTER, MAX_NAME, MAX_RULES, PALETTE } from "./rules.mjs";
 // sensitive text. Check File.size before reading and decode as strict UTF-8.
 export const MAX_PROFILE_BYTES = 16 * 1024;
 export const MAX_FILTER_PROFILE_BYTES = 256 * 1024;
-const byteLimit = context => typeof context?.checkFilters === "function"
-  ? MAX_FILTER_PROFILE_BYTES : MAX_PROFILE_BYTES;
+const byteLimit = context => typeof context?.checkFilters === "function" ||
+  typeof context?.checkWatchCustom === "function" ? MAX_FILTER_PROFILE_BYTES : MAX_PROFILE_BYTES;
 const KIND = "oxishark-profile";
 const MAX_WATCH_RULES = 256;
+const MAX_WATCH_LISTS = 16;
 
 function requireProfile(ok, message) {
   if (!ok) throw new Error(message);
@@ -27,6 +28,7 @@ function record(value, keys) {
 // JSON.parse normally keeps only the last occurrence of a key. Count object
 // members in the wire text and compare with the parsed tree, including keys
 // written with different escapes. Bound depth before invoking the reviver.
+// A custom rules bundle may contain an array of list-file records (depth 5).
 function parse(text, limit) {
   requireProfile(typeof text === "string" && text.length <= limit &&
     new TextEncoder().encode(text).length <= limit, "Invalid or oversized profile");
@@ -37,7 +39,7 @@ function parse(text, limit) {
     else if (ch === '"') quoted = !quoted;
     else if (!quoted) {
       if (ch === ":") members++;
-      if (ch === "{" || ch === "[") requireProfile(++depth <= 4, "Profile nesting too deep");
+      if (ch === "{" || ch === "[") requireProfile(++depth <= 5, "Profile nesting too deep");
       if (ch === "}" || ch === "]") depth--;
     }
   }
@@ -153,6 +155,78 @@ function watchOptions(value) {
   return { connections, alerts, fingerprints };
 }
 
+// The custom rules text and the explicitly selected file contents are one
+// replacement unit. Only basenames are stored, never a local File or path.
+// Unlike a display filter, rules and list text legitimately contain newlines.
+const unsafeMultiline = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u2028\u2029\uD800-\uDFFF]/u;
+function watchCustom(value) {
+  record(value, ["rules", "lists"]);
+  const { rules, lists } = value;
+  const text = new TextEncoder();
+  const multiline = s => typeof s === "string" && s.length <= MAX_FILTER_PROFILE_BYTES &&
+    !unsafeMultiline.test(s);
+  requireProfile(multiline(rules) && Array.isArray(lists) && lists.length <= MAX_WATCH_LISTS &&
+    (rules.trim() || lists.length === 0), "Invalid profile custom rules or list files");
+  let total = text.encode(rules).length;
+  requireProfile(total <= MAX_FILTER_PROFILE_BYTES, "Oversized profile custom rules or list files");
+  const names = new Set();
+  const copied = Array.from(lists, list => {
+    record(list, ["name", "text"]);
+    const { name, text: contents } = list;
+    requireProfile(boundedText(name, 255) && name.length > 0 && name !== "." && name !== ".." &&
+      !/[/\\]/.test(name) && !names.has(name) && multiline(contents),
+    "Invalid or duplicate profile list file");
+    names.add(name);
+    total += text.encode(name).length + text.encode(contents).length;
+    requireProfile(total <= MAX_FILTER_PROFILE_BYTES, "Oversized profile custom rules or list files");
+    return { name, text: contents };
+  });
+  return { rules, lists: copied };
+}
+
+function validateWatchCustom(sections, checker) {
+  if (!Object.hasOwn(sections, "watchCustom")) return;
+  requireProfile(typeof checker === "function", "Profile custom rule validation unavailable");
+  const { rules, lists } = sections.watchCustom;
+  const switches = sections.watchRuleSwitches ?? { off: [], on: [] };
+  let result;
+  try {
+    result = JSON.parse(checker(rules, lists, switches));
+  } catch {
+    throw new Error("Profile custom rule validation unavailable");
+  }
+  // stats_notices can return ok:true while waiting for a missing list, or
+  // while reporting a rule dependency or an ignored Intel entry. A portable
+  // bundle must be complete; do not silently export or apply that result.
+  // Never echo parser text, filenames, list entries or diagnostic remarks.
+  requireProfile(result?.ok === true && result.remark === "",
+    "Invalid or incomplete profile custom rules or list dependencies");
+}
+
+/** A same-build checker for the codec. Parsing uses a fresh empty capture
+ * and discarded results; it never applies rules to the active capture.
+ * Enable the optional fingerprint schema so rules may name its fields.
+ * A future adapter must also validate the effective switches when applying
+ * a bundle that omits watchRuleSwitches (destination switches are retained). */
+export function makeWatchCustomChecker(Session) {
+  return (rules, lists, switches) => {
+    const session = Session.streaming();
+    try {
+      // Classic little-endian Ethernet PCAP header, with no packet records.
+      session.push(Uint8Array.of(0xd4, 0xc3, 0xb2, 0xa1, 2, 0, 4, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0xff, 0xff, 0, 0, 1, 0, 0, 0));
+      session.finish();
+      const pass = JSON.parse(session.stats_begin("conn,0,fingerprints", ""));
+      requireProfile(pass.ok === true && pass.total === 0 && session.stats_progress()[2] === 1,
+        "Profile custom rule validation unavailable");
+      return session.stats_notices(switches.off.join("\n"), switches.on.join("\n"), rules,
+        lists.map(list => list.name), lists.map(list => list.text));
+    } finally {
+      session.free();
+    }
+  };
+}
+
 function validateFilters(sections, checkFilters) {
   if (!Object.hasOwn(sections, "displayFilter") && !Object.hasOwn(sections, "coloringRules")) return;
   requireProfile(typeof checkFilters === "function", "Profile filter validation unavailable");
@@ -175,7 +249,7 @@ function validateFilters(sections, checkFilters) {
     parsed.every(result => result?.ok === true), "Invalid profile filter expression");
 }
 
-function validate(doc, { engine, available, checkFilters, watchLibrary }) {
+function validate(doc, { engine, available, checkFilters, watchLibrary, checkWatchCustom }) {
   record(doc, ["kind", "version", "engine", "sections"]);
   requireProfile(doc.kind === KIND && doc.version === 1, "Unsupported profile format");
   record(doc.engine, ["version", "revision"]);
@@ -195,15 +269,22 @@ function validate(doc, { engine, available, checkFilters, watchLibrary }) {
     else if (key === "coloringRules") sections.coloringRules = coloringRules(selected.coloringRules);
     else if (key === "watchRuleSwitches") sections.watchRuleSwitches = watchRuleSwitches(selected.watchRuleSwitches, watchLibrary);
     else if (key === "watchOptions") sections.watchOptions = watchOptions(selected.watchOptions);
+    else if (key === "watchCustom") sections.watchCustom = watchCustom(selected.watchCustom);
     else throw new Error("Unsupported profile section");
   }
   validateFilters(sections, checkFilters);
+  validateWatchCustom(sections, checkWatchCustom);
   return { kind: KIND, version: 1, engine: { version, revision }, sections };
 }
 
 /** Context supplies trusted build metadata and Session.info().available.
  * For selected filter/rule sections, also supply the engine check_filters function.
  * For selected alert switches, supply the full trusted stats_library() result.
+ * For custom rules and selected list files, supply makeWatchCustomChecker(Session).
+ * This bundle requires explicit selection and has no capture or result rows.
+ * Its combined serialized profile is limited to 256 KiB and 16 list files;
+ * larger editor inputs must be shared separately, never truncated.
+ * The checker conservatively rejects parser warnings as well as errors.
  * A future UI must disclose the sensitive strings and the limited alert-switch
  * scope before exporting or replacing them. A matching analysis scope uses
  * the applied display filter; if its separate section is absent the caller
