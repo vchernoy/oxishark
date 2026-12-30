@@ -320,6 +320,13 @@ impl IoStat {
         }
     }
 
+    /// Says that the capture lasts at least `ns` nanoseconds, though its frames are counted earlier
+    /// (see [`crate::stats::StatClock::span`]).
+    pub fn lasts(&mut self, ns: i128) {
+        let us = i64::try_from((ns + 500).div_euclid(1000)).unwrap_or(i64::MAX);
+        self.last_us = self.last_us.max(us);
+    }
+
     /// Whether the text report exceeds either the displayed or occupied interval-column
     /// budget. Check after each frame to bound the accumulation of occupied cells.
     /// This does not change bounded row-oriented data.

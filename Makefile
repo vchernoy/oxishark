@@ -142,6 +142,8 @@ oracle:
 	python3 tools/oracle/tls_segments.py
 	@# TLS records that the capture cuts at any byte, and resumed sessions (#1290, #1292), generated.
 	python3 tools/oracle/tls_cuts.py
+	@# Expert items and exceptions of IPv6, HTTP, SSDP, TCP, ICMPv6 and UDP (#726), generated.
+	python3 tools/oracle/malformed_items.py
 	@# tcp.reassembled_in on earlier segments with -2 (#89).
 	python3 -m unittest discover -s tools/oracle -p 'test_tcp_reassembled_in.py'
 	python3 tools/oracle/tcp_reassembled_in.py

@@ -30,6 +30,7 @@ mod more_stats;
 pub(crate) mod names;
 mod notes;
 mod objects;
+mod overview;
 mod packet;
 mod problems;
 pub(crate) mod rules;
@@ -92,6 +93,11 @@ struct Meta {
 }
 
 impl Meta {
+    /// Whether the file has a time for the frame.
+    fn has_time(&self) -> bool {
+        self.precision != Some(NO_TIME)
+    }
+
     fn info(&self) -> FrameInfo {
         FrameInfo {
             interface: self.interface,
@@ -108,6 +114,7 @@ impl Meta {
 struct Store {
     packets: packet::Index,
     first_timed: Option<usize>,
+    overview: overview::CaptureFacts,
     /// The frame count at which the memory is grown again (see [`Store::grow_ahead`]).
     grow_at: usize,
     metas: Blocks<Meta>,
@@ -225,6 +232,7 @@ impl Store {
         if self.metas.len() >= self.grow_at {
             self.grow_ahead();
         }
+        self.overview.observe(fr, precision);
         self.summaries.push(summary);
         let note = self.notes.push(note);
         if self.first_timed.is_none() && precision != Some(NO_TIME) {
@@ -707,6 +715,8 @@ impl Session {
             Some(w) => push_json_str(&mut out, w),
             None => out.push_str("null"),
         }
+        out.push_str(",\"overview\":");
+        self.store.overview.push_json(&mut out);
         out.push('}');
         out
     }

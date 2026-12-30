@@ -6002,6 +6002,89 @@ mod presence_tests {
         }
     }
 
+    /// Expert items of the group "malformed" and exceptions, each measured with four releases
+    /// (`tools/oracle/malformed_items.py` has all lengths).
+    #[test]
+    fn malformed_items_of_headers_and_options() {
+        fn ip(protocol: u8, payload: &[u8]) -> Vec<u8> {
+            let mut data = vec![0u8; 20];
+            (data[0], data[3], data[9]) = (0x45, 20 + payload.len() as u8, protocol);
+            (data[15], data[19]) = (1, 2);
+            data.extend(payload);
+            data
+        }
+        fn ipv6(protocol: u8, payload: &[u8]) -> Vec<u8> {
+            let mut data = vec![0u8; 40];
+            (data[0], data[5], data[6]) = (0x60, payload.len() as u8, protocol);
+            (data[23], data[39]) = (1, 2);
+            data.extend(payload);
+            data
+        }
+        fn tcp(words: u8, options: &[u8]) -> Vec<u8> {
+            let mut data = vec![0u8; 20];
+            (data[0], data[2], data[12], data[13]) = (0x20, 0x21, words << 4, 0x10);
+            data.extend(options);
+            data
+        }
+        let quoted = ipv6(17, &[0x20, 1, 0x20, 2, 0, 8, 0, 0]);
+        let error = |n: usize| ipv6(58, &[&[1, 4, 0, 0, 0, 0, 0, 0], &quoted[..n]].concat());
+        let solicit = |option: &[u8]| {
+            let mut data = vec![0u8; 24];
+            data[0] = 135;
+            data.extend(option);
+            data.resize(24 + usize::from(option[1]).max(1) * 8, 0);
+            ipv6(58, &data)
+        };
+        let report = |records: usize| {
+            let mut data = vec![143, 0, 0, 0, 0, 0, 0, 1, 4, 0, 0, 0, 0xff, 2];
+            data.resize(28, 1);
+            data.resize(8 + records, 0);
+            ipv6(58, &data)
+        };
+        let sack = |n: u8| ip(6, &tcp(8, &[1, 1, 5, n, 0, 0, 0, 9, 0, 0, 0, 10]));
+        let mut fields = Fields::default();
+        // (packet, bytes that are not captured, malformed, short)
+        for (k, (data, cut, malformed, short)) in [
+            (error(48), 0, false, false),
+            (error(40), 0, false, false),
+            (error(39), 0, true, false), // Less than an IPv6 header is quoted.
+            (error(1), 0, true, false),
+            (error(0), 0, true, false), // Nothing is.
+            (sack(10), 0, false, false),
+            (sack(9), 0, true, false), // Ends inside a block.
+            (sack(5), 0, true, false),
+            (ip(6, &tcp(6, &[])), 0, true, false), // The header is longer than the segment.
+            (ip(6, &tcp(4, &[])), 0, false, false),
+            (ip(6, &tcp(4, &[])[..15]), 0, true, false),
+            (solicit(&[1, 1]), 0, false, false),
+            (solicit(&[1, 0]), 0, true, false),
+            (solicit(&[5, 1]), 0, false, false),
+            (solicit(&[5, 2]), 0, true, false), // An MTU option has eight bytes.
+            (report(20), 0, false, false),
+            (report(20), 1, false, true),
+            (report(21), 0, true, false), // A second record of one byte.
+            (ipv6(17, &[0x20, 1, 0x20, 2, 0, 0, 0, 0]), 0, false, false),
+            (ip(47, &[0, 0, 0x86, 0xdd]), 0, false, false), // GRE without a packet.
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            for compat in [Compat::V42, Compat::V46Early, Compat::V46] {
+                let frame = Frame {
+                    number: 1,
+                    ts_sec: 0,
+                    ts_nsec: 0,
+                    orig_len: data.len() as u32,
+                    linktype: 101,
+                    data: &data[..data.len() - cut],
+                };
+                dissect_into(&frame, compat, &mut fields, false);
+                let got = ["_ws.malformed", "_ws.short"].map(|n| protocol_present(n, &fields));
+                assert_eq!(got, [malformed, short], "packet {k}, {compat:?}");
+            }
+        }
+    }
+
     #[test]
     fn malformed_sack_precedes_a_cut_in_the_rest_of_the_tcp_header() {
         let mut data = [0u8; 52];

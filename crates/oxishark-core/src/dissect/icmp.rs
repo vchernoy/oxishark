@@ -460,12 +460,17 @@ pub(super) fn message_v6(d: &[u8], reported: usize, context: (bool, bool), f: &m
     }
     neighbor_message(kind, d, f);
     error_word(kind, d, f);
-    multicast_listener(kind, d, f);
+    let need = multicast_listener(kind, d, reported, f);
+    if !quoted {
+        f.check((d.len(), reported), need);
+    }
 }
 
 /// Multicast Listener Discovery: version 1 queries, reports and done messages (RFC 2710), version 2
-/// queries and reports (RFC 3810). A query of 28 bytes or more is version 2.
-fn multicast_listener(kind: u8, d: &[u8], f: &mut Fields) {
+/// queries and reports (RFC 3810). A query of 28 bytes or more is version 2. Returns how many bytes
+/// its reads need, as far as they get.
+fn multicast_listener(kind: u8, d: &[u8], reported: usize, f: &mut Fields) -> usize {
+    let mut need = 0;
     let v2_query = kind == 130 && d.len() >= 28;
     match kind {
         130..=132 => {
@@ -495,17 +500,18 @@ fn multicast_listener(kind: u8, d: &[u8], f: &mut Fields) {
             }
             if let Some(n) = be16(d, 6) {
                 f.set("icmpv6.mldr.nb_mcast_records", n);
-                address_records(d, f);
+                need = address_records(d, reported, f);
             }
         }
         _ => {}
     }
     if v2_query {
-        query_v2(d, f);
+        need = query_v2(d, f);
     }
+    need
 }
 
-fn query_v2(d: &[u8], f: &mut Fields) {
+fn query_v2(d: &[u8], f: &mut Fields) -> usize {
     if let Some(v) = byte(d, 24) {
         f.set_text("icmpv6.mld.flag", || format!("0x{v:02x}"));
         f.set("icmpv6.mld.flag.s", boolean(f, v & 8 != 0));
@@ -525,39 +531,41 @@ fn query_v2(d: &[u8], f: &mut Fields) {
         f.set("icmpv6.mld.nb_sources", n);
         for i in 0..usize::from(n) {
             let Some(a) = ipv6_at(d, 28 + 16 * i) else {
-                break;
+                return 44 + 16 * i;
             };
             f.set("icmpv6.mld.source_address", a);
         }
     }
+    0
 }
 
 /// The multicast address records of an `MLDv2` report: up to the end of the message, whatever
-/// number of records it announces (observed on tshark 4.2.2).
-fn address_records(d: &[u8], f: &mut Fields) {
+/// number of records it announces (observed on tshark 4.2.2). Returns the end of the first read that
+/// does not fit, or 0.
+fn address_records(d: &[u8], reported: usize, f: &mut Fields) -> usize {
     let mut at = 8;
-    loop {
+    while at < reported {
         let Some(record_type) = byte(d, at) else {
-            return;
+            return at + 1;
         };
         f.set("icmpv6.mldr.mar", 1);
         f.set("icmpv6.mldr.mar.record_type", record_type);
         let Some(aux) = byte(d, at + 1) else {
-            return;
+            return at + 2;
         };
         f.set("icmpv6.mldr.mar.aux_data_len", aux);
         let Some(sources) = be16(d, at + 2) else {
-            return;
+            return at + 4;
         };
         f.set("icmpv6.mldr.mar.nb_sources", sources);
         let Some(group) = ipv6_at(d, at + 4) else {
-            return;
+            return at + 20;
         };
         f.set("icmpv6.mldr.mar.multicast_address", group);
         at += 20;
         for _ in 0..sources {
             let Some(a) = ipv6_at(d, at) else {
-                return;
+                return at + 16;
             };
             f.set("icmpv6.mldr.mar.source_address", a);
             at += 16;
@@ -565,12 +573,13 @@ fn address_records(d: &[u8], f: &mut Fields) {
         let aux = usize::from(aux) * 4;
         if aux > 0 {
             let Some(data) = slice(d, at, aux) else {
-                return;
+                return at + aux;
             };
             f.set_text("icmpv6.mldr.mar.auxiliary_data", || hex(data));
         }
         at += aux;
     }
+    0
 }
 
 /// The word after the checksum of an `ICMPv6` error: the path MTU, the pointer, or reserved bytes.
@@ -703,6 +712,9 @@ pub(super) fn neighbor_options(d: &[u8], reported: usize, kind: u8, f: &mut Fiel
         let (Some(ty), Some(units)) = (byte(d, at), byte(d, at + 1)) else {
             return;
         };
+        if units == 0 {
+            f.9.mark(super::HeaderPresence::MALFORMED);
+        }
         // An option of length zero is shown as far as its two bytes are captured.
         if units == 0 && d.len() < at + 8 && misfit {
             return;
@@ -727,13 +739,36 @@ pub(super) fn neighbor_options(d: &[u8], reported: usize, kind: u8, f: &mut Fiel
         }
         // The dissector of these options reads its fixed layout whatever the announced length is:
         // past the end of the message that is an exception, and nothing after the option is listed.
-        let read = match ty {
-            3 => 32,
-            38 => 4 + byte(d, at + 3).map_or(0, |b| pref64_bytes(b & 7)),
-            _ => 0,
+        // What the option has beyond it is an expert item, "Unknown Data" or "Invalid Option
+        // Length" (#726).
+        let length = usize::from(units) * 8;
+        let (read, most) = match ty {
+            3 => (32, 32),
+            5 | 7 | 8 | 26 | 36 => (0, 8),
+            6 => (0, 0),
+            // Lists of addresses behind the first eight bytes.
+            9 | 10 | 25 => (
+                8 + length.saturating_sub(8).next_multiple_of(16),
+                usize::MAX,
+            ),
+            12 | 32 => (24, usize::MAX),
+            13 | 33 => (16, 16),
+            17 | 18 | 23 | 35 => (24, 24),
+            24 | 34 => (0, 24),
+            38 => {
+                let read = 4 + byte(d, at + 3).map_or(0, |b| pref64_bytes(b & 7));
+                (read, read)
+            }
+            _ => (0, usize::MAX),
         };
+        if read > 0 && d.len() < reported && d.len() < at + read {
+            return f.exception(true);
+        }
         if read > 0 && !f.check(sizes, at + read) {
             return;
+        }
+        if length > most && d.len() >= reported.min(end) {
+            f.9.mark(super::HeaderPresence::MALFORMED);
         }
         misfit = ty == 25 && units % 2 == 0;
         at = end;

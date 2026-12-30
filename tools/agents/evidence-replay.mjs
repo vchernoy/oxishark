@@ -88,8 +88,15 @@ function checkPage(answer, fields, frames, remaining, truncated) {
 async function replay(captures) {
   // The entire run has a hard deadline; stdin closes on success. On any
   // failure kill this local process before removing the disposable root.
-  const child = spawn(executable("oxishark-mcp"), ["--root", captures], {
+  const mcp = executable("oxishark-mcp");
+  const child = spawn(mcp, ["--root", captures], {
     env, stdio: ["pipe", "pipe", "ignore"], timeout: 30_000, killSignal: "SIGKILL",
+  });
+  // Distinguish a failed OS spawn from a server that started and then
+  // stopped responding. Resolve (rather than reject) until cleanup is armed.
+  const started = new Promise(resolve => {
+    child.once("spawn", () => resolve(null));
+    child.once("error", resolve);
   });
   const exited = new Promise(resolve => {
     child.once("error", error => resolve({ error }));
@@ -131,6 +138,14 @@ async function replay(captures) {
   }
 
   try {
+    const startupError = await started;
+    if (startupError) {
+      throw new Error(
+        `Cannot start local MCP executable (${startupError.code ?? "unknown error"}): ${mcp}. ` +
+        "Build oxishark-mcp or set OXISHARK_BIN_DIR to the executable directory.",
+        { cause: startupError },
+      );
+    }
     const discovery = await rpc("server/discover");
     assert.deepEqual(discovery.supportedVersions, ["2026-07-28"]);
     const tools = (await rpc("tools/list")).tools;
@@ -189,7 +204,9 @@ async function replay(captures) {
   } finally {
     lines.close();
     child.stdin.destroy();
-    child.kill("SIGKILL");
+    if (child.pid !== undefined && child.exitCode === null && child.signalCode === null) {
+      child.kill("SIGKILL");
+    }
     await exited;
   }
 }

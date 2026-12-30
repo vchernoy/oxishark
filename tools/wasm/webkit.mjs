@@ -22,6 +22,9 @@ import { checkSave } from "./save.mjs";
 import { checkContrast, checkLegend } from "./legend.mjs";
 import { checkScheme } from "./scheme.mjs";
 import { checkExercises } from "./exercise-ui.mjs";
+import "./overview-check.mjs";
+import "./overview-wasm-check.mjs";
+import { checkOverview } from "./overview-ui.mjs";
 import { checkColumns, checkSummary } from "./columns.mjs";
 import { checkRowLabels } from "./row-labels.mjs";
 import { checkRules } from "./rules.mjs";
@@ -228,6 +231,7 @@ try {
     () => checkInputRouting(browser, base, root),
     standalone,
   ]);
+  await checkOverview(browser, base, root);
 } finally {
   await browser.close();
   server.close();

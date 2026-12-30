@@ -454,7 +454,7 @@ pub(crate) fn add_fields(f: &mut Fields, pairs: &Packed) {
         if name == MALFORMED {
             f.tls_malformed();
         } else if name != LATER {
-            if f.wants_field(name) {
+            if f.wants_field(name) || name == crate::http::MALFORMED {
                 f.0.push((name, value.to_string()));
             }
         } else if f.reads_later() {

@@ -13,6 +13,7 @@
 //! (about 100 bytes), as in tshark, whose own tables are unbounded. The frames themselves are
 //! never kept.
 
+mod clock;
 mod data;
 pub(crate) mod icmp;
 pub use icmp::{EchoHistory, IcmpSrt};
@@ -21,6 +22,7 @@ mod hosts;
 use crate::capture::Frame;
 use crate::dissect::{Compat, Fields, TapIp};
 use crate::flow::Addr;
+pub use clock::StatClock;
 pub use data::{Cell, TableData};
 pub use fragments::{UdpFragments, UdpPayloads};
 pub use hosts::{dns_answer_names, hosts_report, learn_dns_names};

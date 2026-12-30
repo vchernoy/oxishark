@@ -850,8 +850,8 @@ enum Loose {
     /// The heuristic took the conversation for HTTP, but no message was read yet: nothing.
     Unread,
     /// Without reassembly: the payload ends in data that starts no message, in a conversation
-    /// that had one: one more `http`.
-    Tail,
+    /// that had one: one more `http`. `blank`: see `http::Read`.
+    Tail { blank: bool },
     /// The byte of a keep-alive probe: `data` whatever the port (#658), unless it belongs to a
     /// message of several segments.
     Probe,
@@ -891,7 +891,7 @@ fn add_tail(chain: &mut Vec<&'static str>) {
 /// Appends the pairs the plan of `f` keeps.
 fn add_wanted(f: &mut Fields, pairs: &[(&'static str, String)]) {
     for (name, value) in pairs {
-        if f.wants(name) {
+        if f.wants(name) || *name == crate::http::MALFORMED {
             f.0.push((name, value.clone()));
         }
     }
@@ -1119,9 +1119,15 @@ impl Annotation {
                 *last = "tls";
             }
         }
-        if self.loose == Loose::Tail && !self.drop_chain {
-            f.note_line("(http.rest)", String::new);
-            add_tail(&mut f.11);
+        match self.loose {
+            Loose::Tail { blank } if !self.drop_chain => {
+                f.note_line("(http.rest)", String::new);
+                if blank {
+                    f.http_malformed();
+                }
+                add_tail(&mut f.11);
+            }
+            _ => {}
         }
         if self.marks.has(SegmentMarks::OPEN) && f.segment().is_some_and(|s| s.app) {
             f.unreassembled_from(chain_at);
@@ -2500,6 +2506,9 @@ impl Conv {
                 }
                 self.http_upgraded |= scratch.7.switched;
                 let seen = self.note_messages(scratch.7.read);
+                if scratch.7.read.rest && scratch.7.read.blank && seen {
+                    scratch.http_malformed();
+                }
                 let events = std::mem::take(&mut scratch.5.http);
                 ann.bound = (!scratch.0.is_empty() || !events.is_empty()).then(|| {
                     Box::new(Bound {
@@ -2527,7 +2536,9 @@ impl Conv {
             } else if candidate {
                 let seen = self.note_messages(seg.http_read);
                 if ann.loose == Loose::None && seg.http_read.rest && seen {
-                    ann.loose = Loose::Tail;
+                    ann.loose = Loose::Tail {
+                        blank: seg.http_read.blank,
+                    };
                 }
             }
             self.http_bound |= binds && candidate;
