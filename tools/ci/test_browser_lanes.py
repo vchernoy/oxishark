@@ -284,11 +284,13 @@ class WorkflowContract(unittest.TestCase):
             steps = self.workflow["jobs"][job]["steps"]
             at = index(steps, "actions/cache/restore@")
             install = index(steps, "npx playwright install ")
-            self.assertEqual(at + 1, install, job)
+            # (in archives/ apt compares only the size)
+            self.assertIn("/var/cache/apt/archives/partial", steps[at + 1]["run"], job)
+            self.assertEqual(at + 2, install, job)
             restored.append(steps[at]["with"])
         self.assertEqual(*restored)
         saved = index(steps, "actions/cache/save@")
-        self.assertEqual(saved, install + 2)
+        self.assertEqual(saved, install + 1)
         self.assertEqual(steps[saved]["with"]["path"], restored[1]["path"])
         self.assertNotIn(
             "actions/cache/save@", str(self.workflow["jobs"]["wasm-chromium"]["steps"])

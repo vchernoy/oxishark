@@ -388,6 +388,10 @@ jobs:
           path: /var/cache/apt/archives/*.deb
           key: browser-packages-${{ steps.packages.outputs.image }}-${{ needs.wasm.outputs.playwright_version }}
           restore-keys: browser-packages-
+      # apt takes a file in archives/ for whole when it has the right size, and one in partial/ only
+      # when it has the right hash.
+      - name: Let apt check the hashes of the kept packages
+        run: find /var/cache/apt/archives -maxdepth 1 -name '*.deb' -exec sudo mv -t /var/cache/apt/archives/partial {} +
       - name: Install the same Playwright release and chromium
         env:
           PLAYWRIGHT_VERSION: ${{ needs.wasm.outputs.playwright_version }}
@@ -495,6 +499,8 @@ jobs:
           path: /var/cache/apt/archives/*.deb
           key: browser-packages-${{ steps.packages.outputs.image }}-${{ needs.wasm.outputs.playwright_version }}
           restore-keys: browser-packages-
+      - name: Let apt check the hashes of the kept packages
+        run: find /var/cache/apt/archives -maxdepth 1 -name '*.deb' -exec sudo mv -t /var/cache/apt/archives/partial {} +
       - name: Install the same Playwright release and both engines for cross-browser checks
         env:
           PLAYWRIGHT_VERSION: ${{ needs.wasm.outputs.playwright_version }}
@@ -507,9 +513,6 @@ jobs:
           # Keep their original single invocation; both engines must exist on this runner.
           npx playwright install --with-deps chromium webkit
       # At once, not after the checks: the next merge stops most of the runs of main.
-      - name: Drop the packages that the mirror has replaced
-        if: steps.kept.outputs.cache-hit != 'true'
-        run: sudo apt-get autoclean
       - name: Keep the system packages of both browsers
         if: steps.kept.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6

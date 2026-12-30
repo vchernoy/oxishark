@@ -108,7 +108,8 @@ cache, because the mirror is slow at times: four installations of 30 December
 2026 took 14 to 40 minutes. The WebKit lane saves them right after the
 installation, under the runner image and the Playwright version; both lanes
 restore them. `apt-get` still reads the lists of the mirror and downloads what is
-new there, so an old cache only means more to download.
+new there, so an old cache only means more to download. The restored files go to
+`archives/partial`, because `apt-get` compares the hash of a file only there.
 
 The four Dependabot concurrency groups remain repository-wide, including these jobs;
 no new runner class or quota.
