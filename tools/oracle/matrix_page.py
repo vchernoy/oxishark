@@ -336,6 +336,24 @@ def gaps(data):
     return "\n".join(f"- {line}" for line in out)
 
 
+def coverage_notice(releases):
+    """Do not present successful subsets as a complete matrix."""
+    failed = [
+        f"tshark {version}: {len(result['failures'])}"
+        for version, result in releases.items()
+        if result["failures"]
+    ]
+    if not failed:
+        return ""
+    return (
+        "**Partial measurement.** Failed capture/check attempts ("
+        + "; ".join(failed)
+        + ") are excluded from the comparison denominators below. "
+        "See [Not tested here](#not-tested-here) for the failures. "
+        "These results do not establish agreement on the entire intended corpus.\n\n"
+    )
+
+
 def render(data):
     releases = data["releases"]
     revision, inputs = data["revision"], data["inputs"]
@@ -344,6 +362,7 @@ def render(data):
     default = first["fields"]["Default preferences"]
     json_table, json_text = json_section(releases)
     known = "\n".join(f"- {text} ({issues(numbers)})." for text, numbers in KNOWN)
+    notice = coverage_notice(releases)
     return f"""# Compatibility matrix
 
 How closely oxishark follows tshark, measured on {data["date"]} at
@@ -358,7 +377,7 @@ traffic. Results on other people's captures are in [blind-checks.md](blind-check
 
 ## At a glance
 
-Each cell is the share that agrees, then how many differ out of how many compared. No known
+{notice}Each cell is the share that agrees, then how many differ out of how many compared. No known
 difference is left out.
 
 {summary(releases)}

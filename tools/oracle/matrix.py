@@ -65,9 +65,10 @@ def inputs(names):
     out = []
     for name in names:
         found = [p for p in tracked if p.parent.name == name]
-        out += found or sorted((Path(ROOT) / "corpus" / name).glob("*.pcap*"))
-        if not out:
-            sys.exit(f"corpus/{name} is empty: run make corpus")
+        found = found or sorted((Path(ROOT) / "corpus" / name).glob("*.pcap*"))
+        if not found:
+            sys.exit(f"corpus/{name} is empty: prepare the required matrix inputs")
+        out += found
     return out
 
 
@@ -107,8 +108,12 @@ class Release:
             capture_output=True,
             check=False,
         )
-        if rc != got.returncode:
-            raise RuntimeError((self.name, path.name, args[:4], rc, got.returncode, err[-300:]))
+        # Field/JSON measurements require two successful reads. Even matching
+        # partial output (or two empty outputs) is not compatibility evidence.
+        if rc or got.returncode:
+            raise RuntimeError(
+                (self.name, path.name, args[:4], rc, got.returncode, err[-300:], got.stderr[-300:])
+            )
         return ref, got.stdout
 
     def each(self, pool, check, paths):
