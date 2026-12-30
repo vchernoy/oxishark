@@ -767,3 +767,40 @@ main { flex-direction:column; }
 #alert-rules .alert-about { margin: 0 0 4px 22px; }
 #alert-mine .rule { margin: 4px 0; }
 #alert-mine input[type=text] { font: 12px ui-monospace, monospace; }
+
+/* Compact viewer panels use the toolbar palette. Keep code and filter inputs monospace. */
+:is(#settings, #export-options) :where(button, select, #layout-name, #column-search, .rule input[type=text]) {
+  box-sizing: border-box;
+  max-width: 100%;
+  border: 1px solid var(--muted);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--ink);
+  padding: 4px 6px;
+}
+:is(#settings, #export-options) :is(button, select, #layout-name, #column-search) { font-family: inherit; }
+:is(#settings, #export-options) button {
+  border-radius: 6px;
+  background: var(--page);
+  font-weight: 600;
+  cursor: pointer;
+}
+:is(#settings, #export-options) :is(button, select):enabled:hover {
+  background: var(--wash);
+  border-color: var(--sea);
+}
+:is(#settings, #export-options) :is(button, select, input):focus-visible {
+  outline: 2px solid var(--sea);
+  outline-offset: 2px;
+}
+:is(#settings, #export-options) :is(button, select, input):disabled {
+  color: var(--muted);
+  border-color: var(--edge);
+  cursor: default;
+}
+@media (max-width: 740px) {
+  :is(#settings, #export-options) :is(button, select, #layout-name, #column-search) {
+    min-height: 44px;
+    font-size: 16px;
+  }
+}
