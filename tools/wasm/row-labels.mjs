@@ -1,5 +1,6 @@
 // Checks of the Protocol and Info columns of Summary, shared by the Chromium and WebKit runs:
 //  - SSDP datagrams (HTTP over UDP) say SSDP, and the HTTP chip does not count them (#1243);
+//  - mDNS and LLMNR messages (DNS fields) have their own names and stay in the DNS chip (#1249);
 //  - a DNS answer with an error says which one, in the words of the CLI's Info column (#1244).
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -20,7 +21,12 @@ function dns(flags, asked = true) {
   return [0x1a, 0x11, flags >> 8, flags & 0xff, 0, asked ? 1 : 0, 0, 0, 0, 0, 0, 0, ...(asked ? [...name, 0, 0, 1, 0, 1] : [])];
 }
 
-/** Frames 1 and 2: SSDP. Frame 3: a query. Frames 4 to 19: answers with codes 0 to 15. Frame 20: no question. */
+/** Source and destination port of a query, and the name that its row has: the lower known port wins. */
+const NAMED = [[5353, 5353, "MDNS"], [40000, 5353, "MDNS"], [5355, 40000, "LLMNR"], [40000, 5355, "LLMNR"],
+  [5355, 5353, "MDNS"], [5353, 53, "DNS"], [53, 5355, "DNS"]];
+
+/** Frames 1 and 2: SSDP. Frame 3: a query. Frames 4 to 19: answers with codes 0 to 15. Frame 20: no question.
+ *  From frame 21: NAMED. */
 const FRAMES = [
   udp(CLIENT, 50000, "239.255.255.250", 1900,
     Buffer.from('M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: "ssdp:discover"\r\nMX: 1\r\nST: ssdp:all\r\n\r\n')),
@@ -28,7 +34,14 @@ const FRAMES = [
   udp(CLIENT, 40000, SERVER, 53, dns(0x0100)),
   ...Array.from({ length: 16 }, (_, code) => udp(SERVER, 53, CLIENT, 40000, dns(0x8180 | code))),
   udp(SERVER, 53, CLIENT, 40000, dns(0x8185, false)),
+  ...NAMED.map(([from, to]) => udp(CLIENT, from, SERVER, to, dns(0x0100))),
 ];
+const NAMES = NAMED.map(([, , name]) => name);
+const DNS_ROWS = FRAMES.length - 2;
+
+/** The Protocol column of the CLI's packet list by frame number. */
+const cliProtocols = (file) => new Map(execFileSync(cli, ["-n", "-r", file, "-T", "tabs"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })
+  .split("\n").filter(Boolean).map((line) => line.split("\t")).map((c) => [c[0].trim(), c[5].trim()]));
 
 /** The error of every DNS answer of `file` by frame number, from the CLI's packet list ("" if it has none). */
 function cliErrors(file) {
@@ -77,8 +90,10 @@ export async function checkRowLabels(browser, base, root) {
   assert.equal(new Set(errors.values()).size, 13, "11 named codes, no error, unknown error");
   try {
     const counts = chipFiltersMatchColors(file);
-    assert.deepEqual([counts.HTTP, counts.UDP, counts.DNS], [0, 2, 18]);
-    for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 1400 }]) {
+    assert.deepEqual([counts.HTTP, counts.UDP, counts.DNS], [0, 2, DNS_ROWS]);
+    const protocols = cliProtocols(file);
+    assert.deepEqual([...protocols.values()].slice(20), NAMES);
+    for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 1700 }]) {
       const page = await browser.newPage({ viewport });
       const tag = `labels ${viewport.width}`;
       const thrown = [];
@@ -93,7 +108,8 @@ export async function checkRowLabels(browser, base, root) {
           assert.equal(row.protocol, "UDP");
           assert.ok(row.classes.includes("UDP") && !row.classes.includes("HTTP"), `[${tag}] frame ${frame}: ${row.classes}`);
         }
-        assert.deepEqual([await chipCount(page, "HTTP"), await chipCount(page, "UDP"), await chipCount(page, "DNS")], [0, 2, 18]);
+        assert.deepEqual([await chipCount(page, "HTTP"), await chipCount(page, "UDP"), await chipCount(page, "DNS")], [0, 2, DNS_ROWS]);
+        for (const [frame, row] of drawn) assert.equal(row.cells[PROTOCOL], protocols.get(frame), `[${tag}] frame ${frame}: protocol`);
         assert.equal(drawn.get("3").cells[INFO], "A www.example.com");
         assert.equal(drawn.get("7").cells[INFO], "No such name · A www.example.com");
         assert.equal(drawn.get("19").cells[INFO], "Unknown error (15) · A www.example.com");
@@ -112,5 +128,5 @@ export async function checkRowLabels(browser, base, root) {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
-  console.log("[labels] SSDP rows and chips, and every DNS response code as the CLI, on desktop and phone");
+  console.log("[labels] SSDP, mDNS and LLMNR rows and chips, and every DNS response code as the CLI, on desktop and phone");
 }

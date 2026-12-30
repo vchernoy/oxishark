@@ -6,6 +6,8 @@ const types = new Map([[1, "A"], [2, "NS"], [5, "CNAME"], [12, "PTR"], [15, "MX"
 // The response codes in the words of the CLI's Info column (crates/oxishark-core/src/info/dns.rs).
 const rcodes = ["", "Format error", "Server failure", "No such name", "Not implemented", "Refused", "Name exists",
   "RRset exists", "RRset does not exist", "Not authoritative", "Name out of zone", "DSO-Type not implemented"];
+// mDNS and LLMNR fill the DNS fields (#1249).
+const dnsPorts = { 53: "DNS", 5353: "MDNS", 5355: "LLMNR" };
 const flags = ["FIN", "SYN", "RST", "PSH", "ACK", "URG", "ECE", "CWR", "NS"];
 const dash = "—";
 
@@ -72,6 +74,12 @@ function dns(get) {
   return get("dns.qry.name") ? (answers.length ? "Response " : "") + question : "";
 }
 
+/** The name of a DNS row, as the CLI: by the innermost UDP ports, and by the lower one if both are known. */
+function dnsName(get) {
+  const ports = ["udp.srcport", "udp.dstport"].map((name) => Number((get(name) || "").split("|").at(-1)));
+  return dnsPorts[Math.min(...ports.filter((port) => dnsPorts[port]))] ?? "DNS";
+}
+
 function info(get, names) {
   if (get("http.response.code")) return "HTTP " + get("http.response.code");
   if (get("http.request.method")) return [get("http.request.method"), get("http.request.uri")].join(" ").trim();
@@ -97,7 +105,7 @@ export function summary(cells, field, first, digits, { proto, warning, names = N
   const mac = (name) => each(get(name), names.mac);
   // HTTP over UDP is SSDP (#1243). NTP and SSDP rows keep the UDP color and chip.
   const ssdp = proto === "UDP" && (get("http.request.method") || get("http.response.code"));
-  const protocol = get("ntp.flags") ? "NTP" : ssdp ? "SSDP" : proto || (get("ipv6.src") ? "IPv6" : get("ip.src") ? "IPv4" : dash);
+  const protocol = get("ntp.flags") ? "NTP" : ssdp ? "SSDP" : proto === "DNS" ? dnsName(get) : proto || (get("ipv6.src") ? "IPv6" : get("ip.src") ? "IPv4" : dash);
   return [
     get("frame.number"),
     reference ? referenceTime(cells.timed ? get("frame.time_epoch") : "", reference.ns, reference.offset)

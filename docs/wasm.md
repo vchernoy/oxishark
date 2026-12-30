@@ -559,6 +559,7 @@ one of the top-level `||` operands of the box, so typing by hand keeps working a
   TCP (`tcp.srcport`), UDP (`udp.srcport`). They test the same fields the table cells show, not protocol names (`http`
   also matches frames without a request line or status code). Each filter is parenthesized, so `||` composes them.
   SSDP fills the HTTP fields over UDP: such a row has the UDP color and chip, and its Protocol column says SSDP.
+  mDNS and LLMNR fill the DNS fields: their rows have the DNS color and chip, and the Protocol column names them.
 - **The warning chip works.** `tcp.analysis.flags || frame.cap_len < frame.len` compares two fields; the CLI, the Wasm
   filter and tshark agree on it (`tools/oracle/filters.py` runs every chip filter against tshark on the synthetic and
   loopback corpora), so no filter-language gap was found.
