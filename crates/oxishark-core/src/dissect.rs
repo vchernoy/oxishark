@@ -4578,7 +4578,11 @@ fn udp_app(payload: &[u8], reported: usize, cut: bool, (src, dst): (u16, u16), f
                     f.compat(),
                 ) {
                     Some("openvpn") => openvpn_udp(payload, reported, f),
-                    Some(name) => f.proto(name),
+                    Some(name) => {
+                        let all = crate::protoports::reads_all(name, false, f.compat());
+                        let need = if all { reported } else { 1 };
+                        f.layer(name, (payload.len(), reported), 1, need);
+                    }
                     None => f.udp_data(payload.len(), reported),
                 };
             }
@@ -5241,6 +5245,10 @@ fn tcp_app(
                     // Observed: the SSH dissector wants more than four bytes.
                     if name == "ssh" && rep <= 4 {
                         f.exception(false);
+                    } else if payload.len() < rep
+                        && crate::protoports::reads_all(name, true, f.compat())
+                    {
+                        f.exception(true);
                     }
                 }
                 // (one byte of two or three is `data` all the same)

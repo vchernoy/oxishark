@@ -537,6 +537,19 @@ pub(crate) fn name(
         .map(|e| e.3)
 }
 
+/// Whether the protocol of a port reads its whole payload, so that any cut of it is short. Swept on
+/// 4.2.2, 4.4.19 and 4.6.10 with every protocol of the tables, 8 payloads and 14 cuts; the others
+/// read a part that depends on the payload.
+pub(crate) fn reads_all(name: &str, tcp: bool, compat: Compat) -> bool {
+    match name {
+        "chargen" | "discard" => true,
+        "memcache" | "rsync" | "rtsp" | "ssh" => tcp,
+        "bfd_echo" | "who" => !tcp,
+        "syslog" => !tcp && !matches!(compat, Compat::V40 | Compat::V42),
+        _ => false,
+    }
+}
+
 /// Whether the protocol of a port waits for the rest of a message that a segment cuts.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum Waits {
