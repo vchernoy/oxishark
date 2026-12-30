@@ -140,6 +140,19 @@ function watchRuleSwitches(value, library) {
   return { off: switches(value.off, "built-in"), on: switches(value.on, "example") };
 }
 
+// Connections and Alerts have independent scopes. In particular, restoring
+// the display filter alone must not imply that it also scopes the alerts.
+// Preserve the applied options, never counts, selectors, log rows or a
+// capture-dependent effective filter. An omitted section changes nothing.
+function watchOptions(value) {
+  record(value, ["connections", "alerts", "fingerprints"]);
+  const { connections, alerts, fingerprints } = value;
+  requireProfile(["whole", "matching"].includes(connections) &&
+    ["whole", "matching"].includes(alerts) && typeof fingerprints === "boolean",
+    "Invalid profile analysis scope or fingerprints option");
+  return { connections, alerts, fingerprints };
+}
+
 function validateFilters(sections, checkFilters) {
   if (!Object.hasOwn(sections, "displayFilter") && !Object.hasOwn(sections, "coloringRules")) return;
   requireProfile(typeof checkFilters === "function", "Profile filter validation unavailable");
@@ -181,6 +194,7 @@ function validate(doc, { engine, available, checkFilters, watchLibrary }) {
     else if (key === "displayFilter") sections.displayFilter = displayFilter(selected.displayFilter);
     else if (key === "coloringRules") sections.coloringRules = coloringRules(selected.coloringRules);
     else if (key === "watchRuleSwitches") sections.watchRuleSwitches = watchRuleSwitches(selected.watchRuleSwitches, watchLibrary);
+    else if (key === "watchOptions") sections.watchOptions = watchOptions(selected.watchOptions);
     else throw new Error("Unsupported profile section");
   }
   validateFilters(sections, checkFilters);
@@ -191,7 +205,9 @@ function validate(doc, { engine, available, checkFilters, watchLibrary }) {
  * For selected filter/rule sections, also supply the engine check_filters function.
  * For selected alert switches, supply the full trusted stats_library() result.
  * A future UI must disclose the sensitive strings and the limited alert-switch
- * scope before exporting or replacing them. */
+ * scope before exporting or replacing them. A matching analysis scope uses
+ * the applied display filter; if its separate section is absent the caller
+ * must make clear that the destination filter is retained. */
 export function encodeProfile(sections, context) {
   const doc = validate({ kind: KIND, version: 1, engine: context.engine, sections }, context);
   const text = JSON.stringify(doc, null, 2) + "\n";

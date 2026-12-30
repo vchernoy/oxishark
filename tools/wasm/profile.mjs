@@ -64,6 +64,7 @@ export function checkProfileCodec() {
   assert.equal(encodeProfile(sections, context), text);
   checkFilterProfileCodec(context, text);
   checkWatchRuleSwitchCodec(context, text);
+  checkWatchOptionsCodec(context, text);
 }
 
 
@@ -170,6 +171,7 @@ export function checkProfileSessions(Session, bytes) {
     assert.deepEqual(rows(second, staged.sections.columns), expected);
     checkFilterProfileSessions(Session, first, second, ids, source, destination);
     checkWatchRuleSwitchSessions(first, second, source, destination);
+    checkWatchOptionsSessions(Session, first, second, source, destination);
   } finally {
     first.free();
     second.free();
@@ -338,4 +340,108 @@ function checkWatchRuleSwitchSessions(first, second, source, destination) {
   assert.deepEqual(kept.triggers, before.triggers);
   const keptText = encodeProfile({ watchRuleSwitches: keptAlert }, src);
   assert.deepEqual(notices(second, stageProfile(keptText, dst).sections.watchRuleSwitches), kept);
+}
+
+
+const watchOptions = { connections: "matching", alerts: "whole", fingerprints: true };
+
+function checkWatchOptionsCodec(context, baseText) {
+  for (const connections of ["whole", "matching"]) {
+    for (const alerts of ["whole", "matching"]) {
+      for (const fingerprints of [false, true]) {
+        const selected = { watchOptions: { connections, alerts, fingerprints } };
+        const text = encodeProfile(selected, context);
+        const preview = stageProfile(text, context);
+        assert.deepEqual(preview.sections, selected);
+        assert.equal(encodeProfile(preview.sections, context), text);
+        preview.sections.watchOptions.connections = connections === "whole" ? "matching" : "whole";
+        preview.sections.watchOptions.fingerprints = !fingerprints;
+        assert.equal(encodeProfile(selected, context), text);
+        assert.deepEqual(stageProfile(text, context).sections, selected);
+      }
+    }
+  }
+  const selected = { watchOptions };
+  const text = encodeProfile(selected, context);
+  assert.doesNotMatch(text, /private\.pcap|displayFilter|watchRuleSwitches/);
+  assert.equal(Object.hasOwn(stageProfile(baseText, context).sections, "watchOptions"), false);
+  const reject = invalid => {
+    assert.throws(() => encodeProfile({ watchOptions: invalid }, context));
+    assert.throws(() => stageProfile(JSON.stringify({ ...JSON.parse(baseText),
+      sections: { watchOptions: invalid } }), context));
+  };
+  for (const invalid of [
+    null, [], {}, { connections: "matching", alerts: "whole" },
+    { ...watchOptions, connections: true }, { ...watchOptions, alerts: "filtered" },
+    { ...watchOptions, alerts: "WHOLE" }, { ...watchOptions, fingerprints: "false" },
+    { ...watchOptions, fingerprints: 0 }, { ...watchOptions, fingerprints: null },
+    { ...watchOptions, filter: "private" }, { ...watchOptions, rows: [] },
+    { ...watchOptions, selectors: [] }, { ...watchOptions, source: "private.pcap" },
+  ]) reject(invalid);
+  assert.throws(() => stageProfile(text.replace('"alerts":', '"alerts":"matching","\\u0061lerts":'), context), /Duplicate/);
+}
+
+function checkWatchOptionsSessions(Session, first, second, source, destination) {
+  const parser = Session.streaming();
+  try {
+    const context = (session, base) => ({
+      ...base, watchLibrary: JSON.parse(session.stats_library()),
+      checkFilters: text => parser.set_rules(text, new Uint8Array(text.split("\n").length)),
+    });
+    const src = context(first, source);
+    const dst = context(second, destination);
+    const selected = {
+      watchOptions, displayFilter: { applied: "frame.number == 2" },
+      watchRuleSwitches: { off: ["Conn::Repeated_Failures"], on: ["Example::DNS::NXDOMAIN_Storm"] },
+    };
+    const baseline = { ...selected, watchOptions: { connections: "whole", alerts: "matching", fingerprints: false } };
+    // Mimic the existing stats.js adapter without changing it: the chosen
+    // scope controls the pass filter, while fingerprints control the schema.
+    const pass = (session, sections, tab) => {
+      const options = sections.watchOptions;
+      const applied = sections.displayFilter.applied;
+      assert.equal(JSON.parse(session.set_filter(applied)).ok, true);
+      assert.deepEqual(Array.from(session.scan(0, session.frames()), i => i + 1), [2]);
+      const filter = options[tab] === "whole" ? "" : applied;
+      const spec = options.fingerprints ? "conn,0,fingerprints" : "conn,0";
+      assert.equal(JSON.parse(session.stats_begin(spec, filter)).ok, true);
+      while (session.stats_progress()[2] === 0) assert.ok(session.stats_step(5) > 0);
+      assert.equal(session.stats_progress()[2], 1);
+      const result = JSON.parse(session.stats_result());
+      assert.equal(result.ok, true);
+      const log = name => result.logs.find(l => l.name === name);
+      const ssl = log("ssl").fields, ssh = log("ssh").fields;
+      for (const field of ["ja3", "ja3s", "ja4"]) assert.equal(ssl.includes(field), options.fingerprints);
+      for (const field of ["hassh", "hasshServer"]) assert.equal(ssh.includes(field), options.fingerprints);
+      const { off, on } = sections.watchRuleSwitches;
+      const notices = JSON.parse(session.stats_notices(off.join("\n"), on.join("\n"), "", [], []));
+      assert.equal(notices.ok, true);
+      assert.equal(notices.remark, "");
+      const notes = notices.rows.map(row => row[notices.fields.indexOf("note")]);
+      const whole = options[tab] === "whole";
+      assert.equal(result.rows.length, whole ? 8 : 1);
+      assert.equal(log("dns").rows.length, whole ? 8 : 1);
+      assert.deepEqual(notes, whole ? ["DNS::NXDOMAIN_Storm"] : []);
+      assert.deepEqual(notices.triggers, whole ? [3] : []);
+      assert.equal(notices.selectors.length, whole ? 1 : 0);
+      if (whole) {
+        assert.equal(JSON.parse(session.set_filter(notices.selectors[0])).ok, true);
+        assert.deepEqual(Array.from(session.scan(0, session.frames()), i => i + 1), [3, 4, 7, 8, 15, 16]);
+        assert.equal(JSON.parse(session.set_filter(applied)).ok, true);
+      }
+      return { rows: result.rows, dns: log("dns").rows, ssl, ssh, notes, notices: notices.rows, selectors: notices.selectors, triggers: notices.triggers };
+    };
+    const expected = ["connections", "alerts"].map(tab => pass(first, selected, tab));
+    const before = ["connections", "alerts"].map(tab => pass(second, baseline, tab));
+    assert.notDeepEqual(before, expected);
+    const unchanged = second.stats_result();
+    const text = encodeProfile(selected, src);
+    const preview = stageProfile(text, dst);
+    assert.throws(() => stageProfile(text.replace('"alerts": "whole"', '"alerts": "other"'), dst), /analysis scope/);
+    assert.equal(second.stats_result(), unchanged, "preview and rejection changed the active statistics pass");
+    assert.deepEqual(Array.from(second.scan(0, second.frames()), i => i + 1), [2]);
+    assert.deepEqual(["connections", "alerts"].map(tab => pass(second, preview.sections, tab)), expected);
+  } finally {
+    parser.free();
+  }
 }
