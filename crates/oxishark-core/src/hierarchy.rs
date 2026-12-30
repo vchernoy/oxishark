@@ -144,9 +144,21 @@ impl Hierarchy {
                 .rposition(|p| matches!(*p, "icmp" | "icmpv6"))?;
             chain.get(..=icmp)
         });
-        // 4.6 has no tcp.segments pseudo-protocol.
-        let chain = quoted.unwrap_or(fields.chain()).iter().copied();
-        let chain = chain.filter(|name| !v46 || *name != "tcp.segments");
+        // 4.6 has no tcp.segments pseudo-protocol; IPv6 AH has no node in io,phs
+        // (observed on 4.0.17, 4.2.2 and 4.6.10, #1113).
+        let mut in_v6 = false;
+        let chain = quoted
+            .unwrap_or(fields.chain())
+            .iter()
+            .copied()
+            .filter(|name| {
+                if *name == "ipv6" {
+                    in_v6 = true;
+                } else if *name == "ip" {
+                    in_v6 = false;
+                }
+                (!v46 || *name != "tcp.segments") && !(in_v6 && *name == "ah")
+            });
         self.count(chain, u64::from(bytes));
     }
 
@@ -313,5 +325,87 @@ mod tests {
         let out = Hierarchy::new(None).render(Compat::V42, false);
         assert!(out.starts_with("\n====="));
         assert!(out.contains("Filter: \n\n====="));
+    }
+
+    fn ah_header(next: u8, len_words: u8) -> Vec<u8> {
+        let size = ((len_words as usize) + 2) * 4;
+        let mut h = vec![next, len_words, 0, 0, 0, 0, 0, 7, 0, 0, 0, 9];
+        h.resize(size, 0xab);
+        h
+    }
+
+    fn eth_ipv6(nh: u8, payload: &[u8]) -> Vec<u8> {
+        let mut pkt = vec![2, 0, 0, 0, 0, 2, 2, 0, 0, 0, 0, 1, 0x86, 0xdd];
+        let plen = u16::try_from(payload.len()).unwrap_or(0).to_be_bytes();
+        pkt.extend([0x60, 0, 0, 0, plen[0], plen[1], nh, 64]);
+        pkt.extend([0x20, 1, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]);
+        pkt.extend([0x20, 1, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2]);
+        pkt.extend(payload);
+        pkt
+    }
+
+    fn eth_ipv4(proto: u8, payload: &[u8]) -> Vec<u8> {
+        let mut pkt = vec![2, 0, 0, 0, 0, 2, 2, 0, 0, 0, 0, 1, 0x08, 0x00];
+        let total = u16::try_from(20 + payload.len()).unwrap_or(0).to_be_bytes();
+        pkt.extend([0x45, 0, total[0], total[1], 0, 1, 0, 0, 64, proto, 0, 0]);
+        pkt.extend([10, 0, 0, 1, 10, 0, 0, 2]);
+        pkt.extend(payload);
+        pkt
+    }
+
+    fn phs_paths(pkt: &[u8], compat: Compat) -> Vec<String> {
+        let fr = crate::Frame {
+            number: 1,
+            ts_sec: 1,
+            ts_nsec: 0,
+            orig_len: u32::try_from(pkt.len()).unwrap_or(0),
+            linktype: 1,
+            data: pkt,
+        };
+        let fields = crate::dissect::dissect_as(&fr, compat);
+        let mut h = Hierarchy::new(None);
+        h.add_frame(&fields, fr.orig_len, compat);
+        let mut names = Vec::new();
+        h.visit(compat, false, |_, name, _, _| names.push(name.to_string()));
+        names
+    }
+
+    #[test]
+    fn ipv6_ah_is_omitted_from_io_phs_but_ipv4_ah_is_kept() {
+        let udp = [0x03, 0xe8, 0x07, 0xd0, 0, 12, 0, 0, b'a', b'b', b'c', b'd'];
+        let icmpv6 = [128, 0, 0, 0, 0, 1, 0, 2, b'p', b'i', b'n', b'g'];
+
+        let v6_udp = eth_ipv6(51, &[ah_header(17, 4), udp.to_vec()].concat());
+        let v6_chain = eth_ipv6(
+            51,
+            &[ah_header(51, 4), ah_header(17, 2), udp.to_vec()].concat(),
+        );
+        let v6_icmp = eth_ipv6(51, &[ah_header(58, 4), icmpv6.to_vec()].concat());
+        let v4_udp = eth_ipv4(51, &[ah_header(17, 4), udp.to_vec()].concat());
+
+        // IPv4-in-IPv6 with AH under IPv4 keeps the inner `ah` node.
+        let inner_v4 = eth_ipv4(51, &[ah_header(17, 4), udp.to_vec()].concat());
+        let v6_in_v4_ah = eth_ipv6(4, &inner_v4[14..]);
+        // IPv6-in-IPv4 with AH under IPv6 omits the inner `ah` node.
+        let inner_v6 = eth_ipv6(51, &[ah_header(17, 4), udp.to_vec()].concat());
+        let v4_in_v6_ah = eth_ipv4(41, &inner_v6[14..]);
+
+        for compat in [Compat::V40, Compat::V42, Compat::V44, Compat::V46] {
+            assert_eq!(phs_paths(&v6_udp, compat), ["eth", "ipv6", "udp", "data"]);
+            assert_eq!(phs_paths(&v6_chain, compat), ["eth", "ipv6", "udp", "data"]);
+            assert_eq!(phs_paths(&v6_icmp, compat), ["eth", "ipv6", "icmpv6"]);
+            assert_eq!(
+                phs_paths(&v4_udp, compat),
+                ["eth", "ip", "ah", "udp", "data"]
+            );
+            assert_eq!(
+                phs_paths(&v6_in_v4_ah, compat),
+                ["eth", "ipv6", "ip", "ah", "udp", "data"]
+            );
+            assert_eq!(
+                phs_paths(&v4_in_v6_ah, compat),
+                ["eth", "ip", "ipv6", "udp", "data"]
+            );
+        }
     }
 }
