@@ -374,6 +374,7 @@
     <!-- Phone width only (#698): Clear, Apply, Highlight, View, Export and the row colors fold behind this button. -->
     <button id="tools-toggle" type="button" aria-expanded="false" title="Clear, apply, highlight, view and export">More</button>
     <button id="reset-range" hidden>Reset time range</button>
+    <button id="overview-return" hidden>Return to overview (restore filter)</button>
     <button id="clear-filter">Clear filter</button>
     <button id="apply-filter" title="Run this expression again. Typing also filters as you edit.">Apply filter</button>
     <span id="highlight-bar">
@@ -420,6 +421,7 @@
 </header>
 <nav id="tabs" role="tablist" aria-label="Views">
   <button role="tab" id="tab-packets" data-tab="packets" aria-selected="true" aria-controls="grid">Packets</button>
+  <button role="tab" id="tab-overview" data-tab="overview" aria-selected="false" aria-controls="stats" tabindex="-1" disabled title="Whole-read capture facts and initial diagnosis">Overview</button>
   <button role="tab" id="tab-connections" data-tab="connections" aria-selected="false" aria-controls="stats" tabindex="-1" disabled title="One row per connection, like Zeek's conn.log">Connections</button>
   <button role="tab" id="tab-alerts" data-tab="alerts" aria-selected="false" aria-controls="stats" tabindex="-1" disabled title="Notices of oxiwatch rules: port scans, NXDOMAIN storms, repeated failed connections">Alerts</button>
   <button role="tab" id="tab-conversations" data-tab="conversations" aria-selected="false" aria-controls="stats" tabindex="-1" disabled>Conversations</button>
