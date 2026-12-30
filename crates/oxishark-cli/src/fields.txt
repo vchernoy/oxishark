@@ -407,6 +407,10 @@
 *|F|Server|http.server|FT_STRING|http||0x0|HTTP Server
 *|F|Location|http.location|FT_STRING|http||0x0|HTTP Location
 *|F|Set-Cookie|http.set_cookie|FT_STRING|http||0x0|HTTP Set Cookie
+*|F|Content-Encoding|http.content_encoding|FT_STRING|http||0x0|HTTP Content-Encoding header
+*|F|Date|http.date|FT_STRING|http||0x0|HTTP Date header
+*|F|Authorization|http.authorization|FT_STRING|http||0x0|HTTP Authorization header
+*|F|X-Forwarded-For|http.x_forwarded_for|FT_STRING|http||0x0|HTTP X-Forwarded-For header
 *|P|Internet Control Message Protocol|icmp
 *|F|Type|icmp.type|FT_UINT8|icmp|BASE_DEC|0x0|
 *|F|Code|icmp.code|FT_UINT8|icmp|BASE_DEC|0x0|

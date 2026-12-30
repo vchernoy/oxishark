@@ -4,6 +4,7 @@ const fields = [
   ["HTTP · http.host", 1], ["HTTP · http.request.uri", 2],
   ["DNS · dns.qry.name", 4], ["DNS · dns.resp.name", 8],
   ["HTTP · http.referer", 32], ["HTTP · http.cookie", 64], ["HTTP · http.set_cookie", 128],
+  ["HTTP · http.authorization", 256],
 ];
 const MAX_FRAMES = 4096;
 const MAX_BYTES = 8 * 1024 * 1024;
@@ -22,7 +23,7 @@ export async function inspectSelection(indices, session, read, pause, current) {
     const length = spans[2 * inspected + 1];
     if (length > remaining) break;
     const mask = session.share_indicators(index, read(offset, length));
-    if (!Number.isInteger(mask) || mask < 0 || mask > 255) throw new Error();
+    if (!Number.isInteger(mask) || mask < 0 || mask > 511) throw new Error();
     remaining -= length;
     inspected++;
     if (mask & 16) truncated++;

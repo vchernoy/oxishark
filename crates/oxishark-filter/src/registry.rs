@@ -5680,6 +5680,26 @@ static FIELDS: &[FieldDef] = &[
         source: Source::Direct("http.location"),
     },
     FieldDef {
+        name: "http.content_encoding",
+        ty: FieldType::Str,
+        source: Source::Direct("http.content_encoding"),
+    },
+    FieldDef {
+        name: "http.date",
+        ty: FieldType::Str,
+        source: Source::Direct("http.date"),
+    },
+    FieldDef {
+        name: "http.authorization",
+        ty: FieldType::Str,
+        source: Source::Direct("http.authorization"),
+    },
+    FieldDef {
+        name: "http.x_forwarded_for",
+        ty: FieldType::Str,
+        source: Source::Direct("http.x_forwarded_for"),
+    },
+    FieldDef {
         name: "http.request",
         ty: FieldType::Bool,
         source: Source::Direct("http.request"),

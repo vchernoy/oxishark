@@ -7,8 +7,8 @@ use wasm_bindgen::prelude::wasm_bindgen;
 impl Session {
     /// Review one zero-based frame. In spooled mode pass the bytes from `locate`.
     /// Bits 0–3 indicate HTTP host, request URI, DNS question and answer owner.
-    /// Bit 4 marks a truncated frame. Bits 5–7 indicate HTTP referer, cookie and
-    /// set-cookie. An unavailable frame returns no mask.
+    /// Bit 4 marks a truncated frame. Bits 5–8 indicate HTTP referer, cookie,
+    /// set-cookie and authorization. An unavailable frame returns no mask.
     #[must_use]
     pub fn share_indicators(&self, index: u32, bytes: &[u8]) -> Option<u32> {
         let frame = self.store.selected(index as usize, bytes)?;
@@ -26,6 +26,7 @@ impl Session {
             ("http.referer", 32),
             ("http.cookie", 64),
             ("http.set_cookie", 128),
+            ("http.authorization", 256),
         ];
         for (name, bit) in names {
             if fields.get(name).is_some() {
@@ -84,6 +85,7 @@ mod tests {
             ("Referer: http://a.example/b", 32),
             ("Cookie: id=1", 64),
             ("Set-Cookie: id=1", 128),
+            ("Authorization: Bearer tok", 256),
             ("User-Agent: x", 0),
         ] {
             let payload = [head, header.as_bytes(), b"\r\n\r\n"].concat();
