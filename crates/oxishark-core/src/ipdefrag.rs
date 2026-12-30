@@ -16,7 +16,7 @@
 //! keeps the byte ranges it covers, so a fragment only has to look up its place among them, and the
 //! fragments are walked once, when the datagram is complete.
 
-use crate::dissect::{Compat, Fields};
+use crate::dissect::{Compat, Fields, HeaderPresence};
 use std::collections::{BTreeMap, HashMap};
 
 /// The most datagrams kept while they wait for fragments.
@@ -81,6 +81,8 @@ pub(crate) struct Header {
     pub(crate) fields_len: usize,
     pub(crate) chain_len: usize,
     pub(crate) labels_len: usize,
+    /// The protocols without fields that were found so far.
+    pub(crate) presence: HeaderPresence,
     /// How many layers there are up to the IP header or the fragment header.
     pub(crate) depth: usize,
 }
@@ -326,6 +328,7 @@ impl Note {
         f.0.truncate(h.fields_len);
         f.truncate_chain(h.chain_len);
         f.splice_labels(h.labels_len, self.labels.as_deref());
+        f.restore_presence(h.presence);
         f.clear_upper_layers();
         if !self.done {
             // A fragment with no byte after its header shows nothing, not even a short frame
@@ -754,6 +757,7 @@ mod tests {
             fields_len: 0,
             chain_len: 0,
             labels_len: 0,
+            presence: HeaderPresence::default(),
             depth: 0,
         }
     }

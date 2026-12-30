@@ -766,8 +766,8 @@ impl UdpPorts {
 }
 
 /// Protocols which can match a bare filter without any output fields.
-#[derive(Debug, Clone, Default)]
-struct HeaderPresence(u16);
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct HeaderPresence(u16);
 
 impl HeaderPresence {
     const ARP: u16 = 1;
@@ -785,7 +785,7 @@ impl HeaderPresence {
         self.0 |= flag;
     }
 
-    fn contains(&self, name: &str) -> bool {
+    fn contains(self, name: &str) -> bool {
         let flag = match name {
             "arp" => Self::ARP,
             "esp" => Self::ESP,
@@ -1172,6 +1172,10 @@ impl Fields {
     }
     pub(crate) fn truncate_chain(&mut self, len: usize) {
         self.11.truncate(len);
+    }
+    /// Forgets the protocols without fields that were found since `presence` was read.
+    pub(crate) fn restore_presence(&mut self, presence: HeaderPresence) {
+        self.9 = presence;
     }
     pub(crate) fn extend_chain(&mut self, names: &[&'static str]) {
         self.11.extend_from_slice(names);
@@ -2875,7 +2879,7 @@ fn authentication_header(
     f: &mut Fields,
 ) -> Option<(u8, usize)> {
     let sizes = (data.len(), reported.unwrap_or(data.len()));
-    if chain && sizes.1 > 0 && !f.check(sizes, 2) {
+    if chain && sizes.1 > 0 && !(f.check(sizes, 1) && f.check(sizes, 2)) {
         return None;
     }
     let (Some(next), Some(length)) = (byte(data, 0), byte(data, 1)) else {
@@ -2908,7 +2912,11 @@ fn authentication_header(
             }
         });
     }
-    f.check(sizes, size.max(12)).then_some((next, size))
+    // (one field after the other: the capture can end in one that the packet still holds)
+    [4, 8, 12, size.max(12)]
+        .into_iter()
+        .all(|need| f.check(sizes, need))
+        .then_some((next, size))
 }
 
 fn ipv4_taps(d: &[u8], rem: usize, hl: usize, quoted: bool, total: Option<u16>, f: &mut Fields) {
@@ -3084,6 +3092,7 @@ fn ipv4_layer<'a>(
                     (total as usize).saturating_sub(hl)
                 },
                 labels_len: f.labels_len(),
+                presence: f.9,
                 fields_len: f.0.len(),
                 chain_len: f.11.len(),
                 depth: f.depth(),
@@ -3637,17 +3646,36 @@ fn ipv6_fragment(
         // A length beyond the frame makes the fragment unfit for reassembly.
         rep: (40 + plen).saturating_sub(off + 8),
         labels_len: f.labels_len(),
+        presence: f.9,
         fields_len: f.0.len(),
         chain_len: f.11.len(),
         depth: f.depth(),
     })
 }
 
-#[allow(clippy::too_many_lines)]
 fn ipv6_layer<'a>(
     d: &'a [u8],
     rem: usize,
     quoted: bool,
+    f: &mut Fields,
+) -> Option<(&'a [u8], usize, bool)> {
+    let mut first_fragment = None;
+    let inner = ipv6_headers(d, rem, quoted, &mut first_fragment, f);
+    // (a header behind the fragment header can end in the next fragment, like the upper layer)
+    if let Some(depth) = first_fragment {
+        first_fragment_lacks(depth, f);
+    }
+    inner
+}
+
+/// `first_fragment`: the number of layers in front of the piece, when the packet is a first
+/// fragment that is dissected as it is.
+#[allow(clippy::too_many_lines)]
+fn ipv6_headers<'a>(
+    d: &'a [u8],
+    rem: usize,
+    quoted: bool,
+    first_fragment: &mut Option<usize>,
     f: &mut Fields,
 ) -> Option<(&'a [u8], usize, bool)> {
     if d.is_empty() {
@@ -3712,7 +3740,6 @@ fn ipv6_layer<'a>(
     // Walk extension headers (hop-by-hop, routing, destination options, fragment).
     let (mut off, mut ext) = (40usize, 0usize);
     let mut options_only = true;
-    let mut first_fragment = false;
     let mut had_ah = false;
     let mut tapped = false;
     let mut hop = None;
@@ -3733,6 +3760,8 @@ fn ipv6_layer<'a>(
                 if nh == 43 && !quoted {
                     let header = d.get(off..off + size)?;
                     if routing_need(header) > size {
+                        // (malformed in a first fragment too, where the exception is not)
+                        f.9.mark(HeaderPresence::MALFORMED);
                         f.exception(false);
                         return None;
                     }
@@ -3777,8 +3806,9 @@ fn ipv6_layer<'a>(
                     // Without statistics the first fragment is dissected as a whole: the
                     // defragmentation then replaces the upper layers (as it does for IPv4).
                     let first = word & 0xfff8 == 0 && word & 1 != 0;
-                    first_fragment = first && !quoted && f.5.disabled && f.5.defrag[1].is_some();
-                    if !first_fragment {
+                    if first && !quoted && f.5.disabled && f.5.defrag[1].is_some() {
+                        *first_fragment = Some(f.11.len());
+                    } else {
                         if !quoted {
                             if usize::from(plen) == ext + 8 {
                                 f.exception(false);
@@ -3833,7 +3863,7 @@ fn ipv6_layer<'a>(
     }
     let payload = d.get(off..end).unwrap_or(&[]);
     let reported = claimed.checked_sub(40 + ext);
-    if nh == 17 && !quoted && !first_fragment {
+    if nh == 17 && !quoted && first_fragment.is_none() {
         // The reported size excludes extension headers and is bounded by the wire.
         check_udp_length(payload, reported, true, f);
     }
@@ -3846,19 +3876,14 @@ fn ipv6_layer<'a>(
                 && byte(d, 40) == Some(58)
                 && byte(d, 42) == Some(1)
                 && byte(d, 43).is_some_and(|n| usize::from(n) + 4 == ext)));
-    let depth = f.11.len();
-    let inner = ipv6_upper(
+    ipv6_upper(
         nh,
         payload,
         reported,
-        (quoted, off > end, first_fragment, had_ah),
+        (quoted, off > end, first_fragment.is_some(), had_ah),
         icmp_presence,
         f,
-    );
-    if first_fragment {
-        first_fragment_lacks(depth, f);
-    }
-    inner
+    )
 }
 
 /// The protocol after the IPv6 headers: `payload` is what the capture holds of it.

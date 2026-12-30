@@ -1001,3 +1001,47 @@ fn a_length_past_the_end_of_an_error_in_a_first_fragment_is_unreassembled() {
     oxishark_core::dissect::dissect_into(&frame, Compat::V46, &mut fields, false);
     assert_eq!(fields.chain().last(), Some(&"_ws.unreassembled"));
 }
+
+/// Without defragmentation, a header behind the fragment header can go on in the next fragment
+/// (4.2.2, 4.4.19 and 4.6.10): the packet is malformed only when the length of the header is wrong,
+/// and short when the capture lost bytes that the fragment has.
+#[test]
+fn an_ipv6_header_that_a_first_fragment_cuts_is_not_malformed() {
+    let mut ah = vec![17, 4, 0, 0, 0, 0, 0, 7, 0, 0, 0, 9];
+    ah.extend([0xab; 12]);
+    let mut options = vec![17, 4, 1, 36];
+    options.extend([0; 36]);
+    // (type 2 has 24 bytes, but the length says 8)
+    let routing = [17, 0, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    for (next, header, captured, want) in [
+        (51, &ah[..8], 8, "_ws.unreassembled"),
+        (51, &ah[..8], 7, "_ws.short"),
+        (51, &ah[..16], 16, "_ws.unreassembled"),
+        (51, &ah[..16], 7, "_ws.short"),
+        (51, &ah[..], 24, "_ws.unreassembled"),
+        (60, &options[..8], 8, "_ws.unreassembled"),
+        (43, &routing[..], 16, "_ws.unreassembled"),
+    ] {
+        let size = u8::try_from(header.len() + 8).expect("small");
+        let mut packet = vec![0x60, 0, 0, 0, 0, size, 44, 64];
+        packet.extend([0x20, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]);
+        packet.extend([0x20, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2]);
+        packet.extend([next, 0, 0, 1, 0, 0, 0, 9]);
+        packet.extend(header);
+        let frame = Frame {
+            number: 1,
+            ts_sec: 1,
+            ts_nsec: 0,
+            linktype: 229,
+            orig_len: u32::try_from(packet.len()).expect("small"),
+            data: packet.get(..48 + captured).expect("a capture"),
+        };
+        for compat in [Compat::V42, Compat::V44, Compat::V46Early, Compat::V46] {
+            let mut fields = oxishark_core::Fields::default();
+            oxishark_core::dissect::dissect_into(&frame, compat, &mut fields, false);
+            let last = fields.chain().last().copied();
+            assert_eq!(last, Some(want), "{next} {} {captured}", header.len());
+            assert_eq!(fields.fieldless_protocol("_ws.malformed"), next == 43);
+        }
+    }
+}
