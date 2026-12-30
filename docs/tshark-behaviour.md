@@ -1864,6 +1864,42 @@ separate malformed/short selections for every case, or reports unavailable
 evidence. This extends the experiment, not the implementation or agreement
 gate; actual results must be observed before choosing a layout rule.
 
+The [4.6.4 run of those 127 cases](https://github.com/vchernoy/oxishark/actions/runs/52631387998/job/162870528846)
+records capture SHA-256
+`4cb7d5433ba3aae714f36e7055808145b16cc332571f58e345d62ae292b22d4d`.
+For the edge prefix the reference reports the 20-byte HMAC and the count
+at offset 37, including the following independently selected exceptions:
+
+| Artificial frame | Count at offset 37 | Captured / reported payload | Reported array elements | Malformed | Short |
+| --- | ---: | --- | ---: | --- | --- |
+| 42 | 8 | 74 / 74 | 8 | no | no |
+| 65 | 10 | 74 / 76 | 9 | yes | no |
+| 77 | 60 | 76 / 76 | 9 | yes | no |
+
+Changing byte 9 to zero in the unchanged edge tail produces no HMAC,
+count 0 (frames 89–91); changing it to 2 or 255 with the same tail still
+produces a HMAC and the offset-37 count (frames 92–97). The explicit
+plain-shaped controls with counts 1, 2, 9 and 10 report no HMAC, the
+offset-9 count and their constructed array elements. The auth-shaped
+controls, whose first proposed HMAC byte is zero, also report no HMAC
+and count 0 (frames 113–127). Thus the two potential layouts cannot be
+chosen just by whether byte 9 is nonzero or by the presence of a proposed
+authentication prefix. The original edge capture now agrees on all
+878 short frames, with frame 155 the only missing malformed frame
+(97/98, no extras).
+
+The next reference-only selector matrix varies the candidate plain count
+at offset 9 and the four following octets (the apparent first array
+element) independently, keeping the alternate count, other edge bytes
+and length fixed; separate controls vary reported/captured length and
+the alternate count. Plain-shaped messages with an explicit first ID,
+remote-session ID and message ID are compared with padded copies
+carrying a count at offset 37. These are artificial controls for observed
+field choice, not a proposed heuristic or a guarantee about authentication.
+The same exact field/exception queries are used, with a separate capture
+digest and case labels. No agreement gate or production code changes
+until actual reference results justify them.
+
 ## Display filters (`-Y`, tshark 4.2.2, found by `tools/oracle/filters.py`)
 
 Language and evaluator: `crates/oxishark-filter` (the reference evaluator walks the tree over a fully

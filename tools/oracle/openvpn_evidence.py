@@ -107,6 +107,80 @@ def control_layout_capture():
     return bytes(data), rows
 
 
+def layout_selector_capture():
+    """Vary the apparent plain count/first ID independently of the alternate count.
+
+    The 4.6.4 control-layout experiment selected offset 37 with the edge
+    prefix but offset 9 with the constructed plain messages and with byte 9
+    zero. A first-ID value or the remaining length may influence that
+    choice. These are controlled inputs, not an inferred reference rule.
+    """
+    data = bytearray(struct.pack("<IHH4I", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
+    rows = []
+    original = TEMPLATES[0]
+
+    def add(name, payload, captured=None):
+        reported = len(payload)
+        if captured is None:
+            captured = reported
+        data.extend(packet(True, 32000 + len(rows), 1194, payload, captured))
+        rows.append((name, captured, reported))
+
+    def edge(count9, first_id, count37):
+        return (
+            original[:9]
+            + struct.pack(">BI", count9, first_id)
+            + original[14:37]
+            + bytes([count37])
+            + original[38:]
+        )
+
+    # Hold the wire length, rest of the edge prefix and alternate count
+    # constant. Probe each successive high byte of the apparent first ID
+    # as well as the original ID (0x0001c00c) and zero.
+    for count9 in (0, 1, 2, 10, 60, 255):
+        for first_id in (
+            0,
+            1,
+            255,
+            256,
+            65535,
+            65536,
+            0x0001C00C,
+            0xFFFFFF,
+            0x1000000,
+            0xFFFFFFFF,
+        ):
+            add(f"edge-count9={count9}-id={first_id:08x}-count37=60", edge(count9, first_id, 60))
+
+    # Repeat the two contrasting candidate IDs at length boundaries, with a
+    # zero or nonzero alternate count. Complete packets and snapshots have
+    # the same captured prefix but different reported lengths.
+    for first_id in (1, 0x0001C00C):
+        for count37 in (0, 60):
+            payload = edge(1, first_id, count37)
+            name = f"length-count9=1-id={first_id:08x}-count37={count37}"
+            for length in (14, 26, 37, 38):
+                add(name, payload[:length])
+                add(name, payload, length)
+            add(name, payload)
+
+    # Controls with an explicit plain ID array and tail, then a padded
+    # variant having the same bytes up to the apparent plain message ID.
+    for count9 in (1, 2):
+        for first_id in (1, 0x0001C00C):
+            payload = original[:9] + struct.pack(">BI", count9, first_id)
+            if count9 == 2:
+                payload += struct.pack(">I", 2)
+            payload += bytes(range(1, 9)) + struct.pack(">I", 3)
+            name = f"plain-count9={count9}-id={first_id:08x}"
+            add(name, payload)
+            padded = bytearray(payload.ljust(len(original), b"\0"))
+            padded[37] = 60
+            add(name + "-padded-count37=60", padded)
+    return bytes(data), rows
+
+
 def reference_output(data, env, flags):
     args = ["tshark", "-nr", "-", *flags]
     try:
@@ -196,9 +270,8 @@ def layout_rows(raw, count):
     return rows
 
 
-def control_layout_evidence(env):
-    data, cases = control_layout_capture()
-    print(f"#726 OpenVPN control layout: {len(cases)} cases sha256={sha256(data).hexdigest()}")
+def layout_evidence(env, data, cases, label):
+    print(f"#726 OpenVPN {label}: {len(cases)} cases sha256={sha256(data).hexdigest()}")
     raw = reference_output(
         data,
         env,
@@ -220,10 +293,10 @@ def control_layout_evidence(env):
                 return
             selections.append(selected_frames(raw, len(cases)))
     except ValueError as error:
-        print(f"#726 OpenVPN control layout unavailable: {error}")
+        print(f"#726 OpenVPN {label} unavailable: {error}")
         return
     print(
-        "#726 OpenVPN control layout matrix: frame case captured reported malformed short "
+        f"#726 OpenVPN {label} matrix: frame case captured reported malformed short "
         "hmac count elements remote_session_id message_id"
     )
     for frame, (case, columns) in enumerate(zip(cases, rows, strict=True), 1):
@@ -234,6 +307,16 @@ def control_layout_evidence(env):
         print(f"   {frame} {name} {captured} {reported} {flags} {fields}")
 
 
+def control_layout_evidence(env):
+    data, cases = control_layout_capture()
+    layout_evidence(env, data, cases, "control layout")
+
+
+def layout_selector_evidence(env):
+    data, cases = layout_selector_capture()
+    layout_evidence(env, data, cases, "layout selector")
+
+
 def observe(env):
     # Fixed synthetic source only, never an arbitrary user capture.
     env = dict(env, LC_ALL="C", TZ="UTC")
@@ -242,3 +325,4 @@ def observe(env):
     original_trees(data, env)
     boundary_evidence(env)
     control_layout_evidence(env)
+    layout_selector_evidence(env)
