@@ -577,40 +577,10 @@ const METHODS: &[&str] = &[
     "CCM_POST",
 ];
 
-/// A value as tshark shows an ASCII string: cut at a NUL, the C escapes for `\a \b \t \n \v \f \r`
-/// (other control characters stay as they are), bytes above 0x7f become U+FFFD.
+/// Sets a field to the text of an ASCII string.
 pub(crate) fn ascii(f: &mut Fields, name: &'static str, b: &[u8]) {
     f.7.found = true;
-    if !f.wants(name) {
-        return;
-    }
-    let (out, raw) = shown(b);
-    if let Some(raw) = raw {
-        f.6.push((name, f.get_all(name).count(), raw));
-    }
-    f.set(name, out);
-}
-
-/// The text of a field value as it is shown, and the characters as they were when a control
-/// character was written as an escape.
-fn shown(b: &[u8]) -> (String, Option<String>) {
-    let mut escaped = false;
-    let mut out = String::new();
-    for &c in b.iter().take_while(|&&c| c != 0) {
-        escaped |= (7..=13).contains(&c);
-        match c {
-            0x07 => out.push_str("\\a"),
-            0x08 => out.push_str("\\b"),
-            b'\t' => out.push_str("\\t"),
-            b'\n' => out.push_str("\\n"),
-            0x0b => out.push_str("\\v"),
-            0x0c => out.push_str("\\f"),
-            b'\r' => out.push_str("\\r"),
-            0x80.. => out.push('\u{fffd}'),
-            _ => out.push(char::from(c)),
-        }
-    }
-    (out, escaped.then(|| plain(b)))
+    f.set_text(name, || plain(b));
 }
 
 /// The text of an ASCII string: up to a NUL, with U+FFFD for each byte above 0x7f. Control
@@ -637,13 +607,9 @@ fn plain(b: &[u8]) -> String {
 /// response (observed on 4.4.19, 4.6.4 and 4.6.10; 4.0 and 4.2 do not).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Msg {
-    /// A request line, with the URI as the field shows it (and the characters of an escape).
+    /// A request line, with the URI as the field has it.
     /// `tracked`: a response can answer it (`NOTIFY` and its kin are not).
-    Request {
-        uri: String,
-        raw: Option<String>,
-        tracked: bool,
-    },
+    Request { uri: String, tracked: bool },
     /// A status line. `shown`: its header section was read to the end, the only response that
     /// takes a request. `interim`: a 1xx code, which leaves the request for the next response.
     /// `at`: where the URI goes among the fields (the end of the message's).
@@ -658,9 +624,7 @@ impl Msg {
     /// Heap bytes the strings of the message own (their capacities).
     fn owned(&self) -> usize {
         match self {
-            Self::Request { uri, raw, .. } => {
-                uri.capacity() + raw.as_ref().map_or(0, String::capacity)
-            }
+            Self::Request { uri, .. } => uri.capacity(),
             Self::Response { .. } => 0,
         }
     }
@@ -750,10 +714,8 @@ fn request_line(l: &[u8], truncated: bool, f: &mut Fields) -> bool {
     let uri = parts.next().unwrap_or(&[]);
     ascii(f, "http.request.uri", uri);
     if f.tracks_uris() {
-        let (uri, raw) = shown(uri);
         f.5.http.push(Msg::Request {
-            uri,
-            raw,
+            uri: plain(uri),
             tracked: !untracked(l),
         });
     }
@@ -1893,7 +1855,7 @@ pub(crate) fn extent(d: &[u8], reply: Reply, f: &mut Fields) -> (Extent, usize, 
         f.7.switched = true;
         return (Extent::NotMessage, start, start);
     }
-    let (fields, layers, raw, before) = (f.0.len(), f.11.len(), f.6.len(), f.7);
+    let (fields, layers, before) = (f.0.len(), f.11.len(), f.7);
     let msgs = f.5.http.len();
     let none: Carry = (None, Coding::Unsaid);
     let extent = match message(d, start, (false, true, reply), none, f) {
@@ -1912,7 +1874,6 @@ pub(crate) fn extent(d: &[u8], reply: Reply, f: &mut Fields) -> (Extent, usize, 
             // Rare: what is waited for and what is shown differ. Read the lines again, for each.
             f.0.truncate(fields);
             f.11.truncate(layers);
-            f.6.truncate(raw);
             f.5.http.truncate(msgs);
             f.7 = before;
             let need = awaited(d, start, reply);

@@ -606,11 +606,8 @@ struct Bound {
     events: Vec<crate::http::Msg>,
 }
 
-/// The URI of a request, as the field shows it, and the characters of an escape in it.
-type Uri = (String, Option<String>);
-
-/// The request a response is going to show the URI of.
-type Asked = Option<Uri>;
+/// The URI of the request a response is going to show.
+type Asked = Option<String>;
 
 /// What HTTP remembers of a conversation.
 #[derive(Debug, Clone, Default)]
@@ -789,9 +786,9 @@ pub struct Annotation {
     /// The conversation was taken for HTTP by an earlier segment (no reassembly): the HTTP fields
     /// of a segment that does not look like HTTP by itself.
     bound: Option<Box<Bound>>,
-    /// The URIs of requests that responses of the plain dissection show (#64): where they go in
-    /// its fields, the value, and the characters of an escape.
-    uris: Option<Box<[(usize, Uri)]>>,
+    /// The URIs of requests that responses of the plain dissection show (#64), and where they go in
+    /// its fields.
+    uris: Option<Box<[(usize, String)]>>,
     /// The TLS fields of the segment, read with the conversation's state.
     tls: Option<Box<crate::tls::Packed>>,
 }
@@ -876,22 +873,6 @@ fn add_tail(chain: &mut Vec<&'static str>) {
 }
 
 /// Appends the pairs the plan of `f` keeps.
-/// Puts the URI of a request, shown by the response that answers it, at place `at` of the fields.
-fn insert_uri(f: &mut Fields, at: usize, uri: &str, raw: Option<&str>) {
-    const NAME: &str = "http.request.uri";
-    let at = at.min(f.0.len());
-    let before = f.0.iter().take(at).filter(|(n, _)| *n == NAME).count();
-    for (name, occurrence, _) in &mut f.6 {
-        if *name == NAME && *occurrence >= before {
-            *occurrence += 1;
-        }
-    }
-    if let Some(raw) = raw {
-        f.6.push((NAME, before, raw.to_owned()));
-    }
-    f.0.insert(at, (NAME, uri.to_owned()));
-}
-
 fn add_wanted(f: &mut Fields, pairs: &[(&'static str, String)]) {
     for (name, value) in pairs {
         if f.wants(name) {
@@ -970,8 +951,8 @@ impl Annotation {
     /// Adds the fields to a frame's list, right after its TCP fields.
     pub fn apply(&self, f: &mut Fields) {
         if f.wants("http.request.uri") {
-            for (at, (uri, raw)) in self.uris.iter().flat_map(|u| u.iter()).rev() {
-                insert_uri(f, *at, uri, raw.as_deref());
+            for (at, uri) in self.uris.iter().flat_map(|u| u.iter()).rev() {
+                f.0.insert((*at).min(f.0.len()), ("http.request.uri", uri.clone()));
             }
         }
         let pairs: &[crate::dns_match::Match] = self.reasm.as_ref().map_or(&[], |r| &r.pairs);
@@ -1008,15 +989,15 @@ impl Annotation {
             .min(f.11.len());
         let tunnel = reasm.is_some_and(|r| r.tunnel);
         if f.has_lines() {
-            f.18.scale = (self.marks.0 & 15) as u8;
-            f.18.was_messy = self.marks.has(SegmentMarks::WAS_MESSY);
-            f.18.counts_ce = self.marks.has(SegmentMarks::COUNTS_CE);
-            f.18.tls = self.marks.has(SegmentMarks::TLS | SegmentMarks::TLS_DATA);
-            f.18.waits = self.marks.has(SegmentMarks::WAITS);
-            f.18.joined = self.joined || f.2.is_some() && reasm.is_some_and(|r| !r.tcp.is_empty());
-            f.18.tunnel = tunnel;
-            f.18.unsure = self.marks.has(SegmentMarks::UNSURE);
-            f.18.messy = self.marks.has(SegmentMarks::MESSY);
+            f.6.scale = (self.marks.0 & 15) as u8;
+            f.6.was_messy = self.marks.has(SegmentMarks::WAS_MESSY);
+            f.6.counts_ce = self.marks.has(SegmentMarks::COUNTS_CE);
+            f.6.tls = self.marks.has(SegmentMarks::TLS | SegmentMarks::TLS_DATA);
+            f.6.waits = self.marks.has(SegmentMarks::WAITS);
+            f.6.joined = self.joined || f.2.is_some() && reasm.is_some_and(|r| !r.tcp.is_empty());
+            f.6.tunnel = tunnel;
+            f.6.unsure = self.marks.has(SegmentMarks::UNSURE);
+            f.6.messy = self.marks.has(SegmentMarks::MESSY);
         }
         self.apply_chain(f, chain_at, reasm);
         let show_flagged = reasm.is_some_and(|r| r.show_flagged);
@@ -1850,16 +1831,16 @@ impl Conv {
             return;
         }
         let asked: &mut Asked = self.asked.get_or_insert_with(Box::default);
-        let mut shown: [Vec<(usize, Uri)>; 3] = Default::default();
+        let mut shown: [Vec<(usize, String)>; 3] = Default::default();
         // What the last message of the frame had taken, and whether it was a response and a 1xx
         // one: a NOTIFY and its kin, which no response takes, take the place of that request when
         // they come behind it in the frame (the `objects` module has the same rule).
-        let (mut info, mut open): (Option<(String, Option<String>)>, Option<bool>) = (None, None);
+        let (mut info, mut open): (Asked, Option<bool>) = (None, None);
         for (msgs, shown) in sources.into_iter().zip(&mut shown) {
             for m in msgs {
                 match m {
-                    Msg::Request { uri, raw, tracked } => {
-                        let this = (uri.clone(), raw.clone());
+                    Msg::Request { uri, tracked } => {
+                        let this = uri.clone();
                         if *tracked {
                             info = Some(this.clone());
                             *asked = Some(this);
@@ -1889,8 +1870,8 @@ impl Conv {
                         };
                         info.clone_from(&taken);
                         open = Some(*interim);
-                        if let Some((uri, raw)) = taken.filter(|_| *whole) {
-                            shown.push((*at, (uri, raw)));
+                        if let Some(uri) = taken.filter(|_| *whole) {
+                            shown.push((*at, uri));
                         }
                     }
                 }
@@ -1899,13 +1880,13 @@ impl Conv {
         let [on_plain, on_reasm, on_bound] = shown;
         ann.uris = (!on_plain.is_empty()).then(|| on_plain.into_boxed_slice());
         if let Some(r) = ann.reasm.as_deref_mut() {
-            for (at, (uri, _)) in on_reasm.into_iter().rev() {
+            for (at, uri) in on_reasm.into_iter().rev() {
                 r.http
                     .insert(at.min(r.http.len()), ("http.request.uri", uri));
             }
         }
         if let Some(b) = ann.bound.as_deref_mut() {
-            for (at, (uri, _)) in on_bound.into_iter().rev() {
+            for (at, uri) in on_bound.into_iter().rev() {
                 b.http
                     .insert(at.min(b.http.len()), ("http.request.uri", uri));
             }
@@ -2861,9 +2842,7 @@ impl Conv {
             .asked
             .as_deref()
             .and_then(Option::as_ref)
-            .map_or(0, |(uri, raw)| {
-                uri.capacity() + raw.as_ref().map_or(0, String::capacity)
-            });
+            .map_or(0, String::capacity);
         if self.web.is_none() && self.dirs.iter().all(nothing) {
             return asked;
         }

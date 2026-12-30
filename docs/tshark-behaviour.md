@@ -2103,8 +2103,9 @@ dissected frame; `-Y` runs an optimized evaluator that must give the same answer
   (`len()`, `lower()`), `not in`, negative numbers, date strings, `contains`/`matches` on a protocol, `any`/`all`. `matches` uses
   our own matcher (a PCRE subset: classes, groups, `|`, `* + ? {n,m}`, lazy quantifiers, `\d \w \s \b`, `(?i)`; no back-references or
   look-ahead); group repetitions give up after about a thousand nested steps instead of overflowing the stack.
-- Known limitation: string values in `Fields` are already escaped (`\a`, `\032`, U+FFFD for broken UTF-8), so a filter on such
-  text sees the escaped form while tshark sees the original bytes.
+- Text values of HTTP and DHCP fields keep their control characters, so `http.host == "a\tb"` finds a tab as in tshark (#1262); each output
+  writes them in its own way. A DNS name is different: tshark has the escape in the value itself (a tab in `dns.qry.name` is `\t`, two
+  characters, also for a filter), and so has oxishark.
 
 ## SSDP and TCP stream numbering (#96)
 

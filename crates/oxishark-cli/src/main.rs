@@ -1308,13 +1308,10 @@ fn stream_run(
                         pdml::packet(&mut row, &fr, &dissected, o, &selectors);
                     } else if format == Some("fields") {
                         rows.push(&mut row, &fr, &dissected, o, compat);
-                    } else {
-                        dissected = dissected.into_structured();
-                        if let Err(code) =
-                            json::packet(&mut row, &fr, &dissected, o, compat, &selectors, pos)
-                        {
-                            return code;
-                        }
+                    } else if let Err(code) =
+                        json::packet(&mut row, &fr, &dissected, o, compat, &selectors, pos)
+                    {
+                        return code;
                     }
                     history.displayed = Some(history.captured);
                     result = write_packet(&mut out, &row, o.line_buffered);

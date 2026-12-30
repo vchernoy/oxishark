@@ -469,8 +469,8 @@ pub struct Fields(
     pub(crate) Option<(u16, u16)>,
     /// What tshark's statistics taps would see in this frame.
     pub(crate) Taps,
-    /// Original control characters for structured output, only when TSV escapes them.
-    pub(crate) Vec<(&'static str, usize, String)>,
+    /// What the packet list shows of the conversation besides fields.
+    pub(crate) ListHint,
     /// Whether the HTTP in this payload hands the conversation to another protocol.
     pub(crate) crate::http::Switch,
     FieldPlan,
@@ -490,8 +490,6 @@ pub struct Fields(
     pub(crate) Option<usize>,
     /// The TCP segment's allocation of the frame before, to be filled again.
     Option<Box<TcpSeg>>,
-    /// What the packet list shows of the conversation besides fields.
-    pub(crate) ListHint,
 );
 
 /// What the packet list (see [`crate::info`]) needs from the conversation that no field holds.
@@ -934,23 +932,6 @@ impl Fields {
         self.9.contains(name)
     }
 
-    /// Restore HTTP control characters before JSON serialization. Call after filtering.
-    /// A literal backslash followed by a letter must stay distinct from a control character.
-    #[must_use]
-    pub fn into_structured(mut self) -> Self {
-        for (name, occurrence, value) in self.6.drain(..) {
-            if let Some((_, text)) = self
-                .0
-                .iter_mut()
-                .filter(|(n, _)| *n == name)
-                .nth(occurrence)
-            {
-                *text = value;
-            }
-        }
-        self
-    }
-
     /// The protocols of the frame, outermost first, as tshark's protocol hierarchy statistics see
     /// them (`frame` is not part of it).
     #[must_use]
@@ -1096,12 +1077,12 @@ impl Fields {
 
     /// Notes where the data of an ICMP echo is.
     fn note_echo(&mut self, data: &[u8]) {
-        self.18.options = (data.as_ptr() as usize, data.len());
+        self.6.options = (data.as_ptr() as usize, data.len());
     }
 
     /// See [`ListHint`].
     pub(crate) fn list_hint(&self) -> ListHint {
-        self.18
+        self.6
     }
 
     /// Counts an item of the tree whose field is not kept.
@@ -1192,7 +1173,7 @@ impl Fields {
             None,
             None,
             Taps::default(),
-            Vec::new(),
+            ListHint::default(),
             crate::http::Switch::default(),
             FieldPlan::default(),
             HeaderPresence::default(),
@@ -1204,7 +1185,6 @@ impl Fields {
             0,
             None,
             None,
-            ListHint::default(),
         )
     }
     /// Records the TCP segment of this frame, in the allocation of the one before when there is one.
@@ -1434,7 +1414,7 @@ fn prepare(fields: &mut Fields, compat: Compat, collect_stats: bool) {
             past_end,
             sctp_destination,
         },
-        raw_escapes,
+        list_hint,
         http_switch,
         _plan,
         headers,
@@ -1446,7 +1426,6 @@ fn prepare(fields: &mut Fields, compat: Compat, collect_stats: bool) {
         skipped,
         continues,
         spare_seg,
-        list_hint,
     ) = fields;
     for (_, value) in pairs.drain(..) {
         crate::text::recycle(value);
@@ -1475,7 +1454,6 @@ fn prepare(fields: &mut Fields, compat: Compat, collect_stats: bool) {
     *io_skipped = false;
     *past_end = false;
     *sctp_destination = None;
-    raw_escapes.clear();
     *http_switch = crate::http::Switch::default();
     *headers = HeaderPresence::default();
     *udp_override = None;
@@ -5107,7 +5085,7 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
         return;
     }
     let area = d.get(20..hl).unwrap_or_default();
-    f.18.options = (area.as_ptr() as usize, area.len());
+    f.6.options = (area.as_ptr() as usize, area.len());
     let options = tcp_options(d, hl, f);
     if options != OptionWalk::Done {
         if quote == Quote::No {
