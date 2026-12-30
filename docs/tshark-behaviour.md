@@ -1787,6 +1787,40 @@ the fixed score. On 4.6.4 it rejects any new missing or extra frame even if the 
 stay the same. Remove resolved frame numbers from `EDGE_MISSING` when fixing them.
 Other versions retain the targeted IPv6 UDP and TCP SACK checks.
 
+## Damage in headers, options and lines (#726)
+
+Swept with tshark 4.2.2, 4.4.19, 4.6.4 and 4.6.10 on generated packets, one kind of damage in each
+(`tools/oracle/malformed_items.py`: 25,000 frames, the same frames in `-Y _ws.malformed` and `-Y _ws.short` on all four).
+An **expert item** of the group "Malformed" selects the frame and leaves no node in `-z io,phs`. An **exception** ends the
+dissection, and the node `_ws.malformed` or `_ws.short` stands at the end of the chain.
+
+- **IPv6 header.** An ICMP or ICMPv6 error that quotes 1 to 39 bytes of one, also behind an IPv4 header, has an item, whether the
+  packet is short or its quote. An ICMPv6 error that quotes nothing is an exception. A tunnel or GRE header with nothing behind it is
+  complete.
+- **HTTP, empty line.** One CRLF in front of a message has an item, also between two messages of a segment and in front of data that
+  starts no message. The byte behind it has to be printable ASCII, and more than that one byte has to follow. A message that needs the
+  next segment has none: tshark puts it together from its first line on, without the empty line. Behind a lone line feed or two CRLFs
+  tshark sees no message.
+- **HTTP, two lengths.** A valid `Content-Length` and any `Transfer-Encoding` in one message, in either order. The item belongs to the
+  second of the two lines, so a message that is cut behind it has it too.
+- **SSDP.** The same two. A cut datagram is `_ws.short` when nothing or one byte of it was captured, or a first line that ends in CR.
+- **TCP header.** A header length above the size of the segment is an item, however much was captured, but not in a fragment. A SACK option that
+  ends inside a block has one when the block has begun, also in a header quoted in an ICMP error. An option that ends behind the segment is
+  `_ws.malformed` and not `_ws.short`, also when the capture ends inside it.
+- **ICMPv6 types.** A type that tshark does not know needs one byte behind the checksum. The records of an MLDv2 report are read up to the
+  end of the message, whatever number it announces, and the sources of a query as many as announced. One that does not fit is an exception.
+- **Options of neighbor discovery.** A length of zero is an item, and so is an option that is longer than its layout: 8 bytes for types 5, 7, 8, 26
+  and 36, 16 for 13 and 33, 24 for 17, 18, 23, 24, 34 and 35, 32 for prefix information (3). Type 6 (NBMA shortcut limit) always has one.
+  Lists of addresses (9, 10, 25) are read in steps of 16 bytes: one that ends inside an address is an exception when the message ends there
+  too.
+- **UDP.** Over IPv6 a length of 0 is an item when fewer than eight bytes are there.
+- **ICMP errors in ICMP errors** have an item on 4.6.10 only; the releases before it dissect the inner one.
+
+Not modelled: certificate options (11) and options 16, 20, 21, 29 and 30, whose rules differ between the releases; the messages of Node
+Information, Inverse Neighbor Discovery, FMIPv6, HMIPv6 and RPL; protocols behind an IPv6 header with a payload length of 0. In a
+UDP conversation that had an SSDP message, tshark shows data that starts no message as SSDP too (#1327). A redirected header (option 4) is not
+dissected. A few cut HTTP segments have another chain in `-z io,phs` (#1328).
+
 ## Capture cuts at a malformed TCP SACK option (#726)
 
 On `corpus/synthetic/edge_seed100.pcap`, the [TShark 4.6.4 comparison](https://github.com/vchernoy/oxishark/actions/runs/52126025853/job/161181751713)

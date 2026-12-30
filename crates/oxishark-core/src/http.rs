@@ -431,6 +431,7 @@ impl Switch {
 
 /// What the conversation needs to know of the messages in a payload.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools)] // independent facts
 pub(crate) struct Read {
     /// The message read last is a `1xx` response or one with no code, which answers no request.
     pub(crate) interim: bool,
@@ -442,6 +443,8 @@ pub(crate) struct Read {
     pub(crate) asked: Asked,
     /// The payload goes on with data that starts no message.
     pub(crate) rest: bool,
+    /// There is a blank line in front of that data that tshark objects to (see [`MALFORMED`]).
+    pub(crate) blank: bool,
 }
 
 impl Read {
@@ -1043,6 +1046,12 @@ fn headers(
 ) -> (Option<u64>, Coding, End) {
     let (mut length, mut coding) = carry;
     let mut awaited = Awaited::default();
+    // (each time the second of the two headers is read, whatever comes behind it)
+    let both = |length: Option<u64>, coding, f: &mut Fields| {
+        if length.is_some() && coding != Coding::Unsaid {
+            f.http_malformed();
+        }
+    };
     loop {
         let start = pos;
         let (text, next) = match first.take() {
@@ -1105,6 +1114,7 @@ fn headers(
                 f.set("http.content_length", n);
             }
             length = parsed; // a bad value cancels an earlier good one
+            both(length, coding, f);
         } else if name.eq_ignore_ascii_case(b"content-encoding") {
             f.7.coded = !value.trim_ascii().eq_ignore_ascii_case(b"identity");
             f.7.gzip = value.trim_ascii().eq_ignore_ascii_case(b"gzip");
@@ -1132,6 +1142,7 @@ fn headers(
             if coding != Coding::Chunked {
                 coding = says;
             }
+            both(length, coding, f);
         }
     }
 }
@@ -1442,6 +1453,11 @@ pub(crate) enum Need {
     Nothing,
 }
 
+/// Whether the first line of `d` is all there is and ends in a CR, so that the LF may be missing.
+pub(crate) fn ends_in_first_line(d: &[u8]) -> bool {
+    d.ends_with(b"\r") && line(d, 0).is_some_and(|(_, next)| next == d.len())
+}
+
 /// One message starting at `pos`: its fields go to `f`.
 #[allow(clippy::too_many_lines)]
 fn message(
@@ -1454,7 +1470,7 @@ fn message(
     let Some((first, after_first)) = line(d, pos) else {
         return Step::NotMessage;
     };
-    if cut && after_first == d.len() && d.ends_with(b"\r") {
+    if cut && d.get(pos..).is_some_and(ends_in_first_line) {
         return Step::Incomplete(Need::OneMore); // the line may go on with the missing LF
     }
     if desegment && !terminated(d, pos, first, after_first) {
@@ -1787,6 +1803,23 @@ fn body_step(
     }
 }
 
+/// Stands among the fields for an expert item of HTTP in the group "malformed", which `_ws.malformed`
+/// matches although the protocol hierarchy does not show it (#726): a blank line in front of a
+/// message, or a message with both `Content-Length` and `Transfer-Encoding`.
+pub(crate) const MALFORMED: &str = "(http.malformed)";
+
+/// Whether tshark objects to the blank line in front of the message or the data at `pos`: not in
+/// front of a single byte, nor of one that is not printable ASCII (all 256 values; 4.2.2, 4.4.19,
+/// 4.6.4 and 4.6.10).
+fn blank_before(d: &[u8], start: usize, pos: usize, cut: bool) -> bool {
+    pos > start
+        && match d.get(pos..) {
+            Some([0x20..0x7f]) => cut,
+            Some([0x20..0x7f, ..]) => true,
+            _ => false,
+        }
+}
+
 /// Skips one blank line in front of a message. Only a CRLF: after a lone line feed (or a lone CR)
 /// tshark sees no message at all (observed, #301).
 fn skip_blank(d: &[u8], pos: usize) -> usize {
@@ -1803,16 +1836,24 @@ pub(crate) fn dissect(d: &[u8], single: bool, cut: bool, f: &mut Fields) {
     let mut pos = 0usize;
     let mut carry: Carry = (None, Coding::Unsaid);
     while pos < d.len() {
+        let start = pos;
         pos = skip_blank(d, pos);
+        let blank = blank_before(d, start, pos, cut);
         if d.get(pos..).is_some_and(|r| h2_start(r, f.compat())) {
             f.7.switched = true;
             f.7.read.rest |= pos <= 2; // (as behind a blank line)
             return;
         }
-        match message(d, pos, (cut, false, Reply::Plain), carry, f) {
+        let layers = f.11.len();
+        let step = message(d, pos, (cut, false, Reply::Plain), carry, f);
+        if blank && (f.11.len() > layers || matches!(step, Step::Next(..))) {
+            f.http_malformed();
+        }
+        match step {
             Step::NotMessage => {
                 // (a single captured byte is not looked at)
                 f.7.read.rest = !cut || d.len() > 1;
+                f.7.read.blank = blank;
                 return;
             }
             Step::Rest { .. } | Step::Incomplete(_) | Step::Odd => return,
@@ -1864,6 +1905,7 @@ pub(crate) fn extent(d: &[u8], reply: Reply, f: &mut Fields) -> (Extent, usize, 
         f.7.switched = true;
         return (Extent::NotMessage, start, start);
     }
+    f.7.read.blank = blank_before(d, 0, start, false);
     let (fields, layers, before) = (f.0.len(), f.11.len(), f.7);
     let msgs = f.5.http.len();
     let none: Carry = (None, Coding::Unsaid);
@@ -2149,6 +2191,44 @@ fn heuristic(d: &[u8]) -> bool {
 #[cfg(test)]
 mod payload_port_tests {
     use super::*;
+
+    #[test]
+    fn a_blank_line_and_two_lengths_are_malformed_items() {
+        let malformed = |d: &[u8], cut| {
+            let mut f = Fields::default();
+            dissect(d, false, cut, &mut f);
+            assert!(!f.chain().contains(&"_ws.malformed"));
+            f.fieldless_protocol("_ws.malformed")
+        };
+        for (data, expected) in [
+            (&b"GET / HTTP/1.1\r\n\r\n"[..], false),
+            (b"\r\nGET / HTTP/1.1\r\n\r\n", true),
+            (b"\nGET / HTTP/1.1\r\n\r\n", false),
+            (b"GET / HTTP/1.1\r\n\r\n\r\nGET / HTTP/1.1\r\n\r\n", true),
+            (b"GET / HTTP/1.1\r\n\r\n\r\n", false),
+            (
+                b"GET / HTTP/1.1\r\nContent-Length: 2\r\nTransfer-Encoding: gzip\r\n\r\nab",
+                true,
+            ),
+            (
+                b"GET / HTTP/1.1\r\nTransfer-Encoding: gzip\r\nContent-Length: 2\r\n\r\nab",
+                true,
+            ),
+            (
+                b"GET / HTTP/1.1\r\nTransfer-Encoding: gzip\r\nContent-Length: x\r\n\r\nab",
+                false,
+            ),
+            (
+                b"GET / HTTP/1.1\r\nContent-Length: 2\r\nContent-Length: 2\r\n\r\nab",
+                false,
+            ),
+        ] {
+            assert_eq!(malformed(data, false), expected, "{}", data.escape_ascii());
+        }
+        // Only in front of printable bytes, and of one only when more of them were not captured.
+        assert!(blank_before(b"\r\nab", 0, 2, false) && !blank_before(b"\r\n\0b", 0, 2, false));
+        assert!(blank_before(b"\r\na", 0, 2, true) && !blank_before(b"\r\na", 0, 2, false));
+    }
 
     #[test]
     fn every_method_is_found_at_the_start_of_a_line() {
