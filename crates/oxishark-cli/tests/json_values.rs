@@ -286,3 +286,59 @@ fn special_fields_keep_their_own_values() {
         "{json}"
     );
 }
+
+/// A TCP segment from port 40000 to port 80.
+fn segment(seq: u32, payload: &[u8]) -> Vec<u8> {
+    let mut out = vec![0; 12];
+    out.extend([8, 0, 0x45, 0]);
+    out.extend((payload.len() as u16 + 40).to_be_bytes());
+    out.extend([0, 1, 0, 0, 64, 6, 0, 0, 192, 0, 2, 1, 192, 0, 2, 2]);
+    out.extend([0x9c, 0x40, 0, 80]);
+    out.extend(seq.to_be_bytes());
+    out.extend([0, 0, 0, 1, 0x50, 0x18, 0xff, 0xff, 0, 0, 0, 0]);
+    out.extend(payload);
+    out
+}
+
+/// A tab in a header is written as each format and release writes it, distinct from a backslash and a
+/// `t`, and a filter sees the tab; the same when the message is put together from two segments
+/// (observed on tshark 4.2.2, 4.4.19 and 4.6.10; #1241).
+#[test]
+fn control_characters_in_header_fields() {
+    let first = b"GET /a HTTP/1.1\r\nUser-Agent: a\tb\x07\\t\r\n";
+    let whole = [&first[..], b"\r\n"].concat();
+    let captures = [
+        pcap(&[segment(1, &whole)]),
+        pcap(&[segment(1, first), segment(1 + first.len() as u32, b"\r\n")]),
+    ];
+    let dir = std::env::temp_dir().join(format!("oxishark-controls-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("controls.pcap");
+    for data in captures {
+        std::fs::write(&path, data).unwrap();
+        let ours = |compat: &str, args: &[&str]| {
+            let out = Command::new(env!("CARGO_BIN_EXE_oxishark"))
+                .arg("-r")
+                .arg(&path)
+                .args(["-e", "http.user_agent"])
+                .args(args)
+                .env("OXISHARK_COMPAT", compat)
+                .output()
+                .unwrap();
+            assert!(out.status.success());
+            String::from_utf8(out.stdout).unwrap()
+        };
+        let filter = r#"-Yhttp.user_agent contains "a\tb""#;
+        assert_eq!(ours("4.2.2", &[filter, "-Tfields"]), "a\\tb\x07\\t\n");
+        for compat in ["4.4.19", "4.6.10"] {
+            assert_eq!(ours(compat, &[filter, "-Tfields"]), "a\\tb\\a\\\\t\n");
+        }
+        for format in ["-Tjson", "-Tek"] {
+            let text = ours("4.6.10", &[filter, format]);
+            assert!(text.contains(r#""a\tb\u0007\\t""#), "{text}");
+        }
+        let none = r#"-Yhttp.user_agent contains "a\\tb""#;
+        assert_eq!(ours("4.6.10", &[none, "-Tfields"]), "");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}

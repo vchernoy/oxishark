@@ -719,6 +719,107 @@ fn a_line_feed_in_front_of_a_message_is_not_http() {
     assert_eq!(fields.get("http.content_length"), None);
 }
 
+/// The headers whose value is shown as text, and their fields.
+const HEADER_FIELDS: [(&str, &str); 7] = [
+    ("User-Agent", "http.user_agent"),
+    ("Content-Type", "http.content_type"),
+    ("Server", "http.server"),
+    ("Referer", "http.referer"),
+    ("Cookie", "http.cookie"),
+    ("Set-Cookie", "http.set_cookie"),
+    ("Location", "http.location"),
+];
+
+/// Observed on 4.2.2, 4.4.19 and 4.6.10, in requests and in responses (#1241).
+#[test]
+fn header_fields_show_the_value_as_text() {
+    // (what is behind the name, the values)
+    let cases: &[(&[u8], &[&str])] = &[
+        (b": v\r\n", &["v"]),
+        (b":v\r\n", &["v"]),
+        // Blanks and tabs go in front of the value, not behind it.
+        (b":\t \tv \t \r\n", &["v \t "]),
+        // An empty value is there.
+        (b":\r\n", &[""]),
+        (b": \t \r\n", &[""]),
+        // Control characters stay, a NUL ends the value, a byte above 0x7f is one U+FFFD.
+        (b": a\tb\x01\x07\x1b\x7f\r\n", &["a\tb\x01\x07\x1b\x7f"]),
+        (b": ab\0cd\r\n", &["ab"]),
+        (b": \xc3\xa9\r\n", &["\u{fffd}\u{fffd}"]),
+        (b": a\"b\\t; c, d|e\r\n", &["a\"b\\t; c, d|e"]),
+        // A lone LF or CR ends the line.
+        (b": v\n", &["v"]),
+        (b": v\r", &["v"]),
+        // With a blank in front of the colon it is another header.
+        (b" : v\r\n", &[]),
+        (b"2: v\r\n", &[]),
+        // A continuation line is no part of the value.
+        (b": v\r\n\tw: x\r\n", &["v"]),
+    ];
+    for start in ["GET /a HTTP/1.1\r\n", "HTTP/1.1 200 OK\r\n"] {
+        for (header, field) in HEADER_FIELDS {
+            for (rest, want) in cases {
+                for name in [header.to_owned(), header.to_uppercase()] {
+                    let mut segment = tcp(5, 20);
+                    segment.extend(start.bytes().chain(name.bytes()));
+                    segment.extend(*rest);
+                    segment.extend(b"Host: h\r\n\r\n");
+                    let fields = run(&eth([8, 0], &ipv4(6, &[], &segment)), Compat::V46);
+                    let at = format!("{name}{}", rest.escape_ascii());
+                    assert_eq!(all(&fields, field), *want, "{at}");
+                    assert_eq!(all(&fields, "http.host"), ["h"], "{at}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn header_fields_are_in_the_order_of_the_headers() {
+    let mut segment = tcp(5, 20);
+    segment.extend(b"HTTP/1.1 200 OK\r\nSet-Cookie: a=1\r\nServer: s\r\nSet-Cookie: b=2; c\r\n");
+    segment.extend(b"Content-Length: 0\r\nContent-Type: t/p\r\n\r\n");
+    segment.extend(b"HTTP/1.1 302 Found\r\nLocation: /x\r\nServer: r\r\n\r\n");
+    let fields = run(&eth([8, 0], &ipv4(6, &[], &segment)), Compat::V42);
+    let names = HEADER_FIELDS.map(|(_, name)| name);
+    let found: Vec<_> = fields
+        .0
+        .iter()
+        .filter(|(name, _)| names.contains(name))
+        .map(|(name, value)| (*name, value.as_str()))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("http.set_cookie", "a=1"),
+            ("http.server", "s"),
+            ("http.set_cookie", "b=2; c"),
+            ("http.content_type", "t/p"),
+            ("http.location", "/x"),
+            ("http.server", "r"),
+        ]
+    );
+}
+
+#[test]
+fn a_header_cut_by_the_end_of_the_segment_shows_what_is_there() {
+    for (header, field) in HEADER_FIELDS {
+        for (rest, want) in [
+            ("", None),
+            (":", Some("")),
+            (": ", Some("")),
+            (": \r", Some("")),
+            (": ab", Some("ab")),
+            (": ab\r", Some("ab")),
+        ] {
+            let mut segment = tcp(5, 20);
+            segment.extend(format!("GET /a HTTP/1.1\r\n{header}{rest}").bytes());
+            let fields = run(&eth([8, 0], &ipv4(6, &[], &segment)), Compat::V42);
+            assert_eq!(fields.get(field), want, "{header}{rest:?}");
+        }
+    }
+}
+
 #[test]
 fn headers_after_a_continuation_line_are_read() {
     let post = "POST /b HTTP/1.1\r\n\r\n";
