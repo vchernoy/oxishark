@@ -601,27 +601,36 @@ jobs:
             web-screenshot.png
             web-examples-shots
 
-  oracle:
-    name: tshark comparison
+  oracle-part:
+    # Each part runs the same number of seconds of `make oracle`, by the times in tools/ci/oracle.py.
+    name: tshark comparison, part ${{ matrix.part }}
     runs-on: ubuntu-latest
-    timeout-minutes: 240
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {part: 1, dependabot_lane: "1"}
+          - {part: 2, dependabot_lane: "0"}
+          - {part: 3, dependabot_lane: "2"}
     concurrency:
       group: >-
         ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' &&
-        'dependabot-runner-3' || format('unlimited-ci-oracle-{0}-{1}', github.run_id, github.run_attempt) }}
+        format('dependabot-runner-{0}', matrix.dependabot_lane) || format('unlimited-ci-oracle-part-{0}-{1}-{2}', github.run_id, github.run_attempt, strategy.job-index) }}
       queue: max
     needs: changes
+    if: needs.changes.outputs.oracle == 'true'
     env:
       # The live captures on loopback fail without these programs, instead of being skipped.
       OXISHARK_REQUIRE_CAPTURE: dumpcap tcpdump
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-        if: needs.changes.outputs.oracle == 'true'
       - uses: Swatinem/rust-cache@v2
-        if: needs.changes.outputs.oracle == 'true'
+        with:
+          # The first part builds the most.
+          save-if: ${{ strategy.job-index == 0 }}
       - name: Install tshark and scapy
-        if: needs.changes.outputs.oracle == 'true'
         run: |
           sudo DEBIAN_FRONTEND=noninteractive apt-get update
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y tshark tcpdump
@@ -633,13 +642,38 @@ jobs:
           pip install -r tools/requirements.txt
           tshark --version | head -1
       - name: Generate the random corpus (seeded, deterministic)
-        if: needs.changes.outputs.oracle == 'true'
         run: |
           python3 tools/corpus/gen_random.py corpus/generated 1
           python3 tools/corpus/gen_random.py corpus/generated 2
           python3 tools/corpus/gen_tcp_cases.py corpus/tcp_cases
-      - run: make oracle
-        if: needs.changes.outputs.oracle == 'true'
+      # The number of parts is that of the jobs that there are, so no part can be missing.
+      - name: This part of `make oracle`
+        run: python3 tools/ci/oracle.py ${{ strategy.job-index }} ${{ strategy.job-total }}
       - name: Live capture on loopback with dumpcap and with tcpdump
-        if: needs.changes.outputs.oracle == 'true'
+        if: strategy.job-index == 0
         run: cargo test --release -p oxishark -p oxiwatch --test live loopback -- --nocapture
+
+  oracle:
+    name: tshark comparison
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    concurrency:
+      group: >-
+        ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' &&
+        'dependabot-runner-3' || format('unlimited-ci-oracle-{0}-{1}', github.run_id, github.run_attempt) }}
+      queue: max
+    needs: [changes, oracle-part]
+    if: always()
+    steps:
+      - name: Every part passed, or the change does not need them
+        env:
+          RESULTS: >-
+            ${{ needs.changes.result }}, oracle=${{ needs.changes.outputs.oracle }},
+            parts ${{ needs.oracle-part.result }}
+        run: |
+          echo "$RESULTS"
+          case "$RESULTS" in
+            "success, oracle=true, parts success") ;;
+            "success, oracle=false, parts skipped") ;;
+            *) exit 1 ;;
+          esac

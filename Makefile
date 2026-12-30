@@ -42,6 +42,8 @@ corpus:
 	python3 tools/corpus/gen_tcp_cases.py corpus/tcp_cases
 
 # Compare against tshark. Thresholds only ratchet up: raise them when agreement improves.
+# CI runs these commands several at a time and in another order (tools/ci/oracle.py): after the build
+# none may need another one or write a file that another one uses.
 oracle:
 	cargo build --release
 	$(MAKE) migration-check-built

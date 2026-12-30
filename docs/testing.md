@@ -83,7 +83,7 @@ Linux loopback traffic (HTTP, DNS) from `tools/corpus/capture_loopback.py`, and 
 that are regenerated rather than committed (`make corpus`). There are no third-party captures in the
 repository.
 
-Every CI run (job `tshark comparison`, `make oracle`) installs tshark and compares oxishark with it
+Every CI run (check `tshark comparison`, `make oracle` in three parts) installs tshark and compares oxishark with it
 on every capture in the corpus, field by field. The comparison tool is `tools/oracle/`:
 
 - `tools/oracle/fields.py` lists the compared fields, grouped by protocol (frame, Ethernet, SLL, null,
@@ -115,6 +115,7 @@ make corpus                       # the regenerable captures (seeded, determinis
 python3 tools/corpus/gen_random.py corpus/generated 1   # what CI generates before the comparison
 python3 tools/corpus/gen_random.py corpus/generated 2
 make oracle                       # build, then every comparison of the CI job
+python3 tools/ci/oracle.py        # the same comparisons four at a time, as in CI
 make ci                           # what CI runs: format, lint, unit tests, docs, deny, oracle
 ```
 
