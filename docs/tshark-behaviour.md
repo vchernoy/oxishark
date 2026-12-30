@@ -3317,6 +3317,11 @@ row, and cuts every frame at every byte on the snapshot and on the wire (tshark 
 - Behind IPv6, an authentication header cut off by the end of the packet (IPv6 payload length
   0) is malformed; behind IPv4 it selects nothing. A second header with no bytes left is
   malformed on both.
+- With `-o ipv6.defragment:FALSE`, an authentication, hop-by-hop, destination options or routing
+  header that goes on in the next fragment ends the first fragment with `_ws.unreassembled`, not
+  `_ws.malformed`; bytes that only the capture lacks still make it `_ws.short`. A routing header
+  whose own length is too small for its type selects `_ws.malformed` as well (4.2.2, 4.4.19,
+  4.6.4 and 4.6.10).
 - A UDP length that does not fit the bytes left after the header makes the frame malformed as
   without one. An unknown protocol with a snapshot cut at the end of the header is not a short
   frame, and an ICMPv6 message with no byte at all after it still selects `icmpv6`.
