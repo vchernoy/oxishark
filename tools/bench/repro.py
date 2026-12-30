@@ -40,6 +40,8 @@ import json
 import os
 import platform
 import re
+import shlex
+import shutil
 import statistics
 import subprocess
 import sys
@@ -171,7 +173,7 @@ def build():
 
 def given(path):
     """What is known of a binary that was not built here."""
-    return f"{output(path, '--version')}, sha256 {sha(path)[:16]}, not built by this script"
+    return f"{output(path, '--version')}, not built by this script"
 
 
 def capture_summary(binary, path, env):
@@ -207,6 +209,10 @@ def machine(tools, label):
     ]
     if "released" in tools:
         lines.insert(4, f"- released: {given(tools['released'])}")
+    # Resolve PATH names just as subprocess does; do not report a truncated binary identity.
+    for name, command in tools.items():
+        path = shutil.which(command)
+        lines.append(f"- {name} executable SHA-256: {sha(path) if path else 'unavailable'}")
     return lines
 
 
@@ -215,32 +221,43 @@ def inspect_output(path, width, expected):
     digest = hashlib.sha256()
     count = 0
     valid = True
+    populated = [0] * width
     with open(path, "rb") as stream:
         for count, row in enumerate(stream, 1):
             digest.update(row)
             # frame.number is the join key. Require frame.len and frame.time_epoch
             # too, so a pair of identical empty projections cannot earn a ratio.
-            head = row.split(b"\t", 3)
+            cells = row.removesuffix(b"\n").split(b"\t")
             if (
-                row.count(b"\t") != width - 1
+                len(cells) != width
                 or not row.endswith(b"\n")
-                or head[0] != str(count).encode()
-                or not head[1].isdigit()
-                or not head[2].strip()
+                or cells[0] != str(count).encode()
+                or not cells[1].isdigit()
+                or not cells[2].strip()
             ):
                 valid = False
-    return digest.digest(), count, valid and count == expected and count > 0
+                continue
+            for i, cell in enumerate(cells):
+                if cell:
+                    populated[i] += 1
+    return digest.digest(), count, valid and count == expected and count > 0, populated
 
 
 def compare_warmups(outs, fields, expected, label, notes):
     """Gate every ratio on the full reference, never on another candidate."""
     info = {p: inspect_output(path, len(fields), expected) for p, path in outs.items()}
-    reference, rows, complete = info["tshark"]
+    reference, rows, complete, ref_populated = info["tshark"]
     if not complete:
         notes.append(f"- {label}: incomplete tshark reference ({rows}/{expected} rows).")
+    else:
+        observed = sum(n > 0 for n in ref_populated)
+        notes.append(
+            f"- {label} tshark: {rows}/{expected} rows; "
+            f"{observed}/{len(fields)} selected fields observed (including frame.number)."
+        )
     status = {}
     comparisons = {}
-    for prog, (digest, count, valid) in info.items():
+    for prog, (digest, count, valid, candidate_populated) in info.items():
         if prog == "tshark":
             continue
         if not complete or not valid:
@@ -266,6 +283,16 @@ def compare_warmups(outs, fields, expected, label, notes):
             f"- {label} {prog}: {count}/{expected} rows, {matched}/{populated} populated "
             f"cells match, {blank} blank on both sides."
             + (" Differences: " + ", ".join(differences) if differences else "")
+        )
+        observed = sum(n > 0 for n in candidate_populated)
+        notes.append(
+            f"  {observed}/{len(fields)} selected fields observed in {prog}; "
+            "populated rows per field (tshark/candidate): "
+            + ", ".join(
+                f"`{f}` {r}/{c}"
+                for f, r, c in zip(fields, ref_populated, candidate_populated, strict=True)
+            )
+            + ". A 0/0 field is unobserved, not a verified field."
         )
     same_build = "incomplete"
     if "released" in info and info["released"][2] and info["oxishark"][2]:
@@ -314,12 +341,23 @@ def main():
     if compat:
         env["OXISHARK_COMPAT"] = compat
     print("\n".join(machine(tools, label)) + "\n")
+    print("Exact query arguments (input on stdin; LC_ALL=C):")
+    for mode, (opts, fields) in cc.MODES.items():
+        print(
+            f"- {mode} ({len(fields)} fields): `{shlex.join(cc.command('TOOL', opts, fields)[1:])}`"
+        )
+    if not a.no_trimmed:
+        print(f"- trimmed tshark additional arguments: `{shlex.join(TRIM)}`")
+    print()
     time_rows, mem_rows, notes, spread = [], [], [], 0.0
     released_rows = []
     with tempfile.TemporaryDirectory() as tmp:
         for name in a.captures.split(","):
             path = make_capture(name)
-            mb = os.path.getsize(path) / 1e6
+            size = os.path.getsize(path)
+            mb = size / 1e6
+            capture_digest = sha(path)
+            notes.append(f"- {name}: {size} input bytes, SHA-256 {capture_digest}.")
             frames, evicted = capture_summary(binary, path, env)
             reps = a.repeats if mb <= 200 else min(a.repeats, 3)
             for mode in cc.MODES:
@@ -379,6 +417,8 @@ def main():
                     )
                 for p in outs.values():
                     os.unlink(p)
+            if os.path.getsize(path) != size or sha(path) != capture_digest:
+                sys.exit(f"{name}: capture changed during the benchmark; no comparable result")
     print(
         "Wall time, median s (min-max), including local temporary-file output, "
         "excluding verification. Speedup = tshark time / oxishark time. "
@@ -412,6 +452,8 @@ def main():
     if notes:
         print(
             "\nWarm-up vs full tshark (normalized cells excluding frame.number). "
+            "Observation counts include frame.number and cover only these selected fields; "
+            "they are not registered-field support denominators. "
             "Ratios require complete, nonempty, byte-identical output "
             "and every timed repeat matching its warm-up.\n"
         )
