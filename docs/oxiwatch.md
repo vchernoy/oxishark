@@ -95,6 +95,8 @@ not a clean-room one: Zeek is BSD-licensed, and parts of its source were read. T
   and `src/conn.rs`; every rule was checked against Zeek's output on generated captures
   (`tools/corpus/gen_conn_gaps.py`). The sections on the other logs below name what was read for them.
 - The Wireshark/tshark rule in `CLAUDE.md` is unchanged: never read its source.
+- See [`THIRD-PARTY-NOTICES.md`](../THIRD-PARTY-NOTICES.md) for Zeek's BSD-3-Clause license notice.
+- Most code and documentation in this repository is written by AI agents under the maintainer's direction and checked against automated differential tests and CI; commits carry co-author attribution.
 
 ## What the first version does
 
