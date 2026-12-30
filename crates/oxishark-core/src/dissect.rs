@@ -4585,11 +4585,12 @@ fn openvpn_udp(payload: &[u8], reported: usize, f: &mut Fields) {
         && f.compat().is_46()
         && f.16.is_none()
         && payload.len() == reported
-        && payload.len() >= 38
-        && payload[0] >> 3 == 7
-        && payload[9] != 0
-        && payload[10..13].iter().filter(|&&b| b != 0).count() >= 2
-        && 38 + 4 * usize::from(payload[37]) > reported
+        && byte(payload, 0).is_some_and(|first| first >> 3 == 7)
+        && byte(payload, 9).is_some_and(|count| count != 0)
+        && payload
+            .get(10..13)
+            .is_some_and(|id| id.iter().filter(|&&b| b != 0).count() >= 2)
+        && byte(payload, 37).is_some_and(|count| 38 + 4 * usize::from(count) > reported)
     {
         // 4.6.4 complete datagram observations select the count at offset 37
         // for this prefix. Only mark an array overrun, not missing tail fields
@@ -5579,7 +5580,7 @@ mod openvpn_tests {
             openvpn_udp(&payload[..captured], reported, &mut f);
             assert_eq!(f.chain(), &["openvpn"]);
         }
-        let mut f = Fields::default();
+        let mut f = Fields::scratch(Compat::V46);
         f.16 = Some(43);
         openvpn_udp(&payload[..43], 43, &mut f);
         assert_eq!(f.chain(), &["openvpn"]);
