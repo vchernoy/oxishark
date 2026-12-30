@@ -5101,6 +5101,35 @@ records of 0 to 200 bytes on port 443 and on port 9443, where only the heuristic
   is looked at from that point on.
 - Rare differences are left (#836). An SSL 2 header at the start of a conversation is not modelled (#796).
 
+### TLS records that the capture cuts (#1290)
+
+Observed with tshark 4.2.2, 4.4.19, 4.6.4 and 4.6.10 on generated conversations (`tools/oracle/tls_cuts.py`, 235,000 frames per release):
+every kind of record cut at every byte, before and after the hellos and the ChangeCipherSpec, a handshake message over two records of which
+one is cut, and whole sessions with some or all segments cut; `-T fields` with every `tls.*` field, `-Y tls` and `-Y _ws.short`, with and
+without reassembly.
+
+- **A cut segment is read by itself**, from its first byte, and nothing of it is kept for a later one. The size on the wire tells whether a
+  record ends inside the segment; one that does is read up to the first missing byte, and there the chain ends in `_ws.short`. The
+  fields read before that stay: a certificate that is cut still leaves the ServerHello in front of it, and `tls.record.*` of its own record.
+  A record that goes on in the next segment is `tls.segment.data`, as far as it was captured, without `_ws.short`.
+- With no byte captured the segment is not TLS. A cut record header is `_ws.short` when the bytes that are there can start a record
+  (content type 20 to 25, then a known version), else the segment counts as bytes that are no record.
+- **Application data** is shown only when all of it is there. A ChangeCipherSpec and an encrypted alert need one byte, an alert of two bytes both, a
+  heartbeat its type and length; its payload stays when only the padding is cut.
+- **Handshake records** of 16 bytes and more need five bytes, which tell whether they are encrypted; behind a ChangeCipherSpec one that begins as a
+  hello needs six. A message needs its type and length. A ServerHello needs its version too, and when the message is long enough for
+  extensions, the ones up to supported_versions: tshark looks for the version before it shows anything. From 4.4 on it does the same for a ClientHello,
+  behind the type and length.
+- 4.2.2 shows the fields of a ServerKeyExchange, a ClientKeyExchange and a TLS 1.2 ticket only when the whole message is there; from 4.4 on
+  they are shown as far as they go, unless the cipher suite is not known.
+- **A message over several records.** When the first piece was cut, the rest is waited for all the same, but the message is never shown, and what is
+  behind it in its last record is not either. When a record behind that piece holds a whole message, tshark stops there ("Dissector bug" in
+  the Info column). A cut later piece ends the waiting, unless what the message still needs is all there: then it is shown.
+- **Text** of five to seven bytes out of eight and more on a port of TLS is `_ws.short` and not `data`.
+
+Not modelled: an OCSP response that is cut (tshark shows the part of the tree that is there), and what a cut segment does to a record that already waits
+for its end (1 to 10 of 10,000 frames of random conversations differ).
+
 ### TLS hello extensions, alerts, application data and key exchange messages (#618)
 
 Observed with tshark 4.2.2 (and 4.4.19, 4.6.10 where said) on `corpus/synthetic/tls*.pcap` and `tlsf_*.pcap`
@@ -5137,8 +5166,8 @@ key exchange, resumption with a ticket in TLS 1.2 and 1.3, a HelloRetryRequest, 
   per type, (TLS 1.2) the signature scheme list, `dnames_len`, and per name `dname_len` and `dname`. CertificateVerify:
   `sig_hash_alg` (TLS 1.2), `client_cert_vrfy.sig_len` and `.sig`. NewSessionTicket (TLS 1.2): `session_ticket_lifetime_hint`,
   `session_ticket_length`, `session_ticket`.
-- `tls.resumed` appears in the frame of the ServerHello of a TLS 1.2 session that repeats the ClientHello's session id (and
-  in the server's ChangeCipherSpec of a resumption by ticket, see "TLS handshake messages in detail").
+- `tls.resumed` appears in the frame of the server's ChangeCipherSpec of a resumed TLS 1.2 session (see "TLS handshake
+  messages in detail").
 
 ### TLS fingerprints: JA3, JA3S and JA4 (#732)
 
@@ -5185,8 +5214,9 @@ in every `tls.*` field (`tls.stream` aside, which counts on from a conversation 
 - The side is known from the ClientHello, before that from the port that belongs to TLS. On other ports both directions count as the client
   until a ClientHello was read, which is why a cut ClientHello hides the server's messages (#617).
 - An alert record of two bytes is always read, also after a ChangeCipherSpec.
-- `tls.resumed` appears in a ServerHello that returns the client's session id, and otherwise in the server's ChangeCipherSpec when no
-  ServerHelloDone came since the ServerHello (a resumption by ticket).
+- `tls.resumed` appears in the server's ChangeCipherSpec when no ServerHelloDone came since the ServerHello, by session id or by ticket. The
+  session id itself does not matter (#1292): a ServerHello that returns the client's and goes on with a certificate resumes nothing (380
+  frames, equal on 4.2.2, 4.4.19, 4.6.4 and 4.6.10).
 - Heartbeat records (type 24): type 1 and 2 are read, any other type is a label. The payload length must leave 16 bytes of padding, else
   `tls.heartbeat_message.payload_length.invalid` appears and the rest of the record is the payload.
 - 4.6 numbers the TLS conversations (`tls.stream`), and shows the number twice in a segment that ends a reassembled record and holds more.

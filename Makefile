@@ -138,6 +138,8 @@ oracle:
 	python3 tools/oracle/tls_protocols.py
 	@# Lost, late, repeated and tiny segments inside TLS records (#819, #820, #823), generated.
 	python3 tools/oracle/tls_segments.py
+	@# TLS records that the capture cuts at any byte, and resumed sessions (#1290, #1292), generated.
+	python3 tools/oracle/tls_cuts.py
 	@# tcp.reassembled_in on earlier segments with -2 (#89).
 	python3 -m unittest discover -s tools/oracle -p 'test_tcp_reassembled_in.py'
 	python3 tools/oracle/tcp_reassembled_in.py
