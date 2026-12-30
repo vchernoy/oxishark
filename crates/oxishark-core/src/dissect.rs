@@ -4566,7 +4566,7 @@ fn udp_app(payload: &[u8], reported: usize, cut: bool, (src, dst): (u16, u16), f
 }
 
 /// The initial opcode/key and session-ID boundary, plus the measured complete
-/// control-reset V2 (7) ACK array overruns for both measured layouts (#726).
+/// control-reset V2 (7) ACK array and snapshot read-order boundaries (#726).
 /// Other opcodes and later reads remain unmodelled; no authentication is verified.
 fn openvpn_udp(payload: &[u8], reported: usize, f: &mut Fields) {
     if f.thrown() {
@@ -4584,13 +4584,11 @@ fn openvpn_udp(payload: &[u8], reported: usize, f: &mut Fields) {
     if f.layer("openvpn", sizes, 1, needs)
         && f.compat().is_46()
         && f.16.is_none()
-        && payload.len() == reported
         && byte(payload, 0).is_some_and(|first| first >> 3 == 7)
-        && openvpn_ack_overrun(payload)
     {
-        // Only mark a complete array overrun, not missing tail fields or
-        // partially captured/reassembled datagrams. See tshark-behaviour.md.
-        f.exception(false);
+        if let Some(short) = openvpn_ack_exception(payload, reported) {
+            f.exception(short);
+        }
     }
     // The shared initial boundary check gives reported length precedence over
     // captured length and can also select an unreassembled fragment.
@@ -4601,22 +4599,46 @@ fn openvpn_udp(payload: &[u8], reported: usize, f: &mut Fields) {
     }
 }
 
-/// 4.6.4 observations of complete opcode-7 datagrams of at least 38 bytes:
-/// the measured alternate prefix selects count offset 37; otherwise offset 9.
-/// This is a bounded exception model, not authentication or full dissection.
-fn openvpn_ack_overrun(payload: &[u8]) -> bool {
+/// 4.6.4 observations: the measured alternate prefix selects count offset 37;
+/// otherwise offset 9. The second value is the end of the declared ACK array.
+fn openvpn_ack_bounds(payload: &[u8]) -> Option<(usize, usize)> {
     if payload.len() < 38 {
-        return false;
+        return None;
     }
     let alternate = byte(payload, 9).is_some_and(|count| count != 0)
         && payload
             .get(10..13)
             .is_some_and(|id| id.iter().filter(|&&b| b != 0).count() >= 2);
     let offset = if alternate { 37 } else { 9 };
-    let Some(count) = byte(payload, offset) else {
-        return false;
-    };
-    offset + 1 + 4 * usize::from(count) > payload.len()
+    let count = byte(payload, offset)?;
+    let start = offset + 1;
+    Some((start, start + 4 * usize::from(count)))
+}
+
+/// Bounded exception model: complete array overrun or measured snapshot
+/// read-order, not authentication or full dissection. See tshark-behaviour.md.
+fn openvpn_ack_exception(payload: &[u8], reported: usize) -> Option<bool> {
+    let captured = payload.len();
+    if captured == reported {
+        return openvpn_ack_bounds(payload)
+            .filter(|&(_, end)| end > reported)
+            .map(|_| false);
+    }
+    if captured >= reported || captured < 9 || reported < 38 {
+        return None;
+    }
+    // For a snapshot, an earlier uncaptured ACK element wins over a later
+    // wire overrun. Only test its endpoint when the array extends past cap;
+    // the declared array end is bounded by the single-byte count.
+    if let Some((start, _)) = openvpn_ack_bounds(payload).filter(|&(_, end)| end > captured) {
+        let next_end = start + 4 * ((captured - start) / 4 + 1);
+        if next_end > reported {
+            return Some(false);
+        }
+    }
+    // Later field layout is not inferred. All remaining measured snapshots
+    // in this scope stopped with a capture truncation.
+    Some(true)
 }
 
 /// The DNS dissector, under the name of the protocol that owns the port.
@@ -5594,7 +5616,7 @@ mod openvpn_tests {
                 assert!(!f.fieldless_protocol("_ws.short"));
             }
         }
-        for (captured, reported) in [(37, 37), (43, 83)] {
+        for (captured, reported) in [(37, 37), (14, 37)] {
             let mut f = Fields::default();
             openvpn_udp(
                 payload.get(..captured).unwrap_or_default(),
@@ -5614,7 +5636,55 @@ mod openvpn_tests {
     }
 
     #[test]
-    fn unmeasured_layouts_and_partial_payloads_keep_the_previous_boundary() {
+    fn measured_snapshot_read_order() {
+        let mut payload = control();
+        for compat in [Compat::V46Early, Compat::V46] {
+            for count in [10, 60, 255] {
+                payload[37] = count;
+                for (captured, reported, exception) in [
+                    (14, 76, "_ws.short"),
+                    (38, 76, "_ws.short"),
+                    (46, 76, "_ws.short"),
+                    (74, 76, "_ws.malformed"),
+                    (74, 78, "_ws.short"),
+                ] {
+                    let mut f = Fields::scratch(compat);
+                    openvpn_udp(&payload[..captured], reported, &mut f);
+                    assert_eq!(f.chain(), &["openvpn", exception]);
+                    assert!(f.fieldless_protocol(exception));
+                }
+            }
+            payload[37] = 7;
+            let mut f = Fields::scratch(compat);
+            openvpn_udp(&payload[..74], 76, &mut f);
+            assert_eq!(f.chain(), &["openvpn", "_ws.short"]);
+
+            // The same capture cut in the complementary plain layout.
+            let mut plain = payload;
+            plain[12] = 0;
+            plain[9] = 128;
+            let mut f = Fields::scratch(compat);
+            openvpn_udp(&plain[..43], 83, &mut f);
+            assert_eq!(f.chain(), &["openvpn", "_ws.short"]);
+        }
+
+        let mut f = Fields::scratch(Compat::V42);
+        openvpn_udp(&payload[..43], 83, &mut f);
+        assert_eq!(f.chain(), &["openvpn"]);
+
+        let mut f = Fields::scratch(Compat::V46);
+        f.16 = Some(83);
+        openvpn_udp(&payload[..43], 83, &mut f);
+        assert_eq!(f.chain(), &["openvpn"]);
+
+        payload[0] = 0x83;
+        let mut f = Fields::scratch(Compat::V46);
+        openvpn_udp(&payload[..43], 83, &mut f);
+        assert_eq!(f.chain(), &["openvpn"]);
+    }
+
+    #[test]
+    fn unmeasured_layouts_keep_the_previous_boundary() {
         let payload = control();
         for (offset, value) in [(0, 0x83), (9, 0), (10, 0), (12, 0)] {
             let mut changed = payload;
@@ -5623,7 +5693,7 @@ mod openvpn_tests {
             openvpn_udp(&changed[..43], 43, &mut f);
             assert_eq!(f.chain(), &["openvpn"]);
         }
-        for (captured, reported) in [(37, 37), (43, 83)] {
+        for (captured, reported) in [(37, 37), (14, 37)] {
             let mut f = Fields::default();
             openvpn_udp(&payload[..captured], reported, &mut f);
             assert_eq!(f.chain(), &["openvpn"]);

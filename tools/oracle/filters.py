@@ -1004,6 +1004,27 @@ def openvpn_array_overrun():
     print("#726 OpenVPN: 256 complete array boundary cases checked with both evaluators")
 
 
+def openvpn_snapshot_boundary():
+    """Gate the observed snapshot exception read-order, not short-wire cases."""
+    env = our_env()
+    if env["OXISHARK_COMPAT"] != "4.6.4":
+        return
+    total = 0
+    for name, data, count, scope, malformed in openvpn_evidence.snapshot_cases():
+        total += len(scope)
+        for expr, expected in (("_ws.malformed", malformed), ("_ws.short", scope - malformed)):
+            args = ["-nr-", "-Y", expr, "-Tfields", "-eframe.number"]
+            for cmd in (["tshark"], [OURS], [OURS, "--reference"]):
+                raw = subprocess.check_output([*cmd, *args], input=data, env=env)
+                actual = openvpn_evidence.selected_frames(raw, count) & scope
+                if actual != expected:
+                    FAILURES.append(
+                        f"#726 OpenVPN snapshot {name}: {cmd} {expr}: "
+                        f"missing {sorted(expected - actual)}, extra {sorted(actual - expected)}"
+                    )
+    print(f"#726 OpenVPN: {total} measured snapshot boundary cases checked with both evaluators")
+
+
 def capture_exceptions():
     """Use the default reassembly settings and original frame numbers from #726."""
     env = our_env()
@@ -1210,6 +1231,7 @@ def main():
         capture_exceptions()
         openvpn_session_boundary()
         openvpn_array_overrun()
+        openvpn_snapshot_boundary()
         openvpn_evidence.observe(our_env())
         cmd_unsupported()
         for sub in ("synthetic", "loopback", "generated"):
