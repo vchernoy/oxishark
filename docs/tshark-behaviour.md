@@ -5130,6 +5130,34 @@ without reassembly.
 Not modelled: an OCSP response that is cut (tshark shows the part of the tree that is there), and what a cut segment does to a record that already waits
 for its end (1 to 10 of 10,000 frames of random conversations differ).
 
+### Damaged TLS (#1298)
+
+Swept with tshark 4.2.2, 4.4.19, 4.6.4 and 4.6.10 on generated conversations: every handshake message at every length after the
+ServerHellos of seven cipher suites and of TLS 1.3, with nothing or another record behind it, and records of zero to a few bytes
+(`tools/oracle/tls_cuts.py`, exact on all four: the `tls.*` fields, `-Y _ws.malformed` and `-z io,phs`).
+
+- **An exception** (`_ws.malformed` below `tls` in `-z io,phs`) ends the segment: nothing behind it is shown. It comes when a field lies past the
+  end of the segment, not of its message or record. A message that ends early is therefore read on in the record behind it. 4.6.10 alone
+  keeps to the ClientHello message.
+- **An empty record** (`17 03 03 00 00`, and types 20, 21, 22 and 24 too) is an exception when it is the last thing in its segment. It then has
+  neither `tls.app_data` nor `tls.record.length.invalid`. With anything behind it, it is fine; types 20, 21 and 22 then have `tls.record.length.invalid`,
+  and type 22 has a `tls.handshake` when a message waits for its next piece.
+- **An expert item of the group "malformed"** makes `-Y _ws.malformed` match too, but it is not in `-z io,phs` and what follows is shown. In TLS these
+  are `tls.malformed.buffer_too_small` and `tls.heartbeat_message.payload_length.invalid`. The other two items,
+  `tls.malformed.vector_length` and `tls.malformed.trailing_data`, are not of that group.
+- *Heartbeat.* The type and the length are read together before the type is shown, for unknown types too. In TLS 1.3 a heartbeat record is
+  never read.
+- *ServerKeyExchange with a curve.* When the message ends in front of the length of the point, nothing more is read. Otherwise the point and the
+  signature are read past the end of the message.
+- *Certificate URL.* Before 4.6.10 the length of the list counts entries, not bytes, so a well-formed message ends in an exception
+  (or shows bytes of what follows).
+- *Lists.* An odd byte at the end of `signature_algorithms` adds `tls.malformed.trailing_data`. `supported_groups` and
+  `ech_outer_extensions` go on to the end of the extension before 4.6.10, and to the end of the list from then on.
+- A ServerHello of no more than its version does not change the version of the connection.
+
+Not modelled: the errors tshark finds inside certificates and OCSP responses (expert items of the BER dissector: a quarter of the
+certificates and responses with one or two random bytes changed match only there), and an OCSP response whose extensions end early, which is `_ws.unreassembled`.
+
 ### TLS hello extensions, alerts, application data and key exchange messages (#618)
 
 Observed with tshark 4.2.2 (and 4.4.19, 4.6.10 where said) on `corpus/synthetic/tls*.pcap` and `tlsf_*.pcap`
@@ -5271,8 +5299,8 @@ messages 4, 11 and 13 have their TLS 1.3 layout (`T certificate_request_context*
 Fixed DH: only `T yc*` of the client. PSK and RSA-PSK: `T hint*`, `T identity*` (and `T epms*`); 4.2 shows the hint only when nothing
 follows it. DHE-PSK and ECDHE-PSK: 4.2 shows nothing, 4.4 and 4.6 the hint and identity and then the DHE or ECDHE fields.
 
-Not modelled: extension 48 (`oid_filters`) beyond its lengths, QUIC transport parameters (57), EC-JPAKE, SSL 2
-records, and `_ws.malformed` for TLS.
+Not modelled: extension 48 (`oid_filters`) beyond its lengths, QUIC transport parameters (57), EC-JPAKE, and SSL 2
+records.
 
 ### X.509 certificates (#733)
 

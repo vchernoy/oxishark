@@ -1,6 +1,6 @@
-//! TLS records that the capture cuts, and `tls.resumed`. The expectations are what tshark 4.2.2,
-//! 4.4.19, 4.6.4 and 4.6.10 show for the same segments; see "TLS records that the capture cuts" in
-//! `docs/tshark-behaviour.md` and `tools/oracle/tls_cuts.py`.
+//! TLS records that the capture cuts, damaged ones, and `tls.resumed`. The expectations are what
+//! tshark 4.2.2, 4.4.19, 4.6.4 and 4.6.10 show for the same segments; see "TLS records that the
+//! capture cuts" and "Damaged TLS" in `docs/tshark-behaviour.md`, and `tools/oracle/tls_cuts.py`.
 
 #![allow(clippy::expect_used, clippy::indexing_slicing)]
 
@@ -26,8 +26,13 @@ fn hello(kind: u8, session: &[u8], rest: &[u8]) -> Vec<u8> {
     message(kind, &[&head, rest].concat())
 }
 
-/// The protocols above TCP and the values of `names` for every segment of one connection.
+/// The protocols above TCP and the values of `names` for every segment of one connection, and `!`
+/// when `_ws.malformed` matches without being one of the protocols.
 fn rows(compat: Compat, segments: &[Segment<'_>], names: &[&str]) -> Vec<String> {
+    rows_on(443, compat, segments, names)
+}
+
+fn rows_on(port: u16, compat: Compat, segments: &[Segment<'_>], names: &[&str]) -> Vec<String> {
     let mut flows = Flows::new(Prefs::default(), Limits::default());
     let (mut client_seq, mut server_seq) = (1u32, 1u32);
     let mut out = Vec::new();
@@ -35,11 +40,12 @@ fn rows(compat: Compat, segments: &[Segment<'_>], names: &[&str]) -> Vec<String>
         let size = u16::try_from(40 + payload.len()).expect("a small segment");
         let [hi, lo] = size.to_be_bytes();
         let mut d = vec![0x45, 0, hi, lo, 0, 1, 0, 0, 64, 6, 0, 0];
-        let (client, https) = ([10, 0, 0, 1, 0x9c, 0x41], [10, 0, 0, 2, 1, 187]);
+        let [hi, lo] = port.to_be_bytes();
+        let (client, host) = ([10, 0, 0, 1, 0x9c, 0x41], [10, 0, 0, 2, hi, lo]);
         let [from, to] = if server {
-            [https, client]
+            [host, client]
         } else {
-            [client, https]
+            [client, host]
         };
         d.extend_from_slice(&from[..4]);
         d.extend_from_slice(&to[..4]);
@@ -70,6 +76,9 @@ fn rows(compat: Compat, segments: &[Segment<'_>], names: &[&str]) -> Vec<String>
         for name in names {
             row.push(' ');
             row.push_str(&f.get_all(name).collect::<Vec<_>>().join(","));
+        }
+        if f.fieldless_protocol("_ws.malformed") {
+            row.push_str(" !");
         }
         out.push(row);
     }
@@ -189,6 +198,131 @@ fn a_change_cipher_spec_without_server_hello_done_resumes_the_session() {
                 for (row, want) in got[1..].iter().zip(want) {
                     assert_eq!(row.trim_end(), format!("tls {want}").trim_end());
                 }
+            }
+        }
+    }
+}
+
+#[test]
+fn an_empty_record_is_malformed_only_at_the_end() {
+    let names = ["tls.record.length", "tls.record.length.invalid"];
+    let next = record(23, &[9; 3]);
+    for compat in RELEASES {
+        for (kind, invalid) in [(20, "1"), (21, "1"), (22, "1"), (23, ""), (24, "")] {
+            let alone = record(kind, &[]);
+            let followed = [&alone[..], &next].concat();
+            let sent = [
+                (false, &alone[..], alone.len()),
+                (false, &followed[..], followed.len()),
+            ];
+            let got = rows(compat, &sent, &names);
+            assert_eq!(got[0], "tls:_ws.malformed 0 ", "{compat:?} {kind}");
+            assert_eq!(got[1], format!("tls 0,3 {invalid}"), "{compat:?} {kind}");
+        }
+    }
+}
+
+#[test]
+fn a_message_that_ends_early_is_read_on_behind_its_end() {
+    let server = record(22, &hello(2, &[], &[0xc0, 0x2f, 0]));
+    let names = [
+        "tls.handshake.server_point_len",
+        "tls.handshake.sig_hash_alg",
+        "tls.malformed.buffer_too_small",
+    ];
+    // A curve and a point of 32 bytes of which 10 are there, then nothing or another record.
+    let short = record(
+        22,
+        &message(12, &[&[3, 0, 0x1d, 32], &[4; 10][..]].concat()),
+    );
+    let followed = [&short[..], &record(23, &[9; 60])].concat();
+    // The point's length is missing.
+    let curve = record(22, &message(12, &[3, 0, 0x1d]));
+    let curve_followed = [&curve[..], &record(23, &[9; 60])].concat();
+    for compat in RELEASES {
+        for (sent, want) in [
+            (&short, "tls:_ws.malformed 32  "),
+            (&followed, "tls 32 0x0909 1 !"),
+            (&curve, "tls   "),
+            (&curve_followed, "tls   "),
+        ] {
+            let segments = [
+                (true, &server[..], server.len()),
+                (true, &sent[..], sent.len()),
+            ];
+            let got = rows(compat, &segments, &names);
+            assert_eq!(got[1], want, "{compat:?}");
+        }
+    }
+}
+
+#[test]
+fn only_4_6_10_ends_a_client_hello_with_its_message() {
+    // The session id is said to have 32 bytes, and the message ends behind the first two.
+    let mut body = [&[3, 3], &[5; 32][..], &[32, 7, 7]].concat();
+    body = record(22, &message(1, &body));
+    body.extend(record(23, &[9; 60]));
+    let names = ["tls.record.length", "tls.handshake.session_id_length"];
+    for compat in RELEASES {
+        let got = rows(compat, &[(false, &body, body.len())], &names);
+        let want = if compat == Compat::V46 {
+            "tls:_ws.malformed 41 32"
+        } else {
+            "tls 41,60 32 !"
+        };
+        assert_eq!(got[0], want, "{compat:?}");
+    }
+}
+
+#[test]
+fn a_tunnel_keeps_what_is_malformed_in_it() {
+    let connect = b"CONNECT a:443 HTTP/1.1\r\n\r\n";
+    let accept = b"HTTP/1.1 200 OK\r\n\r\n";
+    let sent = [&[1, 0, 2, 8, 8], &[7; 15][..]].concat();
+    for (sent, want) in [
+        (record(24, &sent), "http:tls 24 !"),
+        (record(23, &[]), "http:tls:_ws.malformed 23"),
+        (record(23, &[7]), "http:tls 23"),
+    ] {
+        for compat in RELEASES {
+            let segments = [
+                (false, &connect[..], connect.len()),
+                (true, &accept[..], accept.len()),
+                (false, &sent[..], sent.len()),
+            ];
+            let got = rows_on(8080, compat, &segments, &["tls.record.content_type"]);
+            assert_eq!(got[2], want, "{compat:?} {sent:?}");
+        }
+    }
+}
+
+#[test]
+fn a_heartbeat_whose_length_does_not_fit_is_malformed() {
+    let names = [
+        "tls.heartbeat_message.type",
+        "tls.heartbeat_message.payload_length",
+    ];
+    let v12 = record(22, &hello(2, &[], &[0xc0, 0x2f, 0]));
+    let v13 = [0x13, 1, 0, 0, 6, 0, 43, 0, 2, 3, 4];
+    let v13 = record(22, &hello(2, &[], &v13));
+    let fits = [&[1, 0, 2, 8, 8], &[7; 16][..]].concat();
+    for compat in RELEASES {
+        for (body, want) in [
+            (&fits[..], "tls 1 2"),
+            (&fits[..20], "tls 1 2 !"),
+            // (the length is read before the type is shown)
+            (&[1, 0], "tls:_ws.malformed  "),
+            (&[9, 0], "tls:_ws.malformed  "),
+            (&[9, 0, 0], "tls  "),
+        ] {
+            let sent = record(24, body);
+            for (server, want) in [(&v12, want), (&v13, "tls  ")] {
+                let segments = [
+                    (true, &server[..], server.len()),
+                    (false, &sent[..], sent.len()),
+                ];
+                let got = rows(compat, &segments, &names);
+                assert_eq!(got[1], want, "{compat:?} {body:?}");
             }
         }
     }

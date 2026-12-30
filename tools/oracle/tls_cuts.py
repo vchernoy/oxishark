@@ -1,20 +1,25 @@
-"""TLS in segments that the capture cut short (a snapshot length), and `tls.resumed` (#1290, #1292).
+"""TLS that is cut or damaged, and `tls.resumed` (#1290, #1292, #1298).
 
 Generated conversations. Compared frame by frame with tshark: every `tls.*` field that both know,
-the frames that are `tls`, and the ones that end in `_ws.short`.
+the frames that are `tls`, `_ws.short` and `_ws.malformed`; and the protocol hierarchy (not of
+the random conversations: 4.4 takes some of their bytes without TLS for a protocol of its own).
 
 - every cut: each kind of record, cut at every byte, in a conversation of its own that stands at
   a certain point (nothing before it, after the ClientHello, after the ServerHello ...), and one
   whole segment behind it;
 - pieces: a handshake message over two records whose first or second one is cut;
 - conversations: whole sessions (fixed seeds) in segments of 3 to 1400 bytes, some or all cut;
-- resumed: what the server sends behind its ServerHello.
+- resumed: what the server sends behind its ServerHello;
+- every length: each handshake message, whole records with a message that is shorter than its
+  fields say or a little longer, after the ServerHellos of several cipher suites;
+- short records: records of zero to a few bytes, alone and with another record behind them.
 
     tls_cuts.py            the gate of `make oracle`
     tls_cuts.py --show N   print N frames that differ for each part
 """
 
 import argparse
+import difflib
 import itertools
 import os
 import random
@@ -268,14 +273,72 @@ def resumed():
     return out
 
 
+def every_length():
+    """The capture is whole; a message that ends early is read on in what is behind it."""
+    out = Capture()
+    messages = MESSAGES | {
+        "client hello": HELLO,
+        "server hello 1.3": server_hello(0x1301, TLS13, b"\7" * 32),
+        "finished": message(20, b"\1" * 12),
+        "key update": message(24, b"\0"),
+        "RSA key exchange": message(16, with_length(b"\3" * 48)),
+        "DHE parameters": message(
+            12, with_length(b"\5" * 16) + with_length(b"\2") + with_length(b"\6" * 16) + SIGNATURE
+        ),
+    }
+    suites = (0xC02F, 0x009C, 0x009E, 0x0003, 0x008C, 0x0090, 0xC035)
+    before = {"nothing": [], "client hello": [HELLO]}
+    before |= {f"suite {suite:#06x}": [HELLO, server_hello(suite)] for suite in suites}
+    before["TLS 1.3"] = [HELLO, messages["server hello 1.3"]]
+    for (point, earlier), (name, whole) in itertools.product(before.items(), messages.items()):
+        length = len(whole) - 4
+        for size in range(length + 4):
+            if 140 < size < length - 8 and size % 7:
+                continue
+            body = (whole[4:] + b"\0\1\2\3")[:size]
+            for behind in (b"", DATA):
+                out.begin(443)
+                for k, data in enumerate(earlier):
+                    out.add(point, int(k > 0), record(22, data))
+                what = f"{size} of {length} bytes of {name} after {point}"
+                out.add(what, 1, record(22, message(whole[0], body)) + behind)
+    return out
+
+
+def short_records():
+    out = Capture()
+    heartbeats = [b"", b"\0", b"\3\0", b"\xf5", b"\xf5\0", b"\xf5\0\0", b"\1", b"\1\0", b"\2\0\1"]
+    heartbeats += [b"\1\0\2ab" + b"p" * 16, b"\1\0\2ab" + b"p" * 15]
+    firsts = [record(24, body) for body in heartbeats]
+    firsts += [record(kind, b"\1" * size) for kind in (20, 21, 22, 23) for size in range(4)]
+    empty = [record(kind, b"") for kind in (20, 21, 22, 23, 24)]
+    behind = [b"", DATA, *empty, *(e + DATA for e in empty)]
+    for (point, before), port in itertools.product(BEFORE.items(), (443, 5001)):
+        if port == 5001 and point == "nothing":
+            continue
+        for first, second, side in itertools.product(firsts, behind, (0, 1)):
+            out.begin(port)
+            for k, earlier in enumerate(before):
+                out.add(point, int(k > 0), RECORDS[earlier])
+            what = f"{first.hex()} and {second[:5].hex()} from side {side} on port {port}"
+            out.add(f"{what} after {point}", side, first + second)
+            out.add(f"behind {what}", side, DATA)
+    return out
+
+
+CHOSEN = ("tls", "_ws.short", "_ws.malformed")
+
+
+def hierarchy(tool, data, options, env):
+    args = [tool, "-r", "-", "-n", *options, "-q", "-z", "io,phs"]
+    return subprocess.check_output(args, input=data, env=env).decode()
+
+
 def rows(tool, data, options, names, env):
     args = [tool, "-r", "-", "-n", *options]
     run = lambda *more: subprocess.check_output([*args, *more], input=data, env=env).decode()  # noqa: E731
     fields = [arg for name in names for arg in ("-e", name)]
-    chosen = [
-        set(run("-Y", what, "-T", "fields", "-e", "frame.number").split())
-        for what in ("tls", "_ws.short")
-    ]
+    chosen = [set(run("-Y", what, "-T", "fields", "-e", "frame.number").split()) for what in CHOSEN]
     table = [line.split("\t") for line in run("-T", "fields", *fields).splitlines()]
     return [(*row, *("yes" if row[0] in frames else "" for frames in chosen)) for row in table]
 
@@ -296,6 +359,10 @@ def main():
         ("conversations", conversations(a.seed), []),
         ("conversations", conversations(a.seed + 1), NO_REASSEMBLY),
         ("resumed", resumed(), []),
+        ("every length", every_length(), []),
+        ("every length", every_length(), NO_REASSEMBLY),
+        ("short records", short_records(), []),
+        ("short records", short_records(), NO_REASSEMBLY),
     ):
         data = capture.data()
         want, got = (rows(tool, data, options, names, env) for tool in ("tshark", CLI))
@@ -308,16 +375,21 @@ def main():
             f"TLS cuts, {name}: {len(differ)} of {len(want)} frames differ"
             f" ({len(names) - 1} fields, tshark {tshark_table.version()})"
         )
+        trees = [hierarchy(tool, data, options, env) for tool in ("tshark", CLI)]
+        if trees[0] != trees[1] and part != "conversations":
+            failed = True
+            print("  the protocol hierarchy differs:")
+            print("\n".join(difflib.unified_diff(*map(str.splitlines, trees), lineterm="", n=1)))
         for k in differ[: a.show]:
             print(f"  frame {k + 1}: {capture.names[k]}")
-            columns = zip([*names, "tls", "_ws.short"], want[k], got[k], strict=True)
+            columns = zip([*names, *CHOSEN], want[k], got[k], strict=True)
             wrong = [column for column in columns if column[1] != column[2]]
             for column, one, two in wrong[:5]:
                 print(f"    {column}: tshark {one[:60]!r}, oxishark {two[:60]!r}")
             if len(wrong) > 5:
                 print(f"    and {len(wrong) - 5} more fields")
     if failed:
-        raise SystemExit("cut TLS segments differ")
+        raise SystemExit("cut or damaged TLS differs")
 
 
 if __name__ == "__main__":

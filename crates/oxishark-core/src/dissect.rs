@@ -780,6 +780,8 @@ impl HeaderPresence {
     const AD: u16 = 1 << 7;
     const MALFORMED: u16 = 1 << 8;
     const SHORT: u16 = 1 << 9;
+    /// Like `MALFORMED`, but by TLS, whose fields the conversation of the segment may replace.
+    const TLS_MALFORMED: u16 = 1 << 10;
 
     fn mark(&mut self, flag: u16) {
         self.0 |= flag;
@@ -795,7 +797,7 @@ impl HeaderPresence {
             "lldp" => Self::LLDP,
             "dhcp" => Self::DHCP,
             "ieee8021ad" => Self::AD,
-            "_ws.malformed" => Self::MALFORMED,
+            "_ws.malformed" => Self::MALFORMED | Self::TLS_MALFORMED,
             "_ws.short" => Self::SHORT,
             _ => return false,
         };
@@ -983,6 +985,22 @@ impl Fields {
         }
         self.11
             .push(if short { "_ws.short" } else { "_ws.malformed" });
+    }
+
+    /// Notes an expert item of TLS in the group "malformed", which `_ws.malformed` matches although
+    /// the protocol hierarchy does not show it.
+    pub(crate) fn tls_malformed(&mut self) {
+        self.9.mark(HeaderPresence::TLS_MALFORMED);
+    }
+
+    /// Whether there is an item of [`Fields::tls_malformed`].
+    pub(crate) fn is_tls_malformed(&self) -> bool {
+        self.9.0 & HeaderPresence::TLS_MALFORMED != 0
+    }
+
+    /// Forgets the items of [`Fields::tls_malformed`].
+    pub(crate) fn forget_tls_malformed(&mut self) {
+        self.9.0 &= !HeaderPresence::TLS_MALFORMED;
     }
 
     /// Like [`Fields::exception`], for data that ends because the rest is in another segment or IP
@@ -4778,8 +4796,8 @@ fn tls_payload(payload: &[u8], wire: usize, registered: bool, ports: (u16, u16),
         },
         &mut crate::tls::Sink::Frame(f),
     );
-    if short {
-        f.exception(true);
+    if let Some(short) = short {
+        f.exception(short);
     }
 }
 
