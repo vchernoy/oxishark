@@ -498,8 +498,11 @@ async function checkUntimed(browser, base) {
     await page.goto(base);
     await page.setInputFiles("#file", { name: "untimed.pcapng", mimeType: "application/octet-stream", buffer });
     const time = "#grid.summary #rows .r .c:nth-child(2)";
-    await page.waitForFunction(selector => document.querySelectorAll(selector).length === 4, time);
-    assert.deepEqual(await page.$$eval(time, cells => cells.map(c => c.textContent)), ["—", "0.000000", "1.250000", "—"]);
+    await page.waitForFunction(selector => {
+      const cells = [...document.querySelectorAll(selector)];
+      return cells.length === 4 && cells.every(cell => cell.textContent !== "");
+    }, time);
+    assert.deepEqual(await page.$eval(time, cells => cells.map(c => c.textContent)), ["—", "0.000000", "1.250000", "—"]);
     await page.fill("#filter", "frame.time_epoch");
     await page.waitForFunction(() => document.querySelector("#displayed").textContent === "2 of 4 displayed");
   } finally {
