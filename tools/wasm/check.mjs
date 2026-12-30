@@ -261,13 +261,16 @@ function checkOpenVpnCompleteArrays() {
 }
 checkOpenVpnCompleteArrays();
 
-// Reuse the oracle's independently measured snapshot frame IDs, rather than
+// Reuse the oracle's independently measured boundary frame IDs, rather than
 // treating native/Wasm agreement alone as sufficient.
-function checkOpenVpnSnapshots() {
+function checkOpenVpnMeasuredBoundaries(snapshot) {
+  const label = snapshot ? "snapshots" : "short complete";
+  const fixture = snapshot ? "snapshot_cases" : "short_complete_cases";
+  const shortFrames = snapshot ? "sorted(scope - mal)" : "[]";
   const fixtures = spawnSync("python3", ["-c", [
     "import base64, json, openvpn_evidence as o",
-    "print(json.dumps([(name, base64.b64encode(data).decode(), count, sorted(scope), sorted(mal), sorted(scope - mal))",
-    "                  for name, data, count, scope, mal in o.snapshot_cases()]))",
+    `print(json.dumps([(name, base64.b64encode(data).decode(), count, sorted(scope), sorted(mal), ${shortFrames})`,
+    `                  for name, data, count, scope, mal in o.${fixture}()]))`,
   ].join("\n")], { cwd: join(root, "tools/oracle"), encoding: "utf8" });
   assert.equal(fixtures.status, 0, String(fixtures.stderr));
   let total = 0;
@@ -289,13 +292,13 @@ function checkOpenVpnSnapshots() {
           { input: bytes, encoding: "utf8", env: { ...process.env, OXISHARK_COMPAT: "4.6.4" } });
         assert.equal(r.status, 0, `${expr}: ${r.error || r.stderr}`);
         assert.deepEqual(scoped(r.stdout.split("\n").filter(Boolean).map(Number)), expected,
-          `OpenVPN snapshots: ${name}, ${expr}, native`);
+          `OpenVPN ${label}: ${name}, ${expr}, native`);
         for (const [session, data, mode] of [[mem, null, "memory"], [sp, stored, "spooled"]]) {
           assert.ok(JSON.parse(session.set_filter(expr)).ok, `${expr}: ${mode} rejected filter`);
           for (const indexed of [true, false]) {
             session.set_summary(indexed);
             assert.deepEqual(scoped(allHits(session, data).map(i => i + 1)), expected,
-              `OpenVPN snapshots: ${name}, ${expr}, ${mode}, summary=${indexed}`);
+              `OpenVPN ${label}: ${name}, ${expr}, ${mode}, summary=${indexed}`);
           }
         }
       }
@@ -303,10 +306,11 @@ function checkOpenVpnSnapshots() {
       mem.free(); sp.free();
     }
   }
-  assert.equal(total, 92);
-  console.log("#726 OpenVPN: 92 measured snapshot rows match the reference in native and all four Wasm scans");
+  assert.equal(total, snapshot ? 92 : 48);
+  console.log(`#726 OpenVPN: ${total} measured ${label} rows match the reference in native and all four Wasm scans`);
 }
-checkOpenVpnSnapshots();
+checkOpenVpnMeasuredBoundaries(true);
+checkOpenVpnMeasuredBoundaries(false);
 
 // #726: compare complete capture-local selections, including the spooled scan used by
 // the browser. An unsupported filter or a failed CLI run must not count as agreement.
