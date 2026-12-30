@@ -24,7 +24,7 @@ use oxishark_core::Frame;
 use oxishark_core::dissect::{Compat, FieldPlan};
 use oxishark_core::hierarchy::{Hierarchy, SsdpConversations, shows_frame};
 use oxishark_core::iostat::{IoSpec, IoStat};
-use oxishark_core::stats::{Kind, Proto, Spec, Table, UdpFragments};
+use oxishark_core::stats::{Kind, Proto, Spec, StatClock, Table, UdpFragments};
 use oxishark_filter::{ErrorKind, Filter};
 use std::fmt::Write as _;
 use wasm_bindgen::prelude::wasm_bindgen;
@@ -54,6 +54,7 @@ pub(super) struct StatRun {
     /// IPv4 fragments of unfiltered UDP and IP tables (see the CLI's `udp_fragments`).
     fragments: Option<UdpFragments>,
     ssdp: SsdpConversations,
+    clock: StatClock,
     /// The next frame to count.
     next: usize,
     total: usize,
@@ -167,7 +168,8 @@ impl StatRun {
                         .is_some_and(crate::summary::Summary::excludes_ssdp) => {}
             Stat::Table(table) if verdict() == Some(false) => {
                 // A rejected frame still sets the origin for relative time.
-                table.frame(&fr);
+                let moved = self.clock.frame(&fr, meta.has_time());
+                table.frame(moved.as_ref().unwrap_or(&fr));
             }
             Stat::Io(io)
                 if session
@@ -180,7 +182,9 @@ impl StatRun {
                     return false;
                 };
                 // Both matches and nonmatches advance the interval clock.
-                io.add(&fr, &[pass], true);
+                let moved = self.clock.frame(&fr, meta.has_time());
+                io.add(moved.as_ref().unwrap_or(&fr), &[pass], true);
+                io.lasts(self.clock.span());
                 self.check_intervals();
             }
             _ => return false,
@@ -220,6 +224,13 @@ impl StatRun {
             .filter
             .as_ref()
             .is_none_or(|f| f.matches(fr.number, &fields));
+        let timed = session
+            .store
+            .metas
+            .get(i)
+            .is_some_and(super::Meta::has_time);
+        let moved = self.clock.frame(fr, timed);
+        let counted = moved.as_ref().unwrap_or(fr);
         match &mut self.stat {
             Stat::Phs(tree) => {
                 if pass {
@@ -232,18 +243,19 @@ impl StatRun {
                 }
             }
             Stat::Table(t) => {
-                t.frame(fr);
+                t.frame(counted);
                 if pass {
-                    t.add(fr, &fields);
+                    t.add(counted, &fields);
                 }
             }
             Stat::Io(io) => {
-                io.add_fields(fr, &fields, &[pass], !fields.io_tap_skipped());
+                io.add_fields(counted, &fields, &[pass], !fields.io_tap_skipped());
+                io.lasts(self.clock.span());
                 self.check_intervals();
             }
             Stat::Problems(p) => p.count(fr, &fields, pass),
             Stat::More(more) => {
-                if let Err(e) = more.count(fr, &fields, pass) {
+                if let Err(e) = more.count(counted, &fields, pass) {
                     self.error = Some(e);
                 }
             }
@@ -470,6 +482,7 @@ impl Session {
             .unwrap_or_default();
         self.stats = Some(Box::new(StatRun {
             ssdp: SsdpConversations::default(),
+            clock: StatClock::default(),
             needed,
             known,
             stat,
@@ -676,6 +689,55 @@ mod tests {
         s.set_summary(true);
         s.stats_begin("conv,udp", "");
         assert_eq!(s.stats_skip(10), 0);
+    }
+
+    /// Ethernet frames of 14 bytes in a pcapng file: `times` are microseconds after a start,
+    /// `None` is a Simple Packet Block.
+    fn timed(times: &[Option<u64>]) -> Vec<u8> {
+        let block = |kind: u32, body: &[u32]| {
+            let len = body.len() as u32 * 4 + 12;
+            [&[kind, len], body, &[len]].concat()
+        };
+        let mut words = block(0x0A0D_0D0A, &[0x1A2B_3C4D, 1, u32::MAX, u32::MAX]);
+        words.extend(block(1, &[1, 0]));
+        let data = [2, 3, 4, 5];
+        for time in times {
+            words.extend(match time {
+                Some(us) => {
+                    let us = 1_700_000_000_000_000 + us;
+                    let head = [0, (us >> 32) as u32, us as u32, 14, 14];
+                    block(6, &[&head[..], &data].concat())
+                }
+                None => block(3, &[&[14][..], &data].concat()),
+            });
+        }
+        words.into_iter().flat_map(u32::to_le_bytes).collect()
+    }
+
+    #[test]
+    fn a_frame_without_a_time_counts_at_the_start() {
+        for (times, duration, intervals) in [
+            (
+                [Some(250_000), None, Some(1_500_000), None],
+                "1.2500",
+                r#"[["0","1",0,1000000,2,28],["1","Dur",1000000,1250000,2,28]]"#,
+            ),
+            (
+                [None, Some(250_000), Some(1_500_000), None],
+                "0.0000",
+                r#"["0","1",0,1000000,4,56]"#,
+            ),
+        ] {
+            let mut session =
+                Session::from_bytes(&timed(&times)).unwrap_or_else(|_| unreachable!());
+            for summary in [false, true] {
+                session.set_summary(summary);
+                let conv = memory(&mut session, "conv,eth", "", 1);
+                assert!(conv.contains(&format!("\"{duration}\"]")), "{conv}");
+                let io = memory(&mut session, "io,stat,1", "", 1);
+                assert!(io.contains(intervals), "{io}");
+            }
+        }
     }
 
     #[test]

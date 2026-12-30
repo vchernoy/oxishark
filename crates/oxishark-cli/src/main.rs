@@ -652,15 +652,18 @@ fn select_io_columns(
 
 const IO_STAT_LIMIT: &str = "io,stat interval-column limit (20000000 displayed or 1000000 occupied cells) exceeded; choose a larger interval or fewer columns";
 
-/// Hands one frame to every statistic.
+/// Hands one frame to every statistic. `timed`: whether the file has a time for it.
 fn feed(
     tables: &mut [StatTable],
-    fr: &oxishark_core::Frame<'_>,
+    clock: &mut oxishark_core::stats::StatClock,
+    (fr, timed): (&oxishark_core::Frame<'_>, bool),
     dissected: &oxishark_core::Fields,
     o: &Options,
     matched: &mut Vec<bool>,
     max_flows: usize,
 ) -> Result<(), &'static str> {
+    let moved = clock.frame(fr, timed);
+    let fr = moved.as_ref().unwrap_or(fr);
     for (stat, fs) in tables {
         let passes = || filter::passes(fr, fs.first().and_then(Option::as_ref), dissected, o);
         match stat {
@@ -692,6 +695,7 @@ fn feed(
                     }),
                 );
                 io.add_fields(fr, dissected, matched, !dissected.io_tap_skipped());
+                io.lasts(clock.span());
                 if io.text_limit_exceeded() {
                     return Err(IO_STAT_LIMIT);
                 }
@@ -1060,6 +1064,7 @@ fn stream_run(
     let mut out = flush::Out::new(OUT_BUF, o.flush_policy(path), stdout(o));
     let mut row = Vec::new();
     let mut matched: Vec<bool> = Vec::new();
+    let mut stat_clock = oxishark_core::stats::StatClock::new(compat);
     let mut result = preamble(&mut out, &mut row, o);
     // With -c the reader stops before it would reach the damaged part.
     let mut dissected = oxishark_core::Fields::default();
@@ -1224,7 +1229,8 @@ fn stream_run(
                 }
                 if let Err(message) = feed(
                     &mut tables,
-                    &fr,
+                    &mut stat_clock,
+                    (&fr, info.precision.is_some()),
                     &dissected,
                     o,
                     &mut matched,
