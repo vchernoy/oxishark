@@ -621,6 +621,50 @@ fn quote_needs(protocol: u8, content: &[u8]) -> [usize; 3] {
     })
 }
 
+/// (#1345; `cut_transports()` in `tools/oracle/quoted.py`)
+#[test]
+fn a_quoted_segment_counts_unless_a_read_misses_bytes() {
+    let segment = |options: &[u8], data: &[u8]| {
+        let mut header = vec![
+            0xb7, 0x99, 0xea, 0x60, 0, 0, 0, 1, 0, 0, 0, 0, 0, 2, 0x10, 0,
+        ];
+        header.extend([0; 4]);
+        header[12] = u8::try_from((20 + options.len()) / 4).unwrap() << 4;
+        [&header, options, data].concat()
+    };
+    let syn = [
+        2, 4, 5, 0xb4, 4, 2, 8, 10, 0, 0, 0, 1, 0, 0, 0, 0, 1, 3, 3, 7,
+    ];
+    let misses = |content: &[u8]| -> Vec<usize> {
+        let packet = time_exceeded(&ip(1, 2, 6, false, content));
+        let start = packet.len() - content.len();
+        let packets: Vec<_> = (start..=packet.len())
+            .map(|cut| (packet.clone(), cut))
+            .collect();
+        [Compat::V42, Compat::V44, Compat::V46Early, Compat::V46]
+            .map(|compat| {
+                let chains = chains_as(compat, &packets);
+                (0..chains.len())
+                    .filter(|&n| chains[n].is_empty())
+                    .collect::<Vec<_>>()
+            })
+            .into_iter()
+            .reduce(|a, b| {
+                assert_eq!(a, b);
+                a
+            })
+            .unwrap()
+    };
+    assert_eq!(misses(&segment(&[], &[])), Vec::from_iter(0..20));
+    assert_eq!(misses(&segment(&syn, &[])), Vec::from_iter(0..40));
+    // Of the data nothing or four bytes.
+    let data = misses(&segment(&syn, b"abcdefgh"));
+    assert_eq!(data, Vec::from_iter((0..40).chain(41..44)));
+    // tshark leaves the options at a length of 0, whatever is missing behind it.
+    let zero = [1, 5, 0, 0, 0, 0, 1, 1];
+    assert_eq!(misses(&segment(&zero, &[])), Vec::from_iter(0..23));
+}
+
 #[test]
 fn a_cut_quote_counts_once_its_header_is_there() {
     let zeros = |size: usize| vec![0; size];

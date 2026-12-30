@@ -1,5 +1,5 @@
 """Statistics of ICMP and ICMPv6 errors that quote a packet: `io,stat` per frame for partial quotes
-(#176), `io,phs`, and the conversation and endpoint tables (#649, #731)."""
+(#176, #1345), `io,phs`, and the conversation and endpoint tables (#649, #731)."""
 
 import os
 import random
@@ -179,9 +179,67 @@ def conversations():
     print(f"Quoted packets in {count} conversation and endpoint tables")
 
 
+def transports():
+    """Quoted TCP segments with options, and UDP datagrams, with a port of their own each."""
+    syn = bytes.fromhex("020405b40402080a000000010000000001030307")
+    options = (
+        b"",
+        syn,
+        b"\1" * 20,
+        bytes.fromhex("1e0c0081000102030405060701030307"),  # MPTCP
+        bytes.fromhex("050a0000000100000009010101010204"),  # MSS that runs past the options
+        bytes.fromhex("0204000505110000"),  # SACK that runs past the options
+        bytes.fromhex("0803000002030000"),  # lengths that the kinds do not have
+    )
+    segments = []
+    for opts in options:
+        words = (20 + len(opts)) // 4 << 12
+        for flags, data in ((2, b""), (0x10, b"abcdefgh"), (0x10, b"ab")):
+            fixed = struct.pack(">IIHHHH", 1, 0, words | flags, 4096, 0, 0)
+            segments += [(fixed + opts + data, cut) for cut in range(21 + len(opts) + len(data))]
+    for port, (rest, cut) in enumerate(segments, 47001):
+        yield 6, struct.pack(">HH", port, 60000) + rest, cut
+    datagrams = [
+        (port, text[:size], cut)
+        for port in (123, 1900)
+        for size in (1, 4, 8, 20, 48, 60)
+        for text in (
+            bytes(size),
+            b"M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: x\r\n\r\n",
+        )
+        for cut in range(9 + size)
+    ]
+    for source, (port, data, cut) in enumerate(datagrams, 20000):
+        yield 17, struct.pack(">HHHH", source, port, 8 + len(data), 1) + data, cut
+
+
+def cut_transports():
+    """The same frames are short, and missing in the statistics (#1345)."""
+    for v6 in (False, True):
+        frames, quotes = [], 48 if v6 else 28
+        for second, (protocol, body, cut) in enumerate(transports(), 1):
+            frame = error(v6, 1, 2, packet(v6, 2, 1, protocol, body))
+            frames.append((second, frame, len(frame) - len(body) + cut))
+        assert all(cut >= quotes for _, _, cut in frames)
+        data = capture(frames)
+        for what in (
+            ["-Tfields", "-eframe.number", "-Y_ws.short"],
+            ["-Tfields", "-eframe.number", "-Y_ws.malformed"],
+            ["-q", "-zio,stat,1"],
+            ["-q", "-zio,phs"],
+        ):
+            args = ["-n", "-r", "-", *what]
+            want = subprocess.check_output(["tshark", *args], input=data)
+            got = subprocess.check_output([CLI, *args], input=data, env=tshark_table.our_env())
+            if want != got:
+                raise SystemExit(f"cut transport headers differ: IPv6 {v6}, {what}")
+        print(f"Cut TCP and UDP in {len(frames)} errors over IPv{6 if v6 else 4}")
+
+
 def check():
     hierarchy()
     conversations()
+    cut_transports()
     data = bytearray(struct.pack("<IHHIIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
     for second, (quoted, count) in enumerate(samples(), 1):
         outer = bytes(12) + b"\x86\xdd" + header(8 + len(quoted), 58) + b"\x02" + bytes(7)
