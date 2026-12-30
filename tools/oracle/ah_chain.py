@@ -84,6 +84,13 @@ def frames(v6):
     add(51, header(51, 1) + header(51, 3) + header(99) + b"x")
     for length in (3, 255):
         add(51, header(17, length) + body)
+    if v6:
+        opts = bytes([17, 0, 1, 4, 0, 0, 0, 0])
+        routing = bytes([17, 0, 0, 0, 0, 0, 0, 0])
+        add(51, header(60) + opts + body)
+        add(51, header(0) + opts + body)
+        add(51, header(43) + routing + body)
+        add(51, header(51, 1) + header(60, 2) + opts + body)
     return out
 
 
