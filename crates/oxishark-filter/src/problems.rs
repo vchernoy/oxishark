@@ -40,7 +40,8 @@ const fn group(
     }
 }
 
-/// The groups, most severe first.
+/// The groups, most severe first. A frame can hold several messages, and a filter tests each
+/// condition against any of them: one set has to say which values count, not a pair of comparisons.
 pub const GROUPS: &[Group] = &[
     group(
         "malformed",
@@ -117,7 +118,7 @@ pub const GROUPS: &[Group] = &[
         "HTTP server errors (5xx)",
         "Warning",
         "HTTP response with a 5xx status code",
-        "http.response.code >= 500 && http.response.code <= 599",
+        "http.response.code in {500..599}",
     ),
     group(
         "retransmission",
@@ -166,14 +167,14 @@ pub const GROUPS: &[Group] = &[
         "Other DNS errors",
         "Note",
         "DNS response code other than 0, 2 and 3 (format error, refused, ...)",
-        "dns.flags.rcode != 0 && dns.flags.rcode != 2 && dns.flags.rcode != 3",
+        "dns.flags.rcode in {1, 4..15}",
     ),
     group(
         "http-4xx",
         "HTTP client errors (4xx)",
         "Note",
         "HTTP response with a 4xx status code",
-        "http.response.code >= 400 && http.response.code <= 499",
+        "http.response.code in {400..499}",
     ),
 ];
 

@@ -461,7 +461,7 @@ zero window, window full, resets (`tcp.flags.reset == 1`), retransmissions (plai
 keep-alives, DNS response codes (NXDOMAIN, SERVFAIL, others) and HTTP 4xx/5xx. Each group shows its severity
 (Error, Warning, Note: tshark's expert level where `tshark -z expert` reports the condition, with its summary text),
 its count and its filter; a click applies the filter (within the page's filter, if any), so the packet list then
-shows exactly that many frames. The group list is `problems::GROUPS` in the Wasm crate; the spec is `problems`.
+shows exactly that many frames. The group list is `problems::GROUPS` in the `oxishark-filter` crate; the spec is `problems`.
 `tools/wasm/problems.mjs` checks every count against `oxishark -Y <filter>` on the example captures, the click and
 the 390 px layout.
 
