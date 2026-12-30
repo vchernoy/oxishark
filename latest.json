@@ -1,5 +1,5 @@
 {
-  "commit": "3b21e65f65b46d252fef4a8bbfb164085394303f",
+  "commit": "b0de615e614fcbf9a69fa13d85a4c87c181411d0",
   "environment": {
     "arch": "x86_64",
     "libc": "glibc 2.43",
@@ -10,44 +10,44 @@
   "schema": 1,
   "workloads": {
     "fields13": {
-      "alloc_blocks": 237905,
-      "alloc_blocks_per_frame": 11.9,
-      "alloc_bytes": 5795046,
-      "heap_peak_bytes": 87722,
-      "info_cpu_s": 0.025,
-      "info_peak_rss_kib": 78192,
-      "info_wall_s": 0.0252,
-      "ir": 208874612,
-      "ir_per_frame": 10443.7
+      "alloc_blocks": 12347,
+      "alloc_blocks_per_frame": 0.62,
+      "alloc_bytes": 208837,
+      "heap_peak_bytes": 88441,
+      "info_cpu_s": 0.019,
+      "info_peak_rss_kib": 78320,
+      "info_wall_s": 0.0193,
+      "ir": 202010462,
+      "ir_per_frame": 10100.5
     },
     "flows_tcp_analysis": {
-      "alloc_blocks": 123146,
-      "alloc_blocks_per_frame": 6.16,
-      "alloc_bytes": 11168145,
-      "heap_peak_bytes": 801963,
-      "info_cpu_s": 0.0265,
-      "info_peak_rss_kib": 78192,
-      "info_wall_s": 0.0267,
-      "ir": 161903463,
-      "ir_per_frame": 8095.2
+      "alloc_blocks": 3157,
+      "alloc_blocks_per_frame": 0.16,
+      "alloc_bytes": 946948,
+      "heap_peak_bytes": 810114,
+      "info_cpu_s": 0.0201,
+      "info_peak_rss_kib": 78320,
+      "info_wall_s": 0.0204,
+      "ir": 156816026,
+      "ir_per_frame": 7840.8
     },
     "http_reassembly": {
-      "alloc_blocks": 81093,
-      "alloc_blocks_per_frame": 4.05,
-      "alloc_bytes": 43351535,
-      "heap_peak_bytes": 17704128,
-      "info_cpu_s": 0.0401,
-      "info_peak_rss_kib": 78192,
-      "info_wall_s": 0.0404,
-      "ir": 159991309,
-      "ir_per_frame": 7999.6
+      "alloc_blocks": 26096,
+      "alloc_blocks_per_frame": 1.3,
+      "alloc_bytes": 33807991,
+      "heap_peak_bytes": 18000144,
+      "info_cpu_s": 0.0339,
+      "info_peak_rss_kib": 78320,
+      "info_wall_s": 0.0342,
+      "ir": 160518758,
+      "ir_per_frame": 8025.9
     },
     "wasm_open": {
-      "info_open_ms": 304.6,
-      "info_rows5000_ms": 313.5,
-      "info_scan_tcp443_ms": 13.4,
+      "info_open_ms": 447.9,
+      "info_rows5000_ms": 249.4,
+      "info_scan_tcp443_ms": 10.3,
       "wasm_index_bytes": 3572720,
-      "wasm_mem_after_open": 26411008
+      "wasm_mem_after_open": 26607616
     }
   }
 }
