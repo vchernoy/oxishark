@@ -12,6 +12,7 @@ export const MAX_FILTER_PROFILE_BYTES = 256 * 1024;
 const byteLimit = context => typeof context?.checkFilters === "function"
   ? MAX_FILTER_PROFILE_BYTES : MAX_PROFILE_BYTES;
 const KIND = "oxishark-profile";
+const MAX_WATCH_RULES = 256;
 
 function requireProfile(ok, message) {
   if (!ok) throw new Error(message);
@@ -108,6 +109,37 @@ function coloringRules(value) {
   });
 }
 
+// The Alerts editor stores built-in-off names and example-on keys separately.
+// Only the trusted same-build stats_library() can identify those keys; do
+// not infer them from display names, user text, or a profile's own metadata.
+// Custom rules, lists, scope and fingerprints are deliberately not part of
+// this section, and must remain untouched on a confirmed replacement.
+function watchRuleSwitches(value, library) {
+  record(value, ["off", "on"]);
+  const validKey = key => typeof key === "string" && key.length <= 128 && key.trim() === key &&
+    /^[A-Za-z0-9_]+(?:::[A-Za-z0-9_]+)*$/.test(key);
+  requireProfile(library?.ok === true && Array.isArray(library.rules) &&
+    library.rules.length > 0 && library.rules.length <= MAX_WATCH_RULES,
+    "Profile alert library unavailable");
+  const sources = new Map();
+  for (const rule of library.rules) {
+    requireProfile(validKey(rule?.key) && ["built-in", "example"].includes(rule.source) &&
+      !sources.has(rule.key), "Invalid profile alert library");
+    sources.set(rule.key, rule.source);
+  }
+
+  function switches(keys, source) {
+    requireProfile(Array.isArray(keys) && keys.length <= MAX_WATCH_RULES &&
+      new Set(keys).size === keys.length, "Invalid or duplicate profile alert switches");
+    for (const key of keys) {
+      requireProfile(validKey(key) && sources.get(key) === source, "Unknown or wrong-source profile alert rule");
+    }
+    return [...keys];
+  }
+
+  return { off: switches(value.off, "built-in"), on: switches(value.on, "example") };
+}
+
 function validateFilters(sections, checkFilters) {
   if (!Object.hasOwn(sections, "displayFilter") && !Object.hasOwn(sections, "coloringRules")) return;
   requireProfile(typeof checkFilters === "function", "Profile filter validation unavailable");
@@ -130,7 +162,7 @@ function validateFilters(sections, checkFilters) {
     parsed.every(result => result?.ok === true), "Invalid profile filter expression");
 }
 
-function validate(doc, { engine, available, checkFilters }) {
+function validate(doc, { engine, available, checkFilters, watchLibrary }) {
   record(doc, ["kind", "version", "engine", "sections"]);
   requireProfile(doc.kind === KIND && doc.version === 1, "Unsupported profile format");
   record(doc.engine, ["version", "revision"]);
@@ -148,6 +180,7 @@ function validate(doc, { engine, available, checkFilters }) {
     else if (key === "appearance") sections.appearance = appearance(selected.appearance);
     else if (key === "displayFilter") sections.displayFilter = displayFilter(selected.displayFilter);
     else if (key === "coloringRules") sections.coloringRules = coloringRules(selected.coloringRules);
+    else if (key === "watchRuleSwitches") sections.watchRuleSwitches = watchRuleSwitches(selected.watchRuleSwitches, watchLibrary);
     else throw new Error("Unsupported profile section");
   }
   validateFilters(sections, checkFilters);
@@ -156,7 +189,9 @@ function validate(doc, { engine, available, checkFilters }) {
 
 /** Context supplies trusted build metadata and Session.info().available.
  * For selected filter/rule sections, also supply the engine check_filters function.
- * A future UI must disclose the sensitive strings before exporting or replacing them. */
+ * For selected alert switches, supply the full trusted stats_library() result.
+ * A future UI must disclose the sensitive strings and the limited alert-switch
+ * scope before exporting or replacing them. */
 export function encodeProfile(sections, context) {
   const doc = validate({ kind: KIND, version: 1, engine: context.engine, sections }, context);
   const text = JSON.stringify(doc, null, 2) + "\n";

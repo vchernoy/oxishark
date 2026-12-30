@@ -63,6 +63,7 @@ export function checkProfileCodec() {
   assert.throws(() => encodeProfile(sections, { ...context, engine: { ...engine, revision: "" } }), /build/);
   assert.equal(encodeProfile(sections, context), text);
   checkFilterProfileCodec(context, text);
+  checkWatchRuleSwitchCodec(context, text);
 }
 
 
@@ -168,6 +169,7 @@ export function checkProfileSessions(Session, bytes) {
     assert.equal(second.rows(ids), before, "preview and rejection must not change the active session");
     assert.deepEqual(rows(second, staged.sections.columns), expected);
     checkFilterProfileSessions(Session, first, second, ids, source, destination);
+    checkWatchRuleSwitchSessions(first, second, source, destination);
   } finally {
     first.free();
     second.free();
@@ -214,4 +216,126 @@ function checkFilterProfileSessions(Session, first, second, ids, source, destina
   } finally {
     parser.free();
   }
+}
+
+
+const watchRuleSwitches = {
+  off: ["DNS::NXDOMAIN_Storm", "Conn::Repeated_Failures"],
+  on: ["Example::DNS::NXDOMAIN_Storm", "Example::SSH::Login_By_Password_Guesser"],
+};
+
+function checkWatchRuleSwitchCodec(context, baseText) {
+  // The engine library contains capture-specific observations. None of
+  // those fields, display names, definitions, or counts belongs in a profile.
+  const watchLibrary = {
+    ok: true,
+    rules: [
+      { source: "built-in", key: "DNS::NXDOMAIN_Storm", text: "PRIVATE_RULE_SENTINEL", alerts: 71983 },
+      { source: "built-in", key: "Conn::Repeated_Failures" },
+      { source: "built-in", key: "Scan::Port_Scan" },
+      { source: "example", key: "Example::DNS::NXDOMAIN_Storm", name: "DNS::NXDOMAIN_Storm" },
+      { source: "example", key: "Example::SSH::Login_By_Password_Guesser",
+        needs: ["Example::SSH::Password_Guessing"] },
+      { source: "example", key: "Example::SSH::Password_Guessing" },
+    ],
+  };
+  const checked = { ...context, watchLibrary };
+  const selected = { columns, watchRuleSwitches };
+  const text = encodeProfile(selected, checked);
+  const preview = stageProfile(text, checked);
+  assert.deepEqual(preview.sections, selected);
+  assert.doesNotMatch(text, /PRIVATE_RULE_SENTINEL|71983|private\.pcap|Password_Guessing"/);
+  preview.sections.watchRuleSwitches.off.reverse();
+  preview.sections.watchRuleSwitches.on.push("Example::SSH::Password_Guessing");
+  assert.equal(encodeProfile(selected, checked), text);
+  assert.throws(() => encodeProfile(selected, context), /library unavailable/);
+  assert.throws(() => stageProfile(text, context), /library unavailable/);
+  const reset = { watchRuleSwitches: { off: [], on: [] } };
+  assert.deepEqual(stageProfile(encodeProfile(reset, checked), checked).sections, reset);
+  assert.equal(Object.hasOwn(stageProfile(baseText, checked).sections, "watchRuleSwitches"), false);
+
+  const reject = value => {
+    assert.throws(() => encodeProfile({ watchRuleSwitches: value }, checked));
+    assert.throws(() => stageProfile(JSON.stringify({ ...JSON.parse(baseText),
+      sections: { watchRuleSwitches: value } }), checked));
+  };
+  for (const invalid of [
+    null, [], { off: [] }, { off: "", on: [] }, { off: [], on: null },
+    { off: [], on: [], custom: "private" }, { off: [], on: [], lists: [] },
+    { off: ["DNS::NXDOMAIN_Storm", "DNS::NXDOMAIN_Storm"], on: [] },
+    { off: [], on: ["Example::DNS::NXDOMAIN_Storm", "Example::DNS::NXDOMAIN_Storm"] },
+    { off: ["Example::DNS::NXDOMAIN_Storm"], on: [] },
+    { off: [], on: ["DNS::NXDOMAIN_Storm"] },
+    { off: ["unknown"], on: [] }, { off: [], on: ["Example::unknown"] },
+    { off: ["DNS::NXDOMAIN_Storm\n"], on: [] }, { off: [], on: [17] },
+    { off: [], on: Array.from({ length: 257 }, (_, i) => "Example::Rule" + i) },
+  ]) reject(invalid);
+  assert.throws(() => encodeProfile({ watchRuleSwitches: { off: Array(1), on: [] } }, checked));
+  assert.throws(() => stageProfile(text.replace('"off":', '"off":[],"\\u006fff":'), checked), /Duplicate/);
+  for (const invalidLibrary of [
+    { ok: false, rules: watchLibrary.rules }, { ok: true, rules: [] },
+    { ok: true, rules: [...watchLibrary.rules, watchLibrary.rules[0]] },
+    { ok: true, rules: [...watchLibrary.rules, { source: "external", key: "X" }] },
+    { ok: true, rules: [...watchLibrary.rules, { source: "example", key: "X\n" }] },
+    { ok: true, rules: Array(1) },
+  ]) {
+    assert.throws(() => stageProfile(text, { ...checked, watchLibrary: invalidLibrary }), /alert library/);
+  }
+}
+
+function checkWatchRuleSwitchSessions(first, second, source, destination) {
+  // Run the actual whole-input Connections pass on both captures. The
+  // previous profile tests leave different filters/rules; the stats pass
+  // uses its explicitly empty filter, as the default Alerts scope does.
+  const ready = session => {
+    assert.equal(JSON.parse(session.stats_begin("conn,0", "")).ok, true);
+    while (session.stats_progress()[2] === 0) assert.ok(session.stats_step(5) > 0);
+    assert.equal(session.stats_progress()[2], 1);
+    const library = JSON.parse(session.stats_library());
+    assert.equal(library.ok, true);
+    return library;
+  };
+  const src = { ...source, watchLibrary: ready(first) };
+  const dst = { ...destination, watchLibrary: ready(second) };
+  const notices = (session, { off, on }) => {
+    const result = JSON.parse(session.stats_notices(off.join("\n"), on.join("\n"), "", [], []));
+    assert.equal(result.ok, true);
+    return {
+      builtin: result.builtin.map(({ name, on }) => [name, on]),
+      notes: result.rows.map(row => row[result.fields.indexOf("note")]),
+      rows: result.rows, selectors: result.selectors, triggers: result.triggers,
+      remark: result.remark,
+    };
+  };
+  const defaults = { off: [], on: [] };
+  const before = notices(second, defaults);
+  assert.deepEqual(before.notes, ["DNS::NXDOMAIN_Storm"]);
+  assert.equal(before.selectors.length, 1);
+  const expected = notices(first, watchRuleSwitches);
+  assert.deepEqual(expected.notes, []);
+  assert.equal(expected.selectors.length, 0);
+  assert.deepEqual(expected.builtin.filter(([, on]) => !on).map(([name]) => name), watchRuleSwitches.off);
+  // Enabling an example has an observable effect even below its DNS
+  // threshold: the combined SSH example reports its disabled dependency.
+  assert.match(expected.remark, /Example::SSH::Password_Guessing/);
+  assert.doesNotMatch(before.remark, /Example::SSH::Password_Guessing/);
+  const selected = { watchRuleSwitches };
+  const text = encodeProfile(selected, src);
+  const preview = stageProfile(text, dst);
+  assert.throws(() => stageProfile(text.replace("Example::DNS::NXDOMAIN_Storm", "DNS::NXDOMAIN_Storm"), dst), /wrong-source/);
+  assert.deepEqual(notices(second, defaults), before);
+  assert.deepEqual(notices(second, preview.sections.watchRuleSwitches), expected);
+  assert.deepEqual(notices(second, stageProfile(encodeProfile({ watchRuleSwitches: defaults }, src), dst)
+    .sections.watchRuleSwitches), before);
+
+  // An enabled built-in at the unchanged low threshold still yields the
+  // same alert and precise packet selector when an unrelated switch changes.
+  const keptAlert = { off: ["Conn::Repeated_Failures"], on: ["Example::DNS::NXDOMAIN_Storm"] };
+  const kept = notices(first, keptAlert);
+  assert.deepEqual(kept.notes, before.notes);
+  assert.deepEqual(kept.rows, before.rows);
+  assert.deepEqual(kept.selectors, before.selectors);
+  assert.deepEqual(kept.triggers, before.triggers);
+  const keptText = encodeProfile({ watchRuleSwitches: keptAlert }, src);
+  assert.deepEqual(notices(second, stageProfile(keptText, dst).sections.watchRuleSwitches), kept);
 }
