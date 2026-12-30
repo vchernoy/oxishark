@@ -210,6 +210,12 @@ jobs:
         if: needs.changes.outputs.python == 'true'
       - run: python3 -m unittest discover -s tools/bench -p 'test_repro.py'
         if: needs.changes.outputs.python == 'true'
+      - name: Arrow streaming reader regressions
+        if: needs.changes.outputs.python == 'true'
+        run: |
+          python3 -m pip install pyarrow
+          cd tools/analytics
+          python3 -m unittest test_columns.ArrowBatches
 
   wasm:
     name: wasm32 build preparation
@@ -303,6 +309,10 @@ jobs:
           BUILD_ATTEMPT: ${{ needs.wasm.outputs.attempt }}
           BROWSER: ${{ needs.changes.outputs.browser }}
         run: python3 tools/ci/browser_artifacts.py unpack "$RUNNER_TEMP/wasm-input/build.tar.gz"
+      - name: Python and Arrow exports against the exact native build
+        run: |
+          python3 -m pip install pyarrow
+          python3 tools/analytics/test_columns.py
       - name: Wasm in Node vs `oxishark table` on corpus/
         run: |
           OXISHARK_PACKET_COMMAND_CLI=1 node --test tools/wasm/packet-command.test.mjs
