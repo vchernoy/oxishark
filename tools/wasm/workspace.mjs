@@ -89,6 +89,10 @@ async function checkChooserFocus(page, mobile) {
     ["#downloads > summary", "#export-options"],
     ["#help-toggle", "#filter-help"],
   ]) {
+    if (!mobile && toggle === "#view > summary") {
+      await page.locator(toggle).hover();
+      assert.equal(await page.locator(toggle).evaluate(el => getComputedStyle(el).borderTopLeftRadius), "8px", "View keeps its corners on hover");
+    }
     await page.locator(toggle).press("Enter");
     assert.ok(await page.isVisible(panel), toggle);
     await chooser.press("Enter");
