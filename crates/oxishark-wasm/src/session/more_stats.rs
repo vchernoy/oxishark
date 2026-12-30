@@ -87,18 +87,19 @@ impl More {
         })
     }
 
-    /// Counts frame `fr` with its fields; `pass`: whether it matches the display filter. An error
-    /// stops the pass.
+    /// Counts frame `fr` with its fields; `own`: the same with the time in the file, `pass`:
+    /// whether it matches the display filter. An error stops the pass.
     pub(super) fn count(
         &mut self,
-        fr: &Frame<'_>,
+        (own, fr): (&Frame<'_>, &Frame<'_>),
         fields: &Fields,
         pass: bool,
     ) -> Result<(), String> {
         let pass = pass || !self.filtered;
         match &mut self.kind {
             Kind::Icmp(s) => {
-                if !s.get_mut().add_filtered(fr, fields, self.limit, pass) {
+                // (a response time is the difference of the times in the file)
+                if !s.get_mut().add_filtered(own, fields, self.limit, pass) {
                     return Err("too many unanswered ICMP echo requests".to_owned());
                 }
             }

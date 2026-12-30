@@ -1,5 +1,6 @@
 """Check the time and its deltas across skipped or untimed packets."""
 
+import random
 import struct
 import subprocess
 
@@ -64,5 +65,102 @@ def check():
     print(f"Time fields: {count} exact outputs on {env['OXISHARK_COMPAT']}")
 
 
+def datagram(i):
+    """A UDP datagram of one of three conversations."""
+    frame = bytes(12) + bytes.fromhex("08004500002000000000401100000a0000010a000002")
+    return frame + struct.pack(">HHHH", 1000 + i % 3, 2000, 12, 0) + b"abcd"
+
+
+def capture(times, packet=datagram):
+    """Frames `packet(i)`: Enhanced Packet Blocks `times` seconds after a start, Simple Packet
+    Blocks for `None`."""
+
+    def block(kind, body):
+        body += bytes(-len(body) % 4)
+        return struct.pack("<II", kind, len(body) + 12) + body + struct.pack("<I", len(body) + 12)
+
+    data = block(0x0A0D0D0A, struct.pack("<IHHq", 0x1A2B3C4D, 1, 0, -1))
+    data += block(1, struct.pack("<HHI", 1, 0, 0))
+    for i, time in enumerate(times):
+        frame = packet(i)
+        size = len(frame)
+        if time is None:
+            data += block(3, struct.pack("<I", size) + frame)
+        else:
+            us = 1_700_000_000_000_000 + round(time * 1_000_000)
+            head = struct.pack("<IIIII", 0, us >> 32, us & 0xFFFFFFFF, size, size)
+            data += block(6, head + frame)
+    return data
+
+
+def compare(args, data, times, env):
+    expected = subprocess.check_output(["tshark", *args], input=data, env=env)
+    actual = subprocess.check_output([CLI, *args], input=data, env=env)
+    if expected != actual:
+        raise SystemExit(f"{args} differ for the times {times}: {expected!r}, {actual!r}")
+
+
+def response_times():
+    """The time from an ICMP echo request to its reply: always from the times in the file."""
+
+    def echo(i):
+        reply, number = i % 2, i // 2 + 1
+        total = (0 if reply else 0x0800) + 7 + number
+        ends = bytes([10, 0, 0, 2 if reply else 1, 10, 0, 0, 1 if reply else 2])
+        head = bytes.fromhex("08004500001c0000000040010000") + ends
+        return (
+            bytes(12)
+            + head
+            + struct.pack(">HHHH", 0 if reply else 0x0800, ~total & 0xFFFF, 7, number)
+        )
+
+    env = tshark_table.our_env()
+    # (long ones are 18 minutes and more, for the format of the number)
+    long = [0, 1000, 1000, 2100, 2100, 13100, 13100, 24200, 24200, 1258700, 1258700, 2493200.5]
+    sequences = [long, [0, 0.0001, 1, 1.35, 2, 2.5], [None, 0.35], [0.35, None], [None, None]]
+    sequences += [[None, 0.25, 0.25, 0.35, 0.5, None], [0.25, None, 1, 1.5, 1.5, None, None, 2]]
+    for times in sequences:
+        data = capture(times, echo)
+        for args in (["-qzicmp,srt"], ["-Tfields", "-eicmp.resptime", "-eicmp.resp_to"]):
+            compare(["-nr-", *args], data, times, env)
+    print(
+        f"ICMP response times with untimed frames: {len(sequences)} captures, 2 equal outputs each"
+    )
+
+
+def statistics():
+    """The tables that use times, with frames that have none at any place (#1334)."""
+    rng = random.Random(1334)
+    sequences = [
+        [None, None],
+        [None, 0.25, 1.5, None],
+        [0.25, None, 1.5],
+        [None, 3, 1.5, None, 0.2],
+    ]
+    for number in range(30):
+        time, sequence = 0, []
+        for _ in range(rng.randint(2, 9)):
+            time = time + rng.choice([0, 0.02, 0.1, 0.35, 1, 2.5]) if number % 3 else rng.random()
+            sequence.append(None if rng.random() < 0.3 else round(time, 3))
+        sequences.append(sequence)
+    env = tshark_table.our_env()
+    for times in sequences:
+        for tables in (
+            [
+                "conv,udp",
+                "conv,ip,udp.srcport != 1001",
+                "endpoints,udp",
+                "plen,tree",
+                "ip_ttl,tree",
+            ],
+            ["io,stat,0", "io,stat,1", "io,stat,0.3,udp,udp.srcport == 1000", "io,phs"],
+        ):
+            args = ["-nqr-"] + [arg for table in tables for arg in ("-z", table)]
+            compare(args, capture(times), times, env)
+    print(f"Statistics with untimed frames: {len(sequences)} captures, 9 equal tables each")
+
+
 if __name__ == "__main__":
     check()
+    response_times()
+    statistics()

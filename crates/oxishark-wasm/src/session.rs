@@ -93,6 +93,11 @@ struct Meta {
 }
 
 impl Meta {
+    /// Whether the file has a time for the frame.
+    fn has_time(&self) -> bool {
+        self.precision != Some(NO_TIME)
+    }
+
     fn info(&self) -> FrameInfo {
         FrameInfo {
             interface: self.interface,

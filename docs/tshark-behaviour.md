@@ -2753,6 +2753,23 @@ epoch zero for later subtraction, including as the initial reference
 if it comes first. Later releases start relative time at the first
 timed frame and treat a missing previous time like the first delta.
 
+In the statistics (#1334; `statistics()` in `tools/oracle/time_fields.py`,
+4.2.2, 4.4.19, 4.6.4 and 4.6.10; 4.0 not looked at) such a frame counts at the
+time of the first frame. In `io,stat` this is the current interval, because the
+interval of a column never moves back. 4.4 takes it as a frame of 1970: its
+conversations start at `-1700000000.25` and last as long. If the first frame of
+the file has no time, 4.4 and later count every frame at the start: all
+durations of `conv` are `0.0000` and `io,stat` has everything in the first
+interval, though it prints the whole duration. 4.2.2 then starts at the first
+frame that has a time.
+
+Response times are not moved. `icmp.resptime` and `-z icmp,srt` subtract the
+times in the file, and a missing one is 0, which gives `1700000000350` ms
+(`response_times()`, the same releases). The table leaves the minimum at `0.000`
+in frame 0 if every time is 4294967295 ms or more. 4.6 prints the field with the
+fewest digits, and with an exponent when it has six zeros or more behind them:
+`1e+06`, `1.1e+07`, but `1100000`.
+
 On the six timed frames of the classic sample, filtering by
 `frame.number == 1 || frame.time_delta_displayed > 0` displays frames
 1 and 2. Frame 5 at 5 seconds is still compared with frame 2 at
