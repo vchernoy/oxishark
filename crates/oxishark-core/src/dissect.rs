@@ -437,7 +437,7 @@ impl FieldPlan {
             matched: None,
         });
         // The plan stays in the buffer from frame to frame.
-        if collect_stats && !self.2 {
+        if collect_stats && !self.2 && self.0.is_none() {
             fields.8 = Self(None, Unread::Nothing, false);
         } else if !fields.8.same(self) {
             fields.8 = self.clone();
@@ -5445,6 +5445,30 @@ mod reuse_tests {
             dissect_into(&frame, Compat::V46, &mut fields, enabled);
             assert_eq!(fields.5.eth.len(), usize::from(enabled));
         }
+    }
+
+    #[test]
+    fn selective_plan_is_kept_with_collect_stats() {
+        let data = [
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 0x08, 0x00, 0x45, 0, 0, 28, 0, 0, 0, 0, 64, 17,
+            0, 0, 192, 0, 2, 1, 192, 0, 2, 2, 0, 1, 0, 2, 0, 8, 0, 0,
+        ];
+        let frame = Frame {
+            number: 1,
+            ts_sec: 1,
+            ts_nsec: 0,
+            linktype: 1,
+            orig_len: data.len() as u32,
+            data: &data,
+        };
+        let plan = super::FieldPlan::new(std::iter::empty());
+        let mut fields = Fields::default();
+        plan.extract_with_flags(&frame, Compat::V46, &mut fields, true, None, 0);
+        assert_eq!(fields.0, []);
+        assert_eq!(fields.chain(), &["eth", "ip", "udp"]);
+        assert_eq!(fields.5.eth.len(), 1);
+        assert_eq!(fields.5.ip.len(), 1);
+        assert_eq!(fields.5.udp.len(), 1);
     }
 }
 

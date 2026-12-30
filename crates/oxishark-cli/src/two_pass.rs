@@ -178,9 +178,10 @@ pub(super) fn scan(
     let plan = oxishark_core::dissect::FieldPlan::default();
     // The read filter sees reassembled IP datagrams, like the display filter of a single pass.
     let mut flows = crate::new_flows(o, crate::limits());
+    let compat = crate::compat();
     let mut times = crate::time_fields::Times::selected(
         &[],
-        crate::compat(),
+        compat,
         read.as_ref().is_some_and(crate::time_fields::needed),
     );
     // Without a read filter the numbers of this pass are those of the second.
@@ -198,7 +199,7 @@ pub(super) fn scan(
         let mut fragment = false;
         fr.number = keep.kept + 1;
         if read.is_some() || wants_in || wants_echo {
-            plan.extract_record(&fr, crate::compat(), &mut fields, false, None, Some(&info));
+            plan.extract_record(&fr, compat, &mut fields, false, None, Some(&info));
             let noted = if wants_tcp || wants_echo {
                 flows.annotate(&fr, &fields)
             } else {
