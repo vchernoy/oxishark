@@ -1,4 +1,4 @@
-"""TLS that is cut or damaged, and `tls.resumed` (#1290, #1292, #1298).
+"""TLS that is cut or damaged, and `tls.resumed` (#1269, #1290, #1292, #1298, #1305).
 
 Generated conversations. Compared frame by frame with tshark: every `tls.*` field that both know,
 the frames that are `tls`, `_ws.short` and `_ws.malformed`; and the protocol hierarchy (not of
@@ -12,7 +12,9 @@ the random conversations: 4.4 takes some of their bytes without TLS for a protoc
 - resumed: what the server sends behind its ServerHello;
 - every length: each handshake message, whole records with a message that is shorter than its
   fields say or a little longer, after the ServerHellos of several cipher suites;
-- short records: records of zero to a few bytes, alone and with another record behind them.
+- short records: records of zero to a few bytes, alone and with another record behind them;
+- extensions: hellos of the drafts of TLS 1.3, lists in extensions with a wrong length, and lists
+  of offered versions in records of several versions (also for the protocol in the packet list).
 
     tls_cuts.py            the gate of `make oracle`
     tls_cuts.py --show N   print N frames that differ for each part
@@ -326,6 +328,71 @@ def short_records():
     return out
 
 
+def extensions():
+    out = Capture()
+    after, head, share = extension(23, b""), bytes([5]) * 32, extension(51, b"\0\x1d\0\1\7")
+
+    def client(name, body, legacy=0x0303, version=0x0303):
+        rest = b"\0\0\2\x13\1\1\0" + with_length(body)
+        out.begin(443)
+        out.add(name, 0, record(22, message(1, struct.pack("!H", legacy) + head + rest), version))
+
+    for draft in (*range(0x7F0E, 0x7F20), 0xFB17, 0xFB1A):
+        for between in (b"\x13\1", b"\0\x13\1\0"):
+            out.begin(443)
+            out.add("client hello", 0, record(22, HELLO))
+            hello = struct.pack("!H", draft) + head + between + with_length(share)
+            out.add(f"draft {draft:#06x} with {between.hex()}", 1, record(22, message(2, hello)))
+            out.add("behind it", 1, DATA)
+    # ALPN, ALPS, point formats, timestamps, certificate compression, authorities, versions, ECH.
+    for kind, body in (
+        *((kind, b"\0\3\5h2") for kind in (16, 17513)),
+        *((kind, b"\0\5\2h2\1") for kind in (16, 17513)),
+        *((11, bytes([size, 0, 1])) for size in range(5)),
+        (18, b"\0\1\0\0"),
+        (27, b"\1\0\2"),
+        (27, b"\2\0\2"),
+        (47, b"\0\2\0\0"),
+        *((43, bytes([size, 3, 4, 3])) for size in range(6)),
+        (0xFE0D, b"\0\0\1\0\1\7\0\0\0\2\x09\x09"),
+    ):
+        client(f"extension {kind} of {body.hex()}", extension(kind, body) + after)
+    # The encrypted server name of an early draft, in both hellos.
+    esni = b"\x13\1\0\x1d\0\2kk" + with_length(b"digest") + with_length(b"name")
+    for body in (esni, esni[:-1], esni[:10] + b"\0\0" * 2):
+        client(f"encrypted server name {body.hex()}", extension(65486, body) + after)
+        out.begin(443)
+        out.add("client hello", 0, record(22, HELLO))
+        hello = b"\3\3" + head + b"\0\xc0\x2f\0" + with_length(extension(65486, body) + after)
+        out.add("the same in a server hello", 1, record(22, message(2, hello)))
+    chosen = extension(43, b"\3\4")
+    for order in ((chosen, share), (share, chosen)):
+        for d in range(-15, 9):
+            size = struct.pack("!H", max(0, len(chosen + share) + d))
+            body = b"\3\3" + head + b"\0\x13\1\0" + size + b"".join(order)
+            out.begin(443)
+            out.add("client hello", 0, record(22, HELLO))
+            out.add(f"server hello, list {d:+} bytes", 1, record(22, message(2, body)))
+            out.add("behind it", 1, DATA)
+    for legacy in (0x0301, 0x0302, 0x0303, 0x0304, 0x7F12, 0xFEFC, 0xFEFD, 0xFEFF):
+        body = struct.pack("!H", legacy) + head + b"\0\x13\1\0" + with_length(chosen)
+        out.begin(443)
+        out.add("client hello", 0, record(22, HELLO))
+        out.add(f"server hello with version {legacy:#06x}", 1, record(22, message(2, body)))
+        out.add("behind it", 1, DATA)
+    known = (0x0002, 0x0200, 0x0300, 0x0301, 0x0302, 0x0303, 0x0304, 0xFEFC, 0xFEFD, 0xFEFF)
+    versions = (0, 0x0100, 0x0305, 0x0A0A, 0x7F12, 0x7F1C, 0xFB17, 0xFB1A, 0xFFFF, *known)
+    offers = [(), *((v,) for v in versions), *itertools.product(versions, (0x0301, 0x0303, 0x0304))]
+    for (legacy, version), offer in itertools.product(
+        ((0x0303, 0x0301), (0x0303, 0x0303), (0x0301, 0x0301), (0x7F12, 0x0300)), offers
+    ):
+        listed = b"".join(struct.pack("!H", v) for v in offer)
+        name = f"{legacy:#06x} in a record of {version:#06x} offers {listed.hex()}"
+        listed = extension(43, bytes([len(listed)]) + listed) if offer else after
+        client(name, listed, legacy, version)
+    return out
+
+
 CHOSEN = ("tls", "_ws.short", "_ws.malformed")
 
 
@@ -334,13 +401,17 @@ def hierarchy(tool, data, options, env):
     return subprocess.check_output(args, input=data, env=env).decode()
 
 
-def rows(tool, data, options, names, env):
+def rows(tool, data, options, names, env, packet_list):
     args = [tool, "-r", "-", "-n", *options]
     run = lambda *more: subprocess.check_output([*args, *more], input=data, env=env).decode()  # noqa: E731
     fields = [arg for name in names for arg in ("-e", name)]
     chosen = [set(run("-Y", what, "-T", "fields", "-e", "frame.number").split()) for what in CHOSEN]
     table = [line.split("\t") for line in run("-T", "fields", *fields).splitlines()]
-    return [(*row, *("yes" if row[0] in frames else "" for frames in chosen)) for row in table]
+    table = [(*row, *("yes" if row[0] in frames else "" for frames in chosen)) for row in table]
+    if packet_list:  # number, time, source, arrow, destination, protocol
+        protocols = [line.split()[5] for line in run().splitlines()]
+        table = [(*row, protocol) for row, protocol in zip(table, protocols, strict=True)]
+    return table
 
 
 def main():
@@ -363,9 +434,11 @@ def main():
         ("every length", every_length(), NO_REASSEMBLY),
         ("short records", short_records(), []),
         ("short records", short_records(), NO_REASSEMBLY),
+        ("extensions", extensions(), []),
     ):
         data = capture.data()
-        want, got = (rows(tool, data, options, names, env) for tool in ("tshark", CLI))
+        packet_list = part == "extensions"
+        want, got = (rows(tool, data, options, names, env, packet_list) for tool in ("tshark", CLI))
         if not len(want) == len(got) == len(capture.names):
             raise SystemExit(f"{len(want)} and {len(got)} rows for {len(capture.names)} frames")
         differ = [k for k in range(len(want)) if want[k] != got[k]]
@@ -382,7 +455,7 @@ def main():
             print("\n".join(difflib.unified_diff(*map(str.splitlines, trees), lineterm="", n=1)))
         for k in differ[: a.show]:
             print(f"  frame {k + 1}: {capture.names[k]}")
-            columns = zip([*names, *CHOSEN], want[k], got[k], strict=True)
+            columns = zip([*names, *CHOSEN, "protocol"], want[k], got[k], strict=False)
             wrong = [column for column in columns if column[1] != column[2]]
             for column, one, two in wrong[:5]:
                 print(f"    {column}: tshark {one[:60]!r}, oxishark {two[:60]!r}")
