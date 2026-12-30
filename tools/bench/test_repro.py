@@ -4,6 +4,7 @@ import io
 import json
 import os
 import struct
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -110,11 +111,11 @@ class ReproTests(unittest.TestCase):
         for name, path in paths.items():
             path.write_bytes(name.encode())
         with (
-            patch.object(repro.shutil, "which", side_effect=lambda name: paths[name]),
             patch.object(repro.cc, "tshark_compat", return_value="4.6.4"),
             patch.object(repro, "output", return_value="1"),
         ):
-            report = "\n".join(repro.machine({name: name for name in paths}, "source"))
+            identities = repro.executable_identities(paths)
+            report = "\n".join(repro.machine(paths, "source", identities))
         for name, path in paths.items():
             self.assertIn(f"{name} executable SHA-256: {repro.sha(path)}", report)
 
@@ -177,6 +178,12 @@ class ReproTests(unittest.TestCase):
             patch.object(sys, "argv", argv),
             patch.object(repro, "build", return_value=("build", "test")),
             patch.object(repro, "machine", return_value=[]),
+            patch.object(repro, "pin_executables", side_effect=lambda tools: tools),
+            patch.object(
+                repro,
+                "executable_identities",
+                side_effect=lambda tools: dict.fromkeys(tools, ("stable", ())),
+            ),
             patch.object(repro.cc, "tshark_compat", return_value="4.2.2" if strict else None),
             patch.object(repro, "make_capture", return_value=__file__),
             patch.object(
@@ -421,6 +428,147 @@ class ReproTests(unittest.TestCase):
             self.assertRaisesRegex(SystemExit, "capture changed during the benchmark"),
         ):
             self.report("80", "80", "80")
+
+    @unittest.skipUnless(sys.platform in ("linux", "darwin"), "needs POSIX subprocess timing")
+    def test_executable_drift_never_emits_ratios(self):
+        # These are controllable synthetic process outputs, not a reference oracle.
+        # Each process reports complete identical rows and valid summary/registry data;
+        # only a comment in the selected executable changes during a timed workload.
+        fields = repro.cc.BASE_FIELDS + repro.cc.FLOW_FIELDS
+        registry = "\n".join(
+            f"F\tfield\t{field}\tFT_STRING\t{field.partition('.')[0]}" for field in fields
+        )
+        capture = self.root / "capture"
+        capture.write_bytes(b"synthetic input for subprocess controls")
+        tools = {name: self.root / name for name in ("source", "reference", "release")}
+        command = [
+            sys.executable,
+            repro.__file__,
+            "--captures",
+            f"file:{capture}",
+            "--oxishark",
+            str(tools["source"]),
+            "--tshark",
+            str(tools["reference"]),
+            "--released",
+            str(tools["release"]),
+            "--no-trimmed",
+            "--repeats",
+            "1",
+        ]
+        for strict, changed in (
+            (True, None),
+            (True, "source"),
+            (True, "reference"),
+            (True, "release"),
+            (False, "release"),
+        ):
+            with self.subTest(strict=strict, changed=changed):
+                for name, path in tools.items():
+                    path.write_text(
+                        f"#!{sys.executable}\n"
+                        "import sys\n"
+                        "from pathlib import Path\n"
+                        "args = sys.argv[1:]\n"
+                        "if '-v' in args or '--version' in args:\n"
+                        "    print('TShark (Wireshark) 4.6.4')\n"
+                        "elif '-G' in args:\n"
+                        f"    print({registry!r})\n"
+                        "elif args[0] == 'summary':\n"
+                        f"    print({json.dumps(self.good_summary())!r})\n"
+                        "else:\n"
+                        "    sys.stdin.buffer.read()\n"
+                        "    print('1\\t80\\t10' + '\\t' * (args.count('-e') - 3))\n"
+                        + (
+                            "    with Path(__file__).open('a') as f:\n"
+                            "        f.write('# changed\\n')\n"
+                            if name == changed
+                            else ""
+                        ),
+                        encoding="utf-8",
+                    )
+                    path.chmod(0o700)
+                hashes = {name: repro.sha(path) for name, path in tools.items()}
+                run = subprocess.run(
+                    command
+                    + (["--require-comparable", "--expected-frames", "1"] if strict else []),
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                if changed is None:
+                    self.assertEqual(run.returncode, 0, run.stderr)
+                    self.assertIn("Strict comparison status: complete", run.stdout)
+                    self.assertIn("Wall time, median s", run.stdout)
+                else:
+                    self.assertEqual(run.returncode, 1, run.stderr)
+                    self.assertIn("executable identity changed during the benchmark", run.stderr)
+                    self.assertNotIn("Wall time, median s", run.stdout)
+                    self.assertNotIn("Strict comparison status: complete", run.stdout)
+                    self.assertNotEqual(repro.sha(tools[changed]), hashes[changed])
+                for name, role in (
+                    ("source", "oxishark"),
+                    ("reference", "tshark"),
+                    ("release", "released"),
+                ):
+                    self.assertIn(f"{role} executable SHA-256: {hashes[name]}", run.stdout)
+
+    def test_executable_identity_detects_unavailable_or_replaced_path(self):
+        path = self.root / "candidate"
+        path.write_bytes(b"same bytes")
+        path.chmod(0o700)
+        resolved = repro.pin_executables({"oxishark": str(path)})
+        initial = repro.executable_identities(resolved)
+        repro.verify_executables(resolved, initial)
+        replacement = self.root / "replacement"
+        replacement.write_bytes(path.read_bytes())
+        replacement.chmod(0o700)
+        replacement.replace(path)
+        with self.assertRaisesRegex(SystemExit, "identity changed"):
+            repro.verify_executables(resolved, initial)
+        path.unlink()
+        with self.assertRaisesRegex(SystemExit, "identity unavailable"):
+            repro.verify_executables(resolved, initial)
+        with self.assertRaisesRegex(SystemExit, "executable unavailable"):
+            repro.pin_executables({"oxishark": str(path)})
+
+    def test_identity_checks_content_even_if_metadata_is_unchanged(self):
+        path = self.root / "candidate"
+        path.write_bytes(b"initial")
+        tools = {"oxishark": str(path)}
+        with patch.object(repro, "file_identity", return_value=("same", "metadata")):
+            initial = repro.executable_identities(tools)
+            path.write_bytes(b"changed")
+            with self.assertRaisesRegex(SystemExit, "identity changed"):
+                repro.verify_executables(tools, initial)
+        with (
+            patch.object(repro, "file_identity", side_effect=[("before",), ("after",)]),
+            self.assertRaisesRegex(SystemExit, "changed while hashing"),
+        ):
+            repro.executable_identities(tools)
+
+    @unittest.skipUnless(sys.platform in ("linux", "darwin"), "needs POSIX executable paths")
+    def test_path_resolution_pins_selection_and_detects_symlink_retarget(self):
+        first, second = self.root / "first", self.root / "second"
+        for directory in (first, second):
+            directory.mkdir()
+            binary = directory / "candidate"
+            binary.write_bytes(b"same bytes")
+            binary.chmod(0o700)
+        with patch.dict(os.environ, {"PATH": str(first)}):
+            resolved = repro.pin_executables({"tshark": "candidate"})
+        with patch.dict(os.environ, {"PATH": str(second)}):
+            self.assertEqual(resolved, {"tshark": str(first / "candidate")})
+            initial = repro.executable_identities(resolved)
+            repro.verify_executables(resolved, initial)
+        link = self.root / "link"
+        link.symlink_to(first / "candidate")
+        resolved = repro.pin_executables({"tshark": str(link)})
+        initial = repro.executable_identities(resolved)
+        link.unlink()
+        link.symlink_to(second / "candidate")
+        with self.assertRaisesRegex(SystemExit, "identity changed"):
+            repro.verify_executables(resolved, initial)
 
     def test_release_and_build_agree_but_both_are_wrong(self):
         report = self.report("90", "90", "80")

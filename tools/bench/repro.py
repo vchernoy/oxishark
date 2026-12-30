@@ -33,7 +33,9 @@ Without --oxishark the script builds this tree first, so the commit it prints is
 --require-comparable fails after reporting if any pair is incomplete, unequal or unstable,
 if either OxiShark candidate lacks valid zero-loss summary counters or selected declarations.
 Each candidate is gated separately. Nonzero tool stderr or an execution failure in a timed
-query stops the run immediately.
+query stops the run immediately. Executable paths are resolved once, and their hashes and
+file identities are rechecked after measurement; changed or unavailable identities invalidate
+the report before any timing ratios are printed.
 --expected-frames N independently checks the summary count for a single capture.
 Prints markdown, with the commit and the build of what was measured. Runs on Linux and macOS.
 No network access except the bigFlows download on demand.
@@ -293,7 +295,58 @@ def released_summary_gate(binary, path, env, expected, notes):
     return summary_gate(summary, diagnostics, expected, notes, label="Released")
 
 
-def machine(tools, label):
+def pin_executables(tools):
+    """Resolve PATH once so version, registry, summary and timed queries use the same paths."""
+    resolved = {}
+    for name, command in tools.items():
+        path = shutil.which(command)
+        if path is None:
+            sys.exit(f"{name}: executable unavailable; no comparable result")
+        resolved[name] = os.path.abspath(path)
+    return resolved
+
+
+def file_identity(path):
+    def identity(info):
+        return (
+            info.st_dev,
+            info.st_ino,
+            info.st_mode,
+            info.st_size,
+            info.st_mtime_ns,
+            info.st_ctime_ns,
+        )
+
+    # Detect ordinary replacements of either the selected symlink or its target.
+    return identity(os.lstat(path)), identity(os.stat(path))
+
+
+def executable_identities(tools):
+    """Hash each executable outside the timed intervals, rejecting unstable reads."""
+    identities = {}
+    for name, path in tools.items():
+        try:
+            before = file_identity(path)
+            digest = sha(path)
+            after = file_identity(path)
+        except OSError:
+            sys.exit(f"{name}: executable identity unavailable; no comparable result")
+        if before != after:
+            sys.exit(f"{name}: executable changed while hashing; no comparable result")
+        identities[name] = (digest, after)
+    return identities
+
+
+def verify_executables(tools, initial):
+    current = executable_identities(tools)
+    for name in tools:
+        if current[name] != initial[name]:
+            sys.exit(
+                f"{name}: executable identity changed during the benchmark; no comparable result"
+            )
+
+
+def machine(tools, label, identities):
     if sys.platform == "darwin":
         cpu = output("sysctl", "-n", "machdep.cpu.brand_string")
         mem = int(output("sysctl", "-n", "hw.memsize") or 0) >> 20
@@ -315,10 +368,9 @@ def machine(tools, label):
     ]
     if "released" in tools:
         lines.insert(4, f"- released: {given(tools['released'])}")
-    # Resolve PATH names just as subprocess does; do not report a truncated binary identity.
-    for name, command in tools.items():
-        path = shutil.which(command)
-        lines.append(f"- {name} executable SHA-256: {sha(path) if path else 'unavailable'}")
+    # Report the snapshot that will be rechecked before any result table is emitted.
+    for name, (digest, _) in identities.items():
+        lines.append(f"- {name} executable SHA-256: {digest}")
     return lines
 
 
@@ -451,7 +503,6 @@ def main():
         )
     if a.oxishark:
         binary = os.path.abspath(a.oxishark)
-        label = given(binary)
     else:
         binary, label = build()
     tshark = os.path.abspath(a.tshark) if os.sep in a.tshark else a.tshark
@@ -460,13 +511,18 @@ def main():
     if a.released:
         tools["released"] = os.path.abspath(a.released)
         programs.append("released")
+    tools = pin_executables(tools)
+    identities = executable_identities(tools)
+    binary, tshark = tools["oxishark"], tools["tshark"]
+    if a.oxishark:
+        label = given(binary)
     env = dict(os.environ, LC_ALL="C")
     compat = cc.tshark_compat(tshark)
     if compat:
         env["OXISHARK_COMPAT"] = compat
     elif a.require_comparable:
         sys.exit("cannot identify the reference compatibility version; no comparable result")
-    print("\n".join(machine(tools, label)) + "\n")
+    print("\n".join(machine(tools, label, identities)) + "\n")
     print("Exact query arguments (input on stdin; LC_ALL=C):")
     for mode, (opts, fields) in cc.MODES.items():
         print(
@@ -590,6 +646,10 @@ def main():
                     os.unlink(p)
             if os.path.getsize(path) != size or sha(path) != capture_digest:
                 sys.exit(f"{name}: capture changed during the benchmark; no comparable result")
+            # Even identical warm-up/timed rows cannot identify a replaced executable.
+            # This detects ordinary file drift; it is not protection against a hostile
+            # process which swaps and restores executables between identity checks.
+            verify_executables(tools, identities)
     print(
         "Wall time, median s (min-max), including local temporary-file output, "
         "excluding verification. Speedup = tshark time / oxishark time. "
