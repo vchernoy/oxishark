@@ -5,7 +5,8 @@
 //! messages and exit codes (1 for bad arguments). Options tshark knows but we do not implement
 //! exit with 2 so scripts can tell "wrong" from "not yet supported".
 
-use oxishark_core::{Compat, Prefs};
+use oxishark_core::Compat;
+use oxishark_core::options::{Decoding, OptionError};
 
 mod validation;
 
@@ -142,11 +143,10 @@ pub(crate) struct Options {
     pub(crate) read_filter: Option<String>,
     /// `-Y`: display filter expression.
     pub(crate) display_filter: Option<String>,
-    pub(crate) udp_ports: Option<oxishark_core::dissect::UdpPorts>,
     /// `--reference` / `--no-optimize`: evaluate the filter with the plain reference path.
     pub(crate) reference: bool,
-    /// `-o tcp.analyze_sequence_numbers:` and `-o tcp.relative_sequence_numbers:`.
-    pub(crate) prefs: Prefs,
+    /// `-d`, `-o`, `--enable-protocol` and the like.
+    pub(crate) decoding: Decoding,
     pub(crate) follow: Option<crate::follow::Spec>,
     /// `--export-objects http,<dir>`.
     pub(crate) export_objects: Option<crate::objects::Spec>,
@@ -154,7 +154,6 @@ pub(crate) struct Options {
     pub(crate) ox_log: crate::ox_log::Spec,
     /// `-z` statistics in the order given (tshark prints them in the reverse order).
     pub(crate) stats: Vec<StatArg>,
-    pub(crate) defrag: Defrag,
 }
 
 impl Default for Options {
@@ -209,14 +208,12 @@ impl Default for Options {
             two_pass: false,
             read_filter: None,
             display_filter: None,
-            udp_ports: None,
             reference: false,
-            prefs: Prefs::default(),
+            decoding: Decoding::default(),
             follow: None,
             export_objects: None,
             ox_log: crate::ox_log::Spec::default(),
             stats: Vec::new(),
-            defrag: Defrag::default(),
         }
     }
 }
@@ -257,6 +254,15 @@ fn unsupported(message: impl Into<String>) -> CliError {
     CliError {
         code: 2,
         message: message.into(),
+    }
+}
+
+impl From<OptionError> for CliError {
+    fn from(e: OptionError) -> Self {
+        match e {
+            OptionError::Invalid(message) => bad(message),
+            OptionError::Unsupported(message) => unsupported(message),
+        }
     }
 }
 
@@ -547,121 +553,11 @@ fn parse_e(opts: &mut Options, s: &str) -> Result<(), CliError> {
     Ok(())
 }
 
-/// Explicit settings are distinct from the defaults when checking command support.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Defrag {
-    pub(crate) v4: Option<bool>,
-    pub(crate) v6: Option<bool>,
-}
-
-pub(crate) fn default_preferences() -> [(&'static str, bool); 5] {
-    preferences(Prefs::default(), Defrag::default())
-}
-
-/// `TShark` preference report order.
-pub(crate) fn preferences(p: Prefs, defrag: Defrag) -> [(&'static str, bool); 5] {
-    [
-        ("ip.defragment", defrag.v4.unwrap_or(true)),
-        ("ipv6.defragment", defrag.v6.unwrap_or(true)),
-        ("tcp.desegment_tcp_streams", p.desegment),
-        ("tcp.analyze_sequence_numbers", p.analyze),
-        ("tcp.relative_sequence_numbers", p.relative),
-    ]
-}
-
-/// Apply a Boolean preference. The last value for each key wins.
-pub(crate) fn apply_pref(
-    prefs: &mut Prefs,
-    defrag: &mut Defrag,
-    arg: &str,
-) -> Result<(), CliError> {
-    let Some((name, value)) = arg.split_once(':') else {
-        return Err(bad(format!("Invalid -o flag \"{arg}\"")));
-    };
-    // Only a case-insensitive TRUE enables supported Boolean preferences.
-    // Leading spaces are ignored, trailing spaces are significant.
-    let enabled = value
-        .trim_start_matches([' ', '\t'])
-        .eq_ignore_ascii_case("true");
-    match name {
-        "tcp.analyze_sequence_numbers" => prefs.analyze = enabled,
-        "tcp.relative_sequence_numbers" => prefs.relative = enabled,
-        "tcp.desegment_tcp_streams" => prefs.desegment = enabled,
-        "ip.defragment" => defrag.v4 = Some(enabled),
-        "ipv6.defragment" => defrag.v6 = Some(enabled),
-        _ => {
-            return Err(unsupported(format!(
-                "-o {arg}: supported Boolean preferences are {}",
-                default_preferences().map(|(name, _)| name).join(", ")
-            )));
-        }
-    }
-    Ok(())
-}
-
-pub(super) fn decode_udp(opts: &mut Options, arg: &str) -> Result<(), CliError> {
-    use oxishark_core::dissect::UdpProtocol;
-    let invalid_rule = || {
-        unsupported(
-            "supported Decode As rules: udp.port==N,dns, udp.port==N,mdns, udp.port==N,llmnr, udp.port==N,dhcp, udp.port==N,ntp, udp.port==N,ssdp, udp.port==N,vxlan or udp.port==N,data",
-        )
-    };
-    let (selector, protocol) = arg
-        .strip_prefix("udp.port==")
-        .and_then(|s| s.split_once(','))
-        .ok_or_else(invalid_rule)?;
-    let protocol = match protocol {
-        "data" => UdpProtocol::Data,
-        "dns" => UdpProtocol::Dns,
-        "mdns" => UdpProtocol::Mdns,
-        "dhcp" => UdpProtocol::Dhcp,
-        "llmnr" => UdpProtocol::Llmnr,
-        "ntp" => UdpProtocol::Ntp,
-        "ssdp" => UdpProtocol::Ssdp,
-        "vxlan" => UdpProtocol::Vxlan,
-        _ => return Err(invalid_rule()),
-    };
-    let port = |s: &str| {
-        if !s.bytes().all(|b| b.is_ascii_digit()) {
-            return Err(bad("expected a decimal UDP port"));
-        }
-        s.parse::<u16>().map_err(|_| bad("invalid UDP port"))
-    };
-    let invalid = || bad(format!("Invalid selector numeric range {selector:?}"));
-    let (start, end) = if let Some((a, b)) = selector.split_once('-') {
-        (port(a)?, port(b)?)
-    } else if let Some((a, n)) = selector.split_once(':') {
-        let start = port(a)?;
-        let last = n
-            .parse::<u32>()
-            .ok()
-            .and_then(|n| n.checked_sub(1))
-            .and_then(|n| u16::try_from(n).ok())
-            .and_then(|n| start.checked_add(n))
-            .ok_or_else(invalid)?;
-        (start, last)
-    } else {
-        let p = port(selector)?;
-        (p, p)
-    };
-    if end < start {
-        return Err(invalid());
-    }
-    if let Some(ports) = &mut opts.udp_ports {
-        ports.bind(start, end, protocol);
-    } else {
-        opts.udp_ports = Some(oxishark_core::dissect::UdpPorts::binding(
-            start, end, protocol,
-        ));
-    }
-    Ok(())
-}
-
 /// Applies one option with its argument.
 #[allow(clippy::too_many_lines)]
 fn apply(opts: &mut Options, c: char, arg: &str, compat: Compat) -> Result<(), CliError> {
     match c {
-        'd' => decode_udp(opts, arg)?,
+        'd' => opts.decoding.decode_as(arg)?,
         'X' => {
             let value = arg
                 .strip_prefix("read_format:")
@@ -700,7 +596,7 @@ fn apply(opts: &mut Options, c: char, arg: &str, compat: Compat) -> Result<(), C
         'E' => parse_e(opts, arg)?,
         'M' => opts.reset_count = Some(positive_count(arg, "epan reset count")?),
         'c' => opts.count = Some(parse_count(arg)?),
-        'o' => apply_pref(&mut opts.prefs, &mut opts.defrag, arg)?,
+        'o' => opts.decoding.set_preference(arg)?,
         'R' => opts.read_filter = Some(arg.to_string()),
         'Y' => opts.display_filter = Some(arg.to_string()),
         'z' => {
@@ -1285,7 +1181,8 @@ impl<'a> Switches<'a> {
             // The default is enabled. Unlike protocol switches, disabling
             // this heuristic wins in either order on every tested profile.
             if !enabled {
-                opts.udp_ports
+                opts.decoding
+                    .udp_ports
                     .get_or_insert_default()
                     .disable_dns_heuristic();
             }
@@ -1316,7 +1213,7 @@ impl<'a> Switches<'a> {
                 self.seen.push(protocol);
             }
             if first || enabled != matches!(compat, Compat::V40) {
-                set(opts.udp_ports.get_or_insert_default(), enabled);
+                set(opts.decoding.udp_ports.get_or_insert_default(), enabled);
             }
         }
         Ok(true)
@@ -1871,7 +1768,7 @@ fn load_hosts(
             || opts.stats.iter().any(|s| !matches!(s, StatArg::HostList))
             || (!report && opts.fields.is_empty())
             || (opts.destination.is_some() && !opts.write_names)
-            || opts.udp_ports.is_some())
+            || opts.decoding.udp_ports.is_some())
     {
         return Err(unsupported(
             "captured DNS requires selected fields or -z hosts without -H, -d or other statistics. Writing requires -W n",
@@ -2083,7 +1980,7 @@ impl Options {
     /// are counted as tshark does, from the frame that completes a datagram (#100).
     pub(crate) fn v6_fragments(&self) -> bool {
         use oxishark_core::stats::Proto;
-        self.defrag.v6 != Some(false)
+        self.decoding.defrag.v6 != Some(false)
             && self.follow.is_none()
             && self.format.is_none()
             && self.destination.is_none()
@@ -2097,7 +1994,7 @@ impl Options {
 
     pub(crate) fn udp_fragments(&self) -> bool {
         use oxishark_core::stats::Proto;
-        if self.defrag.v4 == Some(false)
+        if self.decoding.defrag.v4 == Some(false)
             || self.format.is_some()
             || self.destination.is_some()
             || self.display_filter.is_some()
@@ -2152,8 +2049,8 @@ fn check_session(o: &Options) -> Result<(), CliError> {
 
 /// `ip.defragment` and `ipv6.defragment` with statistics: only what the statistics follow.
 fn check_defrag_with_stats(o: &Options) -> Result<(), CliError> {
-    let v6_phs = o.phs_only() && o.defrag.v6 != Some(false);
-    if o.defrag.v6.is_some()
+    let v6_phs = o.phs_only() && o.decoding.defrag.v6 != Some(false);
+    if o.decoding.defrag.v6.is_some()
         && o.follow.is_none()
         && !o.stats.is_empty()
         && !o.v6_fragments()
@@ -2163,7 +2060,7 @@ fn check_defrag_with_stats(o: &Options) -> Result<(), CliError> {
             "ipv6.defragment with statistics is supported for UDP follow, for unfiltered UDP and IPv6 tables and for io,phs alone",
         ));
     }
-    if o.defrag.v4 == Some(true)
+    if o.decoding.defrag.v4 == Some(true)
         && !o.stats.is_empty()
         && o.follow.is_none()
         && !o.udp_fragments()
@@ -2227,7 +2124,8 @@ fn check(o: &Options, compat: Compat) -> Result<(), CliError> {
             return Err(bad("--capture-comment requires pcapng output"));
         }
     }
-    if o.udp_ports.is_some() && !matches!(fmt, Some("fields" | "json" | "ek" | "jsonraw" | "pdml"))
+    if o.decoding.udp_ports.is_some()
+        && !matches!(fmt, Some("fields" | "json" | "ek" | "jsonraw" | "pdml"))
     {
         return Err(unsupported(
             "UDP dissector controls currently require -T fields, json, jsonraw, ek or pdml",
@@ -2565,7 +2463,7 @@ mod tests {
         ]) else {
             panic!("prefs");
         };
-        assert!(!o.prefs.analyze && !o.prefs.relative);
+        assert!(!o.decoding.prefs.analyze && !o.decoding.prefs.relative);
         assert!(p(&["-r", "x", "-q", "-o", "tcp.relative_sequence_numbers:TRUE"]).is_ok());
         assert_eq!(p(&["-r", "x", "-q", "-o", "nonsense"]).unwrap_err().code, 1);
         assert_eq!(p(&["--version"]), Ok(Command::Version));

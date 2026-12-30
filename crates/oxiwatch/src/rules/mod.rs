@@ -34,7 +34,7 @@ use std::rc::Rc;
 
 pub use condition::Condition;
 pub use live::Live;
-pub use load::load;
+pub use load::{load, load_with_builtin};
 pub use parse::RuleError;
 
 /// The built-in rules of the web page's Alerts tab (`crates/oxiwatch/rules/builtin.rules`), the
@@ -716,6 +716,13 @@ impl Rules {
     fn new(list: Vec<Entry>, notes: Vec<String>) -> Self {
         let files = Vec::new();
         Self { list, notes, files }
+    }
+
+    /// The rules of [`BUILTIN`].
+    #[must_use]
+    pub fn builtin() -> Rules {
+        // The file is part of the program, and a test reads it.
+        Rules::parse(BUILTIN).unwrap_or_default()
     }
 
     /// Parses a rules file (format in `docs/oxiwatch.md`).

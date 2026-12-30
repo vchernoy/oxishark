@@ -65,6 +65,20 @@ impl Compat {
         })
     }
 
+    /// A release that somebody chooses in an option: `4.0`, `4.2`, `4.4` or `4.6`, also with a patch
+    /// version. `None` for all others: [`Compat::parse`] gives them the release next to them.
+    #[must_use]
+    pub fn release(text: &str) -> Option<Self> {
+        let mut parts = text.split('.');
+        let known = parts.next() == Some("4")
+            && matches!(parts.next(), Some("0" | "2" | "4" | "6"))
+            && parts
+                .next()
+                .is_none_or(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+            && parts.next().is_none();
+        known.then(|| Self::parse(text)).flatten()
+    }
+
     /// Whether the dissection follows 4.2 where 4.2 and 4.6 disagree (`V40`, `V42`, and `V44`, which was
     /// measured to dissect like 4.2.x apart from `ip.dst` with truncated options, a DNS record
     /// whose data runs past the capture and the UDP ports that other dissectors claim, which are

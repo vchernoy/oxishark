@@ -176,18 +176,18 @@ impl Follower {
         match spec.proto {
             Proto::Tcp => Self::Tcp {
                 target: spec.target,
-                flows: Box::new(oxishark_core::Flows::new(o.prefs, limits)),
+                flows: Box::new(oxishark_core::Flows::new(o.decoding.prefs, limits)),
                 follow: oxishark_core::follow::TcpFollow::default(),
                 max_held: limits.max_reasm_bytes,
-                defragment: o.defrag.v4 != Some(false),
+                defragment: o.decoding.defrag.v4 != Some(false),
             },
             Proto::Udp => {
-                let mut fragments = if o.defrag.v4 == Some(false) {
+                let mut fragments = if o.decoding.defrag.v4 == Some(false) {
                     oxishark_core::stats::UdpPayloads::ipv6_only()
                 } else {
                     oxishark_core::stats::UdpPayloads::default()
                 };
-                if o.defrag.v6 == Some(false) {
+                if o.decoding.defrag.v6 == Some(false) {
                     fragments = fragments.first_ipv6_fragments();
                 }
                 Self::Udp {

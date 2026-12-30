@@ -129,7 +129,7 @@ fn validate(o: &Options, read: Option<&Filter>, display: Option<&Filter>) -> Res
         || o.hex.is_some()
         || o.capture_dns
         || o.capture_names
-        || o.udp_ports.is_some()
+        || o.decoding.udp_ports.is_some()
         || (crate::needs_flows(o) && (!tracked || !o.stats.is_empty()))
         || o.fields
             .iter()
