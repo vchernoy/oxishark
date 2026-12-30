@@ -63,6 +63,7 @@ pub mod error;
 pub mod eval;
 pub mod parser;
 pub mod partial;
+pub mod problems;
 pub mod regex;
 pub mod registry;
 pub mod value;

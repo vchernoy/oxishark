@@ -969,6 +969,80 @@ Each filter applies only to its own table.
 object with capture totals, UDP conversations, TCP streams and analysis flags linked to frame
 numbers. See the [v1 contract and limits](summary.md).
 
+## Problems
+
+oxishark problems FILE (or - for standard input) is the terminal equivalent
+of the browser's Problems tab. It uses the same catalog of conditions and counts
+distinct matching frames **per group**, not the number of repeated field values
+or underlying events. Groups overlap; adding their counts would not produce a
+total number of distinct problem frames. OxiWatch rule notices are separate.
+
+```sh
+oxishark problems web/examples/nxdomain.pcap
+oxishark problems web/examples/nxdomain.pcap --group nxdomain --json
+oxishark problems web/examples/retransmission.pcap -Y 'frame.number >= 14' --json
+oxishark -n -r web/examples/retransmission.pcap -Y '(frame.number >= 14) && (tcp.analysis.retransmission)' -T fields -e frame.number
+```
+
+The NXDOMAIN group in the first capture contains frames 4, 8 and 16; the
+TCP retransmission selector in the second capture finds frames 14 and 19.
+A retransmission or an unseen segment can indicate capture loss rather than
+network loss. It is an observation, not proof of the cause.
+
+Use `--group ID` to run only one check, or omit it to list every supported
+group, including zero counts. The group IDs are:
+
+- `malformed`, `short`, `checksum`, `lost`, `ack-lost`, `out-of-order`
+- `zero-window`, `window-full`, `rst`, `servfail`, `http-5xx`
+- `retransmission`, `fast-retransmission`, `spurious-retransmission`, `duplicate-ack`, `keep-alive`
+- `nxdomain`, `dns-error`, `http-4xx`
+
+The optional `-Y FILTER` uses the Web statistics scope dialect (including
+numeric capture record options, but not filters that require displayed-time
+history). It narrows counts, not the state tracker: all frames are analyzed
+in capture order before filtering. Problems accepts the capture formats and
+compression of `-r`, and does not require a second pass or seekable input.
+The default compatibility profile is the same as Web; `OXISHARK_COMPAT` and
+the normal bounded state [limits](tcp-history.md) may change CLI results.
+Only the first 100 matching frame numbers per group are kept in memory;
+totals continue counting, regardless of the list cap or whether a match is
+late in the capture.
+
+Machine-readable output (`--json`) is one JSON object, schema version `"1"`.
+The artifact contains metadata and numbers, no packet bytes or payloads.
+Readers should ignore added properties; breaking schema changes require a new version.
+
+- `kind`: `"problems"`; `compat`: the effective compatibility profile;
+  `scope`: the trimmed display filter, empty for all frames.
+- `capture`: `frames` read, `scoped_frames` accepted by the scope, and
+  `read_status` (`"complete"`, `"partial"` on an early end with a capture
+  warning, or `"read_error"` on a read failure after opening).
+- `analysis_complete`: false if the input is incomplete or bounded state
+  reports any drops. `lost_state` reports counts of dropped TCP conversations,
+  pending pings, pending DNS queries, UDP conversations and IP datagrams.
+  False means zero matches cannot be treated as a conclusive negative result.
+  Even a complete report only covers implemented checks and the observed
+  capture, not traffic missing from it. When `scoped_frames` is zero, no
+  frames were inspected for Problems.
+- `groups`: each entry has id, label, severity, summary, filter, selector,
+  count, frames and omitted_frames. `filter` is the canonical condition and
+  `selector` is that condition combined with the active scope, exactly as
+  the Web UI does. `count` is the uncapped number of matching frames and
+  the `frames` array contains the first 100 one-based frame IDs;
+  `omitted_frames` is their difference. Use the selector with
+  `-r FILE -Y SELECTOR -T fields -e frame.number` to reproduce a selection
+  after reading the same original file.
+
+Diagnostics go to standard error. A capture read that stops early emits a
+partial report and uses the same nonzero exit status as `-T fields`; an
+input that cannot be opened or an invalid group/scope emits no report.
+Dropped state alone produces a warning and an incomplete report (status 0
+if the capture read succeeded). With `--ox-strict`, dropped state after a
+successful read exits 20; capture read failures retain their own nonzero
+status. An early closed output pipe remains successful. A script must inspect
+`analysis_complete` in addition to the process exit code. `summary` v1 is
+unchanged.
+
 ## Live capture
 
 ```sh

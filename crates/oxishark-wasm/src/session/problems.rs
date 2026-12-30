@@ -8,210 +8,33 @@
 //! not expert items in tshark: their groups are oxishark's own.
 
 use crate::push_json_str;
-use oxishark_core::Frame;
-use oxishark_core::dissect::Fields;
-use oxishark_filter::Filter;
+use oxishark_core::{Compat, Frame, dissect::Fields};
+use oxishark_filter::{Filter, problems::Problems as SharedProblems};
 use std::fmt::Write as _;
 
-/// One group: id, label, severity, summary, display filter.
-pub(super) struct Group {
-    pub(super) id: &'static str,
-    pub(super) label: &'static str,
-    pub(super) severity: &'static str,
-    pub(super) summary: &'static str,
-    pub(super) filter: &'static str,
-}
+#[cfg(test)]
+use oxishark_filter::problems::GROUPS;
 
-const fn group(
-    id: &'static str,
-    label: &'static str,
-    severity: &'static str,
-    summary: &'static str,
-    filter: &'static str,
-) -> Group {
-    Group {
-        id,
-        label,
-        severity,
-        summary,
-        filter,
-    }
-}
-
-/// The groups, most severe first.
-pub(super) const GROUPS: &[Group] = &[
-    group(
-        "malformed",
-        "Malformed frames",
-        "Error",
-        "The packet triggered a malformed-data error or exception",
-        "_ws.malformed",
-    ),
-    group(
-        "short",
-        "Frames cut by the capture length",
-        "Warning",
-        "The capture ended before the packet did (snapshot length)",
-        "_ws.short",
-    ),
-    group(
-        "checksum",
-        "Bad ICMP checksums",
-        "Warning",
-        "Bad checksum",
-        "icmp.checksum.status == 0 || icmpv6.checksum.status == 0",
-    ),
-    group(
-        "lost",
-        "Lost segments",
-        "Warning",
-        "Previous segment(s) not captured (common at capture start)",
-        "tcp.analysis.lost_segment",
-    ),
-    group(
-        "ack-lost",
-        "ACKed segments not captured",
-        "Warning",
-        "ACKed segment that wasn't captured (common at capture start)",
-        "tcp.analysis.ack_lost_segment",
-    ),
-    group(
-        "out-of-order",
-        "Out-of-order segments",
-        "Warning",
-        "This frame is a (suspected) out-of-order segment",
-        "tcp.analysis.out_of_order",
-    ),
-    group(
-        "zero-window",
-        "Zero window",
-        "Warning",
-        "TCP Zero Window segment",
-        "tcp.analysis.zero_window",
-    ),
-    group(
-        "window-full",
-        "Window full",
-        "Warning",
-        "TCP window specified by the receiver is now completely full",
-        "tcp.analysis.window_full",
-    ),
-    group(
-        "rst",
-        "Connection resets (RST)",
-        "Warning",
-        "Connection reset (RST)",
-        "tcp.flags.reset == 1",
-    ),
-    group(
-        "servfail",
-        "DNS server failures (SERVFAIL)",
-        "Warning",
-        "DNS response code 2: server failure",
-        "dns.flags.rcode == 2",
-    ),
-    group(
-        "http-5xx",
-        "HTTP server errors (5xx)",
-        "Warning",
-        "HTTP response with a 5xx status code",
-        "http.response.code >= 500 && http.response.code <= 599",
-    ),
-    group(
-        "retransmission",
-        "Retransmissions",
-        "Note",
-        "This frame is a (suspected) retransmission",
-        "tcp.analysis.retransmission",
-    ),
-    group(
-        "fast-retransmission",
-        "Fast retransmissions",
-        "Note",
-        "This frame is a (suspected) fast retransmission",
-        "tcp.analysis.fast_retransmission",
-    ),
-    group(
-        "spurious-retransmission",
-        "Spurious retransmissions",
-        "Note",
-        "This frame is a (suspected) spurious retransmission",
-        "tcp.analysis.spurious_retransmission",
-    ),
-    group(
-        "duplicate-ack",
-        "Duplicate ACKs",
-        "Note",
-        "Duplicate ACK",
-        "tcp.analysis.duplicate_ack",
-    ),
-    group(
-        "keep-alive",
-        "Keep-alives",
-        "Note",
-        "This frame is a (suspected) keep-alive",
-        "tcp.analysis.keep_alive",
-    ),
-    group(
-        "nxdomain",
-        "DNS names not found (NXDOMAIN)",
-        "Note",
-        "DNS response code 3: no such name",
-        "dns.flags.rcode == 3",
-    ),
-    group(
-        "dns-error",
-        "Other DNS errors",
-        "Note",
-        "DNS response code other than 0, 2 and 3 (format error, refused, ...)",
-        "dns.flags.rcode != 0 && dns.flags.rcode != 2 && dns.flags.rcode != 3",
-    ),
-    group(
-        "http-4xx",
-        "HTTP client errors (4xx)",
-        "Note",
-        "HTTP response with a 4xx status code",
-        "http.response.code >= 400 && http.response.code <= 499",
-    ),
-];
-
-/// A Problems pass: the compiled filter of every group and its count.
-pub(super) struct Problems {
-    pub(super) filters: Vec<Filter>,
-    counts: Vec<u64>,
-}
+/// The existing Web payload, using the common catalog and matcher.
+pub(super) struct Problems(SharedProblems);
 
 impl Problems {
-    /// Compiles the groups' filters (they are fixed and known to parse).
     pub(super) fn new() -> Result<Self, String> {
-        let filters = GROUPS
-            .iter()
-            .map(|g| {
-                super::parse_filter(g.filter).map_err(|e| format!("{}: {}", g.filter, e.message))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(Self {
-            counts: vec![0; filters.len()],
-            filters,
-        })
+        SharedProblems::new(Compat::default(), None, 0).map(Self)
     }
 
-    /// Counts frame `fr` (`pass`: it matches the page's display filter).
+    pub(super) fn filters(&self) -> &[Filter] {
+        self.0.filters()
+    }
+
     pub(super) fn count(&mut self, fr: &Frame<'_>, fields: &Fields, pass: bool) {
-        if !pass {
-            return;
-        }
-        for (f, n) in self.filters.iter().zip(self.counts.iter_mut()) {
-            if f.matches(fr.number, fields) {
-                *n += 1;
-            }
-        }
+        self.0.count(fr.number, fields, pass);
     }
 
-    /// `"kind":"problems","groups":[{id,label,severity,summary,filter,count},..]`.
+    /// JSON kind problems, groups with id, label, severity, summary, filter, count.
     pub(super) fn push_result(&self, out: &mut String) {
         out.push_str("\"kind\":\"problems\",\"groups\":[");
-        for (k, (g, n)) in GROUPS.iter().zip(&self.counts).enumerate() {
+        for (k, (g, n)) in self.0.results().enumerate() {
             if k > 0 {
                 out.push(',');
             }
@@ -225,7 +48,7 @@ impl Problems {
                 out.push_str(key);
                 push_json_str(out, value);
             }
-            let _ = write!(out, ",\"count\":{n}}}");
+            let _ = write!(out, ",\"count\":{}}}", n.frames);
         }
         out.push(']');
     }

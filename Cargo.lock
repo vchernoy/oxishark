@@ -171,6 +171,7 @@ dependencies = [
  "oxishark-input",
  "oxiwatch",
  "rustix",
+ "serde_json",
  "tz-rs",
 ]
 

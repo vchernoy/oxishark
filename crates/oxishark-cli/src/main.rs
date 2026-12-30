@@ -21,6 +21,7 @@ mod objects;
 mod output;
 mod ox_log;
 mod pdml;
+mod problems;
 mod radio;
 mod raw;
 mod reports;
@@ -1561,6 +1562,7 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
         [cmd, rest @ ..] if cmd == "summary" => return summary_command(rest),
+        [cmd, rest @ ..] if cmd == "problems" => return problems::command(rest),
         [cmd, rest @ ..] if cmd == "table" => return table_command(rest),
         _ => {}
     }

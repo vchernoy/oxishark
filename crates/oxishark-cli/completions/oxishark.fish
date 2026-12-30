@@ -5,8 +5,8 @@ function __oxishark_filter
         echo "$prefix$name"
     end
 end
-complete -c oxishark -n 'test (count (commandline -opc)) -eq 1' -f -a 'table summary'
-complete -c oxishark -n 'test (count (commandline -opc)) -eq 2; and contains -- (commandline -opc)[2] summary table' -F
+complete -c oxishark -n 'test (count (commandline -opc)) -eq 1' -f -a 'table summary problems'
+complete -c oxishark -n 'test (count (commandline -opc)) -eq 2; and contains -- (commandline -opc)[2] summary table problems' -F
 complete -c oxishark -s r -r -F
 complete -c oxishark -s i -l interface -x -a "(oxishark -D 2>/dev/null | string replace -r '^[0-9]*\. ([^ ]*).*' '\$1')"
 complete -c oxishark -s f -x

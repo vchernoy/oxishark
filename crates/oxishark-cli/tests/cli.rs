@@ -2609,7 +2609,7 @@ fn the_list_shows_tcp_http_and_tls() {
 
 #[test]
 fn subcommands_have_a_help_of_their_own() {
-    for cmd in ["summary", "table"] {
+    for cmd in ["summary", "table", "problems"] {
         for flag in ["-h", "--help"] {
             let (code, out, err) = run(&[cmd, flag], &[]);
             assert_eq!((code, err.as_str()), (Some(0), ""));
@@ -2642,6 +2642,7 @@ fn examples_of_the_help_work() {
         run(&[], &[]).2,
         run(&["-h"], &[]).1,
         run(&["summary", "-h"], &[]).1,
+        run(&["problems", "-h"], &[]).1,
     ];
     let mut commands = 0;
     for line in texts.iter().flat_map(|t| t.lines()) {

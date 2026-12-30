@@ -25,6 +25,28 @@ Examples:
 All keys: https://github.com/vchernoy/oxishark/blob/main/docs/summary.md
 ";
 
+/// oxishark problems -h.
+pub(crate) const PROBLEMS: &str = "\
+usage: oxishark problems <file|-> [-Y <filter>] [--group <ID>] [--json]
+                          [--ox-strict]
+
+Counts distinct frames in each Problems group (malformed, TCP analysis, DNS
+and HTTP errors, etc.) during one sequential capture pass. The optional -Y
+display filter defines scope; TCP and other state still sees every frame.
+Select one group by its ID or report all groups. The first 100 frame numbers
+per group are kept, independently of the total. Groups may overlap.
+--json prints the versioned machine-readable report. Partial reads or dropped
+analysis state are marked incomplete; separate OxiWatch notices are not run.
+--ox-strict exits 20 if analysis state was dropped and reading succeeded.
+Capture read/write failures keep their own status.
+
+Examples:
+  oxishark problems file.pcap
+  oxishark problems file.pcap -Y dns --group nxdomain --json
+
+Schema and scope: https://github.com/vchernoy/oxishark/blob/main/docs/cli-reference.md#problems
+";
+
 /// `oxishark table -h`. The other help does not name this command.
 pub(crate) const TABLE: &str = "\
 usage: oxishark table <file> [-o <preference>:<TRUE|FALSE>]...
@@ -58,6 +80,9 @@ oxishark {}: packet analyzer with tshark-compatible options
 
 What is in this capture (JSON):
   oxishark summary file.pcap
+
+Find problems and related frames:
+  oxishark problems file.pcap
 
 Choose packets and fields:
   oxishark -r file.pcap -Y dns -T fields -e frame.number -e dns.qry.name
