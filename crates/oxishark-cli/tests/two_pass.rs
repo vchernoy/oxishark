@@ -56,6 +56,39 @@ fn the_count_ends_the_reading_at_a_kept_packet() {
     assert_eq!(udp, [1, 1, 1, 2, 2, 2, 3, 3]);
 }
 
+/// A file that ends inside a record (#1106): the rows before it, then a message and the status of
+/// that release. The second pass gets there whatever the filter kept, but not behind `-c`.
+#[test]
+fn a_cut_file_is_reported() {
+    let whole = std::fs::read(corpus("ip_fragments.pcap")).expect("read");
+    let path = std::env::temp_dir().join(format!("oxishark-cut-{}.pcap", std::process::id()));
+    std::fs::write(&path, whole.get(..whole.len() - 3).expect("long")).expect("write");
+    let run = |compat: &str, flags: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_oxishark"))
+            .env("OXISHARK_COMPAT", compat)
+            .args(["-n", "-2", "-r", path.to_str().expect("UTF-8")])
+            .args(["-T", "fields", "-e", "frame.number"])
+            .args(flags)
+            .output()
+            .expect("run");
+        let told = String::from_utf8_lossy(&out.stderr).contains("cut short");
+        (
+            out.stdout.split(|b| *b == b'\n').count() - 1,
+            out.status.code(),
+            told,
+        )
+    };
+    assert_eq!(run("4.2", &[]), (16, Some(2), true));
+    assert_eq!(run("4.6", &[]), (16, Some(14), true));
+    assert_eq!(run("4.6", &["-R", "ip.id == 0xffff"]), (0, Some(14), true));
+    assert_eq!(
+        run("4.6", &["-Y", "frame.number == 1"]),
+        (1, Some(14), true)
+    );
+    assert_eq!(run("4.6", &["-c", "5"]), (5, Some(0), false));
+    std::fs::remove_file(&path).expect("remove");
+}
+
 /// An Ethernet frame with a UDP fragment of 16 bytes over IPv4: time to live (the filter keeps 64),
 /// identification, offset and "more fragments".
 fn fragment((ttl, id, offset, more): (u8, u8, u8, bool)) -> Vec<u8> {
