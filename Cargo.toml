@@ -39,6 +39,11 @@ multiple_crate_versions = "warn"
 # Nursery lint: flags clones whose source is not used afterwards (needless copies on the hot path).
 redundant_clone = "warn"
 
+# The tests that compare a fast path with a slow reference run minutes without optimization (#863).
+# Debug assertions and overflow checks stay on.
+[profile.test]
+opt-level = 1
+
 [profile.release]
 lto = "thin"
 codegen-units = 1

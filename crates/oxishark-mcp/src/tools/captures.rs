@@ -5,6 +5,7 @@ use super::args::Args;
 use crate::answer::{BYTES, CELL, Cursor, ROWS, Table, begin};
 use crate::files::Root;
 use crate::pass::Limits;
+use crate::settings::Settings;
 use serde_json::{Value, json};
 
 pub(super) fn input() -> Value {
@@ -15,7 +16,7 @@ pub(super) fn input() -> Value {
     })
 }
 
-pub(super) fn call(root: &Root, _: &Limits, args: &Args<'_>) -> Answer {
+pub(super) fn call(root: &Root, _: &Settings, _: &Limits, args: &Args<'_>) -> Answer {
     let listing = root.list();
     let names: Vec<&str> = listing.found.iter().map(|f| f.name.as_str()).collect();
     let cursor = Cursor::new(&names, "");

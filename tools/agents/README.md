@@ -122,3 +122,32 @@ invalid input; use --grade for the strict single-answer pass gate.
 The harness cannot verify the declared model, experimental controls, actual
 tool calls, timings, privacy or transcript evidence. Do not treat the included
 example, tests or machine report alone as an actual model evaluation.
+
+### Replay the evidence before involving a model
+
+Use matching locally built release binaries (or set `OXISHARK_BIN_DIR` to a
+verified artifact directory):
+
+```sh
+cargo build --release --locked -p oxishark -p oxishark-mcp
+node tools/agents/evidence-replay.mjs
+```
+
+This optional **pre-model** check verifies the three pinned fixture Git blobs,
+copies only these public synthetic captures into a disposable root, and runs
+the nine exact evidence queries through both the native CLI and one persistent
+local stdio MCP process. It checks original frame numbers independently of the
+shell comparison, complete uncut responses, typed cells, text-from-packets
+labels, five observed answer projections and four unknown cases' contextual
+frames. It also verifies the four pages of the DNS request-only view and that
+a deliberately truncated capture cannot be called complete. It fails on a
+changed fixture, incomplete response, mismatch, tool error or timeout. No model,
+network service, user capture or private capture folder is used.
+
+The report's wire byte counts include discovery, pagination and partial-input
+controls (not just the nine queries); CLI bytes cover only the nine query
+outputs. These are not model token counts or a performance benchmark. The four
+unknown questions are contextual checks, not scored abstentions. To evaluate
+a model, use the separate ask/grade/compare procedure above. This harness is
+not a test of actual model prompt-injection resistance, permissions outside
+its disposable directory, or a general privacy/security guarantee.

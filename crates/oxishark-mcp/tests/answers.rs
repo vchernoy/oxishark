@@ -5,6 +5,7 @@
 
 use oxishark_mcp::files::Root;
 use oxishark_mcp::pass::Limits;
+use oxishark_mcp::settings::Settings;
 use oxishark_mcp::tools;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -20,7 +21,14 @@ fn examples() -> Root {
 }
 
 fn ask(root: &Root, tool: &str, arguments: &Value) -> Result<Value, String> {
-    tools::call(root, &Limits::default(), tool, arguments).map(Value::Object)
+    tools::call(
+        root,
+        &Settings::default(),
+        &Limits::default(),
+        tool,
+        arguments,
+    )
+    .map(Value::Object)
 }
 
 fn answer(tool: &str, arguments: &Value) -> Value {
@@ -548,6 +556,7 @@ fn a_bomb_stops_at_the_time_limit() {
     let begun = Instant::now();
     let a = tools::call(
         &dir.root(),
+        &Settings::default(),
         &limits,
         "summary",
         &json!({"capture": "bomb.pcapng.gz"}),
@@ -627,7 +636,10 @@ fn many_connections() {
             json!({"capture": "a.pcap", "log": "conn", "limit": 1}),
         ),
     ] {
-        let a = Value::Object(tools::call(&dir.root(), &limits, tool, &arguments).expect("answer"));
+        let a = Value::Object(
+            tools::call(&dir.root(), &Settings::default(), &limits, tool, &arguments)
+                .expect("answer"),
+        );
         assert_eq!(a["complete"], false, "{tool}");
         assert!(
             a["problem"]

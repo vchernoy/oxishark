@@ -285,6 +285,19 @@ fn a_call_can_be_cancelled_and_others_go_on() {
 }
 
 #[test]
+fn the_options_hold_for_every_call() {
+    let mut c = Client::new(&root(), &["-otcp.relative_sequence_numbers:FALSE"]);
+    for id in 1..3 {
+        let arguments = json!({"capture": "retransmission.pcap", "limit": 1, "fields": "tcp.seq"});
+        let call = json!({"name": "packets", "arguments": arguments});
+        let r = c.modern(id, "tools/call", call);
+        let rows = &r["result"]["structuredContent"]["rows"];
+        assert_eq!(rows, &json!([[2000]]), "{r}");
+    }
+    c.end();
+}
+
+#[test]
 fn option_errors_are_one_line_and_point_to_help() {
     let bin = env!("CARGO_BIN_EXE_oxishark-mcp");
     for (args, expected) in [

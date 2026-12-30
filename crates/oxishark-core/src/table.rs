@@ -1345,13 +1345,28 @@ pub fn record_fields(
     flows: &mut Flows,
     compat: Compat,
 ) -> Fields {
+    record_fields_with(fr, info, flows, compat, None, false)
+}
+
+/// [`record_fields`] with rules for UDP ports. `ssdp` is what
+/// [`has_ssdp`](crate::dissect::UdpPorts::has_ssdp) says of them, asked once and not for each frame:
+/// only the statistics know the ports that SSDP conversations are told apart by.
+#[must_use]
+pub fn record_fields_with(
+    fr: &Frame<'_>,
+    info: &crate::capture::RecordInfo<'_>,
+    flows: &mut Flows,
+    compat: Compat,
+    udp_ports: Option<crate::dissect::UdpPorts>,
+    ssdp: bool,
+) -> Fields {
     let mut fields = Fields::default();
     crate::dissect::FieldPlan::default().extract_record(
         fr,
         compat,
         &mut fields,
-        false,
-        None,
+        ssdp,
+        udp_ports,
         Some(info),
     );
     if let Some(note) = flows.annotate(fr, &fields) {

@@ -65,6 +65,20 @@ impl Compat {
         })
     }
 
+    /// A release that somebody chooses in an option: `4.0`, `4.2`, `4.4` or `4.6`, also with a patch
+    /// version. `None` for all others: [`Compat::parse`] gives them the release next to them.
+    #[must_use]
+    pub fn release(text: &str) -> Option<Self> {
+        let mut parts = text.split('.');
+        let known = parts.next() == Some("4")
+            && matches!(parts.next(), Some("0" | "2" | "4" | "6"))
+            && parts
+                .next()
+                .is_none_or(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+            && parts.next().is_none();
+        known.then(|| Self::parse(text)).flatten()
+    }
+
     /// Whether the dissection follows 4.2 where 4.2 and 4.6 disagree (`V40`, `V42`, and `V44`, which was
     /// measured to dissect like 4.2.x apart from `ip.dst` with truncated options, a DNS record
     /// whose data runs past the capture and the UDP ports that other dissectors claim, which are
@@ -449,13 +463,14 @@ impl FieldPlan {
         udp_ports: Option<UdpPorts>,
         info: Option<&crate::capture::RecordInfo<'_>>,
     ) {
-        self.extract_with_flags(
+        prepare(fields, compat, collect_stats);
+        self.fill(
             frame,
-            compat,
             fields,
             collect_stats,
             udp_ports,
             info.map_or(0, crate::capture::RecordInfo::packet_flags),
+            info.is_none_or(|info| info.precision.is_some()),
         );
     }
 
@@ -471,6 +486,19 @@ impl FieldPlan {
         flags: u32,
     ) {
         prepare(fields, compat, collect_stats);
+        self.fill(frame, fields, collect_stats, udp_ports, flags, true);
+    }
+
+    /// The dissection remembers positions in the list of fields: what must not be there is left out here.
+    fn fill(
+        &self,
+        frame: &Frame<'_>,
+        fields: &mut Fields,
+        collect_stats: bool,
+        udp_ports: Option<UdpPorts>,
+        flags: u32,
+        timed: bool,
+    ) {
         fields.10 = udp_ports.map(|ports| UdpBinding {
             ports,
             matched: None,
@@ -481,7 +509,7 @@ impl FieldPlan {
         } else if !fields.8.same(self) {
             fields.8 = self.clone();
         }
-        fill(frame, fields, ((flags >> 5) & 15) as usize);
+        fill(frame, fields, ((flags >> 5) & 15) as usize, timed);
     }
 }
 
@@ -766,8 +794,8 @@ impl UdpPorts {
 }
 
 /// Protocols which can match a bare filter without any output fields.
-#[derive(Debug, Clone, Default)]
-struct HeaderPresence(u16);
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct HeaderPresence(u16);
 
 impl HeaderPresence {
     const ARP: u16 = 1;
@@ -787,7 +815,7 @@ impl HeaderPresence {
         self.0 |= flag;
     }
 
-    fn contains(&self, name: &str) -> bool {
+    fn contains(self, name: &str) -> bool {
         let flag = match name {
             "arp" => Self::ARP,
             "esp" => Self::ESP,
@@ -882,6 +910,13 @@ const MAX_TREE_ITEMS: usize = 1_000_000;
 const ITEM_SLACK: usize = 127;
 
 impl Fields {
+    /// A frame without a time (a pcapng Simple Packet Block) has no `frame.time_epoch`.
+    /// [`FieldPlan::extract_record`] knows it. Others call this at the end: the notes of the
+    /// conversations refer to positions in the list.
+    pub fn remove_time(&mut self) {
+        self.0.retain(|(name, _)| *name != "frame.time_epoch");
+    }
+
     /// The ARP operation label is absent until all addresses are captured.
     #[must_use]
     pub fn arp_operation(&self) -> Option<ArpOperation> {
@@ -1191,6 +1226,10 @@ impl Fields {
     pub(crate) fn truncate_chain(&mut self, len: usize) {
         self.11.truncate(len);
     }
+    /// Forgets the protocols without fields that were found since `presence` was read.
+    pub(crate) fn restore_presence(&mut self, presence: HeaderPresence) {
+        self.9 = presence;
+    }
     pub(crate) fn extend_chain(&mut self, names: &[&'static str]) {
         self.11.extend_from_slice(names);
     }
@@ -1428,7 +1467,7 @@ pub fn dissect(frame: &Frame<'_>) -> Fields {
 #[must_use]
 pub fn dissect_as(frame: &Frame<'_>, compat: Compat) -> Fields {
     let mut f = Fields::scratch(compat);
-    fill(frame, &mut f, 0);
+    fill(frame, &mut f, 0, true);
     f
 }
 
@@ -1520,12 +1559,14 @@ fn prepare(fields: &mut Fields, compat: Compat, collect_stats: bool) {
     *list_hint = ListHint::default();
 }
 
-fn fill(frame: &Frame<'_>, f: &mut Fields, fcs: usize) {
+fn fill(frame: &Frame<'_>, f: &mut Fields, fcs: usize, timed: bool) {
     f.set("frame.len", frame.orig_len);
     f.set("frame.cap_len", frame.data.len());
-    f.set_text("frame.time_epoch", || {
-        crate::text::seconds(frame.ts_sec, frame.ts_nsec)
-    });
+    if timed {
+        f.set_text("frame.time_epoch", || {
+            crate::text::seconds(frame.ts_sec, frame.ts_nsec)
+        });
+    }
     let rem = frame.orig_len as usize;
     // Behind these link headers there is a layer for the EtherType or LLC (radiotap lists its LLC).
     f.5.unlisted = u16::from(matches!(frame.linktype, 1 | 113 | 276));
@@ -2893,7 +2934,7 @@ fn authentication_header(
     f: &mut Fields,
 ) -> Option<(u8, usize)> {
     let sizes = (data.len(), reported.unwrap_or(data.len()));
-    if chain && sizes.1 > 0 && !f.check(sizes, 2) {
+    if chain && sizes.1 > 0 && !(f.check(sizes, 1) && f.check(sizes, 2)) {
         return None;
     }
     let (Some(next), Some(length)) = (byte(data, 0), byte(data, 1)) else {
@@ -2926,7 +2967,11 @@ fn authentication_header(
             }
         });
     }
-    f.check(sizes, size.max(12)).then_some((next, size))
+    // (one field after the other: the capture can end in one that the packet still holds)
+    [4, 8, 12, size.max(12)]
+        .into_iter()
+        .all(|need| f.check(sizes, need))
+        .then_some((next, size))
 }
 
 fn ipv4_taps(d: &[u8], rem: usize, hl: usize, quoted: bool, total: Option<u16>, f: &mut Fields) {
@@ -3102,6 +3147,7 @@ fn ipv4_layer<'a>(
                     (total as usize).saturating_sub(hl)
                 },
                 labels_len: f.labels_len(),
+                presence: f.9,
                 fields_len: f.0.len(),
                 chain_len: f.11.len(),
                 depth: f.depth(),
@@ -3211,7 +3257,7 @@ pub(crate) fn dissect_reassembled(
                 nh,
                 rest,
                 Some(rest.len()),
-                (false, false, false),
+                (false, false, false, false),
                 false,
                 &mut f,
             ),
@@ -3655,17 +3701,36 @@ fn ipv6_fragment(
         // A length beyond the frame makes the fragment unfit for reassembly.
         rep: (40 + plen).saturating_sub(off + 8),
         labels_len: f.labels_len(),
+        presence: f.9,
         fields_len: f.0.len(),
         chain_len: f.11.len(),
         depth: f.depth(),
     })
 }
 
-#[allow(clippy::too_many_lines)]
 fn ipv6_layer<'a>(
     d: &'a [u8],
     rem: usize,
     quoted: bool,
+    f: &mut Fields,
+) -> Option<(&'a [u8], usize, bool)> {
+    let mut first_fragment = None;
+    let inner = ipv6_headers(d, rem, quoted, &mut first_fragment, f);
+    // (a header behind the fragment header can end in the next fragment, like the upper layer)
+    if let Some(depth) = first_fragment {
+        first_fragment_lacks(depth, f);
+    }
+    inner
+}
+
+/// `first_fragment`: the number of layers in front of the piece, when the packet is a first
+/// fragment that is dissected as it is.
+#[allow(clippy::too_many_lines)]
+fn ipv6_headers<'a>(
+    d: &'a [u8],
+    rem: usize,
+    quoted: bool,
+    first_fragment: &mut Option<usize>,
     f: &mut Fields,
 ) -> Option<(&'a [u8], usize, bool)> {
     if d.is_empty() {
@@ -3730,7 +3795,8 @@ fn ipv6_layer<'a>(
     // Walk extension headers (hop-by-hop, routing, destination options, fragment).
     let (mut off, mut ext) = (40usize, 0usize);
     let mut options_only = true;
-    let mut first_fragment = false;
+    let mut had_ah = false;
+    let mut tapped = false;
     let mut hop = None;
     loop {
         let step = match nh {
@@ -3749,6 +3815,8 @@ fn ipv6_layer<'a>(
                 if nh == 43 && !quoted {
                     let header = d.get(off..off + size)?;
                     if routing_need(header) > size {
+                        // (malformed in a first fragment too, where the exception is not)
+                        f.9.mark(HeaderPresence::MALFORMED);
                         f.exception(false);
                         return None;
                     }
@@ -3793,8 +3861,9 @@ fn ipv6_layer<'a>(
                     // Without statistics the first fragment is dissected as a whole: the
                     // defragmentation then replaces the upper layers (as it does for IPv4).
                     let first = word & 0xfff8 == 0 && word & 1 != 0;
-                    first_fragment = first && !quoted && f.5.disabled && f.5.defrag[1].is_some();
-                    if !first_fragment {
+                    if first && !quoted && f.5.disabled && f.5.defrag[1].is_some() {
+                        *first_fragment = Some(f.11.len());
+                    } else {
                         if !quoted {
                             if usize::from(plen) == ext + 8 {
                                 f.exception(false);
@@ -3807,6 +3876,28 @@ fn ipv6_layer<'a>(
                 }
                 8
             }
+            51 if !quoted => {
+                // Record the IP tap before AH so a truncated AH still counts, and continue the
+                // extension loop so destination/hop-by-hop/routing headers behind AH are read
+                // (#1264, RFC 4302).
+                if !tapped && off <= d.len() {
+                    f.tap_ip(quoted, byte(d, 7).unwrap_or_default());
+                    tapped = true;
+                }
+                f.proto("ah");
+                let payload = d.get(off..end).unwrap_or(&[]);
+                let reported = claimed.checked_sub(off);
+                if !f.check((payload.len(), reported.unwrap_or(payload.len())), 2) {
+                    return None;
+                }
+                let (after, size) = authentication_header(payload, reported, true, f)?;
+                options_only = false;
+                had_ah = true;
+                nh = after;
+                off += size;
+                ext += size;
+                continue;
+            }
             _ => break,
         };
         // Keep routing and nested Fragment headers outside UDP Follow.
@@ -3817,7 +3908,7 @@ fn ipv6_layer<'a>(
         f.unlisted_layer();
     }
     // An extension header cut short by the end of the capture throws before the tap.
-    if off <= d.len() {
+    if !tapped && off <= d.len() {
         f.tap_ip(quoted, byte(d, 7).unwrap_or_default());
     }
     // The IP tables keep the destination of the header; what the packet carries has the address of
@@ -3827,7 +3918,7 @@ fn ipv6_layer<'a>(
     }
     let payload = d.get(off..end).unwrap_or(&[]);
     let reported = claimed.checked_sub(40 + ext);
-    if nh == 17 && !quoted && !first_fragment {
+    if nh == 17 && !quoted && first_fragment.is_none() {
         // The reported size excludes extension headers and is bounded by the wire.
         check_udp_length(payload, reported, true, f);
     }
@@ -3840,19 +3931,14 @@ fn ipv6_layer<'a>(
                 && byte(d, 40) == Some(58)
                 && byte(d, 42) == Some(1)
                 && byte(d, 43).is_some_and(|n| usize::from(n) + 4 == ext)));
-    let depth = f.11.len();
-    let inner = ipv6_upper(
+    ipv6_upper(
         nh,
         payload,
         reported,
-        (quoted, off > end, first_fragment),
+        (quoted, off > end, first_fragment.is_some(), had_ah),
         icmp_presence,
         f,
-    );
-    if first_fragment {
-        first_fragment_lacks(depth, f);
-    }
-    inner
+    )
 }
 
 /// The protocol after the IPv6 headers: `payload` is what the capture holds of it.
@@ -3860,13 +3946,13 @@ fn ipv6_upper<'a>(
     nh: u8,
     payload: &'a [u8],
     reported: Option<usize>,
-    (quoted, past_end, fragmented): (bool, bool, bool),
+    (quoted, past_end, fragmented, had_ah): (bool, bool, bool, bool),
     icmp_presence: bool,
     f: &mut Fields,
 ) -> Option<(&'a [u8], usize, bool)> {
-    let outer = nh;
+    let outer = if had_ah { 51 } else { nh };
     let (nh, payload, reported) = ah_chain(nh, payload, reported, quoted, true, f)?;
-    if outer == 51 && nh == 17 && !quoted {
+    if outer == 51 && nh == 17 && !quoted && !had_ah {
         check_udp_length(payload, reported, true, f);
     }
     match nh {
@@ -5390,6 +5476,70 @@ mod ah_tests {
         let mut fields = Fields::default();
         let kept = super::ah_chain(51, &data, Some(data.len()), true, false, &mut fields);
         assert_eq!(kept.map(|r| r.0), Some(51));
+    }
+
+    #[test]
+    fn ipv6_extension_headers_behind_ah_are_dissected() {
+        let ah = |next: u8, len_words: u8| {
+            let size = (usize::from(len_words) + 2) * 4;
+            let mut h = vec![next, len_words, 0, 0, 0, 0, 0, 7, 0, 0, 0, 9];
+            h.resize(size, 0xab);
+            h
+        };
+        let opt_hdr = |next: u8| vec![next, 0, 1, 4, 0, 0, 0, 0];
+        let udp = [0x03, 0xe8, 0x07, 0xd0, 0, 12, 0, 0, b'a', b'b', b'c', b'd'];
+        let icmpv6 = [128, 0, 0, 0, 0, 1, 0, 2, b'p', b'i', b'n', b'g'];
+        let wrap = |nh: u8, payload: &[u8]| {
+            let mut pkt = vec![2, 0, 0, 0, 0, 2, 2, 0, 0, 0, 0, 1, 0x86, 0xdd];
+            let plen = u16::try_from(payload.len()).unwrap_or(0).to_be_bytes();
+            pkt.extend([0x60, 0, 0, 0, plen[0], plen[1], nh, 64]);
+            pkt.extend([0x20, 1, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]);
+            pkt.extend([0x20, 1, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2]);
+            pkt.extend(payload);
+            pkt
+        };
+        let dissect = |pkt: &[u8]| {
+            let fr = crate::Frame {
+                number: 1,
+                ts_sec: 1,
+                ts_nsec: 0,
+                orig_len: u32::try_from(pkt.len()).unwrap_or(0),
+                linktype: 1,
+                data: pkt,
+            };
+            super::dissect_as(&fr, super::Compat::V46)
+        };
+
+        // Destination options and hop-by-hop options behind AH continue to UDP.
+        for ext_nh in [0u8, 60] {
+            let pkt = wrap(51, &[ah(ext_nh, 4), opt_hdr(17), udp.to_vec()].concat());
+            let f = dissect(&pkt);
+            assert_eq!(f.get("udp.srcport"), Some("1000"), "ext {ext_nh}");
+            assert_eq!(f.get("udp.dstport"), Some("2000"), "ext {ext_nh}");
+            assert_eq!(f.get_all("ah.next_header").count(), 1, "ext {ext_nh}");
+            assert_eq!(
+                f.chain(),
+                ["eth", "ipv6", "ah", "udp", "data"],
+                "ext {ext_nh}"
+            );
+        }
+        // Chained AH followed by destination options and ICMPv6.
+        let pkt = wrap(
+            51,
+            &[ah(51, 1), ah(60, 2), opt_hdr(58), icmpv6.to_vec()].concat(),
+        );
+        let f = dissect(&pkt);
+        assert_eq!(f.get_all("ah.next_header").count(), 2);
+        assert_eq!(f.get("icmpv6.type"), Some("128"));
+        // Destination options before AH still work.
+        let pkt = wrap(60, &[opt_hdr(51), ah(17, 4), udp.to_vec()].concat());
+        let f = dissect(&pkt);
+        assert_eq!(f.get("udp.srcport"), Some("1000"));
+        // Truncated AH still records the IP tap and throws malformed/short.
+        let pkt = wrap(51, &[60, 4, 0, 0, 0, 0, 0, 7, 0, 0, 0, 9, 1, 2]);
+        let f = dissect(&pkt);
+        assert_eq!(f.5.ip.len(), 1);
+        assert!(f.thrown());
     }
 
     #[test]

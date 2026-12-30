@@ -2712,8 +2712,9 @@ earlier releases print `0.000000000`. The same rule applies to the
 first captured delta. Selected times keep nine digits with `-t r`,
 `-t dd` or `-u hms`.
 
-A pcapng Simple Packet Block has none of these fields and interrupts
-the corresponding previous-time sequence. On 4.0.17 it counts as
+A pcapng Simple Packet Block has none of these fields, no
+`frame.time_epoch` either, and interrupts the corresponding
+previous-time sequence. On 4.0.17 it counts as
 epoch zero for later subtraction, including as the initial reference
 if it comes first. Later releases start relative time at the first
 timed frame and treat a missing previous time like the first delta.
@@ -3317,6 +3318,11 @@ row, and cuts every frame at every byte on the snapshot and on the wire (tshark 
 - Behind IPv6, an authentication header cut off by the end of the packet (IPv6 payload length
   0) is malformed; behind IPv4 it selects nothing. A second header with no bytes left is
   malformed on both.
+- With `-o ipv6.defragment:FALSE`, an authentication, hop-by-hop, destination options or routing
+  header that goes on in the next fragment ends the first fragment with `_ws.unreassembled`, not
+  `_ws.malformed`; bytes that only the capture lacks still make it `_ws.short`. A routing header
+  whose own length is too small for its type selects `_ws.malformed` as well (4.2.2, 4.4.19,
+  4.6.4 and 4.6.10).
 - A UDP length that does not fit the bytes left after the header makes the frame malformed as
   without one. An unknown protocol with a snapshot cut at the end of the header is not a short
   frame, and an ICMPv6 message with no byte at all after it still selects `icmpv6`.
@@ -5157,6 +5163,23 @@ ServerHellos of seven cipher suites and of TLS 1.3, with nothing or another reco
 
 Not modelled: the errors tshark finds inside certificates and OCSP responses (expert items of the BER dissector: a quarter of the
 certificates and responses with one or two random bytes changed match only there), and an OCSP response whose extensions end early, which is `_ws.unreassembled`.
+
+### TLS extensions that do not fit, and drafts of TLS 1.3 (#1269, #1305)
+
+Swept with tshark 4.2.2, 4.4.19, 4.6.4 and 4.6.10 on generated hellos (`tools/oracle/tls_cuts.py`, part "extensions", exact on all four).
+
+- *Drafts.* The versions `0x7f01` to `0x7fff`, `0xfb17` (23) and `0xfb1a` (26) are TLS 1.3. Up to draft 21 a ServerHello has no session id and no
+  compression method. The packet list shows a ClientHello that offers a draft last as `TLS`.
+- *`supported_versions` in a hello.* tshark looks for it up to the end of the message, whatever the length of the extension list says. An extension that
+  ends behind the message does not count. In a ServerHello it gives the version only when the version of the hello itself is TLS 1.2 (from
+  4.4 on also DTLS 1.2). The same condition holds for `tls.handshake.legacy_version` (4.4 and later); in a ClientHello only TLS 1.2 counts.
+- *An unknown version* in a ServerHello settles nothing: the version of the records stays. The same goes for an unknown version at the end of the list
+  of a ClientHello (packet list, 4.4 and later).
+- *Lists that are longer than their extension.* ALPN and ALPS names and point formats are read on behind the extension, with
+  `_ws.malformed` for the vector that does not fit. An empty name in `certificate_authorities` is malformed too.
+- *JA4* names the highest offered version. SSL 2 is `s2` (`0x0002`), SSL 3 `s3`, `0x0100` is `s1`, DTLS `d1`, `d2`, `d3` (4.4 and later); any other
+  is `00`. An offer of 0 does not count.
+- An empty `tls.ech.enc` is shown as `<MISSING>`.
 
 ### TLS hello extensions, alerts, application data and key exchange messages (#618)
 

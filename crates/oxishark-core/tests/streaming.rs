@@ -618,6 +618,61 @@ fn projected_fields_preserve_values_and_order() {
     assert!(skipped, "the projection never skipped a field");
 }
 
+/// A frame of a Simple Packet Block has no time. The conversations refer to positions in the list of its
+/// fields, so everything else must be as in a frame at time 0 (#1300).
+#[test]
+fn a_frame_without_a_time_differs_only_in_the_time() {
+    use oxishark_core::{Flows, Limits, Prefs, dissect::Compat, table::record_fields};
+
+    fn block(kind: u32, body: &[u8]) -> Vec<u8> {
+        let mut out = [&kind.to_le_bytes()[..], &[0; 4], body].concat();
+        out.resize(out.len().next_multiple_of(4) + 4, 0);
+        let len = u32::try_from(out.len()).unwrap().to_le_bytes();
+        out[4..8].copy_from_slice(&len);
+        let end = out.len() - 4;
+        out[end..].copy_from_slice(&len);
+        out
+    }
+
+    let fields = |bytes: &[u8]| {
+        let mut reader = CaptureReader::new(bytes).unwrap();
+        let mut flows = Flows::new(Prefs::default(), Limits::default());
+        flows.set_ip_defrag(true);
+        let mut rows = Vec::new();
+        while let Some((frame, info)) = reader.next_record().unwrap() {
+            rows.push(record_fields(&frame, &info, &mut flows, Compat::default()).0);
+        }
+        rows
+    };
+    let mut noted = 0;
+    for (path, bytes) in corpus_files() {
+        let Ok(capture) = read_capture(&bytes) else {
+            continue;
+        };
+        let Some(first) = capture.frames.first() else {
+            continue;
+        };
+        let link = [&first.linktype.to_le_bytes()[..], &[0; 4]].concat();
+        let section = [&0x1a2b_3c4d_u32.to_le_bytes()[..], &[1, 0, 0, 0], &[255; 8]].concat();
+        let start = [block(0x0a0d_0d0a, &section), block(1, &link)].concat();
+        let (mut simple, mut enhanced) = (start.clone(), start);
+        for frame in capture.frames.iter().take(400) {
+            let len = u32::try_from(frame.data.len()).unwrap().to_le_bytes();
+            simple.extend(block(3, &[&len[..], frame.data].concat()));
+            enhanced.extend(block(6, &[&[0; 12][..], &len, &len, frame.data].concat()));
+        }
+        let (simple, mut enhanced) = (fields(&simple), fields(&enhanced));
+        for row in &mut enhanced {
+            let all = row.len();
+            row.retain(|(name, _)| *name != "frame.time_epoch");
+            assert_eq!(row.len() + 1, all);
+            noted += usize::from(row.iter().any(|(name, _)| *name == "tcp.stream"));
+        }
+        assert_eq!(simple, enhanced, "{}", path.display());
+    }
+    assert!(noted > 1000, "{noted}");
+}
+
 /// A `Fields` that is reused from frame to frame (its strings, TCP segment and lists are kept for the
 /// next frame, #767) gives what a fresh one gives, also when TCP and other frames alternate.
 #[test]

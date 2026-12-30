@@ -231,3 +231,35 @@ fn the_key_mixes_identification_protocol_and_vlan() {
     assert_eq!(frames[1].get("udp.srcport"), Some("5000"));
     assert_eq!(frames[3].get("udp.srcport"), None);
 }
+
+/// A fragment on its own shows nothing of the headers behind the fragment header, so they do not
+/// make it malformed either (4.2.2 and 4.6.4; #1264).
+#[test]
+fn a_damaged_header_in_an_ipv6_fragment_does_not_mark_the_frame() {
+    let mut frame = vec![2, 0, 0, 0, 0, 2, 2, 0, 0, 0, 0, 1, 0x86, 0xdd];
+    frame.extend([0x60, 0, 0, 0, 0, 24, 44, 64]);
+    frame.extend([0x20, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]);
+    frame.extend([0x20, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2]);
+    // The first fragment; its routing header of type 2 has 24 bytes, but the length says 8.
+    frame.extend([43, 0, 0, 1, 0, 0, 0, 9, 17, 0, 2, 1]);
+    frame.extend([0; 12]);
+    let fr = oxishark_core::Frame {
+        number: 1,
+        ts_sec: 1,
+        ts_nsec: 0,
+        orig_len: u32::try_from(frame.len()).expect("length"),
+        linktype: 1,
+        data: &frame,
+    };
+    let mut flows = Flows::new(Prefs::default(), Limits::default());
+    flows.set_ip_defrag(true);
+    // Without statistics the fragment is dissected first, and the note takes it back.
+    let mut f = oxishark_core::Fields::default();
+    oxishark_core::dissect::dissect_into(&fr, Compat::V42, &mut f, false);
+    assert!(f.fieldless_protocol("_ws.malformed"));
+    let note = flows.annotate(&fr, &f).expect("a fragment");
+    note.apply(&mut f);
+    assert_eq!(f.get("ipv6.fraghdr.more"), Some("True"));
+    assert_eq!(f.chain().last(), Some(&"data"));
+    assert!(!f.fieldless_protocol("_ws.malformed"));
+}

@@ -14,6 +14,7 @@ import json
 import os
 import platform
 import random
+import shutil
 import signal
 import socket
 import struct
@@ -49,7 +50,12 @@ KNOWN_HASHES = {
 BASE_FIELDS = ["frame.number", "frame.len", "ip.proto"]
 SMOKE_SIZES = ("smoke", "regular-smoke", "clipped-smoke")
 LEGACY_RELEASE = "oxishark 0.1.0 (31cc28b2dd50)"
-LOST_COUNTERS = ("tcp_conversations", "pending_pings", "pending_dns", "udp_conversations")
+LOST_COUNTERS = (
+    "tcp_conversations",
+    "pending_pings",
+    "pending_dns",
+    "udp_conversations",
+)
 
 
 def checksum(data):
@@ -137,6 +143,9 @@ def generate(path, size):
             gz.write(buf)
     generation_seconds = time.monotonic() - start
     start = time.monotonic()
+    # Record the encoded bytes before validating the decoded bytes. The
+    # measurement gate checks this same encoded identity again before use.
+    compressed_sha, compressed_bytes, _ = file_snapshot(path, "capture input")
     with gzip.open(path, "rb") as decoded:
         decoded_sha, decoded_bytes = digest_stream(decoded)
     if (
@@ -144,8 +153,6 @@ def generate(path, size):
         or decoded_bytes != len(PCAP_HEADER) + count * RECORD_BYTES
     ):
         raise RuntimeError("decoded fixture does not match known identity")
-    with path.open("rb") as archive:
-        compressed_sha, compressed_bytes = digest_stream(archive)
     return {
         "size": size,
         "seed": SEED,
@@ -212,6 +219,76 @@ def measure(command, out, err, seconds, memory_mib, time_bin):
         "stderr_bytes": err.stat().st_size,
         "stderr_excerpt": stderr_excerpt,
     }
+
+
+def pin_executables(commands):
+    """Resolve PATH once, before querying versions, registry or measurements."""
+    paths = {}
+    for name, command in commands.items():
+        path = shutil.which(command)
+        if path is None:
+            raise RuntimeError(f"{name}: executable unavailable")
+        paths[name] = os.path.abspath(path)
+    return paths
+
+
+def file_snapshot(path, label):
+    """Hash the file, checking both its selected entry and target around the read."""
+
+    def identity(info):
+        return (
+            info.st_dev,
+            info.st_ino,
+            info.st_mode,
+            info.st_size,
+            info.st_mtime_ns,
+            info.st_ctime_ns,
+        )
+
+    def stat_pair(path):
+        return identity(os.lstat(path)), identity(os.stat(path))
+
+    try:
+        before = stat_pair(path)
+        with open(path, "rb") as stream:
+            digest, size = digest_stream(stream)
+        after = stat_pair(path)
+    except OSError as exc:
+        raise RuntimeError(f"{label} identity unavailable") from exc
+    if before != after:
+        raise RuntimeError(f"{label} changed while hashing")
+    return digest, size, after
+
+
+def executable_identities(paths):
+    identities = {}
+    for name, path in paths.items():
+        digest, _, state = file_snapshot(path, f"{name}: executable")
+        identities[name] = (digest, state)
+    return identities
+
+
+def capture_identity(path, fixture):
+    """Bind each actual input file to the generated encoded or decoded hash."""
+    label = f"{path.name}: capture input"
+    snapshot = file_snapshot(path, label)
+    kind = "compressed" if path.suffix == ".gz" else "decoded"
+    if snapshot[:2] != (fixture[f"{kind}_sha256"], fixture[f"{kind}_bytes"]):
+        raise RuntimeError(f"{label} identity changed from generated fixture")
+    return snapshot
+
+
+def verify_capture_inputs(inputs, fixture):
+    for path, initial in inputs.items():
+        if capture_identity(path, fixture) != initial:
+            raise RuntimeError(f"{path.name}: capture input identity changed during the benchmark")
+
+
+def verify_executables(paths, initial):
+    current = executable_identities(paths)
+    for name in paths:
+        if current[name] != initial[name]:
+            raise RuntimeError(f"{name}: executable identity changed during the benchmark")
 
 
 def version(binary):
@@ -401,7 +478,8 @@ def main():
     parser.add_argument("--oxishark", required=True)
     parser.add_argument("--tshark", default="tshark")
     parser.add_argument(
-        "--expected-tshark", help="Fail if the reference version changes (weekly baseline)"
+        "--expected-tshark",
+        help="Fail if the reference version changes (weekly baseline)",
     )
     parser.add_argument(
         "--require-lost-state",
@@ -434,6 +512,8 @@ def main():
         ),
         "cpu_count": os.cpu_count(),
         "versions": {},
+        "executables": {},
+        "executable_identity_status": "unverified",
         "binary_source": args.binary_source,
         "reference_package": args.reference_package,
         "output_comparison_note": (
@@ -449,7 +529,10 @@ def main():
         temporary = report_path.with_suffix(".tmp")
         temporary.write_text(json.dumps(report, indent=2) + "\n")
         temporary.replace(report_path)
-        print(json.dumps(report["measurements"][-1:] or report["fixtures"][-1:]), flush=True)
+        print(
+            json.dumps(report["measurements"][-1:] or report["fixtures"][-1:]),
+            flush=True,
+        )
 
     save()
     try:
@@ -459,7 +542,12 @@ def main():
             .splitlines()[0]
         )
         report["host_memory"] = Path("/proc/meminfo").read_text().splitlines()[0]
-        report["versions"] = {"oxishark": version(args.oxishark), "tshark": version(args.tshark)}
+        paths = pin_executables({"oxishark": args.oxishark, "tshark": args.tshark})
+        identities = executable_identities(paths)
+        report["executables"] = {
+            name: {"path": path, "sha256": identities[name][0]} for name, path in paths.items()
+        }
+        report["versions"] = {name: version(path) for name, path in paths.items()}
         # Match the reference profile as in the existing oracle. Report the actual observed version.
         series = report["versions"]["tshark"].split()[2].rstrip(".")
         if args.expected_tshark and series != args.expected_tshark:
@@ -474,8 +562,8 @@ def main():
         report["summary_profile"] = (
             "modern-required" if require_lost_state else "v0.1.0-legacy-allowed"
         )
-        oxi, oxi_ambiguous = registry(args.oxishark, os.environ)
-        ref, ref_ambiguous = registry(args.tshark, os.environ)
+        oxi, oxi_ambiguous = registry(paths["oxishark"], os.environ)
+        ref, ref_ambiguous = registry(paths["tshark"], os.environ)
         report["registry"] = {
             "method": (
                 "Unique field abbreviations from matching -G fields; "
@@ -493,6 +581,8 @@ def main():
         for size in dict.fromkeys([*SMOKE_SIZES, *args.sizes]):
             archive = args.out / f"{size}.pcap.gz"
             fixture = generate(archive, size)
+            fixture["input_identity_status"] = "unverified"
+            fixture["input_identity_seconds"] = 0.0
             report["fixtures"].append(fixture)
             save()
             inputs = [archive]
@@ -502,11 +592,20 @@ def main():
                     raw.write_bytes(decoded.read())
                 inputs.insert(0, raw)
             smoke_hashes = {}
+            input_identities = {}
             for capture in inputs:
+                start = time.monotonic()
+                input_identities[capture] = capture_identity(capture, fixture)
+                fixture["input_identity_seconds"] += time.monotonic() - start
                 for fields in (BASE_FIELDS, BASE_FIELDS + ["tcp.stream"]):
-                    entry = {"size": size, "format": capture.suffix, "fields": fields, "runs": {}}
+                    entry = {
+                        "size": size,
+                        "format": capture.suffix,
+                        "fields": fields,
+                        "runs": {},
+                    }
                     report["measurements"].append(entry)
-                    for tool, binary in (("oxishark", args.oxishark), ("tshark", args.tshark)):
+                    for tool, binary in paths.items():
                         command = [binary, "-n", "-r", str(capture), "-T", "fields"]
                         command.extend(x for name in fields for x in ("-e", name))
                         entry["runs"][tool] = measure(
@@ -563,11 +662,8 @@ def main():
                         entry["plain_gzip_parity"] = smoke_hashes[len(fields)] == hashes
                         entry["passed"] &= entry["plain_gzip_parity"]
                     for run in entry["runs"].values():
-                        run["decoded_MB_per_second"] = (
-                            fixture["decoded_bytes"] / 1_000_000 / run["seconds"]
-                            if entry["passed"] and run["seconds"] > 0
-                            else None
-                        )
+                        # Raw time/RSS are diagnostics until the whole run is attributable.
+                        run["decoded_MB_per_second"] = None
                     save()
                     if not entry["passed"]:
                         failure = (
@@ -579,7 +675,7 @@ def main():
             # Separate summary run: observe state loss, not part of timing comparisons.
             summary_file = args.out / "summary.json"
             summary = measure(
-                [args.oxishark, "summary", str(archive)],
+                [paths["oxishark"], "summary", str(archive)],
                 summary_file,
                 args.out / "summary.err",
                 args.timeout,
@@ -604,11 +700,30 @@ def main():
                 data, fixture["packets"], require_lost_state
             )
             report["failures"].extend(f"{size}: {failure}" for failure in summary_failures)
+            # The archive is also consumed by summary. Verify both the raw
+            # smoke input and compressed input after their last consumer.
+            start = time.monotonic()
+            verify_capture_inputs(input_identities, fixture)
+            fixture["input_identity_seconds"] += time.monotonic() - start
+            fixture["input_identity_status"] = "verified"
             save()
             if size in SMOKE_SIZES and summary_failures:
                 raise RuntimeError(f"incomplete summary for {size}: {summary_failures}")
         if report["failures"]:
             raise RuntimeError("one or more measured workloads incomplete; see failures")
+        # Check after the last command, outside all timed intervals. This catches
+        # ordinary file drift, not a hostile process which swaps and restores files.
+        verify_executables(paths, identities)
+        report["executable_identity_status"] = "verified"
+        decoded_sizes = {
+            fixture["size"]: fixture["decoded_bytes"] for fixture in report["fixtures"]
+        }
+        for entry in report["measurements"]:
+            for run in entry["runs"].values():
+                if entry["passed"] and run["seconds"] > 0:
+                    run["decoded_MB_per_second"] = (
+                        decoded_sizes[entry["size"]] / 1_000_000 / run["seconds"]
+                    )
         report["status"] = "complete"
     except Exception as exc:
         report["error"] = str(exc)

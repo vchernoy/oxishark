@@ -90,7 +90,7 @@ const status = (msg, err = false) => {
 };
 // Statistics tabs (stats.js): the worker counts, the module draws; a click on a row sets the filter.
 const stats = setupStats({
-  $, firstEpoch: () => firstEpoch, send: (m) => worker?.postMessage(m), filterText: () => $("filter").value,
+  $, firstEpoch: () => untimedStart ? "" : firstEpoch, send: (m) => worker?.postMessage(m), filterText: () => $("filter").value,
   select: (expression) => { insertFilter(expression); stats.show("packets"); },
   decorate: (tr, selector, tcpTarget) => followUi.decorateRow(tr, selector, tcpTarget),
 });
@@ -142,7 +142,7 @@ colors.addEventListener("change", () => {
   try { localStorage.setItem("oxishark.colors", colors.checked ? "on" : "off"); } catch { /* session only */ }
 });
 
-let field, firstEpoch, precision;
+let field, firstEpoch, untimedStart, precision;
 let compact = false;
 let reference = null;
 let candidate = null;
@@ -1083,6 +1083,7 @@ function onMessage({ data }) {
     inflight.clear();
     resetView();
     firstEpoch = data.firstEpoch;
+    untimedStart = data.untimedStart;
     precision = data.digits;
     setColumns(data.columns);
     fieldEntries = data.fields;
