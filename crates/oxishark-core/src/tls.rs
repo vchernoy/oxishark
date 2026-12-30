@@ -154,10 +154,14 @@ impl State {
         self.v13 = true;
     }
 
-    /// What a `ServerHello` chose.
+    /// What a `ServerHello` chose. An unknown version settles nothing.
     pub(crate) fn set_version(&mut self, v13: bool, version: u16) {
         self.v13 = v13;
-        self.server_version = version;
+        self.server_version = if version_name(version).is_empty() {
+            0
+        } else {
+            version
+        };
     }
 
     /// A `ServerHello` was read: whether it resumes a session is told by what follows, not by its

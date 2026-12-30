@@ -422,29 +422,41 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
         let version = self.version(start, end, In::ServerHello)?;
         let seen = end.min(self.d.len());
         let body = self.d.get(start..seen).unwrap_or_default();
-        let v13 = chosen_version(body).unwrap_or(version) == 0x0304;
+        let chosen = chosen_version(body).filter(|_| self.is_legacy(version, true));
+        let chosen = chosen.unwrap_or(version);
+        let draft = draft(chosen);
+        let v13 = chosen == 0x0304 || draft.is_some();
         // (a message that ends right behind its version does not settle one)
         if start + 2 < end {
             self.st.set_version(v13, version);
         }
         self.random(start + 2, v13)?;
         let retry = v13 && self.d.get(start + 2..start + 34) == Some(&HELLO_RETRY[..]);
-        let at = self.session_id(start + 34)?;
+        // (without a session id and a compression method up to draft 21)
+        let short = draft.is_some_and(|n| n < 22);
+        let mut at = start + 34;
+        if !short {
+            at = self.session_id(at)?;
+        }
         self.st.may_resume();
         let suite = self.put_hex16("tls.handshake.ciphersuite", at)?;
+        at += 2;
         self.st.suite = suite;
         self.collect(version, &["tls.handshake.ja3s_full", "tls.handshake.ja3s"]);
         if let Some(h) = &mut self.hello {
             h.ciphers.push(suite);
         }
-        self.put_u8("tls.handshake.comp_method", at + 2)?;
-        if at + 3 < end {
+        if !short {
+            self.put_u8("tls.handshake.comp_method", at)?;
+            at += 1;
+        }
+        if at < end {
             let msg = if retry {
                 In::HelloRetry
             } else {
                 In::ServerHello
             };
-            self.extension_list(at + 3, end, msg)?;
+            self.extension_list(at, end, msg)?;
         }
         self.fingerprints(true);
         Ok(())
@@ -458,17 +470,17 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
         Ok(())
     }
 
+    /// Whether `supported_versions` has the version of a hello with this version of its own.
+    fn is_legacy(&self, version: u16, server: bool) -> bool {
+        version == 0x0303 || server && version == 0xfefd && !self.compat.is_40_or_42()
+    }
+
     fn version(&mut self, start: usize, end: usize, msg: In) -> Read<u16> {
         let v = self.put_hex16("tls.handshake.version", start)?;
         if !self.compat.is_40_or_42() {
             let server = msg == In::ServerHello;
-            let found = if end > self.d.len() {
-                find_versions(self.d, start, end, server)?.is_some()
-            } else {
-                let body = self.d.get(start..end).unwrap_or_default();
-                hello_extensions(body, server).any(|(ty, _)| ty == 43)
-            };
-            if found {
+            let listed = find_versions(self.d, start, end, server)?.is_some();
+            if listed && self.is_legacy(v, server) {
                 self.node("tls.handshake.legacy_version");
             }
         }
@@ -591,7 +603,7 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
                 Ok(at + 1)
             }
             10 => self.supported_groups(at, end),
-            11 => self.point_formats(at, end),
+            11 => self.point_formats(at),
             12 => {
                 let len = "tls.handshake.extensions_srp_len";
                 let Some((s, e)) = self.vector(len, at, end, Bounds(1, 1, 0xff))? else {
@@ -690,12 +702,12 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
                 }
                 Ok(e)
             }
-            // Known by name, and with nothing to show in this message.
-            0 | 5 | 9 | 14 | 17..=20 | 22..=24 | 27 | 41..=43 | 46 | 49 | 53 | 54 => Ok(at),
             65486 if client => self.encrypted_server_name(at, end),
+            // Known by name, and with nothing to show in this message.
+            0 | 5 | 9 | 14 | 17..=20 | 22..=24 | 27 | 41..=43 | 46 | 49 | 53 | 54 | 65486 => Ok(at),
             // (the settings of a server are not shown; QUIC's parameters, 57 and 65445, have fields
             // that are not read here)
-            17513 | 17613 | 57 | 65445 | 65486 => Ok(end),
+            17513 | 17613 | 57 | 65445 => Ok(end),
             _ => self.unknown(at, end),
         }
     }
@@ -719,7 +731,7 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
             self.put_u8("tls.handshake.extensions_server_name_type", at)?;
             let len = "tls.handshake.extensions_server_name_len";
             let Some((s, e)) = self.vector(len, at + 1, stop, Bounds(2, 1, 0xffff))? else {
-                return Ok(end);
+                return Ok(stop);
             };
             self.put_str("tls.handshake.extensions_server_name", s, e - s)?;
             at = e;
@@ -748,16 +760,16 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
                 2 => {
                     let len = "tls.handshake.trusted_ca.key_dname_len";
                     let Some((s, e)) = self.vector(len, at, stop, Bounds(2, 1, 0xffff))? else {
-                        return Ok(end);
+                        return Ok(stop);
                     };
-                    self.node("tls.handshake.trusted_ca.key_dname");
-                    self.tree(s, e, Structure::Authority)?;
+                    self.authority("tls.handshake.trusted_ca.key_dname", s, e)?;
                     at = e;
                 }
                 _ => {}
             }
         }
-        Ok(at)
+        self.finish(at, stop);
+        Ok(stop)
     }
 
     /// RFC 6066 section 8 and RFC 6961: a request for the status of the certificate.
@@ -876,18 +888,17 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
     }
 
     /// RFC 8422 `ec_point_formats`.
-    fn point_formats(&mut self, at: usize, end: usize) -> Read<usize> {
+    fn point_formats(&mut self, at: usize) -> Read<usize> {
         let len = "tls.handshake.extensions_ec_point_formats_length";
-        let Some((at, stop)) = self.vector(len, at, end, Bounds(1, 0, 0xff))? else {
-            return Ok(end);
-        };
+        // (the length is not compared with the size of the extension)
+        let stop = at + 1 + usize::from(self.put_u8(len, at)?);
         self.node("tls.handshake.extensions_ec_point_formats");
-        let formats = self.slice(at, stop - at)?;
+        for i in at + 1..stop {
+            self.put_u8("tls.handshake.extensions_ec_point_format", i)?;
+        }
+        let formats = self.slice(at + 1, stop - at - 1)?;
         if let Some(h) = &mut self.hello {
             h.formats.push(formats.to_vec());
-        }
-        for i in at..stop {
-            self.put_u8("tls.handshake.extensions_ec_point_format", i)?;
         }
         Ok(stop)
     }
@@ -949,7 +960,7 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
         while at < stop {
             let len = "tls.handshake.extensions_alpn_str_len";
             let Some((s, e)) = self.vector(len, at, stop, Bounds(1, 1, 0xff))? else {
-                return Ok(end);
+                return Ok(stop);
             };
             self.put_str("tls.handshake.extensions_alpn_str", s, e - s)?;
             let name = self.slice(s, e - s)?;
@@ -974,7 +985,7 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
         while at < stop {
             let len = "tls.handshake.extensions_alps_alpn_str_len";
             let Some((s, e)) = self.vector(len, at, stop, Bounds(1, 1, 0xff))? else {
-                return Ok(end);
+                return Ok(stop);
             };
             self.put_str("tls.handshake.extensions_alps_alpn_str", s, e - s)?;
             at = e;
@@ -998,12 +1009,13 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
     /// RFC 6962: signed certificate timestamps.
     fn timestamps(&mut self, at: usize, end: usize) -> Read<usize> {
         let len = "tls.sct.scts_length";
-        let Some((mut at, stop)) = self.vector(len, at, end, Bounds(2, 1, 0xffff))? else {
+        let Some((mut at, _)) = self.vector(len, at, end, Bounds(2, 1, 0xffff))? else {
             return Ok(end);
         };
-        while at < stop {
+        // (up to the end of the extension, whatever the length of the list says)
+        while at < end {
             let len = "tls.sct.sct_length";
-            let Some((s, e)) = self.vector(len, at, stop, Bounds(2, 1, 0xffff))? else {
+            let Some((s, e)) = self.vector(len, at, end, Bounds(2, 1, 0xffff))? else {
                 return Ok(end);
             };
             let past = self.timestamp(s, e)?;
@@ -1064,10 +1076,10 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
     /// RFC 8879: the compression a peer can undo.
     fn compress_algorithms(&mut self, at: usize, end: usize) -> Read<usize> {
         let len = "tls.compress_certificate.algorithms_length";
-        let Some((mut at, stop)) = self.vector(len, at, end, Bounds(1, 2, 254))? else {
+        let Some((mut at, stop)) = self.vector(len, at, end, Bounds(1, 1, 254))? else {
             return Ok(end);
         };
-        while at + 2 <= stop {
+        while at < stop {
             self.put_u16("tls.compress_certificate.algorithm", at)?;
             at += 2;
         }
@@ -1088,7 +1100,8 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
             self.put_hex16("tls.handshake.extensions.supported_version", at)?;
             at += 2;
         }
-        Ok(at)
+        self.finish(at, stop);
+        Ok(stop)
     }
 
     /// RFC 8446 `pre_shared_key` of a client: identities and binders.
@@ -1100,7 +1113,7 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
         while at < stop {
             let len = "tls.handshake.extensions.psk.identity.identity_length";
             let Some((s, e)) = self.vector(len, at, stop, Bounds(2, 1, 0xffff))? else {
-                return Ok(end);
+                return Ok(stop);
             };
             self.put_bytes("tls.handshake.extensions.psk.identity.identity", s, e - s)?;
             self.put_u32(
@@ -1122,7 +1135,7 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
             self.node("tls.handshake.extensions.psk.binder");
             let len = "tls.handshake.extensions.psk.binder.binder_length";
             let Some((s, e)) = self.vector(len, at, stop, Bounds(1, 32, 0xff))? else {
-                return Ok(end);
+                return Ok(stop);
             };
             self.put_bytes("tls.handshake.extensions.psk.binder.binder", s, e - s)?;
             at = e;
@@ -1146,7 +1159,8 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
                         None => return Ok(stop),
                     }
                 }
-                Ok(at)
+                self.finish(at, stop);
+                Ok(stop)
             }
             In::ServerHello => Ok(self.share(at, end)?.unwrap_or(end)),
             In::HelloRetry => {
@@ -1158,6 +1172,10 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
     }
 
     fn share(&mut self, at: usize, end: usize) -> Read<Option<usize>> {
+        if self.compat.is_40_or_42() {
+            // (the group and the length are read before the group is shown)
+            self.slice(at, 4)?;
+        }
         self.put_u16("tls.handshake.extensions_key_share_group", at)?;
         let len = "tls.handshake.extensions_key_share_key_exchange_length";
         let Some((s, e)) = self.vector(len, at + 2, end, Bounds(2, 1, 0xffff))? else {
@@ -1177,11 +1195,11 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
         while at < stop {
             let len = "tls.extension.oid_filters.oid_length";
             let Some((_, e)) = self.vector(len, at, stop, Bounds(1, 1, 0xff))? else {
-                return Ok(end);
+                return Ok(stop);
             };
             let len = "tls.extension.oid_filters.values_length";
             let Some((_, e)) = self.vector(len, e, stop, Bounds(2, 0, 0xffff))? else {
-                return Ok(end);
+                return Ok(stop);
             };
             at = e;
         }
@@ -1192,7 +1210,7 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
     /// to the end of the extension, whatever the length of the list says.
     fn outer_extensions(&mut self, at: usize, end: usize) -> Read<usize> {
         let len = "tls.handshake.extensions_ech_outer_extensions_length";
-        let Some((mut at, stop)) = self.vector(len, at, end, Bounds(1, 2, 254))? else {
+        let Some((mut at, stop)) = self.vector(len, at, end, Bounds(1, 2, 255))? else {
             return Ok(end);
         };
         self.node("tls.handshake.extensions_ech_outer_extensions");
@@ -1217,10 +1235,8 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
                 self.put_u8("tls.ech.config_id", at + 5)?;
                 let len = usize::from(self.put_u16("tls.ech.enc_length", at + 6)?);
                 let mut at = at + 8;
-                if len > 0 {
-                    self.put_bytes("tls.ech.enc", at, len)?;
-                    at += len;
-                }
+                self.put_bytes("tls.ech.enc", at, len)?;
+                at += len;
                 let len = usize::from(self.put_u16("tls.ech.payload_length", at)?);
                 self.put_bytes("tls.ech.payload", at + 2, len)?;
                 Ok(at + 2 + len)
@@ -1240,10 +1256,7 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
     /// Encrypted SNI, the first drafts of what became ECH.
     fn encrypted_server_name(&mut self, at: usize, end: usize) -> Read<usize> {
         self.put_hex16("tls.esni.suite", at)?;
-        let Some(at) = self.share(at + 2, end)? else {
-            return Ok(end);
-        };
-        let mut at = at;
+        let mut at = self.share(at + 2, end)?.unwrap_or(end);
         for (len, value) in [
             ("tls.esni.record_digest_length", "tls.esni.record_digest"),
             ("tls.esni.encrypted_sni_length", "tls.esni.encrypted_sni"),
@@ -1276,7 +1289,7 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
             let version = self.put_hex16("tls.ech.echconfig.version", at)?;
             let len = "tls.ech.echconfig.length";
             let Some((s, e)) = self.vector(len, at + 2, stop, Bounds(2, 1, 0xffff))? else {
-                return Ok(end);
+                return Ok(stop);
             };
             if version == 0xfe0d {
                 self.ech_config(s, e)?;
@@ -1486,16 +1499,25 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
         while at < stop {
             let len = "tls.handshake.dname_len";
             let Some((s, e)) = self.vector(len, at, stop, Bounds(2, 1, 0xffff))? else {
-                return Ok(end);
+                return Ok(stop);
             };
             if e > self.d.len() {
                 self.u16(s)?; // (the header of the name)
             }
-            self.node("tls.handshake.dname");
-            self.tree(s, e, Structure::Authority)?;
+            self.authority("tls.handshake.dname", s, e)?;
             at = e;
         }
         Ok(at)
+    }
+
+    /// The name of a certificate authority. An empty one is malformed, and what follows is read.
+    fn authority(&mut self, name: &'static str, at: usize, end: usize) -> Read<()> {
+        if at == end {
+            self.out.malformed();
+            return Ok(());
+        }
+        self.node(name);
+        self.tree(at, end, Structure::Authority)
     }
 
     /// A length of `width` bytes and its value: a part of the key exchange messages. The end of
@@ -1782,28 +1804,6 @@ fn millis(ms: u64, iso: bool) -> String {
     }
 }
 
-/// The extensions of a hello body, as (type, value), up to the first that does not fit.
-fn hello_extensions(b: &[u8], server: bool) -> impl Iterator<Item = (u16, &[u8])> {
-    let mut at = b.get(34).map(|&n| 35 + usize::from(n));
-    if server {
-        at = at.map(|p| p + 3);
-    } else {
-        at = at.and_then(|p| Some(p + 2 + usize::from(be16(b, p)?)));
-        at = at.and_then(|p| Some(p + 1 + usize::from(*b.get(p)?)));
-    }
-    let list = at.and_then(|p| {
-        let rest = b.get(p + 2..)?;
-        Some(rest.get(..usize::from(be16(b, p)?)).unwrap_or(rest))
-    });
-    let mut list = list.unwrap_or_default();
-    std::iter::from_fn(move || {
-        let (ty, len) = (be16(list, 0)?, usize::from(be16(list, 2)?));
-        let value = list.get(4..4 + len)?;
-        list = list.get(4 + len..)?;
-        Some((ty, value))
-    })
-}
-
 /// Where the value of the `supported_versions` extension of the hello from `start` to `end` is.
 /// tshark looks for it before it shows the rest: a capture that ends on the way there ends the
 /// dissection. A hello that has no room for the extension (six bytes) is not searched.
@@ -1835,21 +1835,32 @@ pub(crate) fn find_versions(
     if at + 8 > end {
         return Ok(None);
     }
-    let last = end.min(at + 2 + u16(at)?);
+    // The length of the list does not count here, only the end of the message.
     at += 2;
-    while at + 6 <= last {
+    while at + 6 <= end {
         let (ty, len) = (u16(at)?, u16(at + 2)?);
+        let value = at + 4;
+        at = value + len;
         if ty == 43 {
-            return Ok(Some(at + 4));
+            return Ok((at <= end).then_some(value));
         }
-        at += 4 + len;
     }
     Ok(None)
 }
 
 /// The version of the `supported_versions` extension of a `ServerHello` body.
 fn chosen_version(b: &[u8]) -> Option<u16> {
-    hello_extensions(b, true)
-        .find(|&(ty, _)| ty == 43)
-        .and_then(|(_, v)| be16(v, 0))
+    let value = find_versions(b, 0, b.len(), true).ok().flatten()?;
+    let two_bytes = be16(b, value.checked_sub(2)?)? == 2;
+    two_bytes.then(|| be16(b, value))?
+}
+
+/// The number of the TLS 1.3 draft with this version.
+pub(crate) fn draft(version: u16) -> Option<u16> {
+    match version {
+        0x7f01..=0x7fff => Some(version & 0xff),
+        0xfb17 => Some(23),
+        0xfb1a => Some(26),
+        _ => None,
+    }
 }

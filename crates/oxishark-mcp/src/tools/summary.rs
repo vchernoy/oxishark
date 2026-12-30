@@ -5,8 +5,10 @@ use super::{Answer, log, utc};
 use crate::answer::{BYTES, CELL, Table, begin};
 use crate::files::Root;
 use crate::pass::{Limits, Pass};
+use crate::settings::{Decoder, Settings};
+use crate::text::visible;
+use oxishark_core::Compat;
 use oxishark_core::hierarchy::Hierarchy;
-use oxishark_core::{Compat, Flows, Prefs, table};
 use oxiwatch::rules::{self, Rules};
 use oxiwatch::{Conn, Logs, Output};
 use serde_json::{Map, Value, json};
@@ -88,10 +90,10 @@ fn table_of(columns: &[&str], rows: impl Iterator<Item = Vec<Value>>, most: usiz
 }
 
 /// Protocols as they lie in each other: `eth/ip/tcp/http`.
-fn protocols(hierarchy: &Hierarchy) -> Value {
+fn protocols(hierarchy: &Hierarchy, compat: Compat) -> Value {
     let mut path: Vec<String> = Vec::new();
     let mut rows = Vec::new();
-    hierarchy.visit(Compat::default(), false, |level, name, frames, bytes| {
+    hierarchy.visit(compat, false, |level, name, frames, bytes| {
         path.truncate(level);
         path.push(name.to_owned());
         if level < 16 {
@@ -138,9 +140,8 @@ fn connections(mut conns: Vec<&Conn>) -> Value {
     table_of(&columns, conns.into_iter().map(row), CONNECTIONS)
 }
 
-/// The notices of the built-in rules.
-fn alerts(outputs: &[Output]) -> Result<Value, String> {
-    let rules = Rules::parse(rules::BUILTIN).map_err(|e| e.to_string())?;
+/// The notices of the rules.
+fn alerts(rules: &Rules, outputs: &[Output]) -> Value {
     let notices = rules.notices(outputs);
     let columns = ["ts", "note", "src", "dst", "msg", "sub"];
     let row = |row| {
@@ -154,23 +155,26 @@ fn alerts(outputs: &[Output]) -> Result<Value, String> {
     if let Value::Object(m) = &mut table {
         m.insert("total".into(), notices.rows.len().into());
     }
-    Ok(table)
+    table
 }
 
-pub(super) fn call(root: &Root, limits: &Limits, args: &Args<'_>) -> Answer {
+pub(super) fn call(root: &Root, settings: &Settings, limits: &Limits, args: &Args<'_>) -> Answer {
     let opened = root.open(args.needed("capture")?)?;
     let (name, size) = (opened.name.clone(), opened.size);
     let mut pass = Pass::new(opened, limits)?;
-    let compat = Compat::default();
-    let mut flows = Flows::new(Prefs::default(), oxishark_core::Limits::default());
+    let compat = settings.compat;
     // As in `packets`, so that both name the same protocols.
-    flows.set_ip_defrag(true);
-    let mut hierarchy = Hierarchy::new(None);
+    let mut decoder = Decoder::new(settings);
+    let whole = settings.decoding.defrag.v4 == Some(false);
+    let mut hierarchy = Hierarchy::new(None).first_fragments(whole);
     let mut logs = Logs::default();
+    if !settings.rules.fingerprints().is_empty() {
+        logs = logs.with_fingerprints();
+    }
     let mut totals = Totals::default();
     while let Some((frame, info)) = pass.next_frame()? {
         logs.frame(&frame);
-        let fields = table::record_fields(&frame, &info, &mut flows, compat);
+        let fields = decoder.frame(&frame, &info)?;
         hierarchy.add_frame(&fields, frame.orig_len, compat);
         for (count, name) in totals.problems.iter_mut().zip(PROBLEMS) {
             *count += u64::from(fields.get(name).is_some());
@@ -195,7 +199,7 @@ pub(super) fn call(root: &Root, limits: &Limits, args: &Args<'_>) -> Answer {
     let mut answer = begin(pass.problem().as_deref(), None);
     answer.insert("capture".into(), json!({"name": name, "file_bytes": size}));
     answer.insert("totals".into(), totals.write());
-    answer.insert("protocols".into(), protocols(&hierarchy));
+    answer.insert("protocols".into(), protocols(&hierarchy, compat));
     let rows: Map<String, Value> = outputs
         .iter()
         .map(|o| (o.spec.path.to_owned(), o.rows.len().into()))
@@ -212,9 +216,15 @@ pub(super) fn call(root: &Root, limits: &Limits, args: &Args<'_>) -> Answer {
         .map(|(name, n)| ((*name).to_owned(), n.into()))
         .collect();
     answer.insert("tcp_problems".into(), problems.into());
-    answer.insert("alerts".into(), alerts(&outputs)?);
-    if flows.evicted() > 0 {
-        answer.insert("forgotten_conversations".into(), flows.evicted().into());
+    answer.insert("alerts".into(), alerts(&settings.rules, &outputs));
+    if decoder.evicted() > 0 {
+        let forgotten = decoder.evicted().into();
+        answer.insert("forgotten_conversations".into(), forgotten);
+    }
+    if !settings.given.is_empty() {
+        // They can leave a part of the answer empty.
+        let options = settings.given.iter().map(|o| visible(o).into()).collect();
+        answer.insert("options".into(), Value::Array(options));
     }
     Ok(answer)
 }

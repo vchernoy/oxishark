@@ -2,7 +2,9 @@
 //! The versioned reports use pipes to preserve empty trailing columns. Each row begins
 //! with its release families or "*" for all releases.
 mod elastic;
-use oxishark_core::{Compat, Prefs, table};
+use crate::args::CliError;
+use oxishark_core::options::Decoding;
+use oxishark_core::{Compat, table};
 use std::io::{self, Write};
 use std::process::ExitCode;
 
@@ -185,16 +187,9 @@ fn protocols(out: &mut impl Write, version: &str) -> io::Result<()> {
     Ok(())
 }
 
-fn print_preferences(
-    out: &mut impl Write,
-    prefs: Prefs,
-    defrag: crate::args::Defrag,
-) -> io::Result<()> {
-    let defaults = crate::args::default_preferences();
-    for ((name, enabled), (_, default)) in crate::args::preferences(prefs, defrag)
-        .into_iter()
-        .zip(defaults)
-    {
+fn print_preferences(out: &mut impl Write, decoding: &Decoding) -> io::Result<()> {
+    let defaults = Decoding::default().preferences();
+    for ((name, enabled), (_, default)) in decoding.preferences().into_iter().zip(defaults) {
         let prefix = if enabled == default { "#" } else { "" };
         let value = if enabled { "TRUE" } else { "FALSE" };
         writeln!(out, "{prefix}{name}: {value}")?;
@@ -229,20 +224,18 @@ fn preference_report(args: &[String], version: &str) -> Option<ExitCode> {
         }
     }
     let name = report?;
-    let mut prefs = Prefs::default();
-    let mut defrag = crate::args::Defrag::default();
+    let mut decoding = Decoding::default();
     for value in overrides {
-        if let Err(err) = crate::args::apply_pref(&mut prefs, &mut defrag, value) {
+        if let Err(err) = decoding.set_preference(value).map_err(CliError::from) {
             eprintln!("oxishark: {}", err.message);
             return Some(ExitCode::from(err.code));
         }
     }
     if name == "defaultprefs" {
-        prefs = Prefs::default();
-        defrag = crate::args::Defrag::default();
+        decoding = Decoding::default();
     }
     let mut out = io::stdout().lock();
-    Some(finish(print_preferences(&mut out, prefs, defrag), &mut out))
+    Some(finish(print_preferences(&mut out, &decoding), &mut out))
 }
 
 fn finish(result: io::Result<()>, out: &mut impl Write) -> ExitCode {

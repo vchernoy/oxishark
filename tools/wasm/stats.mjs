@@ -147,24 +147,24 @@ async function checkOpenDuringResize(browser) {
     window.readsInResize = 0;
     window.errorsSeen = []; // (Chromium has no pageerror for this one)
     window.addEventListener("error", (e) => window.errorsSeen.push(e.message));
-    let finish = null;
+    window.finishHeader = null;
     const slice = File.prototype.slice;
     File.prototype.slice = function(start, end) {
       const blob = slice.call(this, start, end);
       if (this.name !== "vlan.pcap" || start !== 0) return blob;
       File.prototype.slice = slice;
       const bytes = blob.arrayBuffer();
-      return { arrayBuffer: () => new Promise(resolve => { void bytes.then(b => { finish = () => resolve(b); }); }) };
+      return { arrayBuffer: () => new Promise(resolve => { void bytes.then(b => { window.finishHeader = () => resolve(b); }); }) };
     };
     const NativeObserver = window.ResizeObserver;
     window.ResizeObserver = class extends NativeObserver {
       constructor(callback) {
         super((entries, observer) => {
           callback(entries, observer);
-          if (!finish || !entries.some(entry => entry.target.id === "stats")) return;
+          if (!window.finishHeader || window.innerWidth !== 1100 || !entries.some(entry => entry.target.id === "stats")) return;
           window.readsInResize++;
-          finish();
-          finish = null;
+          window.finishHeader();
+          window.finishHeader = null;
         });
       }
     };
@@ -173,15 +173,14 @@ async function checkOpenDuringResize(browser) {
     await page.goto(base);
     await openCapture(page, join(root, "web/examples/small.pcap"));
     await pageTable(page, "io", { interval: "1", filter: "" });
-    const opening = openCapture(page, join(root, "corpus/synthetic/vlan.pcap"));
-    // The bytes can be there only after the chooser has already changed the size: change it until they are used.
-    for (let height = 780; await page.evaluate(() => !window.readsInResize); height -= 20) {
-      assert.ok(height > 400, "the header was not read during a resize notification");
-      await page.setViewportSize({ width: 1280, height });
-      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-    }
-    await opening;
+    await page.setInputFiles("#file", join(root, "corpus/synthetic/vlan.pcap"));
+    // The chooser can leave main at its minimum height. Resize horizontally once the bytes are ready.
+    await page.waitForFunction(() => !!window.finishHeader);
+    await page.setViewportSize({ width: 1100, height: 800 });
+    await page.waitForFunction(captureReady, "vlan.pcap");
+    assert.equal(await page.evaluate(() => window.readsInResize), 1);
     assert.equal(await page.textContent("#capture-name"), "vlan.pcap");
+    assert.match(await page.textContent("#status"), /^1 frames (parsed|restored)\b/);
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     assert.deepEqual(await page.evaluate(() => window.errorsSeen), []);
     console.log(`[${browserName}] a file header read during a resize notification: no layout change in it`);

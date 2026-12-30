@@ -143,6 +143,9 @@ def generate(path, size):
             gz.write(buf)
     generation_seconds = time.monotonic() - start
     start = time.monotonic()
+    # Record the encoded bytes before validating the decoded bytes. The
+    # measurement gate checks this same encoded identity again before use.
+    compressed_sha, compressed_bytes, _ = file_snapshot(path, "capture input")
     with gzip.open(path, "rb") as decoded:
         decoded_sha, decoded_bytes = digest_stream(decoded)
     if (
@@ -150,8 +153,6 @@ def generate(path, size):
         or decoded_bytes != len(PCAP_HEADER) + count * RECORD_BYTES
     ):
         raise RuntimeError("decoded fixture does not match known identity")
-    with path.open("rb") as archive:
-        compressed_sha, compressed_bytes = digest_stream(archive)
     return {
         "size": size,
         "seed": SEED,
@@ -231,8 +232,8 @@ def pin_executables(commands):
     return paths
 
 
-def executable_identities(paths):
-    """Record both the selected directory entry and target around the hash."""
+def file_snapshot(path, label):
+    """Hash the file, checking both its selected entry and target around the read."""
 
     def identity(info):
         return (
@@ -247,19 +248,40 @@ def executable_identities(paths):
     def stat_pair(path):
         return identity(os.lstat(path)), identity(os.stat(path))
 
+    try:
+        before = stat_pair(path)
+        with open(path, "rb") as stream:
+            digest, size = digest_stream(stream)
+        after = stat_pair(path)
+    except OSError as exc:
+        raise RuntimeError(f"{label} identity unavailable") from exc
+    if before != after:
+        raise RuntimeError(f"{label} changed while hashing")
+    return digest, size, after
+
+
+def executable_identities(paths):
     identities = {}
     for name, path in paths.items():
-        try:
-            before = stat_pair(path)
-            with open(path, "rb") as stream:
-                digest, _ = digest_stream(stream)
-            after = stat_pair(path)
-        except OSError as exc:
-            raise RuntimeError(f"{name}: executable identity unavailable") from exc
-        if before != after:
-            raise RuntimeError(f"{name}: executable changed while hashing")
-        identities[name] = (digest, after)
+        digest, _, state = file_snapshot(path, f"{name}: executable")
+        identities[name] = (digest, state)
     return identities
+
+
+def capture_identity(path, fixture):
+    """Bind each actual input file to the generated encoded or decoded hash."""
+    label = f"{path.name}: capture input"
+    snapshot = file_snapshot(path, label)
+    kind = "compressed" if path.suffix == ".gz" else "decoded"
+    if snapshot[:2] != (fixture[f"{kind}_sha256"], fixture[f"{kind}_bytes"]):
+        raise RuntimeError(f"{label} identity changed from generated fixture")
+    return snapshot
+
+
+def verify_capture_inputs(inputs, fixture):
+    for path, initial in inputs.items():
+        if capture_identity(path, fixture) != initial:
+            raise RuntimeError(f"{path.name}: capture input identity changed during the benchmark")
 
 
 def verify_executables(paths, initial):
@@ -559,6 +581,8 @@ def main():
         for size in dict.fromkeys([*SMOKE_SIZES, *args.sizes]):
             archive = args.out / f"{size}.pcap.gz"
             fixture = generate(archive, size)
+            fixture["input_identity_status"] = "unverified"
+            fixture["input_identity_seconds"] = 0.0
             report["fixtures"].append(fixture)
             save()
             inputs = [archive]
@@ -568,7 +592,11 @@ def main():
                     raw.write_bytes(decoded.read())
                 inputs.insert(0, raw)
             smoke_hashes = {}
+            input_identities = {}
             for capture in inputs:
+                start = time.monotonic()
+                input_identities[capture] = capture_identity(capture, fixture)
+                fixture["input_identity_seconds"] += time.monotonic() - start
                 for fields in (BASE_FIELDS, BASE_FIELDS + ["tcp.stream"]):
                     entry = {
                         "size": size,
@@ -672,6 +700,12 @@ def main():
                 data, fixture["packets"], require_lost_state
             )
             report["failures"].extend(f"{size}: {failure}" for failure in summary_failures)
+            # The archive is also consumed by summary. Verify both the raw
+            # smoke input and compressed input after their last consumer.
+            start = time.monotonic()
+            verify_capture_inputs(input_identities, fixture)
+            fixture["input_identity_seconds"] += time.monotonic() - start
+            fixture["input_identity_status"] = "verified"
             save()
             if size in SMOKE_SIZES and summary_failures:
                 raise RuntimeError(f"incomplete summary for {size}: {summary_failures}")

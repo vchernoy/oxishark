@@ -6,6 +6,7 @@
 
 use crate::files::Root;
 use crate::pass::Limits;
+use crate::settings::Settings;
 use crate::tools;
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
@@ -87,6 +88,7 @@ fn server_info() -> Value {
 /// The server without its streams.
 pub struct Server {
     root: Root,
+    settings: Settings,
     limits: Limits,
     /// Whether a client has begun with `initialize`.
     initialized: AtomicBool,
@@ -95,9 +97,10 @@ pub struct Server {
 impl Server {
     /// A server for the captures in `root`.
     #[must_use]
-    pub fn new(root: Root, limits: Limits) -> Self {
+    pub fn new(root: Root, settings: Settings, limits: Limits) -> Self {
         Self {
             root,
+            settings,
             limits,
             initialized: AtomicBool::new(false),
         }
@@ -207,17 +210,19 @@ impl Server {
             cancelled: cancelled.clone(),
             ..self.limits.clone()
         };
-        Ok(match tools::call(&self.root, &limits, name, arguments) {
-            Ok(answer) => {
-                let answer = Value::Object(answer);
-                // The same as text, for clients that do not read structured content.
-                let text = answer.to_string();
-                json!({"content": [{"type": "text", "text": text}], "structuredContent": answer, "isError": false})
-            }
-            Err(message) => {
-                json!({"content": [{"type": "text", "text": message}], "isError": true})
-            }
-        })
+        Ok(
+            match tools::call(&self.root, &self.settings, &limits, name, arguments) {
+                Ok(answer) => {
+                    let answer = Value::Object(answer);
+                    // The same as text, for clients that do not read structured content.
+                    let text = answer.to_string();
+                    json!({"content": [{"type": "text", "text": text}], "structuredContent": answer, "isError": false})
+                }
+                Err(message) => {
+                    json!({"content": [{"type": "text", "text": message}], "isError": true})
+                }
+            },
+        )
     }
 
     /// Answers one message; `None` for a notification, or for a call that was cancelled.

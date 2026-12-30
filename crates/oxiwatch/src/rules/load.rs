@@ -25,6 +25,39 @@ fn list(path: &Path) -> Result<String, String> {
 /// With the path, and the line where there is one: a file that cannot be read, a mistake in it, or
 /// a rule whose name an earlier file has already. Without: what [`Rules::check`] finds.
 pub fn load(paths: &[PathBuf]) -> Result<Rules, String> {
+    checked(read(paths)?)
+}
+
+/// The built-in rules ([`Rules::builtin`]), then those of every file, as [`load`]. A rule with the
+/// name of a built-in one takes its place, and a note says so.
+///
+/// # Errors
+/// As [`load`].
+pub fn load_with_builtin(paths: &[PathBuf]) -> Result<Rules, String> {
+    let own = read(paths)?;
+    let mut rules = Rules::builtin();
+    let mut replaced = Vec::new();
+    rules.list.retain(|r| {
+        let keep = !own.list.iter().any(|o| o.name() == r.name());
+        if !keep {
+            let name = r.name();
+            replaced.push(format!("rule {name} takes the place of the built-in one"));
+        }
+        keep
+    });
+    rules.notes.extend(replaced);
+    rules.extend(own)?;
+    checked(rules)
+}
+
+/// The rules with the remarks of [`Rules::check`].
+fn checked(mut rules: Rules) -> Result<Rules, String> {
+    let remarks = rules.check()?;
+    rules.notes.extend(remarks);
+    Ok(rules)
+}
+
+fn read(paths: &[PathBuf]) -> Result<Rules, String> {
     let mut rules = Rules::default();
     for path in paths {
         std::fs::read_to_string(path)
@@ -53,7 +86,5 @@ pub fn load(paths: &[PathBuf]) -> Result<Rules, String> {
             })
             .map_err(|e| format!("{}: {e}", path.display()))?;
     }
-    let remarks = rules.check()?;
-    rules.notes.extend(remarks);
     Ok(rules)
 }

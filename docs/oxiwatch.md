@@ -1239,6 +1239,8 @@ reads the same file:
 oxiwatch -r capture.pcap --rules crates/oxiwatch/rules/builtin.rules --stdout --log notice
 ```
 
+The [MCP server](mcp.md) has them too, for the alerts of its summary; its option `--rules` adds others.
+
 Their thresholds are low on purpose, for the short captures people open in the page (for a busy
 network start from `examples.rules`):
 

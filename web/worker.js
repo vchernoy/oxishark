@@ -232,8 +232,12 @@ function announce(t0, extra) {
   session.set_summary(useSummary);
   const info = JSON.parse(session.info());
   total = info.total;
+  let timed = 0; // the first frame with a time: a Simple Packet Block has none
+  while (timed < total && !session.has_timestamp(timed)) timed++;
+  if (timed === total) timed = 0; // or a stored capture that does not say
   self.postMessage({
-    firstEpoch: total ? JSON.parse(rowsOf(Uint32Array.of(0)).json)[0]?.[info.columns.indexOf("frame.time_epoch")] : "",
+    firstEpoch: total ? JSON.parse(rowsOf(Uint32Array.of(timed)).json)[0]?.[info.columns.indexOf("frame.time_epoch")] : "",
+    untimedStart: timed > 0,
     fields: JSON.parse(filter_fields()),
     lostState: JSON.parse(session.lost_state()),
     type: "opened", columns: info.columns, available: info.available, digits: info.digits, total, counts: Array.from(session.filter_counts()), warning: info.warning, ms: performance.now() - t0,

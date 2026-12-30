@@ -33,6 +33,7 @@ mod two_pass;
 
 use args::{Command, Options};
 use oxishark_core::dissect::FieldPlan;
+use oxishark_core::options::Decoding;
 use oxishark_input::{OpenFailure, ReadReport, Reader, read_error};
 use std::io::{BufWriter, Read, Write};
 use std::process::ExitCode;
@@ -117,7 +118,7 @@ fn sink(r: std::io::Result<()>) -> Sink {
     }
 }
 
-fn table(path: &str, prefs: oxishark_core::Prefs, defrag: args::Defrag) -> ExitCode {
+fn table(path: &str, decoding: &Decoding) -> ExitCode {
     let mut reader = match open_capture(path, false) {
         Ok(r) => r,
         Err((e, OpenFailure::Format)) => {
@@ -135,7 +136,8 @@ fn table(path: &str, prefs: oxishark_core::Prefs, defrag: args::Defrag) -> ExitC
         return ExitCode::from(1);
     }
     let compat = compat();
-    let mut flows = oxishark_core::Flows::new(prefs, oxishark_core::Limits::default());
+    let defrag = decoding.defrag;
+    let mut flows = oxishark_core::Flows::new(decoding.prefs, oxishark_core::Limits::default());
     // Off unless asked for; `ip.defragment:TRUE` alone turns on both, `ipv6.defragment` is its own.
     flows.set_ip_defrag(defrag.v4 == Some(true));
     if let Some(v6) = defrag.v6 {
@@ -204,12 +206,13 @@ fn opened(path: &str, input: Result<Reader, (String, OpenFailure)>) -> Result<Re
 /// The conversation table, with IP defragmentation unless the run asked for statistics or UDP
 /// follow, which do their own.
 fn new_flows(o: &Options, limits: oxishark_core::Limits) -> oxishark_core::Flows {
-    let mut flows = oxishark_core::Flows::new(o.prefs, limits);
+    let mut flows = o.decoding.flows(limits);
     let run_own = (!o.stats.is_empty() && !o.phs_only()) || o.follow.is_some();
     // Statistics runs do not defragment here, but the hierarchy hides what defragmentation hides
     // (`first_fragments`) by the same preference, so a quoted whole first fragment agrees.
-    flows.set_ip_defrag(o.defrag.v4 != Some(false) && !run_own);
-    flows.set_ipv6_defrag(o.defrag.v6 != Some(false) && !run_own);
+    if run_own {
+        flows.set_ip_defrag(false);
+    }
     flows
 }
 
@@ -264,7 +267,8 @@ impl<'f> Dissection<'f> {
             .flatten()
             .any(|(_, spec)| spec.name == "ssdp")
             || tables.iter().any(|(stat, _)| matches!(stat, Stat::Phs(_)))
-            || o.udp_ports
+            || o.decoding
+                .udp_ports
                 .as_ref()
                 .is_some_and(oxishark_core::dissect::UdpPorts::has_ssdp);
         let taps = !tables.is_empty() || track_ssdp || o.capture_dns || o.text_summary();
@@ -369,7 +373,7 @@ impl<'f> Dissection<'f> {
             compat,
             dissected,
             self.taps,
-            o.udp_ports.clone(),
+            o.decoding.udp_ports.clone(),
             Some(info),
         );
         if self.use_flows {
@@ -602,7 +606,7 @@ fn stat_tables_unmarked(o: &Options) -> Result<Vec<StatTable>, ExitCode> {
             args::StatArg::Phs(text) => Ok((
                 Stat::Phs(
                     oxishark_core::hierarchy::Hierarchy::new(text.clone())
-                        .first_fragments(o.defrag.v4 == Some(false)),
+                        .first_fragments(o.decoding.defrag.v4 == Some(false)),
                 ),
                 vec![filter::compile_phs(text.as_deref().unwrap_or(""))?],
             )),
@@ -1532,23 +1536,32 @@ fn table_command(args: &[String]) -> ExitCode {
     let Some((path, rest)) = args.split_first() else {
         return usage();
     };
-    let mut prefs = oxishark_core::Prefs::default();
-    let mut ip_defrag = args::Defrag::default();
+    let mut decoding = Decoding::default();
     let mut it = rest.iter();
     while let Some(a) = it.next() {
         let ok = a == "-o"
             && it
                 .next()
-                .is_some_and(|v| args::apply_pref(&mut prefs, &mut ip_defrag, v).is_ok());
+                .is_some_and(|v| decoding.set_preference(v).is_ok());
         if !ok {
             return usage();
         }
     }
-    table(path, prefs, ip_defrag)
+    table(path, &decoding)
 }
 
 fn main() -> ExitCode {
-    let argv: Vec<String> = std::env::args().skip(1).collect();
+    let argv: Result<Vec<String>, _> = std::env::args_os()
+        .skip(1)
+        .map(std::ffi::OsString::into_string)
+        .collect();
+    let argv = match argv {
+        Ok(argv) => argv,
+        Err(bad) => {
+            eprintln!("oxishark: {} is not valid UTF-8", bad.to_string_lossy());
+            return ExitCode::from(2);
+        }
+    };
     if let Some(code) = reports::handle(&argv, compat()) {
         return code;
     }

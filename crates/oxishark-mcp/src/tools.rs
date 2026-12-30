@@ -8,6 +8,7 @@ mod summary;
 
 use crate::files::Root;
 use crate::pass::Limits;
+use crate::settings::Settings;
 use crate::text::visible_head;
 use args::Args;
 use serde_json::{Map, Value, json};
@@ -36,7 +37,7 @@ struct Tool {
     title: &'static str,
     description: &'static str,
     input: fn() -> Value,
-    call: fn(&Root, &Limits, &Args<'_>) -> Answer,
+    call: fn(&Root, &Settings, &Limits, &Args<'_>) -> Answer,
 }
 
 const TOOLS: [Tool; 5] = [
@@ -122,7 +123,13 @@ pub fn is_tool(name: &str) -> bool {
 ///
 /// # Errors
 /// A message for the model: an unknown tool, a wrong argument, a file that cannot be read.
-pub fn call(root: &Root, limits: &Limits, name: &str, arguments: &Value) -> Answer {
+pub fn call(
+    root: &Root,
+    settings: &Settings,
+    limits: &Limits,
+    name: &str,
+    arguments: &Value,
+) -> Answer {
     let tool = TOOLS
         .iter()
         .find(|t| t.name == name)
@@ -130,7 +137,7 @@ pub fn call(root: &Root, limits: &Limits, name: &str, arguments: &Value) -> Answ
     let schema = (tool.input)();
     let args = Args::new(arguments, &schema)?;
     // Messages can repeat what the client wrote.
-    (tool.call)(root, limits, &args).map_err(|e| visible_head(&e, 3000).0)
+    (tool.call)(root, settings, limits, &args).map_err(|e| visible_head(&e, 3000).0)
 }
 
 #[cfg(test)]

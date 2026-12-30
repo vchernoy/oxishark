@@ -410,8 +410,24 @@ fn interfaces() -> ExitCode {
     }
 }
 
+fn args_utf8() -> Result<Vec<String>, String> {
+    std::env::args_os()
+        .skip(1)
+        .map(|arg| {
+            arg.into_string()
+                .map_err(|bad| format!("{} is not valid UTF-8", bad.to_string_lossy()))
+        })
+        .collect()
+}
+
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args = match args_utf8() {
+        Ok(args) => args,
+        Err(msg) => {
+            eprintln!("oxiwatch: {msg}");
+            return ExitCode::from(1);
+        }
+    };
     let mut o = match parse(&args) {
         Ok(Command::Run(o)) => o,
         Ok(Command::Help) => {

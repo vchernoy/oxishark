@@ -5,6 +5,7 @@ use super::args::{Args, quoted, schema};
 use crate::answer::{CELL, Cursor, Table, begin, size, within};
 use crate::files::Root;
 use crate::pass::{Limits, Pass};
+use crate::settings::Settings;
 use crate::text::{head, visible};
 use oxiwatch::rules::Condition;
 use oxiwatch::writer::{LogSpec, Row, UNSET, json_row};
@@ -418,7 +419,9 @@ impl<'a> Question<'a> {
     }
 }
 
-pub(super) fn call(root: &Root, limits: &Limits, args: &Args<'_>) -> Answer {
+/// The settings change no log: `-d`, `-o` and `--compat` are about the fields of tshark, and the logs
+/// follow Zeek.
+pub(super) fn call(root: &Root, _: &Settings, limits: &Limits, args: &Args<'_>) -> Answer {
     let opened = root.open(args.needed("capture")?)?;
     // Mistakes are told before the capture is read, which may take a while.
     let mut question = Question::new(args, &opened.stamp)?;

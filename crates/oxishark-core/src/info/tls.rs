@@ -2,6 +2,7 @@
 
 use super::Out;
 use crate::tls::version_name;
+use crate::tls_handshake::draft;
 use std::borrow::Cow;
 use std::fmt::Write as _;
 
@@ -149,8 +150,13 @@ pub(super) fn describe(out: &mut Out<'_>) {
             version = chosen;
         } else if let Some(last) = last.filter(|_| !out.fields.compat().is_40_or_42()) {
             let last = last.strip_prefix("0x").unwrap_or(last);
-            version = version_name(u16::from_str_radix(last, 16).unwrap_or(0));
-            out.exact &= !version.is_empty();
+            let last = u16::from_str_radix(last, 16).unwrap_or(0);
+            match version_name(last) {
+                "" if draft(last).is_some() => version = "TLS",
+                // (the version of the record stays when the list ends with one that is not known)
+                "" => {}
+                name => version = name,
+            }
         } else if version == "TLSv1.3" {
             out.exact = false; // early data
         }
