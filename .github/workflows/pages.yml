@@ -17,7 +17,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  WASM_BINDGEN_VERSION: "0.2.130"
+  WASM_BINDGEN_VERSION: "0.2.131"
 
 jobs:
   build:
@@ -28,8 +28,12 @@ jobs:
         with:
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
+      - uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/oxishark-wasm-bindgen-cli
+          key: wasm-bindgen-cli-isolated-${{ runner.os }}-${{ runner.arch }}-${{ env.WASM_BINDGEN_VERSION }}
       - name: wasm-bindgen-cli
-        run: cargo install wasm-bindgen-cli --version =$WASM_BINDGEN_VERSION --locked
+        run: tools/wasm/install-cli.sh
       - run: tools/wasm/build.sh # also checks web/examples/*.pcap, which ship inside web/
       # All asset URLs of one deploy change together; the page shows version, build and commit.
       - name: Stamp the asset URLs and the build line

@@ -4,7 +4,7 @@
 :root.dark { color-scheme: dark; }
 html, body { height: 100%; }
 /* One height for the filter box and every toolbar button (#586); a phone gets a little more room for a finger. */
-:root { --ctl: 32px; }
+:root { --ctl: 32px; --action-radius: 8px; }
 @media (max-width: 740px) { :root { --ctl: 36px; } }
 body { font: 14px/1.4 system-ui, sans-serif; margin: 0; color: #222; background: #fff; display: flex; flex-direction: column; }
 header, footer { padding: 8px 16px; background: #f3f4f6; flex: none; }
@@ -332,7 +332,7 @@ body:not(.viewer) #files, .choosing #welcome { max-width:820px; margin:auto; }
 #dropzone > strong { font-size:19px; letter-spacing:-.025em; }
 #dropzone span { color:var(--muted); margin-top:3px; }
 #dropzone.drag { border-style:solid; outline:3px solid var(--sea); }
-#pick, #open-more, #recover { background:#006d68; color:#fff; font:600 15px system-ui,sans-serif; border:0; border-radius:8px; padding:12px 28px; cursor:pointer; }
+#pick, #open-more, #recover, #open-logs, #open-eve { background:#006d68; color:#fff; font:600 15px system-ui,sans-serif; border:0; border-radius:var(--action-radius); padding:12px 28px; cursor:pointer; }
 #pick { margin-top:18px; }
 #open-more, #recover { font-size:14px; padding:7px 14px; }
 #pick:hover, #open-more:hover, #recover:hover { background:#005750; }
@@ -454,7 +454,7 @@ footer.bar a { margin-left:auto; }
 #grid.summary .h:last-child { flex-grow:1; }
 #grid.summary #headrow { min-width:100%; }
 #grid.summary #spacer { min-width:100%; }
-#view > summary:hover, #view[open] > summary { background:var(--wash); border-radius:5px; }
+#view > summary:hover, #view[open] > summary { background:var(--wash); }
 #analysis input::placeholder { color:var(--muted); opacity:1; }
 
 /* The table stays above two separately scrollable inspector panes. */
@@ -495,7 +495,7 @@ main { flex-direction:column; }
 
 #downloads { float:right; }
 #downloads > summary, #apply-filter {
-  color:white; background:#006d68; border:0; border-radius:6px; font-weight:600; cursor:pointer; padding:6px 12px;
+  color:white; background:#006d68; border:0; font-weight:600; cursor:pointer; padding:6px 12px;
 }
 #export-options {
   position:absolute; top:100%; right:0; z-index:9; box-sizing:border-box;
@@ -595,7 +595,7 @@ main { flex-direction:column; }
 #pick, #open-more, #recover, #apply-filter, #downloads > summary,
 #close, #forget, #reset-range, #clear-filter, #highlight, #help-toggle, #help-close, #view > summary {
   box-sizing:border-box; display:inline-flex; align-items:center; justify-content:center; gap:6px;
-  position:relative; min-height:var(--ctl); min-width:var(--ctl); margin:0; padding:0 14px; border-radius:8px;
+  position:relative; min-height:var(--ctl); min-width:var(--ctl); margin:0; padding:0 14px; border-radius:var(--action-radius);
   font:600 14px/1.2 system-ui,sans-serif; text-align:center; cursor:pointer; list-style:none;
   /* No double-tap zoom: on iOS it swallows the second of two quick taps (a "?" opened and closed again). */
   touch-action:manipulation; -webkit-tap-highlight-color:transparent;
@@ -610,7 +610,7 @@ main { flex-direction:column; }
 #close:hover, #forget:hover, #reset-range:hover, #clear-filter:hover, #highlight:not(:disabled):hover, #help-toggle:hover, #help-close:hover,
 #view > summary:hover { background:var(--wash); }
 }
-#view[open] > summary { background:var(--wash); border-radius:8px; }
+#view[open] > summary { background:var(--wash); }
 #recover[hidden], #close[hidden], #forget[hidden], #reset-range[hidden] { display:none; }
 #highlight:disabled { opacity:.55; cursor:default; }
 #pick { margin-top:18px; }
@@ -677,7 +677,7 @@ main { flex-direction:column; }
 #tools-toggle { display:none; }
 #tools-toggle {
   box-sizing:border-box; align-items:center; justify-content:center; gap:6px; position:relative;
-  min-height:var(--ctl); min-width:var(--ctl); margin:0; padding:0 12px; border-radius:8px;
+  min-height:var(--ctl); min-width:var(--ctl); margin:0; padding:0 12px; border-radius:var(--action-radius);
   font:600 14px/1.2 system-ui,sans-serif; cursor:pointer; touch-action:manipulation; -webkit-tap-highlight-color:transparent;
   background:var(--surface); color:var(--ink); border:1px solid var(--edge);
 }
@@ -774,3 +774,40 @@ main { flex-direction:column; }
 #alert-rules .alert-about { margin: 0 0 4px 22px; }
 #alert-mine .rule { margin: 4px 0; }
 #alert-mine input[type=text] { font: 12px ui-monospace, monospace; }
+
+/* Compact viewer panels use the toolbar palette. Keep code and filter inputs monospace. */
+:is(#settings, #export-options) :where(button, select, #layout-name, #column-search, .rule input[type=text]) {
+  box-sizing: border-box;
+  max-width: 100%;
+  border: 1px solid var(--muted);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--ink);
+  padding: 4px 6px;
+}
+:is(#settings, #export-options) :is(button, select, #layout-name, #column-search) { font-family: inherit; }
+:is(#settings, #export-options) button {
+  border-radius: 6px;
+  background: var(--page);
+  font-weight: 600;
+  cursor: pointer;
+}
+:is(#settings, #export-options) :is(button, select):enabled:hover {
+  background: var(--wash);
+  border-color: var(--sea);
+}
+:is(#settings, #export-options) :is(button, select, input):focus-visible {
+  outline: 2px solid var(--sea);
+  outline-offset: 2px;
+}
+:is(#settings, #export-options) :is(button, select, input):disabled {
+  color: var(--muted);
+  border-color: var(--edge);
+  cursor: default;
+}
+@media (max-width: 740px) {
+  :is(#settings, #export-options) :is(button, select, #layout-name, #column-search) {
+    min-height: 44px;
+    font-size: 16px;
+  }
+}

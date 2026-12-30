@@ -1775,6 +1775,245 @@ in IPv6 payloads of 41, 41 and 40 bytes. Frame 91 is a control for the IPv6
 zero-length rule described above. The filter oracle checks the six nonzero
 length errors separately, leaving other edge-corpus differences visible in #726.
 
+The [TShark 4.6.4 diagnostic run](https://github.com/vchernoy/oxishark/actions/runs/52525981137/job/162507420727)
+also reports an invalid UDP length relative to the IP payload for frames
+160, 162, 179 and 182 of the same capture. Decode the packet headers and original
+frame lengths: the IP payload and UDP length agree with each other, but both
+exceed the reported payload on the wire.
+
+| Frame | IP version | Declared UDP bytes | Reported IP payload bytes |
+| --- | --- | ---: | ---: |
+| 160 | 4 | 57 | 18 |
+| 162 | 4 | 62 | 57 |
+| 179 | 6 | 84 | 31 |
+| 182 | 6 | 57 | 32 |
+
+Each has equal captured and original frame length. In contrast, frame 178
+declares 38 UDP bytes and has 38 bytes of reported IP payload but only 15
+captured. That snapshot cut alone is not a UDP length contradiction. The
+UDP length check uses the smaller of the IP-declared and original wire
+payload sizes, not the captured size. The oracle requires all four UDP length
+frames to match the 4.6.4 malformed selection and permits no new extra frames.
+The earlier comparison table remains the historical pre-fix measurement.
+
+The [subsequent 4.6.4 reference diagnostic](https://github.com/vchernoy/oxishark/actions/runs/52542433273/job/162563843437)
+reports a short TCP header as a Malformed-group expert item on frame 120 of
+`edge_seed100.pcap`, without a hierarchy exception. The Ethernet frame has
+60 captured and original bytes. IPv4 claims 60 bytes but only 46 are on
+the wire; of those, 26 remain after the IP header. The TCP data offset
+declares 28 bytes. The option walk stops on its length checks without
+an exception. Test the original frame with
+`tshark -nr corpus/synthetic/edge_seed100.pcap -Y 'frame.number == 120 && _ws.malformed' -T fields -e frame.number`.
+The independent fieldless presence check must not change the hierarchy;
+a snapshot cut or fragment is not proof of a malformed wire header.
+The 4.6.4 frame-set regression now requires frame 120 too. Other reference
+profiles and the OpenVPN cases remain to be measured separately.
+
+The [next 4.6.4 oracle](https://github.com/vchernoy/oxishark/actions/runs/52569239873/job/162656874949)
+leaves just two edge frame-set misses (97/98 malformed, 877/878 short,
+no extras). Both reference protocol chains end in `openvpn`. Frame 155
+matches `_ws.malformed` with the expert message "Malformed Packet (Exception
+occurred)"; frame 178 matches `_ws.short` without expert fields in the
+selected-field diagnostic. The original PCAP records give the following
+captured/reported UDP payload lengths (after the eight-byte UDP header).
+
+| Frame | Captured payload | Reported payload | First payload octet |
+| --- | ---: | ---: | --- |
+| 155 | 76 | 76 | 0x3f |
+| 178 | 7 | 30 | 0x83 |
+
+Both have IPv6 UDP destination port 1194. These observations do not establish
+a general OpenVPN length rule. `tools/oracle/openvpn_evidence.py` records
+`-Y 'frame.number == N' -V` and `-q -z io,phs,frame.number==N` on the
+unchanged committed capture and separately sweeps complete-wire and
+snapshot boundaries using artificial UDP controls. The partial second
+template has zero-filled synthetic bytes, not reconstructed original
+payload. This reference-only diagnostic does not alter the comparison gate
+or implement an OpenVPN dissector.
+
+The [actual 4.6.4 verbose and boundary output](https://github.com/vchernoy/oxishark/actions/runs/52590407632/job/162730480124)
+shows that frame 178 stops inside OpenVPN with a capture-truncation
+exception. Both artificial templates (opcode 7 and unknown opcode 16)
+enter the protocol after the first octet; 1–8 on-wire payload bytes are
+malformed, while the same captured lengths from a longer reported
+payload are short. A zero-byte snapshot of a non-empty payload throws
+short before entering OpenVPN. The UDP port-selected implementation
+checks the one-byte opcode/key ID and eight-byte session ID for these
+two opcode classes, using captured and reported lengths separately.
+The 4.6.4 oracle gates those 36 artificial boundary cases and no longer
+allows frame 178 to be missing from the short selection. The default
+4.6 profile uses the same structural boundary; other versions were not
+measured. This is not a full OpenVPN dissector: frame 155's observed
+20-byte HMAC, replay fields and claimed 60-element packet-ID array
+require further layout evidence. Later reads and other opcodes are
+outside this change.
+
+To distinguish possible control-message layouts, the same reference-only
+diagnostic additionally generates 127 artificial cases on separate UDP
+source ports. It varies byte 37 of frame 155's payload (the observed
+array-length location) and independently byte 9 after the session ID.
+Complete-wire cuts and snapshots use the same prefixes. Additional controls
+have an explicit count, packet-ID array and tail, with and without a
+proposed 20-byte authentication prefix and replay ID/time. These are byte
+controls, not authenticated or valid-message claims. The requested field
+names (`openvpn.hmac`, `openvpn.mpidarraylength`, `openvpn.mpidarrayelement`,
+`openvpn.rsessionid`, `openvpn.mpid`) are from the public
+[OpenVPN display-filter reference](https://www.wireshark.org/docs/dfref/o/openvpn.html).
+The diagnostic prints the exact field cells (including empty cells) and
+separate malformed/short selections for every case, or reports unavailable
+evidence. This extends the experiment, not the implementation or agreement
+gate; actual results must be observed before choosing a layout rule.
+
+The [4.6.4 run of those 127 cases](https://github.com/vchernoy/oxishark/actions/runs/52631387998/job/162870528846)
+records capture SHA-256
+`4cb7d5433ba3aae714f36e7055808145b16cc332571f58e345d62ae292b22d4d`.
+For the edge prefix the reference reports the 20-byte HMAC and the count
+at offset 37, including the following independently selected exceptions:
+
+| Artificial frame | Count at offset 37 | Captured / reported payload | Reported array elements | Malformed | Short |
+| --- | ---: | --- | ---: | --- | --- |
+| 42 | 8 | 74 / 74 | 8 | no | no |
+| 65 | 10 | 74 / 76 | 9 | yes | no |
+| 77 | 60 | 76 / 76 | 9 | yes | no |
+
+Changing byte 9 to zero in the unchanged edge tail produces no HMAC,
+count 0 (frames 89–91); changing it to 2 or 255 with the same tail still
+produces a HMAC and the offset-37 count (frames 92–97). The explicit
+plain-shaped controls with counts 1, 2, 9 and 10 report no HMAC, the
+offset-9 count and their constructed array elements. The auth-shaped
+controls, whose first proposed HMAC byte is zero, also report no HMAC
+and count 0 (frames 113–127). Thus the two potential layouts cannot be
+chosen just by whether byte 9 is nonzero or by the presence of a proposed
+authentication prefix. The original edge capture now agrees on all
+878 short frames, with frame 155 the only missing malformed frame
+(97/98, no extras).
+
+The next reference-only selector matrix varies the candidate plain count
+at offset 9 and the four following octets (the apparent first array
+element) independently, keeping the alternate count, other edge bytes
+and length fixed; separate controls vary reported/captured length and
+the alternate count. Plain-shaped messages with an explicit first ID,
+remote-session ID and message ID are compared with padded copies
+carrying a count at offset 37. These are artificial controls for observed
+field choice, not a proposed heuristic or a guarantee about authentication.
+The same exact field/exception queries are used, with a separate capture
+digest and case labels. No agreement gate or production code changes
+until actual reference results justify them.
+
+The [4.6.4 selector run](https://github.com/vchernoy/oxishark/actions/runs/52642036648/job/162906149063)
+measured all 104 cases, capture SHA-256
+`fbf048a2e23dd59628d7619f3af64ac7f47489189077433930ac09dfede9d6a0`.
+With a nonzero count at offset 9, first-ID values `0001c00c`,
+`00ffffff` and `ffffffff` produced the HMAC and offset-37 count.
+Values `00000001`, `0000ffff`, `00010000` and `01000000` did not.
+Count zero produced no HMAC for all ten tested IDs. The two contrasting
+IDs retained their layout choice when the alternate count was changed
+and when the explicit-ID controls were padded. Complete-wire short
+prefixes and snapshot cuts had different malformed/short outcomes.
+The original capture still differs only at malformed frame 155.
+
+This suggests a testable hypothesis, not a protocol guarantee: the
+reference selects the alternate layout for a nonzero count and at
+least three nonzero octets in the apparent first ID. The hypothesis
+matches HMAC presence in all 60 complete edge-prefix cases of that run
+(frames 1–60); the length and tail constraints remain open. A separate
+295-case reference-only matrix tests every zero/nonzero position mask,
+four nonzero magnitudes, mixed-magnitude and count-zero controls, and
+two tails for identical five-byte prefixes. It records raw field and
+exception observations before counting matches, counterexamples and
+indeterminate rows against that hypothesis. Its synthetic capture
+digest is `4ba2587ed61b6a00edb1d42911e56dfb0b5d5dcd479e05d576a6fdba2e0ed58f`.
+No production rule or compatibility gate depends on this diagnostic.
+
+The [4.6.4 byte-pattern run](https://github.com/vchernoy/oxishark/actions/runs/52650538689/job/162934755625)
+falsified the three-nonzero-octet candidate (253 matches, 42
+counterexamples, no indeterminate rows). A revised candidate, fitted to
+those same 295 observations, is a nonzero byte 9 and at least two nonzero
+bytes among offsets 10–12, regardless of offset 13. All 295 measured HMAC
+presence cells fit that candidate; this is not independent validation.
+
+A new 288-case holdout varies the session/key bytes and tail, uses counts
+0, 3, 128 and 254, all eight first-three-byte masks, two fourth-byte values,
+two alternate counts (0 and 7), and two complete lengths (43 and 83).
+The remaining 32 cases compare short complete-wire inputs with snapshots
+of the same prefix; these are logged but excluded from the candidate score.
+The capture SHA-256 is
+`c60f698e2c11375a39e3fdee278ad4bd9962c20574d16ad0d4097080bbfce272`.
+The field/exception queries must all succeed before reporting the score;
+an unexpected or missing count is indeterminate, not a plain-layout match.
+The [4.6.4 holdout run](https://github.com/vchernoy/oxishark/actions/runs/52658876592/job/162962104905)
+records 256/256 complete HMAC/count layout matches, no counterexamples
+or indeterminate rows, and 32 excluded boundary rows. The existing native
+CLI build at `f3531980000c` selected no malformed or short frames in this
+fixture; its `openvpn` filter was unsupported.
+
+A separate check of the logged reference exception selections against
+the PCAP payloads identifies a narrower supported structural test. Restrict
+to complete opcode-7 datagrams, at least 38 payload bytes, byte 9 nonzero
+and at least two nonzero octets among offsets 10–12. When the count at
+offset 37 requires an ACK array longer than the reported payload
+(`38 + 4 * count > reported`), the reference selects malformed, not short.
+Of the 96 complete holdout cases with this prefix, all 24 overruns
+are malformed and the remaining 72 are not; comparing all complete
+cases with this prefix and minimum length in the four logged matrices
+(including complete shorter boundary controls) yields 198 overruns and
+94 non-overruns, with no conflicting exception selections. This
+does not establish a general OpenVPN layout or verify authentication.
+
+The [4.6.4 array-overrun verification](https://github.com/vchernoy/oxishark/actions/runs/52675036243/job/163015596403)
+passed all 192 initially gated complete cases and matched all 98
+malformed and 878 short frames of the original edge capture, including
+frame 155. The historical 97/98 measurement above is the pre-change result.
+
+In those same logged matrices, the complementary complete opcode-7
+cases with at least 38 bytes and without the alternate prefix select
+the count at offset 9. All 108 of 402 such cases with an overlong
+array (`10 + 4 * count > reported`) select malformed and not short;
+all 294 non-overruns select neither. These include 64 plain-layout
+overruns in the independent full holdout. No conflicting count,
+HMAC-presence or exception selection was observed in that subset.
+
+The initial 4.6-family implementation used only these complete-datagram
+array-overrun checks after its existing session-ID boundary, skipping
+fragment/segment continuations, captures shorter than 38 bytes and
+captured/reported length mismatches. The default 4.6 profile shares
+the checks; the evidence is from 4.6.4. Unmeasured later reads, other
+opcode classes and other releases remain outside this change. The
+4.6.4 oracle gates all 256 full holdout cases (88 malformed, zero
+short; 32 short-wire/snapshot controls excluded) and requires frame
+155 in the original capture's malformed selection. The Node/Wasm
+parity check uses the same synthetic input, compares the exact
+complete-case selections to the native 4.6.4 profile, and exercises
+memory and spooled scans with summaries both on and off.
+
+The [4.6.4 oracle log](https://github.com/vchernoy/oxishark/actions/runs/52684662926/job/163047153257)
+also records the captured/reported boundary controls. Checking the exact
+fixture digests, case lengths and exception selections identifies 92
+opcode-7 snapshots with at least 9 captured and 38 reported payload
+bytes: 13 artificial, 47 control-layout, 16 selector and 16 holdout
+cases. All select short except control-layout frames 65, 76 and 87
+(counts 10, 60 and 255 at offset 37 respectively, captured 74/reported
+76). Among the 54 cases with at least 38 captured bytes, the same
+measured layout selector predicts these exceptions: if the array extends
+past the capture, the first unavailable four-byte ACK element determines
+which length boundary wins. Its end exceeds reported length in those
+three cases (78 > 76); earlier cuts of the same payloads observe short
+even when the entire declared array exceeds the wire length. The other
+51 cases are short. All 38 scoped snapshots with fewer than 38 captured
+bytes are short.
+
+The snapshot extension uses this bounded read-order model for the same
+4.6-family opcode, excluding fragment/segment continuations. It retains
+the complete-datagram check and the initial session-ID check unchanged;
+complete short-wire datagrams, snapshots with fewer than 38 reported
+bytes after the session ID, other opcodes/releases, and later field
+layout interpretation remain unmodelled. The remaining snapshot
+classification is an empirical capture-truncation fallback, not a
+complete protocol grammar. The 4.6.4 oracle gates the exact 89 short and
+three malformed frame selections across the four fixtures, with both
+native evaluators. The Node/Wasm gate checks those same exact frame
+selections in both storage modes with summaries on and off.
+
 ## Display filters (`-Y`, tshark 4.2.2, found by `tools/oracle/filters.py`)
 
 Language and evaluator: `crates/oxishark-filter` (the reference evaluator walks the tree over a fully
@@ -4106,6 +4345,13 @@ Observed on all of them unless noted:
   even when its body is cut. A run of padding bytes gives one type 0, and the
   end option gives type 0 and `dhcp.option.end` 255 (not 255 as type).
   Nothing follows the end option as a field except padding.
+- The 4.2.2 observation in #1145 (synthetic complete wire datagrams) selects
+  an option code without a length byte (`0c`) and an option declaring 20
+  bytes but containing only three (`0c 14 61 62 63`) with
+  `-Y _ws.malformed -T fields -e frame.number`; the hierarchy includes the
+  malformed exception. The focused `tools/oracle/dhcp.py` comparison uses
+  those exact option tails, valid controls and both filter evaluators.
+  Capture-cut behavior is not changed by this fix.
 - Addresses in list options (router, name servers and others) give one value
   per whole four bytes, so length 9 gives two values. Single address options
   (subnet mask, swap server, broadcast address, router solicitation, requested

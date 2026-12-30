@@ -34,6 +34,7 @@ import { checkComposition, checkContrast, checkLegend, chipFiltersMatchColors } 
 import { checkScheme } from "./scheme.mjs";
 import { checkExercises } from "./exercise-ui.mjs";
 import { checkColumns, checkSummary } from "./columns.mjs";
+import { checkRowLabels } from "./row-labels.mjs";
 import { checkRules, checkRulesBig } from "./rules.mjs";
 import { checkColumnProfile } from "./column-profile.mjs";
 import { checkWorkspace } from "./workspace.mjs";
@@ -1080,6 +1081,7 @@ try {
   if (!examples) checkLegendFilters();
   if (examples) await checkTaskGuides(browser, `http://127.0.0.1:${server.address().port}/`, root);
   if (examples) await checkSummary(browser, `http://127.0.0.1:${server.address().port}/`);
+  if (examples) await checkRowLabels(browser, `http://127.0.0.1:${server.address().port}/`, root);
   if (examples) await checkExercises(browser, `http://127.0.0.1:${server.address().port}/`, root);
   if (examples) await checkScope(browser, `http://127.0.0.1:${server.address().port}/`);
   if (examples) await checkMobile(browser, `http://127.0.0.1:${server.address().port}/`);

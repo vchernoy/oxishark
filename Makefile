@@ -3,9 +3,13 @@
 
 all: ci
 
-.PHONY: migration-check
+.PHONY: migration-check migration-check-built
 migration-check:
 	cargo build --release
+	$(MAKE) migration-check-built
+
+# Validate the exact documented commands with an already-built release binary.
+migration-check-built:
 	@awk '/^```bash$$/ { block++; next } /^```$$/ && block { exit } block { print } END { if (!block) exit 1 }' docs/migration.md > target/migration.sh
 	bash target/migration.sh
 
@@ -40,6 +44,7 @@ corpus:
 # Compare against tshark. Thresholds only ratchet up: raise them when agreement improves.
 oracle:
 	cargo build --release
+	$(MAKE) migration-check-built
 	python3 tools/oracle/run_all.py selftest
 	python3 tools/oracle/decode_as.py
 	python3 tools/oracle/udp_fragments.py
@@ -100,6 +105,7 @@ oracle:
 	python3 tools/oracle/lz4_input.py
 	python3 tools/oracle/first_dns.py
 	python3 tools/oracle/readme_examples.py
+	python3 tools/oracle/packet_command.py
 	python3 tools/agents/check.py
 	python3 tools/agents/packets.py
 	python3 tools/oracle/dns_hierarchy.py

@@ -46,12 +46,18 @@ Method:
 - Programs: `tshark`, `tshark trimmed` (`--disable-protocol ALL --enable-protocol
   frame,eth,ethertype,ip,ipv6,arp,icmp,tcp,udp,dns,http`, which on 4.2.2 only gives the same output with
   fewer protocols) and `oxishark` (release build). `-n` for all; `LC_ALL=C`.
-- Input on stdin (`-r -`), output to `/dev/null` for timing. One untimed run per program writes the output to a
-  file (this warms the page cache). The script compares each output with full tshark by SHA-256.
+- Input on stdin (`-r -`). One untimed run per program writes the output to a temporary file
+  (this warms the page cache). The script compares each warm-up with full tshark by SHA-256.
   The release also gets a separate comparison with the source build. Two builds can agree with each
   other and both differ from tshark.
-- Current reports show `n/a` for speed and memory ratios unless both outputs match full tshark
-  byte for byte. Raw times and RSS remain visible. A complete but different output gets `NO`.
+- The historical timings below used `/dev/null`. Current timed repeats write to a local temporary
+  file, check its complete SHA-256 against that program's warm-up outside the timer, and remove it.
+  Allow space for the warm-up outputs plus one full fields output. Wall time includes writing to the
+  file, not fsync or hashing; do not compare these timings directly with the historical ones.
+- Current reports show `n/a` for speed and memory ratios unless both warm-ups match full tshark
+  byte for byte and all participating timed repeats match their warm-up. Raw times and RSS remain
+  visible. A complete but different warm-up gets `NO`; a changed timed result makes comparisons
+  involving that program `unstable` and the notes list the affected repeats.
   An empty result, a row count different from the source build's `summary` frame count, or a
   malformed row makes the comparison `incomplete`. The check expects one newline-terminated TSV
   row per frame in order from 1, with the requested column count, numeric length and a timestamp.

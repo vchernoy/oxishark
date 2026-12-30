@@ -1,13 +1,17 @@
 """Manual benchmark reporting with controlled output and timing, no native tools."""
 
 import io
+import json
+import struct
 import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from decimal import Decimal
 from pathlib import Path
 from unittest.mock import patch
 
+import live_rules
 import repro
 
 
@@ -70,19 +74,26 @@ class ReproTests(unittest.TestCase):
             self.assertIn("4/5 populated cells match", notes)
             self.assertIn("eth.type 1", notes)
 
-    def report(self, build, released, trimmed=None):
+    def report(self, build, released, trimmed=None, timed=None):
+        calls = {}
+
         def run(command, path, out, env):
             name = Path(command[0]).name
             if "--disable-protocol" in command:
                 name = "trimmed"
             values = {"tshark": "80", "trimmed": trimmed, "build": build, "release": released}
-            if hasattr(out, "write"):
+            key = tuple(command)
+            repeat = calls.get(key, 0)
+            calls[key] = repeat + 1
+            value = (timed or {}).get(name, {}).get(repeat, values[name])
+            if value is not None:
                 width = command.count("-e")
-                out.write(f"1\t{values[name]}\t10".encode() + b"\t" * (width - 3) + b"\n")
+                out.write(f"1\t{value}\t10".encode() + b"\t" * (width - 3) + b"\n")
             seconds = {"tshark": 6, "trimmed": 4, "build": 2, "release": 1}[name]
             return seconds, seconds * 10
 
-        argv = ["repro", "--captures", "sample", "--released", "release", "--repeats", "1"]
+        repeats = "2" if timed else "1"
+        argv = ["repro", "--captures", "sample", "--released", "release", "--repeats", repeats]
         if trimmed is None:
             argv.append("--no-trimmed")
         output = io.StringIO()
@@ -120,3 +131,204 @@ class ReproTests(unittest.TestCase):
         report = self.report("80", "80", "80")
         self.assertIn("| 3.0x | 2.0x |", report)
         self.assertIn("| 6.0x | 10.0 | yes | yes |", report)
+
+    def test_timed_files_are_verified_then_removed(self):
+        warmup = self.root / "warmup"
+        scratch = self.root / "timed"
+        original = b"1\t80\t10\n"
+        warmup.write_bytes(original)
+        outputs = iter((original, b"", original))
+
+        def run(command, capture, out, env):
+            out.write(next(outputs))
+            return 2, 4
+
+        with patch.object(repro, "run", run):
+            runs, changed = repro.timed_repeats(["tool"], "capture", {}, warmup, scratch, 3)
+        self.assertEqual(runs, [(2, 4)] * 3)
+        self.assertEqual(changed, [2])
+        self.assertFalse(scratch.exists())
+        self.assertEqual(warmup.read_bytes(), original)
+
+    def test_unstable_build_repeat_only_invalidates_its_comparisons(self):
+        report = self.report("80", "80", "80", timed={"build": {2: "90"}})
+        self.assertIn("| n/a | n/a |", report)
+        self.assertIn("| 20.0 | n/a | unstable | yes |", report)
+        self.assertIn("| 6.0x | 10.0 | yes | unstable |", report)
+        self.assertIn("sessions-on oxishark: timed output differs from warm-up in runs 2.", report)
+        self.assertIn("sessions-off oxishark: timed output differs from warm-up in runs 2.", report)
+
+    def test_unstable_reference_invalidates_all_reference_ratios(self):
+        report = self.report("80", "80", "80", timed={"tshark": {1: "90", 2: None}})
+        self.assertNotRegex(report, r"\d+x\b")
+        self.assertIn("| 20.0 | n/a | unstable | unstable |", report)
+        self.assertIn("| n/a | 10.0 | unstable | yes |", report)
+        self.assertIn("tshark: timed output differs from warm-up in runs 1, 2.", report)
+
+    def test_empty_release_repeat_does_not_hide_valid_build(self):
+        report = self.report("80", "80", "80", timed={"release": {1: None}})
+        self.assertIn("| 3.0x | 2.0x |", report)
+        self.assertIn("| n/a | 10.0 | unstable | unstable |", report)
+
+    def test_unstable_trimmed_repeat_does_not_hide_full_reference_comparison(self):
+        report = self.report("80", "80", "80", timed={"trimmed": {2: "90"}})
+        self.assertIn("| 3.0x | n/a |", report)
+        self.assertIn("| 20.0 | 3x | yes | unstable |", report)
+        self.assertIn("| 6.0x | 10.0 | yes | yes |", report)
+
+
+class LiveRulesBenchTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.output = self.root / "out.jsonl"
+        self.rows, self.groups, self.threshold = 5, 2, 3
+
+    def write_rows(self, rows):
+        self.output.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+
+    def connections(self):
+        # Independent hand-calculated identities for two ordinary groups,
+        # plus a four-connection hot group at the tail.
+        addresses = ["198.18.0.0", "198.18.0.1"] * 2 + ["198.18.0.0"] + ["198.19.255.254"] * 4
+        ports = [1024, 1024, 1025, 1025, 1026, 1024, 1025, 1026, 1027]
+        return [
+            {
+                "ts": 1700000000 + i / 1_000_000,
+                "id.orig_h": addr,
+                "id.orig_p": port,
+                "id.resp_h": "192.0.2.1",
+                "id.resp_p": 5001,
+                "proto": "tcp",
+                "conn_state": "S0",
+                "orig_pkts": 1,
+                "resp_pkts": 0,
+                "missed_bytes": 0,
+            }
+            for i, (addr, port) in enumerate(zip(addresses, ports, strict=True))
+        ]
+
+    def notices(self):
+        return [
+            {
+                "ts": 1700000000.000008,
+                "note": name,
+                "src": "198.19.255.254",
+                "n": 4,
+                "msg": "benchmark threshold 4",
+                "actions": ["Notice::ACTION_LOG"],
+            }
+            for name in ("Bench::Count_000", "Bench::Count_001")
+        ]
+
+    def check_connections(self):
+        return live_rules.check_connections(self.output, self.rows, self.groups, self.threshold)
+
+    def check_notices(self):
+        return live_rules.check_notices(
+            self.output, ["Bench::Count_000", "Bench::Count_001"], self.threshold, self.rows
+        )
+
+    def test_fixture_exact_small_records_and_checksums(self):
+        pcap = self.root / "test.pcap"
+        self.assertEqual(live_rules.make_capture(pcap, self.rows, self.groups), self.threshold)
+        data = pcap.read_bytes()
+        self.assertEqual(struct.unpack_from("<IHHiIII", data), (0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
+        self.assertEqual(len(data), 24 + 9 * 70)
+        for i, row in enumerate(self.connections()):
+            offset = 24 + i * 70
+            self.assertEqual(struct.unpack_from("<IIII", data, offset), (1700000000, i, 54, 54))
+            ip = data[offset + 30 : offset + 50]
+            tcp = data[offset + 50 : offset + 70]
+            self.assertEqual(tuple(ip[12:16]), tuple(map(int, row["id.orig_h"].split("."))))
+            self.assertEqual(struct.unpack_from("!HH", tcp), (row["id.orig_p"], 5001))
+            self.assertEqual(tcp[13], 2)
+            for block in (ip, ip[12:20] + b"\0\6\0\24" + tcp):
+                # A valid one's-complement checksum produces a sum divisible by 65535.
+                self.assertEqual(sum(struct.unpack(f"!{len(block) // 2}H", block)) % 65535, 0)
+        digest = live_rules.sha(pcap)
+        live_rules.make_capture(pcap, self.rows, self.groups)
+        self.assertEqual(live_rules.sha(pcap), digest)
+        for rows, groups in [(0, 1), (2, 3), (500001, 500), (64001, 1)]:
+            with self.assertRaises(ValueError):
+                live_rules.make_capture(pcap, rows, groups)
+
+    def test_connection_gate_rejects_missing_duplicate_wrong_scope_and_wrong_time(self):
+        rows = self.connections()
+        self.write_rows(list(reversed(rows)))
+        self.assertEqual(self.check_connections(), 9)
+        for bad in (
+            [],
+            rows[:-1],
+            rows + rows[:1],
+            [{**rows[0], "conn_state": "SF"}, *rows[1:]],
+            [{**rows[0], "id.orig_h": "192.0.2.55"}, *rows[1:]],
+            [{**rows[0], "ts": rows[1]["ts"]}, *rows[1:]],
+        ):
+            with self.subTest(bad=bad):
+                self.write_rows(bad)
+                with self.assertRaises(ValueError):
+                    self.check_connections()
+
+    def test_notice_gate_rejects_missing_duplicate_wrong_count_frame_and_message(self):
+        rows = self.notices()
+        self.write_rows(list(reversed(rows)))
+        self.assertEqual(set(self.check_notices()), {"Bench::Count_000", "Bench::Count_001"})
+        for bad in (
+            [],
+            rows[:1],
+            rows + rows[:1],
+            [{**rows[0], "n": 3}, rows[1]],
+            [{**rows[0], "src": "198.18.0.0"}, rows[1]],
+            [{**rows[0], "ts": 1700000000.000007}, rows[1]],
+            [{**rows[0], "msg": "wrong"}, rows[1]],
+        ):
+            with self.subTest(bad=bad):
+                self.write_rows(bad)
+                with self.assertRaises(ValueError):
+                    self.check_notices()
+        self.output.write_text('{"note":"a","note":"b"}\n', encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "duplicate JSON key"):
+            self.check_notices()
+
+    def test_epoch_precision_is_bounded_to_less_than_half_microsecond(self):
+        self.assertTrue(live_rules.timestamp_matches(Decimal("1700000000.0001931"), 193))
+        self.assertFalse(live_rules.timestamp_matches(Decimal("1700000000.0001935"), 193))
+        self.assertFalse(live_rules.timestamp_matches(Decimal("1700000000.000194"), 193))
+
+    @unittest.skipUnless(sys.platform in ("linux", "darwin"), "needs POSIX child RSS")
+    def test_measure_fails_on_warning_nonzero_exit_and_timeout(self):
+        out, metrics = live_rules.measure([sys.executable, "-c", "print('ok')"], self.root, 5)
+        self.assertEqual(out.read_text(), "ok\n")
+        self.assertGreater(metrics["peak_rss_mib"], 0)
+        for code in ("import sys; print('warning', file=sys.stderr)", "raise SystemExit(2)"):
+            with self.assertRaisesRegex(RuntimeError, "reported diagnostics"):
+                live_rules.measure([sys.executable, "-c", code], self.root, 5)
+        with self.assertRaises(live_rules.subprocess.CalledProcessError):
+            live_rules.measure(
+                [sys.executable, "-c", "import time; time.sleep(1)"], self.root, 0.05
+            )
+
+    def test_changed_full_notice_invalidates_result_even_when_positive_control_matches(self):
+        call = 0
+
+        def measure(command, directory, timeout):
+            nonlocal call
+            if "conn" in command:
+                self.write_rows(self.connections())
+            else:
+                call += 1
+                notices = self.notices()[:1]
+                if call == 3:
+                    notices[0]["actions"] = []
+                self.write_rows(notices)
+            return self.output, {"seconds": 1, "peak_rss_mib": 1}
+
+        with (
+            patch.object(live_rules.subprocess, "run") as run,
+            patch.object(live_rules, "measure", measure),
+        ):
+            run.return_value.stdout = "oxiwatch fixture"
+            with self.assertRaisesRegex(ValueError, "notice JSON differs"):
+                live_rules.benchmark(__file__, self.rows, [self.groups], [1], 1, 1, self.root)
