@@ -147,6 +147,69 @@ class OpenVpnArrayOverrun(unittest.TestCase):
                 self.assertTrue(all(message in failure for failure in failures))
 
 
+class OpenVpnSnapshotBoundary(unittest.TestCase):
+    def test_exact_measured_scope(self):
+        cases = list(openvpn_evidence.snapshot_cases())
+        self.assertEqual(
+            [(name, count, len(scope), malformed) for name, _, count, scope, malformed in cases],
+            [
+                ("artificial", 80, 13, set()),
+                ("control layout", 127, 47, {65, 76, 87}),
+                ("layout selector", 104, 16, set()),
+                ("layout holdout", 288, 16, set()),
+            ],
+        )
+        for _, _, _, scope, malformed in cases:
+            self.assertLessEqual(malformed, scope)
+
+    def check(self, variant=None, version="4.6.4"):
+        by_data = {
+            data: (name, scope, malformed)
+            for name, data, _, scope, malformed in openvpn_evidence.snapshot_cases()
+        }
+
+        def select(cmd, *, input, env):
+            name, scope, malformed = by_data[input]
+            expr = cmd[cmd.index("-Y") + 1]
+            frames = set(malformed if expr == "_ws.malformed" else scope - malformed)
+            if name == "control layout":
+                if cmd[0] == "tshark" and variant == "reference" and expr == "_ws.malformed":
+                    frames.remove(65)
+                if cmd[0] != "tshark":
+                    if variant == "missing" and expr == "_ws.malformed":
+                        frames.remove(65)
+                    elif variant == "wrong_class" and expr == "_ws.short":
+                        frames.add(65)
+                # This complete-wire case is outside the snapshot gate.
+                frames.add(1)
+            return b"".join(b"%d\n" % frame for frame in sorted(frames))
+
+        with (
+            patch.object(filters, "FAILURES", []) as failures,
+            patch.object(filters, "our_env", return_value={"OXISHARK_COMPAT": version}),
+            patch.object(filters.subprocess, "check_output", side_effect=select) as run,
+            patch("builtins.print"),
+        ):
+            filters.openvpn_snapshot_boundary()
+            return failures, run.call_count
+
+    def test_exact_snapshot_gate(self):
+        self.assertEqual(self.check(), ([], 24))
+        self.assertEqual(self.check(version="4.2.2"), ([], 0))
+
+    def test_snapshot_wrong_class_or_missing_frame_fails(self):
+        for condition, message, nfail in (
+            ("missing", "missing [65]", 2),
+            ("wrong_class", "extra [65]", 2),
+            ("reference", "missing [65]", 1),
+        ):
+            with self.subTest(condition=condition):
+                failures, calls = self.check(variant=condition)
+                self.assertEqual(calls, 24)
+                self.assertEqual(len(failures), nfail)
+                self.assertTrue(all(message in failure for failure in failures))
+
+
 class OpenVpnSessionBoundary(unittest.TestCase):
     def check(self, missing=False, version="4.6.4"):
         data, rows = openvpn_evidence.boundary_capture()

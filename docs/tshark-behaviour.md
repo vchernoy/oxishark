@@ -1973,7 +1973,7 @@ all 294 non-overruns select neither. These include 64 plain-layout
 overruns in the independent full holdout. No conflicting count,
 HMAC-presence or exception selection was observed in that subset.
 
-The 4.6-family implementation uses only these complete-datagram
+The initial 4.6-family implementation used only these complete-datagram
 array-overrun checks after its existing session-ID boundary, skipping
 fragment/segment continuations, captures shorter than 38 bytes and
 captured/reported length mismatches. The default 4.6 profile shares
@@ -1985,6 +1985,34 @@ short; 32 short-wire/snapshot controls excluded) and requires frame
 parity check uses the same synthetic input, compares the exact
 complete-case selections to the native 4.6.4 profile, and exercises
 memory and spooled scans with summaries both on and off.
+
+The [4.6.4 oracle log](https://github.com/vchernoy/oxishark/actions/runs/52684662926/job/163047153257)
+also records the captured/reported boundary controls. Checking the exact
+fixture digests, case lengths and exception selections identifies 92
+opcode-7 snapshots with at least 9 captured and 38 reported payload
+bytes: 13 artificial, 47 control-layout, 16 selector and 16 holdout
+cases. All select short except control-layout frames 65, 76 and 87
+(counts 10, 60 and 255 at offset 37 respectively, captured 74/reported
+76). Among the 54 cases with at least 38 captured bytes, the same
+measured layout selector predicts these exceptions: if the array extends
+past the capture, the first unavailable four-byte ACK element determines
+which length boundary wins. Its end exceeds reported length in those
+three cases (78 > 76); earlier cuts of the same payloads observe short
+even when the entire declared array exceeds the wire length. The other
+51 cases are short. All 38 scoped snapshots with fewer than 38 captured
+bytes are short.
+
+The snapshot extension uses this bounded read-order model for the same
+4.6-family opcode, excluding fragment/segment continuations. It retains
+the complete-datagram check and the initial session-ID check unchanged;
+complete short-wire datagrams, snapshots with fewer than 38 reported
+bytes after the session ID, other opcodes/releases, and later field
+layout interpretation remain unmodelled. The remaining snapshot
+classification is an empirical capture-truncation fallback, not a
+complete protocol grammar. The 4.6.4 oracle gates the exact 89 short and
+three malformed frame selections across the four fixtures, with both
+native evaluators. The Node/Wasm gate checks those same exact frame
+selections in both storage modes with summaries on and off.
 
 ## Display filters (`-Y`, tshark 4.2.2, found by `tools/oracle/filters.py`)
 

@@ -303,6 +303,27 @@ def layout_holdout_capture():
     return bytes(data), rows
 
 
+def snapshot_cases():
+    """Exact 4.6.4 exception selections of the measured opcode-7 snapshots.
+
+    The expected malformed frame IDs are from the logged control matrix,
+    not computed from the candidate ACK layout or read-order model.
+    """
+    for name, fixture, malformed in (
+        ("artificial", boundary_capture, set()),
+        ("control layout", control_layout_capture, {65, 76, 87}),
+        ("layout selector", layout_selector_capture, set()),
+        ("layout holdout", layout_holdout_capture, set()),
+    ):
+        data, rows = fixture()
+        scope = {
+            n
+            for n, (label, cap, wire) in enumerate(rows, 1)
+            if 9 <= cap < wire and wire >= 38 and (name != "artificial" or label >> 3 == 7)
+        }
+        yield name, data, len(rows), scope, malformed
+
+
 def compare_layout_holdout(cases, rows):
     """Score the revised candidate on new complete inputs only."""
     matches = mismatches = unknown = boundaries = 0
