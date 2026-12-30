@@ -700,3 +700,27 @@ fn protocols_of_fragments() {
     assert!(rows.contains(&json!(["eth/ip/data", 3, 3102])), "{a}");
     assert!(rows.contains(&json!(["eth/ip/udp", 1, 42])), "{a}");
 }
+
+/// Resolved MAC fields show vendor/special names as in `oxishark` and tshark, and the `ICMPv6`
+/// boolean flags registered in #1331 come back as JSON booleans (#1316).
+#[test]
+fn resolved_mac_and_icmp_flags() {
+    let a = answer(
+        "packets",
+        &json!({"capture": "arp.pcap", "limit": 1, "fields": ["eth.dst_resolved"]}),
+    );
+    assert_eq!(a["rows"], json!([["Broadcast"]]), "{a}");
+    let root = Root::new(&repository().join("corpus/synthetic")).expect("root");
+    let a = ask(
+        &root,
+        "packets",
+        &json!({
+            "capture": "icmpv6_types.pcap",
+            "filter": "icmpv6.type == 134",
+            "limit": 1,
+            "fields": ["icmpv6.nd.ra.flag.s", "icmpv6.nd.ra.flag.m"],
+        }),
+    )
+    .expect("answer");
+    assert_eq!(a["rows"], json!([[false, true]]), "{a}");
+}

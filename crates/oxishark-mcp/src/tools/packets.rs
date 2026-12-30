@@ -251,7 +251,19 @@ fn cell(frame: &Frame<'_>, fields: &Fields, name: &str) -> Value {
             .map(value)
             .collect()
     } else {
-        let values = field_values(frame, fields, name);
+        let mut values = field_values(frame, fields, name);
+        if matches!(
+            name,
+            "eth.src_resolved" | "eth.dst_resolved" | "eth.addr_resolved"
+        ) {
+            for value in &mut values {
+                if let Some(resolved) =
+                    oxishark_core::names::parse_mac(value).and_then(oxishark_core::names::mac_name)
+                {
+                    *value = resolved;
+                }
+            }
+        }
         let compat = fields.compat();
         values.iter().map(|v| json_value(name, v, compat)).collect()
     };
