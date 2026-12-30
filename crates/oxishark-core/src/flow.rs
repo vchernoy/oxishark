@@ -1068,10 +1068,9 @@ impl Annotation {
     /// The protocols above TCP, which start at `chain_at`, as the conversation has them.
     fn apply_chain(&self, f: &mut Fields, chain_at: usize, reasm: Option<&ReasmNote>) {
         // The exception of an ICMP error comes behind the segment it quotes, and stays (#1242).
-        let error = f.5.past_end && f.11.len() > chain_at && f.11.last() == Some(&"_ws.malformed");
-        if error {
-            f.11.pop();
-        }
+        let error = (f.5.past_end && f.11.len() > chain_at && f.thrown())
+            .then(|| f.11.pop())
+            .flatten();
         if self.loose == Loose::Unread && !self.drop_chain {
             f.11.truncate(chain_at);
         } else if self.drop_chain || self.strip_http || reasm.is_some() {
@@ -1100,9 +1099,7 @@ impl Annotation {
         if self.marks.has(SegmentMarks::OPEN) && f.segment().is_some_and(|s| s.app) {
             f.unreassembled_from(chain_at);
         }
-        if error {
-            f.11.push("_ws.malformed");
-        }
+        f.11.extend(error);
     }
 
     fn analysis_fields(&self, out: &mut Wanted<'_>) {

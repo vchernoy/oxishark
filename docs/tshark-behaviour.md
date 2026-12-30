@@ -4728,7 +4728,9 @@ Observed on tshark 4.2.2 and 4.6.10 with `tools/oracle/icmp.py`: every message o
   - The frame has no `icmp.ext`, and everything else a frame with a valid length has: the quoted headers, `icmp.length` and
     `icmp.length.original_datagram`. The line of the packet list ends in `[Malformed Packet]`, `io,phs` has `_ws.malformed` behind what is
     counted of the quote (`icmp:data:_ws.malformed` up to 4.4, `icmp:_ws.malformed` on 4.6), and `io,stat` counts the frame.
-  - An error quoted in an error and an error in a fragment have no such exception; one that is put together from its fragments does.
+  - An error quoted in an error has no such exception, and one that is put together from its fragments does. In a first fragment that is not
+    put together (`ip.defragment` or `ipv6.defragment` off) it is `_ws.unreassembled` instead (`check_first_fragments()`). What a first
+    fragment lacks is unreassembled there for the other protocols above IPv6 too, as above IPv4.
   - A snapshot that cuts the frame behind the quoted packet changes nothing. One that cuts the quoted packet leaves the frame short where the
     dissection of the quote runs into the cut, and malformed elsewhere (P=140, Q=92, w=36 with a quoted UDP datagram: 36 captured bytes of
     the message and 46 to 148 malformed, the other cuts short). Which cuts those are is known for few protocols: oxishark calls the frame

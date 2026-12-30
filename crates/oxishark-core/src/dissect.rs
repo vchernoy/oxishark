@@ -3124,13 +3124,20 @@ fn ipv4_layer<'a>(
         quoted,
         f,
     );
-    // What a first fragment lacks is in the other fragments, unless the capture lost it.
-    if more_fragments && f.11.len() > depth {
+    if more_fragments {
+        first_fragment_lacks(depth, f);
+    }
+    next
+}
+
+/// What a first fragment lacks is in the other fragments, unless the capture lost it: an exception
+/// above IP, behind the first `depth` layers, is no malformed packet.
+fn first_fragment_lacks(depth: usize, f: &mut Fields) {
+    if f.11.len() > depth {
         if let Some(last) = f.11.last_mut().filter(|last| **last == "_ws.malformed") {
             *last = "_ws.unreassembled";
         }
     }
-    next
 }
 
 /// What the payload of a reassembled datagram holds.
@@ -3793,14 +3800,19 @@ fn ipv6_layer<'a>(
                 && byte(d, 40) == Some(58)
                 && byte(d, 42) == Some(1)
                 && byte(d, 43).is_some_and(|n| usize::from(n) + 4 == ext)));
-    ipv6_upper(
+    let depth = f.11.len();
+    let inner = ipv6_upper(
         nh,
         payload,
         reported,
         (quoted, off > end, first_fragment),
         icmp_presence,
         f,
-    )
+    );
+    if first_fragment {
+        first_fragment_lacks(depth, f);
+    }
+    inner
 }
 
 /// The protocol after the IPv6 headers: `payload` is what the capture holds of it.

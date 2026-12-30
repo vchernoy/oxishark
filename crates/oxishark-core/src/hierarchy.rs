@@ -123,7 +123,7 @@ impl Hierarchy {
         let behind = fields
             .chain()
             .last()
-            .filter(|n| fields.5.past_end && **n == "_ws.malformed");
+            .filter(|n| fields.5.past_end && n.starts_with("_ws."));
         // A whole first fragment quoted in an ICMP error is opaque by default, and not counted.
         if let Some(prefix) = fields
             .5

@@ -876,3 +876,38 @@ fn dns_without_reassembly_goes_on_where_the_message_ends() {
     let first = "ip:tcp:dns:_ws.unreassembled";
     assert_eq!(got, [first, "ip:tcp", "ip:tcp:dns", "ip:tcp", "ip:tcp:dns"]);
 }
+
+/// What the first fragment lacks is in the others: without defragmentation the same error in it is
+/// no malformed packet (4.2.2, 4.4.19 and 4.6.10).
+#[test]
+fn a_length_past_the_end_of_an_error_in_a_first_fragment_is_unreassembled() {
+    let mut quote = ip(1, 2, 17, false, &udp(33434, 12, &[1, 2, 3, 4]));
+    quote.resize(144, 0);
+    let mut icmp = vec![11, 0, 0, 0, 0, 40, 0, 0];
+    icmp.extend(&quote);
+    let v4 = ip(3, 1, 1, true, &icmp);
+    for (compat, want) in [
+        (Compat::V42, "ip:icmp:data:_ws.unreassembled"),
+        (Compat::V44, "ip:icmp:data:_ws.unreassembled"),
+        (Compat::V46, "ip:icmp:_ws.unreassembled"),
+    ] {
+        assert_eq!(chains_with(compat, true, &[whole(v4.clone())]), [want]);
+    }
+    let mut v6 = vec![0x60, 0, 0, 0, 0, 160, 44, 64];
+    v6.extend([0x20, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]);
+    v6.extend([0x20, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2]);
+    v6.extend([58, 0, 0, 1, 0, 0, 0, 9, 1, 0, 0, 0, 40, 0, 0, 0]);
+    v6.extend(&quote);
+    let frame = Frame {
+        number: 1,
+        ts_sec: 1,
+        ts_nsec: 0,
+        linktype: 229,
+        orig_len: u32::try_from(v6.len()).expect("small"),
+        data: &v6,
+    };
+    // Statistics count such a fragment as data; without them it is dissected.
+    let mut fields = oxishark_core::Fields::default();
+    oxishark_core::dissect::dissect_into(&frame, Compat::V46, &mut fields, false);
+    assert_eq!(fields.chain().last(), Some(&"_ws.unreassembled"));
+}
