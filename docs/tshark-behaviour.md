@@ -2729,6 +2729,13 @@ durations of `conv` are `0.0000` and `io,stat` has everything in the first
 interval, though it prints the whole duration. 4.2.2 then starts at the first
 frame that has a time.
 
+Response times are not moved. `icmp.resptime` and `-z icmp,srt` subtract the
+times in the file, and a missing one is 0, which gives `1700000000350` ms
+(`response_times()`, the same releases). The table leaves the minimum at `0.000`
+in frame 0 if every time is 4294967295 ms or more. 4.6 prints the field with the
+fewest digits, and with an exponent when it has six zeros or more behind them:
+`1e+06`, `1.1e+07`, but `1100000`.
+
 On the six timed frames of the classic sample, filtering by
 `frame.number == 1 || frame.time_delta_displayed > 0` displays frames
 1 and 2. Frame 5 at 5 seconds is still compared with frame 2 at

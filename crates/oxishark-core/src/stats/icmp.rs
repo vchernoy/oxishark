@@ -156,8 +156,9 @@ impl Reply {
 }
 
 /// `nanos` as milliseconds the way `tshark` prints a double. Up to 4.4 that is fifteen significant
-/// digits without trailing zeros; 4.6 takes the fewest digits, at least six, that read back as the
-/// same double. Both use an exponent below `1e-4` and once the digits run out (`1e+06`).
+/// digits without trailing zeros; 4.6 takes the fewest digits that read back as the same double. Both
+/// use an exponent below `1e-4` and for many zeros behind the digits, 4.6 for six (`1e+06`, but
+/// `1100000`).
 #[allow(clippy::cast_precision_loss)] // The value is a double on tshark's side too.
 fn milliseconds(nanos: i64, shortest: bool) -> String {
     // Whole seconds and the rest, both truncated toward zero, then summed as doubles.
@@ -167,21 +168,11 @@ fn milliseconds(nanos: i64, shortest: bool) -> String {
     if value == 0.0 {
         return "0".into();
     }
-    if !shortest {
-        return general(value, 15);
-    }
-    (6..17)
-        .map(|digits| general(value, digits))
-        .find(|text| {
-            text.parse::<f64>()
-                .is_ok_and(|back| back.to_bits() == value.to_bits())
-        })
-        .unwrap_or_else(|| general(value, 17))
-}
-
-/// `value` as C's `%.{digits}g` prints it.
-fn general(value: f64, digits: usize) -> String {
-    let text = format!("{:.*e}", digits - 1, value.abs());
+    let text = if shortest {
+        format!("{:e}", value.abs())
+    } else {
+        format!("{:.14e}", value.abs())
+    };
     let (mantissa, exponent) = text.split_once('e').unwrap_or((&text, "0"));
     let exponent: i32 = exponent.parse().unwrap_or(0);
     let mantissa: String = mantissa.chars().filter(char::is_ascii_digit).collect();
@@ -192,7 +183,11 @@ fn general(value: f64, digits: usize) -> String {
         digits_kept
     };
     let sign = if value < 0.0 { "-" } else { "" };
-    let limit = i32::try_from(digits).unwrap_or(i32::MAX);
+    let limit = if shortest {
+        i32::try_from(digits_kept.len() + 5).unwrap_or(i32::MAX)
+    } else {
+        15
+    };
     if exponent < -4 || exponent >= limit {
         let (first, rest) = digits_kept.split_at(1);
         let point = if rest.is_empty() { "" } else { "." };
@@ -342,7 +337,13 @@ impl IcmpSrt {
                 return false;
             }
             let ms = time.saturating_sub(start) as f64 / 1e6;
-            if self.samples.is_empty() || ms < self.min.0 {
+            // (no frame yet; tshark leaves the minimum empty for times of 2^32 - 1 ms and more)
+            let least = if self.min.1 == 0 {
+                f64::from(u32::MAX)
+            } else {
+                self.min.0
+            };
+            if ms < least {
                 self.min = (ms, frame.number);
             }
             if ms > self.max.0 {
@@ -396,7 +397,7 @@ Requests  Replies   Lost      % Loss
 {requests:<10}{replies:<10}{missing:<10}{loss:5.1}%
 
 Minimum   Maximum   Mean      Median    SDeviation     Min Frame Max Frame
-{min:<10.3}{max:<10.3}{mean:<10.3}{median:<10.3}{sd:<15.3}{first:<10}{last:<width$}
+{min:<10.3}{max:<10.3}{mean:<10.3}{median:<10.3}{sd:<10.3}     {first:<10}{last:<width$}
 {rule}
 "
         )
@@ -434,6 +435,9 @@ mod tests {
             (1_841_830_143, "1841.8301430000001"),
             (100_000_000_000, "100000"),
             (1_000_000_000_000, "1e+06"),
+            (1_100_000_000_000, "1100000"),
+            (11_000_000_000_000, "1.1e+07"),
+            (-1_700_000_000_400_000_000, "-1700000000400"),
             (1_500_000_000, "1500"),
             (123_456_789_012, "123456.789012"),
             (2_000_000_000_000_000, "2e+09"),

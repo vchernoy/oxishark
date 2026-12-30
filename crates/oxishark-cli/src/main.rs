@@ -662,13 +662,15 @@ fn feed(
     matched: &mut Vec<bool>,
     max_flows: usize,
 ) -> Result<(), &'static str> {
-    let moved = clock.frame(fr, timed);
-    let fr = moved.as_ref().unwrap_or(fr);
+    let own = fr;
+    let moved = clock.frame(own, timed);
+    let fr = moved.as_ref().unwrap_or(own);
     for (stat, fs) in tables {
         let passes = || filter::passes(fr, fs.first().and_then(Option::as_ref), dissected, o);
         match stat {
             Stat::Icmp(s) => {
-                if !s.add_filtered(fr, dissected, max_flows, passes()) {
+                // (a response time is the difference of the times in the file)
+                if !s.add_filtered(own, dissected, max_flows, passes()) {
                     return Err("ICMP response statistics limit exceeded");
                 }
             }

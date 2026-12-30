@@ -255,7 +255,7 @@ impl StatRun {
             }
             Stat::Problems(p) => p.count(fr, &fields, pass),
             Stat::More(more) => {
-                if let Err(e) = more.count(counted, &fields, pass) {
+                if let Err(e) = more.count((fr, counted), &fields, pass) {
                     self.error = Some(e);
                 }
             }
@@ -691,25 +691,39 @@ mod tests {
         assert_eq!(s.stats_skip(10), 0);
     }
 
-    /// Ethernet frames of 14 bytes in a pcapng file: `times` are microseconds after a start,
-    /// `None` is a Simple Packet Block.
+    /// Ethernet frames of 14 bytes in a pcapng file, see [`timed_frames`].
     fn timed(times: &[Option<u64>]) -> Vec<u8> {
+        let frame = [2, 0, 0, 0, 3, 0, 0, 0, 4, 0, 0, 0, 5, 0];
+        timed_frames(&times.iter().map(|t| (*t, &frame[..])).collect::<Vec<_>>())
+    }
+
+    /// Frames in a pcapng file: the times are microseconds after a start, `None` is a Simple
+    /// Packet Block.
+    fn timed_frames(frames: &[(Option<u64>, &[u8])]) -> Vec<u8> {
         let block = |kind: u32, body: &[u32]| {
             let len = body.len() as u32 * 4 + 12;
             [&[kind, len], body, &[len]].concat()
         };
         let mut words = block(0x0A0D_0D0A, &[0x1A2B_3C4D, 1, u32::MAX, u32::MAX]);
         words.extend(block(1, &[1, 0]));
-        let data = [2, 3, 4, 5];
-        for time in times {
-            words.extend(match time {
+        for (time, frame) in frames {
+            let len = frame.len() as u32;
+            let mut data = frame.to_vec();
+            data.resize(frame.len().next_multiple_of(4), 0);
+            let data = data
+                .chunks(4)
+                .map(|w| u32::from_le_bytes([w[0], w[1], w[2], w[3]]));
+            let (kind, head) = match time {
                 Some(us) => {
                     let us = 1_700_000_000_000_000 + us;
-                    let head = [0, (us >> 32) as u32, us as u32, 14, 14];
-                    block(6, &[&head[..], &data].concat())
+                    (6, vec![0, (us >> 32) as u32, us as u32, len, len])
                 }
-                None => block(3, &[&[14][..], &data].concat()),
-            });
+                None => (3, vec![len]),
+            };
+            words.extend(block(
+                kind,
+                &head.into_iter().chain(data).collect::<Vec<_>>(),
+            ));
         }
         words.into_iter().flat_map(u32::to_le_bytes).collect()
     }
@@ -738,6 +752,27 @@ mod tests {
                 assert!(io.contains(intervals), "{io}");
             }
         }
+    }
+
+    #[test]
+    fn a_response_time_is_that_of_the_file() {
+        let echo = |kind: u8, sum: [u8; 2]| {
+            let mut frame = vec![0; 12];
+            frame.extend([8, 0, 0x45, 0, 0, 28, 0, 0, 0, 0, 64, 1, 0, 0]);
+            frame.extend([
+                10, 0, 0, 1, 10, 0, 0, 1, kind, 0, sum[0], sum[1], 0, 7, 0, 1,
+            ]);
+            frame
+        };
+        let frames = [echo(0, [0xff, 0xf7]), echo(8, [0xf7, 0xf7])];
+        let bytes = timed_frames(&[
+            (None, &frames[0]),
+            (Some(250_000), &frames[1]),
+            (Some(350_000), &frames[0]),
+        ]);
+        let mut session = Session::from_bytes(&bytes).unwrap_or_else(|_| unreachable!());
+        let text = memory(&mut session, "icmp,srt", "", 1);
+        assert!(text.contains("100.000   100.000   100.000"), "{text}");
     }
 
     #[test]

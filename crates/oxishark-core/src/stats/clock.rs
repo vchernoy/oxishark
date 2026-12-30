@@ -12,6 +12,9 @@ const START: u64 = 1 << 33;
 /// tshark 4.4 and later count every frame at the start; before, the capture starts with the first
 /// frame that has a time.
 ///
+/// Not for response times: tshark takes them from the times in the file, and one that is missing
+/// is 0.
+///
 /// Observed with tshark 4.2.2, 4.4.19, 4.6.4 and 4.6.10, see `docs/tshark-behaviour.md`.
 #[derive(Debug, Default)]
 pub struct StatClock {
