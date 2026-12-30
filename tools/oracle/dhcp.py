@@ -1,4 +1,4 @@
-"""Compare DHCP fields over UDP at each header cut."""
+"""Compare DHCP over UDP: fields at each header cut, options, and which messages are short."""
 
 import struct
 import subprocess
@@ -293,6 +293,46 @@ def malformed_options(env):
     print("DHCP malformed options: exact hierarchy and both filter selections", flush=True)
 
 
+def cut_messages(env):
+    """Messages that end on the wire or in the capture: marks, hierarchy and fields (#1349)."""
+    options = bytes.fromhex("35010137030103060c046e616d65350103")
+    messages = [
+        message(options + b"\xff" + bytes(50)),
+        message(options, op=2, sname=b"server", file=b"boot"),
+        message(options + b"\x0f\x20abc", op=2),  # a name that ends behind the message
+        message(options + b"\xff", hw_len=0),
+        message(options + b"\xff", hw_len=17),
+        message(options + b"\xff", hw_len=16, op=2),
+        # Without the cookie the options start behind 64 bytes.
+        message(bytes(60) + options + b"\xff\0\0", cookie=False),
+        message(bytes(60) + options, op=2, cookie=False),
+    ]
+    edges = (3, 4, 8, 12, 28, 34, 44, 45, 108, 109, 236, 240, 243, 250, 260, 300, 303)
+    data = bytearray(struct.pack("<IHH4I", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
+    count = 0
+    for body in messages:
+        near = {edge + step for edge in edges for step in (-1, 0, 1)} | {0, 1, len(body)}
+        lengths = sorted(n for n in near if n <= len(body))
+        for wire in lengths:
+            for cut in lengths:
+                if cut <= wire:
+                    data.extend(packet(count % 2 == 1, 67, 68, body[:wire], cut))
+                    count += 1
+    names = ("dhcp.type", "dhcp.id", "dhcp.option.type", "dhcp.option.dhcp", "dhcp.option.hostname")
+    for what in (
+        ["-Tfields", "-eframe.number", "-Y_ws.short"],
+        ["-Tfields", "-eframe.number", "-Y_ws.malformed"],
+        ["-Tfields", "-eframe.number", *["-e" + name for name in names]],
+        ["-q", "-zio,phs"],
+    ):
+        args = ["-nr", "-", *what]
+        want = subprocess.check_output(["tshark", *args], input=data, env=env)
+        got = subprocess.check_output([CLI, *args], input=data, env=env)
+        if want != got or not want:
+            raise SystemExit(f"cut DHCP messages differ on {env['OXISHARK_COMPAT']}: {what}")
+    print(f"DHCP: {count} cut messages on {env['OXISHARK_COMPAT']}", flush=True)
+
+
 def client_identifiers():
     """Option 61 bodies and hardware address shapes (#554)."""
     data = bytearray()
@@ -337,6 +377,7 @@ def check():
     controls(env, request)
     options_check(env)
     malformed_options(env)
+    cut_messages(env)
     for v6 in (False, True):
         for src, dst in [
             (68, 67),

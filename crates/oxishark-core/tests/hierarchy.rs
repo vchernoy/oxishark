@@ -238,6 +238,71 @@ fn a_cut_payload_is_short_when_its_protocol_reads_all_of_it() {
     }
 }
 
+/// (#1349; `cut_messages()` in `tools/oracle/dhcp.py`)
+#[test]
+fn a_dhcp_message_is_short_where_the_capture_ends() {
+    let message = |op: u8, cookie: &[u8], tail: &[u8]| {
+        let mut message = vec![op, 1, 6, 0, 1, 2, 3, 4];
+        message.resize(236, 0);
+        [&message, cookie, tail].concat()
+    };
+    let chain = |message: &[u8], cut: usize| {
+        let length = u16::try_from(message.len() + 8).unwrap();
+        let packet = ip(1, 2, 17, false, &udp(67, length, message));
+        let end = packet.len() - message.len() + cut;
+        chains(&[(packet, end)]).remove(0)
+    };
+    let cookie = [99, 130, 83, 99];
+    let options = [53, 1, 1, 12, 2, b'a', b'b', 255, 0, 0];
+    let (short, malformed) = ("ip:udp:dhcp:_ws.short", "ip:udp:dhcp:_ws.malformed");
+    let reply = message(2, &cookie, &options);
+    for (cut, want) in [
+        (0, "ip:udp:_ws.short"),
+        (2, "ip:udp:_ws.short"),
+        (3, short),
+        (150, short),
+        (235, short),
+        // The vendor area has 64 bytes, unless the cookie is there.
+        (236, malformed),
+        (239, malformed),
+        (240, short),
+        (249, short),
+        (250, "ip:udp:dhcp"),
+    ] {
+        assert_eq!(chain(&reply, cut), want, "{cut}");
+    }
+    // A request is named once its hardware address is there.
+    let request = message(1, &cookie, &options);
+    assert_eq!(chain(&request, 33), "ip:udp:_ws.short");
+    assert_eq!(chain(&request, 34), short);
+    // Shorter on the wire.
+    for (length, want) in [
+        (33, "ip:udp:_ws.malformed"),
+        (34, malformed),
+        (239, malformed),
+        (240, "ip:udp:dhcp"),
+        (241, malformed),
+        (243, "ip:udp:dhcp"),
+        (246, malformed),
+        (247, "ip:udp:dhcp"),
+    ] {
+        assert_eq!(chain(&request[..length], length), want, "{length}");
+    }
+    // Without the cookie the options start at byte 300.
+    let bootp = message(2, &[0; 64], &options);
+    for (cut, want) in [
+        (238, short),
+        (299, short),
+        (309, short),
+        (310, "ip:udp:dhcp"),
+    ] {
+        assert_eq!(chain(&bootp, cut), want, "{cut}");
+    }
+    assert_eq!(chain(&bootp[..299], 299), malformed);
+    assert_eq!(chain(&bootp[..300], 300), "ip:udp:dhcp");
+    assert_eq!(chain(&bootp[..301], 301), malformed);
+}
+
 #[test]
 fn a_header_is_short_or_malformed_where_the_read_that_fails_ends() {
     let segment = tcp((40100, 5001), 1, 0, 100, &[]);
