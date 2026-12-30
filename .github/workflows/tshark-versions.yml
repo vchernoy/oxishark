@@ -35,6 +35,7 @@ jobs:
           path: target/tshark-versions
           key: tshark-versions-${{ hashFiles('tools/oracle/fetch_tshark.py') }}
       - run: make corpus
+        if: inputs.report != 'matrix'
       - run: make oracle-matrix
         if: inputs.report == 'both' || inputs.report == 'matrix'
       - run: make oracle-versions
@@ -64,4 +65,5 @@ jobs:
             docs/compatibility.md
             docs/tshark-versions.md
             target/oracle/matrix.json
+            target/oracle/matrix-corpus.json
             target/oracle/versions.json
