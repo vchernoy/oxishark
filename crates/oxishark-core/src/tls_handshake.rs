@@ -315,7 +315,7 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
         Bounds(width, min, max): Bounds,
     ) -> Read<Vector> {
         if end.saturating_sub(at) < width {
-            self.node("tls.malformed.buffer_too_small");
+            self.too_small();
             return Ok(None);
         }
         let len = match width {
@@ -329,17 +329,23 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
             self.node("tls.malformed.vector_length");
         }
         if len > end - start {
-            self.node("tls.malformed.buffer_too_small");
+            self.too_small();
             return Ok(None);
         }
         Ok(Some((start, start + len)))
+    }
+
+    /// The expert item for a vector that does not fit.
+    fn too_small(&mut self) {
+        self.out.malformed();
+        self.node("tls.malformed.buffer_too_small");
     }
 
     /// The end of a structure: bytes left over, or read behind its end, add an expert item.
     fn finish(&mut self, at: usize, end: usize) {
         match at.cmp(&end) {
             std::cmp::Ordering::Less => self.node("tls.malformed.trailing_data"),
-            std::cmp::Ordering::Greater => self.node("tls.malformed.buffer_too_small"),
+            std::cmp::Ordering::Greater => self.too_small(),
             std::cmp::Ordering::Equal => {}
         }
     }
@@ -347,7 +353,16 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
     /// The body of a handshake message of a type tshark knows, from `at` to `end`.
     pub(crate) fn message(&mut self, ty: u8, at: usize, end: usize) -> Read<()> {
         match ty {
-            1 => self.client_hello(at, end),
+            1 => {
+                // (4.6.10 does not read past the end of this message, earlier releases do)
+                let all = self.d;
+                if self.compat == Compat::V46 {
+                    self.d = all.get(..end).unwrap_or(all);
+                }
+                let read = self.client_hello(at, end);
+                self.d = all;
+                read
+            }
             2 => self.server_hello(at, end),
             4 => self.new_session_ticket(at, end),
             6 => self.old_hello_retry(at, end),
@@ -408,7 +423,10 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
         let seen = end.min(self.d.len());
         let body = self.d.get(start..seen).unwrap_or_default();
         let v13 = chosen_version(body).unwrap_or(version) == 0x0304;
-        self.st.set_version(v13, version);
+        // (a message that ends right behind its version does not settle one)
+        if start + 2 < end {
+            self.st.set_version(v13, version);
+        }
         self.random(start + 2, v13)?;
         let retry = v13 && self.d.get(start + 2..start + 34) == Some(&HELLO_RETRY[..]);
         let at = self.session_id(start + 34)?;
@@ -828,6 +846,15 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
         Ok(at + len)
     }
 
+    /// Where some lists end: up to 4.6.9 with the extension, whatever the length of the list says.
+    fn list_end(&self, stop: usize, extension: usize) -> usize {
+        if self.compat == Compat::V46 {
+            stop
+        } else {
+            extension
+        }
+    }
+
     /// RFC 8446 `supported_groups`.
     fn supported_groups(&mut self, at: usize, end: usize) -> Read<usize> {
         let len = "tls.handshake.extensions_supported_groups_length";
@@ -835,12 +862,12 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
             return Ok(end);
         };
         self.node("tls.handshake.extensions_supported_groups");
-        let groups = self.numbers(at, end);
+        let last = self.list_end(stop, end);
+        let groups = self.numbers(at, last);
         if let Some(h) = &mut self.hello {
             h.groups.push(groups);
         }
-        // (up to the end of the extension, whatever the length of the list says)
-        while at + 2 <= end {
+        while at + 2 <= last {
             self.put_hex16("tls.handshake.extensions_supported_group", at)?;
             at += 2;
         }
@@ -889,7 +916,8 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
             self.signature_scheme(at)?;
             at += 2;
         }
-        Ok(at)
+        self.finish(at, stop);
+        Ok(stop)
     }
 
     /// RFC 9345: the credential of a server or client.
@@ -1106,6 +1134,7 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
     /// only the selected group in a `HelloRetryRequest`.
     fn key_share(&mut self, at: usize, end: usize, msg: In) -> Read<usize> {
         match msg {
+            In::ClientHello | In::ServerHello if at >= end => Ok(end),
             In::ClientHello => {
                 let len = "tls.handshake.extensions_key_share_client_length";
                 let Some((mut at, stop)) = self.vector(len, at, end, Bounds(2, 0, 0xffff))? else {
@@ -1167,7 +1196,8 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
             return Ok(end);
         };
         self.node("tls.handshake.extensions_ech_outer_extensions");
-        while at + 2 <= end {
+        let last = self.list_end(stop, end);
+        while at + 2 <= last {
             self.put_u16("tls.handshake.extension.type", at)?;
             at += 2;
         }
@@ -1325,7 +1355,10 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
     fn certificates(&mut self, start: usize, end: usize) -> Read<()> {
         let v13 = self.st.is_v13();
         let at = if v13 {
-            self.request_context(start, end)?
+            match self.request_context(start, end)? {
+                Some(at) => at,
+                None => return Ok(()),
+            }
         } else {
             start
         };
@@ -1408,21 +1441,22 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
         }
     }
 
-    fn request_context(&mut self, at: usize, end: usize) -> Read<usize> {
+    fn request_context(&mut self, at: usize, end: usize) -> Read<Option<usize>> {
         let len = "tls.handshake.certificate_request_context_length";
         let Some((s, e)) = self.vector(len, at, end, Bounds(1, 0, 0xff))? else {
-            return Ok(end);
+            return Ok(None);
         };
         if e > s {
             self.put_bytes("tls.handshake.certificate_request_context", s, e - s)?;
         }
-        Ok(e)
+        Ok(Some(e))
     }
 
     fn certificate_request(&mut self, start: usize, end: usize) -> Read<()> {
         if self.st.is_v13() {
-            let at = self.request_context(start, end)?;
-            self.extension_list(at, end, In::CertRequest)?;
+            if let Some(at) = self.request_context(start, end)? {
+                self.extension_list(at, end, In::CertRequest)?;
+            }
             return Ok(());
         }
         let len = "tls.handshake.cert_types_count";
@@ -1506,7 +1540,7 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
     }
 
     /// RFC 8422: a named curve and the server's point.
-    fn ecdhe_params(&mut self, at: usize) -> Read<Option<usize>> {
+    fn ecdhe_params(&mut self, at: usize, end: usize) -> Read<Option<usize>> {
         let ty = self.u8(at)?;
         self.out
             .put("tls.handshake.server_curve_type", || format!("0x{ty:02x}"));
@@ -1514,6 +1548,10 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
             return Ok(None);
         }
         self.put_hex16("tls.handshake.server_named_curve", at + 1)?;
+        // (from there on the reads go by the lengths alone, past the end of the message too)
+        if at + 3 >= end {
+            return Ok(None);
+        }
         let names = (
             "tls.handshake.server_point_len",
             "tls.handshake.server_point",
@@ -1562,7 +1600,7 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
         }
         match kind {
             Kex::Ecdhe => {
-                if let Some(at) = self.ecdhe_params(start)?.filter(|&at| at < end) {
+                if let Some(at) = self.ecdhe_params(start, end)? {
                     self.signature(at, end)?;
                 }
             }
@@ -1587,7 +1625,7 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
             }
             Kex::PskEcdhe if !old => {
                 if let Some(at) = self.psk_hint(start, end)? {
-                    self.ecdhe_params(at)?;
+                    self.ecdhe_params(at, end)?;
                 }
             }
             _ => {}
@@ -1655,7 +1693,11 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
         let len = usize::from(self.put_u16("tls.handshake.cert_url.url_hash_len", start + 1)?);
         let mut at = start + 3;
         let stop = at + len;
-        while at < stop {
+        // (up to 4.6.9 the length counts entries and not bytes)
+        let entries = self.compat != Compat::V46;
+        let mut read = 0;
+        while if entries { read < len } else { at < stop } {
+            read += 1;
             let n = usize::from(self.u16(at)?);
             self.node("tls.handshake.cert_url.url_hash");
             self.put_u16("tls.handshake.cert_url.url_len", at)?;

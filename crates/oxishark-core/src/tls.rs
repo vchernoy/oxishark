@@ -99,6 +99,12 @@ impl State {
             .sum()
     }
 
+    /// Whether a side has begun a message.
+    fn waits(&self, side: usize) -> bool {
+        let held = self.fragments.as_ref().and_then(|sides| sides.get(side));
+        held.is_some_and(|held| !held.data.is_empty())
+    }
+
     /// Takes out the message a side has begun.
     fn begun(&mut self, side: usize) -> Option<Fragments> {
         let held = self.fragments.as_mut()?.get_mut(side)?;
@@ -237,6 +243,17 @@ impl Sink<'_> {
         }
     }
 
+    /// Notes an expert item of the group "malformed": `_ws.malformed` then matches the frame.
+    pub(crate) fn malformed(&mut self) {
+        match self {
+            Self::Frame(f) => f.tls_malformed(),
+            Self::List(list, _) if list.last().is_none_or(|(name, _)| *name != MALFORMED) => {
+                list.push((MALFORMED, String::new()));
+            }
+            Self::List(..) | Self::Nothing => {}
+        }
+    }
+
     /// Whether a field of a certificate is asked for: only then are certificates read.
     pub(crate) fn wants_certificates(&self) -> bool {
         match self {
@@ -339,6 +356,9 @@ pub(crate) fn complete_end(d: &[u8], settled: bool) -> (usize, bool) {
 /// [`FieldPlan::certificates_later`]): they are read from its value.
 pub(crate) const LATER: &str = "tls.handshake.certificate later";
 
+/// Stands in a note for an expert item of the group "malformed" (see [`Sink::malformed`]).
+const MALFORMED: &str = "(tls.malformed)";
+
 /// The fields of a note, packed: one byte string holds, for each field, the index of its name
 /// (one byte, `0xff` and four more bytes for a rare index above 254), the length of its value (a LEB128
 /// number) and the value. A field takes two bytes and its value, so that a hostile list of
@@ -427,7 +447,9 @@ impl Packed {
 pub(crate) fn add_fields(f: &mut Fields, pairs: &Packed) {
     let mut before = "";
     for (name, value) in pairs.iter() {
-        if name != LATER {
+        if name == MALFORMED {
+            f.tls_malformed();
+        } else if name != LATER {
             if f.wants_field(name) {
                 f.0.push((name, value.to_string()));
             }
@@ -479,15 +501,16 @@ pub(crate) fn version_name(version: u16) -> &'static str {
     }
 }
 
-/// Dissects the records of one segment that had `wire` bytes before the capture cut it. Returns
-/// whether the capture ends before a byte that tshark reads: nothing more of the segment is shown.
+/// Dissects the records of one segment that had `wire` bytes before the capture cut it. Returns the
+/// exception that ends the segment, as [`Fields::exception`] takes it: `true` when the capture ends
+/// before a byte that tshark reads, `false` when the segment does.
 pub(crate) fn dissect(
     d: &[u8],
     wire: usize,
     st: &mut State,
     from: Origin,
     out: &mut Sink<'_>,
-) -> bool {
+) -> Option<bool> {
     stream(st, out);
     st.over = d.len();
     if st.server_version != 0 || st.v13 {
@@ -504,7 +527,7 @@ pub(crate) fn dissect(
         st.name(if whole { be16(d, 1).unwrap_or(0) } else { 0 })
             .to_owned()
     });
-    d.len() < wire && matches!(stop, Some(Stop::Capture))
+    stop.map(|stop| d.len() < wire && matches!(stop, Stop::Capture))
 }
 
 /// Why nothing more of a segment is shown.
@@ -604,11 +627,14 @@ fn records(
         );
         out.put("tls.record.version", || format!("0x{version:04x}"));
         out.put("tls.record.length", || len.to_string());
-        if len == 0 && matches!(ty, 20 | 21) || len > 0x4800 {
+        st.strange |= len == 0;
+        // (an empty record is fine when something follows it in the segment)
+        let nothing = len == 0 && end == wire;
+        if len == 0 && (20..=22).contains(&ty) && !nothing || len > 0x4800 {
             out.put("tls.record.length.invalid", || "1".to_string());
         }
-        st.strange |= len == 0;
         match ty {
+            _ if nothing => return Err(Stop::Message),
             23 if body.len() < len => return Err(Stop::Capture),
             20 if body.is_empty() && len > 0 => return Err(Stop::Capture),
             20 => {
@@ -686,14 +712,12 @@ fn heartbeat(d: &[u8], at: usize, end: usize, out: &mut Sink<'_>) -> Result<(), 
         return Err(Cut);
     }
     out.put("tls.heartbeat_message", || "1".to_string());
-    if end > d.len() {
-        be16(d, at + 1).ok_or(Cut)?;
-    }
+    // (read before any of them is shown, whatever the type is)
+    let length = usize::from(be16(d, at + 1).ok_or(Cut)?);
     let Some(ty) = first.filter(|t| matches!(t, 1 | 2)) else {
         return Ok(());
     };
     out.put("tls.heartbeat_message.type", || ty.to_string());
-    let length = usize::from(be16(d, at + 1).ok_or(Cut)?);
     out.put("tls.heartbeat_message.payload_length", || {
         length.to_string()
     });
@@ -705,6 +729,7 @@ fn heartbeat(d: &[u8], at: usize, end: usize, out: &mut Sink<'_>) -> Result<(), 
         let padding = d.get(split..end).ok_or(Cut)?;
         out.put("tls.heartbeat_message.padding", || bytes(padding));
     } else {
+        out.malformed();
         out.put("tls.heartbeat_message.payload_length.invalid", || {
             "1".to_string()
         });
@@ -761,7 +786,11 @@ fn handshake(
     from: Origin,
     out: &mut Sink<'_>,
 ) -> Result<(), Stop> {
+    let node = |out: &mut Sink<'_>| out.put("tls.handshake", || "1".to_string());
+    let side = st.side(from.dir, from.server);
     if at >= end {
+        // (an empty piece of a message counts as one)
+        st.waits(side).then(|| node(out));
         return Ok(());
     }
     let record = d.get(at..end.min(d.len())).unwrap_or_default();
@@ -769,9 +798,7 @@ fn handshake(
     if record.is_empty() {
         return Err(Stop::Capture);
     }
-    let node = |out: &mut Sink<'_>| out.put("tls.handshake", || "1".to_string());
     let mut first = true;
-    let side = st.side(from.dir, from.server);
     // (of two cut pieces the second is read as the start of a message)
     let begun = st.begun(side).filter(|held| !(cut && held.cut));
     // Five bytes tell whether a record of 16 bytes and more is encrypted.
@@ -1244,16 +1271,18 @@ mod tests {
 
     #[test]
     fn a_field_behind_the_data_ends_the_segment() {
-        // The heartbeat mode lies behind the extension: tshark reads the next record's first byte.
+        // The heartbeat mode lies behind the extension: tshark reads the next record's first byte
+        // (4.6.10 does not).
         let mut d = hello_with(15, &[]);
-        let v = run(&d, true, &mut State::default(), 0);
+        let state = || State::on_port(0, Compat::V46Early);
+        let v = run(&d, true, &mut state(), 0);
         assert_eq!(
             get(&v, "tls.handshake.extension.heartbeat.mode"),
             [] as [&str; 0]
         );
         assert_eq!(get(&v, "tls.handshake.ja3"), [] as [&str; 0]);
         d.extend(record(21, &[2, 40]));
-        let v = run(&d, true, &mut State::default(), 0);
+        let v = run(&d, true, &mut state(), 0);
         assert_eq!(get(&v, "tls.handshake.extension.heartbeat.mode"), ["21"]);
         assert_eq!(get(&v, "tls.malformed.buffer_too_small"), ["1"]);
         assert_eq!(get(&v, "tls.alert_message.desc"), ["40"]);

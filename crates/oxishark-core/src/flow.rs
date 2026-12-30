@@ -1052,18 +1052,7 @@ impl Annotation {
         }
         f.0.splice(at..at, out.drain(..));
         Wanted::keep(out);
-        if let Some(t) = self
-            .tls
-            .as_ref()
-            .filter(|_| !self.drop_payload || show_flagged)
-        {
-            let mut i = 0;
-            f.0.retain(|(name, _)| {
-                i += 1;
-                i <= at || !crate::tls::is_field(name)
-            });
-            crate::tls::add_fields(f, t);
-        }
+        self.apply_tls(f, at, tunnel, show_flagged);
         if let Some(r) = reasm.filter(|r| !self.drop_payload || r.show_flagged) {
             add_wanted(f, &r.http);
         }
@@ -1077,6 +1066,26 @@ impl Annotation {
             if let Some(dns) = reasm.and_then(|r| r.dns.as_ref()) {
                 add_wanted(f, dns);
             }
+        }
+    }
+
+    /// Puts the TLS fields of the conversation in place of the ones that the segment alone has, which
+    /// begin at `at`.
+    fn apply_tls(&self, f: &mut Fields, at: usize, tunnel: bool, show_flagged: bool) {
+        if self.drop_payload || tunnel || self.tls.is_some() {
+            f.forget_tls_malformed();
+        }
+        if let Some(t) = self
+            .tls
+            .as_ref()
+            .filter(|_| !self.drop_payload || show_flagged)
+        {
+            let mut i = 0;
+            f.0.retain(|(name, _)| {
+                i += 1;
+                i <= at || !crate::tls::is_field(name)
+            });
+            crate::tls::add_fields(f, t);
         }
     }
 
@@ -1101,6 +1110,9 @@ impl Annotation {
             if self.loose == Loose::Probe {
                 f.proto("data");
             }
+        } else if self.tls.is_some() && f.11.ends_with(&["tls", "_ws.malformed"]) {
+            // The exception of the segment alone, where the conversation has none.
+            f.11.pop();
         }
         if self.marks.has(SegmentMarks::TLS_DATA) && !self.drop_payload {
             if let Some(last) = f.11.iter_mut().skip(chain_at).rfind(|p| **p == "data") {
@@ -2777,8 +2789,15 @@ impl Conv {
             frame,
         };
         let wire = if cut { wire } else { data.len() };
-        if crate::tls::dissect(data, wire, state, from, &mut sink) {
-            note.chain.push("_ws.short");
+        match crate::tls::dissect(data, wire, state, from, &mut sink) {
+            Some(true) => note.chain.push("_ws.short"),
+            Some(false) => {
+                if note.chain.is_empty() {
+                    note.chain.push("tls");
+                }
+                note.chain.push("_ws.malformed");
+            }
+            None => {}
         }
         let settled = state.settled();
         if desegment && !matches!(mark, Mark::Flagged { .. }) {
