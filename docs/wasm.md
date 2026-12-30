@@ -172,7 +172,7 @@ crates/oxishark-wasm   cdylib: `Session` (push a capture in chunks, set a displa
                        parse_capture(bytes) -> JSON (whole table at once; used by check.mjs)
 web/                   index.html, app.js (virtual table, filter box, list of stored captures), legend.mjs and legend-ui.mjs (row-color legend chips), rules.mjs and rules-ui.mjs (user coloring rules), worker.js (reads the file, spools it to OPFS, scans with the filter, serves rows), store.js (stored captures in OPFS: manifest, forget, purge, eviction)
 web/examples/          sixteen built-in examples: small.pcap, reassembly.pcap, retransmission.pcap, nxdomain.pcap, arp.pcap, icmp.pcap, ndp.pcap, dhcp.pcap, fragments.pcap, portscan.pcap, teardown.pcap, vlan.pcap, httppipe.pcap, tls.pcap, varied.pcap, bad.pcap (in git)
-tools/wasm/            build.sh, check.mjs (Node), hostile.mjs (Node, memory of a hostile TLS capture), browser.mjs (Chromium), measure.mjs (sizes and timings), serve.mjs (static server), stamp.py (deploy)
+tools/wasm/            build.sh, check.mjs (Node), hostile.mjs (Node, memory of a hostile TLS capture), browser.mjs (Chromium), webkit.mjs (WebKit), together.mjs (runs their independent checks at the same time), measure.mjs (sizes and timings), serve.mjs (static server), stamp.py (deploy)
 ```
 
 - The web build enables the optional `compression` feature of `oxishark-core` for

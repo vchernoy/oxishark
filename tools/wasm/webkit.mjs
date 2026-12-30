@@ -25,6 +25,7 @@ import { checkExercises } from "./exercise-ui.mjs";
 import { checkColumns, checkSummary } from "./columns.mjs";
 import { checkRowLabels } from "./row-labels.mjs";
 import { checkRules } from "./rules.mjs";
+import { together } from "./together.mjs";
 
 const root = resolve(fileURLToPath(import.meta.url), "../../..");
 const { webkit } = createRequire(import.meta.url)("playwright");
@@ -195,30 +196,38 @@ async function standalone() {
 }
 const profile = mkdtempSync(join(tmpdir(), "oxishark-webkit-"));
 try {
-  await checkSummary(browser, base);
-  await checkRowLabels(browser, base, root);
-  await checkExercises(browser, base, root);
-  await checkScope(browser, base);
-  await checkMobile(browser, base);
-  await checkInputRouting(browser, base, root);
-  await standalone();
   const probe = await browser.newContext(); // does this WebKit give an ephemeral context OPFS at all?
   const pp = await probe.newPage();
   await pp.goto(base);
   const opfs = await pp.evaluate(() => navigator.storage.getDirectory().then(() => true, () => false));
   await probe.close();
   console.log(`[webkit] OPFS in an ephemeral context: ${opfs ? "available" : "refused (the IndexedDB fallback is exercised)"}`);
-  const eph = await browser.newContext({ viewport: { width: 1280, height: 700 } });
-  await keepFlow(eph, base, "ephemeral", opfs ? "opfs" : "memory");
-  await saveFlow(eph, base, "ephemeral/save");
-  await eph.close();
-  const persistent = await webkit.launchPersistentContext(profile, { viewport: { width: 1280, height: 700 } });
-  await keepFlow(persistent, base, "persistent", null);
-  await saveFlow(persistent, base, "persistent/save");
-  await persistent.close();
-  const broken = await browser.newContext({ viewport: { width: 1280, height: 700 } });
-  await visibleFailure(broken, base);
-  await broken.close();
+  await together([
+    async () => {
+      const eph = await browser.newContext({ viewport: { width: 1280, height: 700 } });
+      await keepFlow(eph, base, "ephemeral", opfs ? "opfs" : "memory");
+      await saveFlow(eph, base, "ephemeral/save");
+      await eph.close();
+    },
+    async () => {
+      const persistent = await webkit.launchPersistentContext(profile, { viewport: { width: 1280, height: 700 } });
+      await keepFlow(persistent, base, "persistent", null);
+      await saveFlow(persistent, base, "persistent/save");
+      await persistent.close();
+    },
+    async () => {
+      const broken = await browser.newContext({ viewport: { width: 1280, height: 700 } });
+      await visibleFailure(broken, base);
+      await broken.close();
+    },
+    () => checkSummary(browser, base),
+    () => checkRowLabels(browser, base, root),
+    () => checkExercises(browser, base, root),
+    () => checkScope(browser, base),
+    () => checkMobile(browser, base),
+    () => checkInputRouting(browser, base, root),
+    standalone,
+  ]);
 } finally {
   await browser.close();
   server.close();
