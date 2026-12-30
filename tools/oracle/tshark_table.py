@@ -119,14 +119,15 @@ def run(pcap, protocols=None, extra_opts=None):
         r = subprocess.run(cmd, stdin=capture, capture_output=True, text=True, check=False)
     if r.returncode != 0:
         sys.exit(f"tshark failed ({r.returncode}):\n{r.stderr}")
-    if doubles_backslashes():
-        r.stdout = unescape(r.stdout)
+    escaped = doubles_backslashes()
     lines = r.stdout.split("\n")[:-1]  # not splitlines(): U+2028 and friends may sit in a name
     header = lines[0].split("\t")
     assert header == cols, (header, cols)
     rows = []
     for ln in lines[1:]:
         vals = ln.split("\t")
+        if escaped and "\\" in ln:  # (a value may hold an escaped tab)
+            vals = [unescape(v) for v in vals]
         vals += [""] * (len(cols) - len(vals))
         row = dict(zip(cols, vals, strict=False))
         rows.append(row)

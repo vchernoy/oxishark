@@ -265,6 +265,22 @@ Rules found by cross-checking (all in `crates/oxishark-core/src/dissect.rs` with
     or `Transfer-Encoding` after it counts for the body (#759; 4.2.2, 47 payloads to port 80 and UDP 1900, reassembly off and
     on). A continuation line with no colon ends the headers like any line with no colon. A request or response line in the
     middle of the headers starts a new message. A line without a colon ends the headers, and the body starts with that line itself.
+  - Headers shown as text (#1241): `User-Agent`, `Content-Type`, `Server`, `Referer`, `Cookie`, `Set-Cookie` and `Location` give
+    `http.user_agent`, `http.content_type`, `http.server`, `http.referer`, `http.cookie`, `http.set_cookie` and `http.location`,
+    in requests and responses alike and in the order of the headers. Every repeated header is a value of its own
+    (4.2.2, 4.4.19 and 4.6.10, reassembly off and on; `text_headers` in `tools/corpus/gen_http_header.py`):
+    - blanks and tabs in front of the value are dropped, those behind it stay; a header with nothing or only blanks behind the
+      colon is there with an empty value. No limit on the length was seen (values of 20000 bytes);
+    - the text of a continuation line is not part of the value. The `Content-Type` of a part of a multipart body is no
+      `http.content_type`;
+    - a header cut by the end of the segment shows what is there with reassembly off (`Server:` an empty value, `Server`
+      nothing). With reassembly on all of them are on the segment that completes the message;
+    - known gap: a `Cookie` whose text, counted with three bytes for every byte >= 0x80, runs past the end of the data is an
+      exception in tshark. `http.cookie` itself is shown and the headers behind it are not; oxishark shows them;
+    - known gap, for `http.host` too: a line with no colon ends the headers, `Content-Length` counts from that line, and header
+      lines behind these bytes are a message of their own (`Content-Length: 5`, `zzz`, `Host: two`). With reassembly on and the last
+      body bytes in a later segment tshark shows that message as well, oxishark only the first one;
+    - `http.cookie_pair` is not implemented.
   - A message with no request/response line: the first line must be a header (`name:` made of letters, digits and
     `!#$%&*+-.\^_`|~`, non-empty), then the headers are read, and the body is the entire remainder. One empty line (CRLF)
     before the message is skipped, two are not. Only CRLF: a segment, a UDP datagram or the rest of a segment behind a

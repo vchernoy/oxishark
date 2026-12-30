@@ -397,8 +397,15 @@
 *|F|Request Version|http.request.version|FT_STRING|http||0x0|HTTP Request HTTP-Version
 4.0|F|Status Code|http.response.code|FT_UINT16|http|BASE_DEC|0x0|HTTP Response Status Code
 4.2,4.4,4.6|F|Status Code|http.response.code|FT_UINT24|http|BASE_DEC|0x0|HTTP Response Status Code
+*|F|Content-Type|http.content_type|FT_STRING|http||0x0|HTTP Content-Type header
 *|F|Content length|http.content_length|FT_UINT64|http|BASE_DEC|0x0|
+*|F|User-Agent|http.user_agent|FT_STRING|http||0x0|HTTP User-Agent header
 *|F|Host|http.host|FT_STRING|http||0x0|HTTP Host
+*|F|Cookie|http.cookie|FT_STRING|http||0x0|HTTP Cookie
+*|F|Referer|http.referer|FT_STRING|http||0x0|HTTP Referer
+*|F|Server|http.server|FT_STRING|http||0x0|HTTP Server
+*|F|Location|http.location|FT_STRING|http||0x0|HTTP Location
+*|F|Set-Cookie|http.set_cookie|FT_STRING|http||0x0|HTTP Set Cookie
 *|P|Internet Control Message Protocol|icmp
 *|F|Type|icmp.type|FT_UINT8|icmp|BASE_DEC|0x0|
 *|F|Code|icmp.code|FT_UINT8|icmp|BASE_DEC|0x0|

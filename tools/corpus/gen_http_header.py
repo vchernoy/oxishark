@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Seeded captures for HTTP responses read with TCP reassembly (#556, #557):
+"""Seeded captures for HTTP headers and for responses read with TCP reassembly (#556, #557, #1241):
 
 - a response with no length whose FIN is in the segment that completes the headers, that holds the
   last bytes, or that is the only one; header lines ending in a bare LF next to CRLF ones;
@@ -7,7 +7,9 @@
   several segments, requests and responses, also in the middle of a message in the making;
 - chunked bodies far bigger than anything the dissector holds (`Transfer-Encoding:  chunked` with
   two spaces, repeated `Connection` headers), cut into segments anywhere, followed by a second
-  message in the last segment; among them single chunks of more than 256 KiB (#810).
+  message in the last segment; among them single chunks of more than 256 KiB (#810);
+- the headers shown as text (`User-Agent`, `Cookie`...): blanks, control and other bytes in values,
+  empty, long and repeated ones, continuation lines, cuts inside a header, several messages.
 Every stream has its own port pair.
 Usage: gen_http_header.py <outdir> <seed>
 """
@@ -46,6 +48,53 @@ def fin_cases():
         out[f"{name}_three_segments"] = [s(H1), s(rest), s(BODY, "FPA")]
         out[f"{name}_three_fin_after"] = [s(H1), s(rest), s(BODY), ("s", "fin")]
         out[f"{name}_head_cut_in_line"] = [s(H1[:30]), s(H1[30:] + rest + BODY, "FPA")]
+    return out
+
+
+TEXT_HEADERS = [
+    b"User-Agent",
+    b"Content-Type",
+    b"Server",
+    b"Referer",
+    b"Cookie",
+    b"Set-Cookie",
+    b"Location",
+]
+
+
+def text_headers():
+    """The headers shown as text, in a request and in a response."""
+    out = {}
+    starts = {"c": b"GET /a HTTP/1.1\r\nHost: h\r\n", "s": b"HTTP/1.1 200 OK\r\n"}
+    # A cookie with bytes above 0x7f near the end of the data is an exception in tshark, so
+    # more follows.
+    pad = b"X-Pad: " + b"p" * 100 + b"\r\nContent-Length: 0\r\n\r\n"
+    values = {
+        "plain": b" a=b; c",
+        "no_blank": b"v",
+        "blanks": b"\t \tv \t ",
+        "tab_inside": b" a\tb",
+        "empty": b"",
+        "only_blanks": b" \t ",
+        "controls": b" a\x01\x08\x0b\x0c\x1b\x7fz",
+        "nul": b" ab\0cd",
+        "not_ascii": b" caf\xc3\xa9 \xff",
+        "punctuation": b" a\"b\\c\\t|<&>,'",
+        "long": b" " + b"x=" * 1500,
+    }
+    for side, start in starts.items():
+        for name, value in values.items():
+            for case in (bytes, bytes.lower, bytes.upper):
+                lines = b"".join(case(h) + b":" + value + b"\r\n" for h in TEXT_HEADERS)
+                out[f"{side}_{name}_{case.__name__}"] = [(side, "d", start + lines + pad)]
+        lines = b"".join(h + b": 1\n" + h + b" : 2\r" + h + b": 3\r\n" for h in TEXT_HEADERS)
+        out[f"{side}_repeated"] = [(side, "d", start + lines + pad + start + lines + pad)]
+        lines = b"".join(h + b": 1\r\n\tb: 2\r\n " + h + b": 3\r\n" for h in TEXT_HEADERS)
+        out[f"{side}_continued"] = [(side, "d", start + lines + pad)]
+        lines = b"".join(h + b": v\r\n" for h in TEXT_HEADERS)
+        for at in range(len(start), len(start + lines) + 1):
+            data = start + lines + pad
+            out[f"{side}_cut_{at}"] = [(side, "d", data[:at]), (side, "d", data[at:] + data)]
     return out
 
 
@@ -166,7 +215,7 @@ def flow(w, n, steps, t, rnd):
 def generate(outdir, seed):
     os.makedirs(outdir, exist_ok=True)
     rnd = random.Random(seed * 7919 + 556)
-    cases = {**fin_cases(), **retransmissions(), **chunked(rnd)}
+    cases = {**fin_cases(), **retransmissions(), **chunked(rnd), **text_headers()}
     w = PcapWriter(f"{outdir}/http_header_seed{seed}.pcap", linktype=1)
     t = 1_700_000_000.0
     for n, steps in enumerate(cases.values()):

@@ -610,20 +610,26 @@ fn shown(b: &[u8]) -> (String, Option<String>) {
             _ => out.push(char::from(c)),
         }
     }
-    let raw = escaped.then(|| {
-        b.iter()
-            .copied()
-            .take_while(|&c| c != 0)
-            .map(|c| {
+    (out, escaped.then(|| plain(b)))
+}
+
+/// The text of an ASCII string: up to a NUL, with U+FFFD for each byte above 0x7f. Control
+/// characters stay as they are: what writes the value escapes them, as each release does.
+fn plain(b: &[u8]) -> String {
+    let b = b.split(|&c| c == 0).next().unwrap_or_default();
+    match std::str::from_utf8(b) {
+        Ok(text) if text.is_ascii() => text.to_owned(),
+        _ => b
+            .iter()
+            .map(|&c| {
                 if c.is_ascii() {
                     char::from(c)
                 } else {
                     char::REPLACEMENT_CHARACTER
                 }
             })
-            .collect()
-    });
-    (out, raw)
+            .collect(),
+    }
 }
 
 /// A message the dissector read in a frame, in the order of the frame, for the conversation's
@@ -1112,6 +1118,10 @@ fn headers(
             .take_while(|&&c| c == b' ' || c == b'\t')
             .count();
         let value = value.get(lead..).unwrap_or(&[]);
+        if let Some(field) = text_field(name) {
+            f.7.found = true;
+            f.set_text(field, || plain(value));
+        }
         if name.eq_ignore_ascii_case(b"host") {
             ascii(f, "http.host", value);
         } else if name.eq_ignore_ascii_case(b"content-length") {
@@ -1153,6 +1163,21 @@ fn headers(
             }
         }
     }
+}
+
+/// The field that shows the value of a header as [`plain`] text.
+fn text_field(name: &[u8]) -> Option<&'static str> {
+    const FIELDS: [(&[u8], &str); 7] = [
+        (b"user-agent", "http.user_agent"),
+        (b"content-type", "http.content_type"),
+        (b"server", "http.server"),
+        (b"referer", "http.referer"),
+        (b"cookie", "http.cookie"),
+        (b"set-cookie", "http.set_cookie"),
+        (b"location", "http.location"),
+    ];
+    let field = FIELDS.iter().find(|(n, _)| name.eq_ignore_ascii_case(n));
+    field.map(|&(_, field)| field)
 }
 
 /// Whether the header carries a token of NTLM or Kerberos.

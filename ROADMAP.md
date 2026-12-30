@@ -50,7 +50,7 @@ offline use and incomplete input.
   Since release 0.0.3: record contents including DNSSEC and SVCB/HTTPS ([#674](../../issues/674)), EDNS
   options ([#675](../../issues/675)) and request/response matching ([#677](../../issues/677)).
 - **HTTP/1.x** within a single segment (`http.request`, `http.response`, `http.request.method/uri/version`, `http.response.code`, `http.host`,
-  `http.content_length`): several messages in a segment, chunked, guessing on any port. 100% on the HTTP segments of
+  `http.content_length`, and `http.user_agent/content_type/server/referer/cookie/set_cookie/location`): several messages in a segment, chunked, guessing on any port. 100% on the HTTP segments of
   `corpus/generated` (on 4.2.2 and 4.6.10).
 - **Protocol detection** ([#32](../../issues/32)): which application protocol takes a TCP or UDP payload (port ownership,
   heuristics, bound conversations), including HART-IP on 5094, AllJoyn on 9955 and the payload-dependent ports 500 and 199.
