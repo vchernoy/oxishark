@@ -210,6 +210,72 @@ class OpenVpnSnapshotBoundary(unittest.TestCase):
                 self.assertTrue(all(message in failure for failure in failures))
 
 
+class OpenVpnShortCompleteBoundary(unittest.TestCase):
+    def test_exact_measured_scope(self):
+        cases = list(openvpn_evidence.short_complete_cases())
+        self.assertEqual(
+            [(name, count, len(scope), malformed) for name, _, count, scope, malformed in cases],
+            [
+                ("artificial", 80, 10, set(range(19, 38, 2))),
+                ("control layout", 127, 14, set()),
+                ("layout selector", 104, 16, {79, 81, 88, 90, 99, 103}),
+                ("layout holdout", 288, 8, {273, 281}),
+            ],
+        )
+        for _, _, _, scope, malformed in cases:
+            self.assertLessEqual(malformed, scope)
+
+    def check(self, variant=None, version="4.6.4"):
+        by_data = {
+            data: (name, scope, malformed)
+            for name, data, _, scope, malformed in openvpn_evidence.short_complete_cases()
+        }
+
+        def select(cmd, *, input, env):
+            name, scope, malformed = by_data[input]
+            expr = cmd[cmd.index("-Y") + 1]
+            frames = set(malformed if expr == "_ws.malformed" else ())
+            if name == "layout holdout":
+                if cmd[0] == "tshark" and variant == "reference" and expr == "_ws.malformed":
+                    frames.remove(273)
+                if cmd[0] != "tshark":
+                    if variant == "missing" and expr == "_ws.malformed":
+                        frames.remove(281)
+                    elif variant == "wrong_class" and expr == "_ws.short":
+                        frames.add(281)
+                    elif variant == "extra" and expr == "_ws.malformed":
+                        frames.add(275)
+                # A full-length case is outside this gate.
+                frames.add(91)
+            return b"".join(b"%d\n" % frame for frame in sorted(frames))
+
+        with (
+            patch.object(filters, "FAILURES", []) as failures,
+            patch.object(filters, "our_env", return_value={"OXISHARK_COMPAT": version}),
+            patch.object(filters.subprocess, "check_output", side_effect=select) as run,
+            patch("builtins.print"),
+        ):
+            filters.openvpn_short_complete_boundary()
+            return failures, run.call_count
+
+    def test_exact_short_complete_gate(self):
+        self.assertEqual(self.check(), ([], 24))
+        self.assertEqual(self.check(version="4.2.2"), ([], 0))
+
+    def test_missing_false_positive_or_wrong_class_fails(self):
+        for condition, message, nfail in (
+            ("missing", "missing [281]", 2),
+            ("wrong_class", "extra [281]", 2),
+            ("extra", "extra [275]", 2),
+            ("reference", "missing [273]", 1),
+        ):
+            with self.subTest(condition=condition):
+                failures, calls = self.check(variant=condition)
+                self.assertEqual(calls, 24)
+                self.assertEqual(len(failures), nfail)
+                self.assertTrue(all(message in failure for failure in failures))
+
+
 class OpenVpnSessionBoundary(unittest.TestCase):
     def check(self, missing=False, version="4.6.4"):
         data, rows = openvpn_evidence.boundary_capture()
