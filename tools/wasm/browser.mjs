@@ -33,6 +33,9 @@ import { checkSave, checkSaveCancel, checkSaveStorage } from "./save.mjs";
 import { checkComposition, checkContrast, checkLegend, chipFiltersMatchColors } from "./legend.mjs";
 import { checkScheme } from "./scheme.mjs";
 import { checkExercises } from "./exercise-ui.mjs";
+import "./overview-check.mjs";
+import "./overview-wasm-check.mjs";
+import { checkOverview } from "./overview-ui.mjs";
 import { checkColumns, checkSummary } from "./columns.mjs";
 import { checkRowLabels } from "./row-labels.mjs";
 import { checkRules, checkRulesBig } from "./rules.mjs";
@@ -1083,6 +1086,7 @@ try {
   if (examples) await checkSummary(browser, `http://127.0.0.1:${server.address().port}/`);
   if (examples) await checkRowLabels(browser, `http://127.0.0.1:${server.address().port}/`, root);
   if (examples) await checkExercises(browser, `http://127.0.0.1:${server.address().port}/`, root);
+  if (examples) await checkOverview(browser, `http://127.0.0.1:${server.address().port}/`, root);
   if (examples) await checkScope(browser, `http://127.0.0.1:${server.address().port}/`);
   if (examples) await checkMobile(browser, `http://127.0.0.1:${server.address().port}/`);
   await checkStorage(browser, `http://127.0.0.1:${server.address().port}/`, join(root, "web/examples/varied.pcap"));
