@@ -99,9 +99,17 @@ is checked around hashing and again after the last measurement. A changed
 or unavailable executable leaves the report incomplete, even if every
 output row is byte-identical. The incremental report retains raw timings
 and per-query output checks for diagnostics, but only a complete report
-with verified executable identity publishes decoded throughput. These
-checks detect ordinary file drift, not hostile swap-and-restore races
-or changes to dynamically loaded dependencies. Each process is bounded to
+with verified executable and capture input identities publishes decoded
+throughput. Each actual input file is checked against its generated hash
+and size before its first paired query: raw PCAP against the known decoded
+identity and gzip against its encoded identity. After the final summary
+consumer, the raw and gzip identities for that fixture are checked again,
+including the selected file entry and target metadata. This prevents
+publishing a run against a changed capture even when its selected rows
+are unchanged. Identity checks are outside the timed queries and their elapsed time is
+recorded separately; a complete report requires every fixture's `input_identity_status` to be `verified`.
+These checks detect ordinary file drift, not hostile swap-and-restore
+races or changes to dynamically loaded dependencies. Each process is bounded to
 6 GiB virtual address space, 512 MiB per output file and 30 minutes by
 default (5 minutes in the weekly run, 90 seconds for each smoke operation);
 a killed process may lack an RSS value, explicitly null and never treated

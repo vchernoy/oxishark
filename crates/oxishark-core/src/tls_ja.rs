@@ -133,7 +133,7 @@ pub(crate) fn fingerprints(h: &Hello, server: bool, level: u8) -> Vec<(&'static 
         .versions
         .iter()
         .copied()
-        .filter(|&v| !grease(v))
+        .filter(|&v| v != 0 && !grease(v))
         .max()
         .unwrap_or(h.version);
     let ver = match top {
@@ -142,7 +142,12 @@ pub(crate) fn fingerprints(h: &Hello, server: bool, level: u8) -> Vec<(&'static 
         0x0302 => "11",
         0x0301 => "10",
         0x0300 => "s3",
-        0x0200 => "s2",
+        // (SSL 2 and what would be SSL 1)
+        0x0002 => "s2",
+        0x0100 => "s1",
+        0xfeff if level > 1 => "d1",
+        0xfefd if level > 1 => "d2",
+        0xfefc if level > 1 => "d3",
         _ => "00",
     };
     let alpn = alpn_code(h.alpn.as_deref());

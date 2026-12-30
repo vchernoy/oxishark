@@ -61,6 +61,8 @@ Then ask, for example: "What happened in scan.pcap? Which ports are open, and wh
 | `--max-mib <MiB>` | the same as a size, after decompression, 65536 unless given |
 | `call <tool> <json>` | answers one call and exits: `oxishark-mcp --root web/examples call summary '{"capture": "portscan.pcap"}'` |
 
+[More options](#how-captures-are-read) say how the packets are decoded, for example when NTP runs on another port.
+
 **Tested with** Claude Code 2.1.358 (connecting), and with calls of all tools from the official clients for Python (`mcp` 2.4.1) and TypeScript
 (`@modelcontextprotocol/client` 2.6.0), in the protocol versions 2026-07-28 and 2025-11-25, on Linux.
 Connecting from Claude Code was also checked on Windows. Claude Desktop has not been tried.
@@ -70,7 +72,7 @@ Connecting from Claude Code was also checked on Windows. Claude Desktop has not 
 | Tool | Answers |
 |---|---|
 | `list_captures` | which captures there are: pcap, pcapng and snoop, also compressed with gzip, zstd or LZ4 |
-| `summary` | packets, times, protocols, rows in each log, the 10 connections with the most bytes, TCP problems, and alerts of the [built-in rules](oxiwatch.md#built-in-rules-the-web-pages-alerts-tab) |
+| `summary` | packets, times, protocols, rows in each log, the 10 connections with the most bytes, TCP problems, and alerts of the [built-in rules](oxiwatch.md#built-in-rules-the-web-pages-alerts-tab) and your own |
 | `log` | rows of `conn`, `dns`, `http`, `ssl`, `x509`, `files`, `ssh`, `ftp`, `dhcp` and `ntp`, with the columns of [Zeek](https://docs.zeek.org/en/current/logs/index.html) |
 | `packets` | one row per packet that a display filter selects, with the fields asked for |
 | `packet` | all fields of one packet |
@@ -84,7 +86,33 @@ Connecting from Claude Code was also checked on Windows. Claude Desktop has not 
 - `packet_filter`, a column of `conn` and on request of every log with a `uid`, is the filter that gives the packets of the row.
 
 The values are those of `oxiwatch --json` and `oxishark -T fields`, compared on the captures of this repository in CI. A frame has the fields of the
-default profile (tshark 4.6), with TCP reassembly and IP defragmentation on.
+default profile (tshark 4.6), with TCP reassembly and IP defragmentation on. The next section tells how to change that.
+
+## How captures are read
+
+These options are set once, by the person who connects the server. They hold for every call, and the model cannot change them.
+
+| Option | |
+|---|---|
+| `-d udp.port==<port>,<protocol>` | decodes a UDP port as `dns`, `mdns`, `llmnr`, `dhcp`, `ntp`, `ssdp` or `vxlan` (the inner Ethernet header), or not at all (`data`). A range of ports is `5000-5010` |
+| `-o <name>:<TRUE\|FALSE>` | sets a preference, all of which are on: `ip.defragment`, `ipv6.defragment`, `tcp.desegment_tcp_streams`, `tcp.analyze_sequence_numbers`, `tcp.relative_sequence_numbers` |
+| `--compat <release>` | gives the fields as tshark `4.0`, `4.2`, `4.4` or `4.6` does, also with a patch version (`4.6.4`). 4.6 is the default |
+| `--rules <file>` | adds the [alert rules](oxiwatch.md#rule-file-format) of a file to the built-in ones |
+
+```bash
+claude mcp add captures -- oxishark-mcp --root ~/captures -d udp.port==1123,ntp --rules ~/my.rules
+```
+
+- `-d` and `-o` are the options of tshark and `oxishark`, with the same values and the same messages, and can be copied from a command line. Each can be given more than once;
+  for the same port or name the last one wins. As in tshark, any value other than `TRUE` switches a preference off. The server has none of tshark's other options.
+- **They and `--compat` change** `packets`, `packet`, and the protocols and TCP problems in `summary`. **They do not change** the logs, the connections and the alerts, which follow
+  Zeek and not tshark: `-d udp.port==1123,ntp` gives NTP fields, but no row in the log `ntp`.
+- An option can leave a part of `summary` empty: with `-o tcp.analyze_sequence_numbers:FALSE` there are no TCP problems. So `summary` lists the options of this kind in `options`,
+  if there are any.
+- `--rules` can be given more than once and changes only the alerts in `summary`. The files are read once, at the start; a mistake in one of them ends the server with a message.
+  A rule with the name of a built-in one takes its place, for example to set another threshold.
+- The server does not read the variable `OXISHARK_COMPAT` of `oxishark`. A variable is inherited without being seen, and the same client would get other answers when it is started from
+  another place.
 
 ## Answers
 
@@ -124,15 +152,17 @@ One capture is read at a time; other calls wait, and a client can cancel them. A
   characters and invisible ones (`\u{1b}`, `\u{202e}`). A plain sentence still reaches the model. So do not give the same agent tools that can do harm without your consent.
 - **Only the folder:** paths have no `..`, are checked again after links are followed, and only regular files are opened. For anything else the message is the same, whether the file exists or
   not. Somebody who can change the folder while a call runs can still get past the check.
+- **`--rules` names files outside the folder.** Only the person who starts the server can do that. The client sees the name and the texts (`msg`, `sub`) of a rule in its alerts, never the path.
 - **No writing, no network, no live capture, no contents of streams.** There is no tool for them. Single fields can hold a few bytes of contents, cut as above.
 - **Damaged and hostile files** end with a message or an incomplete answer, also compressed ones that would grow without end. The limit on memory is exact only on Linux:
   elsewhere a file with millions of messages in few connections can still take a lot of it.
 
 ## For developers
 
-The crate is `crates/oxishark-mcp`: `tools/` answers, `answer.rs` keeps the size, `files.rs` the folder, `pass.rs` the time, `rpc.rs` speaks the protocol (written from the
+The crate is `crates/oxishark-mcp`: `tools/` answers, `answer.rs` keeps the size, `files.rs` the folder, `settings.rs` how captures are read, `pass.rs` the time, `rpc.rs` speaks the protocol (written from the
 specification, without an SDK; `serde_json` is its only dependency from outside). It answers clients since version 2026-07-28, which name the version in each request, and those from
-2024-11-05 on, which begin with `initialize`. The design is in [#782](https://github.com/vchernoy/oxishark/issues/782).
+2024-11-05 on, which begin with `initialize`. The design is in [#782](https://github.com/vchernoy/oxishark/issues/782), and which options of
+`oxishark` the server takes, and why not the others, in [#1310](https://github.com/vchernoy/oxishark/issues/1310).
 
 `python3 tools/agents/check.py` puts [15 questions with known answers](https://github.com/vchernoy/oxishark/blob/main/tools/agents/questions.json) to the server, and
-`tools/agents/packets.py` compares its cells with the command line.
+`tools/agents/packets.py` compares its cells with the command line, also under these options.

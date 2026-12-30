@@ -201,8 +201,37 @@ class LargeGzipTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "executable unavailable"):
             bench.pin_executables({"oxishark": str(link)})
 
+    def test_capture_input_identity_before_and_after_use(self):
+        archive = self.root / "smoke.pcap.gz"
+        raw = archive.with_suffix("")
+        fixture = bench.generate(archive, "smoke")
+        raw.write_bytes(gzip.decompress(archive.read_bytes()))
+        initial = {path: bench.capture_identity(path, fixture) for path in (raw, archive)}
+        bench.verify_capture_inputs(initial, fixture)
+
+        # An identical replacement still changes the file used during the run.
+        replacement = self.root / "replacement.pcap"
+        replacement.write_bytes(raw.read_bytes())
+        replacement.replace(raw)
+        with self.assertRaisesRegex(RuntimeError, "capture input identity changed"):
+            bench.verify_capture_inputs(initial, fixture)
+
+        # Changed raw data and a different encoded file are both rejected
+        # before any query, even if selected packet fields would be identical.
+        raw_data = bytearray(raw.read_bytes())
+        raw_data[24 + 16 + 1514 - 1] ^= 1
+        raw.write_bytes(raw_data)
+        with self.assertRaisesRegex(RuntimeError, "identity changed from generated fixture"):
+            bench.capture_identity(raw, fixture)
+        archive.write_bytes(gzip.compress(raw_data, mtime=0))
+        with self.assertRaisesRegex(RuntimeError, "identity changed from generated fixture"):
+            bench.capture_identity(archive, fixture)
+        archive.unlink()
+        with self.assertRaisesRegex(RuntimeError, "identity unavailable"):
+            bench.capture_identity(archive, fixture)
+
     @unittest.skipUnless(sys.platform == "linux", "compressed harness is Linux-only")
-    def test_report_executable_identity_with_real_subprocesses(self):
+    def test_report_identity_with_real_subprocesses(self):
         # Controlled synthetic executables and a measurement stand-in, not
         # OxiShark/TShark results or real GNU time/RSS evidence.
         time_bin = self.executable(
@@ -219,12 +248,20 @@ else:
         )
         tool = r"""import gzip, json, pathlib, sys
 args = sys.argv[1:]
+def change_payload(path):
+    encoded = path.suffix == ".gz"
+    data = bytearray(gzip.decompress(path.read_bytes()) if encoded else path.read_bytes())
+    data[24 + 16 + 1514 - 1] ^= 1  # first UDP payload, no UDP checksum in fixture
+    path.write_bytes(gzip.compress(data, mtime=0) if encoded else data)
 if args == ["--version"]:
     print(BANNER)
 elif args == ["-G", "fields"]:
     for field in ("frame.number", "frame.len", "ip.proto", "tcp.stream"):
         print(f"F\tlabel\t{field}\tFT_UINT32\t{field.split('.')[0]}")
 elif args[0] == "summary":
+    path = pathlib.Path(args[1])
+    if CHANGE_INPUT == "summary-gzip" and path.name == "smoke.pcap.gz":
+        change_payload(path)
     with gzip.open(args[1], "rb") as stream:
         count = (len(stream.read()) - 24) // 1530
     print(json.dumps({
@@ -241,6 +278,11 @@ else:
         with pathlib.Path(__file__).open("a") as stream:
             stream.write("\n# changed after initial hash\n")
     path = pathlib.Path(args[args.index("-r") + 1])
+    if "tcp.stream" not in args and (
+        (CHANGE_INPUT == "raw" and path.name == "smoke.pcap") or
+        (CHANGE_INPUT == "gzip" and path.name == "smoke.pcap.gz")
+    ):
+        change_payload(path)
     data = gzip.decompress(path.read_bytes()) if path.suffix == ".gz" else path.read_bytes()
     count = (len(data) - 24) // 1530
     for frame in range(1, count + 1):
@@ -249,7 +291,7 @@ else:
             cells.append("" if frame % 2 else str(((frame - 1) // 2) % 64))
         print("\t".join(cells))
 """
-        for changed in (None, "oxishark", "tshark"):
+        for changed in (None, "oxishark", "tshark", "raw", "gzip", "summary-gzip"):
             with self.subTest(changed=changed):
                 paths = {}
                 for name, banner in (
@@ -258,7 +300,8 @@ else:
                 ):
                     paths[name] = self.executable(
                         self.root / name,
-                        f"BANNER = {banner!r}\nMUTATE = {changed == name!r}\n" + tool,
+                        f"BANNER = {banner!r}\nMUTATE = {changed == name!r}\n"
+                        f"CHANGE_INPUT = {changed if name == 'oxishark' else None!r}\n" + tool,
                     )
                 hashes = {
                     name: hashlib.sha256(path.read_bytes()).hexdigest()
@@ -291,7 +334,7 @@ else:
                 )
                 report = json.loads((out / "report.json").read_text())
                 if changed:
-                    self.assertNotEqual(proc.returncode, 0, "changed executable was accepted")
+                    self.assertNotEqual(proc.returncode, 0, "changed identity was accepted")
                     self.assertEqual(report["status"], "incomplete")
                 else:
                     self.assertEqual(proc.returncode, 0, proc.stderr)
@@ -303,14 +346,35 @@ else:
                         for name, path in paths.items()
                     },
                 )
-                self.assertEqual(len(report["measurements"]), 12)
+                capture_changed = changed in ("raw", "gzip", "summary-gzip")
+                self.assertEqual(len(report["measurements"]), 4 if capture_changed else 12)
                 self.assertTrue(all(entry["passed"] for entry in report["measurements"]))
                 rates = [
                     run["decoded_MB_per_second"]
                     for entry in report["measurements"]
                     for run in entry["runs"].values()
                 ]
-                if changed:
+                if capture_changed:
+                    self.assertIn("capture input identity changed", report["error"])
+                    self.assertEqual(report["fixtures"][0]["input_identity_status"], "unverified")
+                    self.assertEqual(report["executable_identity_status"], "unverified")
+                    self.assertEqual(rates, [None] * 8)
+                    fixture = report["fixtures"][0]
+                    path = out / ("smoke.pcap" if changed == "raw" else "smoke.pcap.gz")
+                    data = (
+                        path.read_bytes()
+                        if changed == "raw"
+                        else gzip.decompress(path.read_bytes())
+                    )
+                    self.assertEqual(len(data), fixture["decoded_bytes"])
+                    self.assertNotEqual(hashlib.sha256(data).hexdigest(), fixture["decoded_sha256"])
+                elif changed:
+                    self.assertTrue(
+                        all(
+                            fixture["input_identity_status"] == "verified"
+                            for fixture in report["fixtures"]
+                        )
+                    )
                     self.assertIn(f"{changed}: executable identity changed", report["error"])
                     self.assertEqual(report["executable_identity_status"], "unverified")
                     self.assertEqual(rates, [None] * 24)
@@ -319,6 +383,12 @@ else:
                         hashes[changed],
                     )
                 else:
+                    self.assertTrue(
+                        all(
+                            fixture["input_identity_status"] == "verified"
+                            for fixture in report["fixtures"]
+                        )
+                    )
                     self.assertEqual(report["executable_identity_status"], "verified")
                     self.assertTrue(all(rate > 0 for rate in rates))
                     for entry in report["measurements"]:

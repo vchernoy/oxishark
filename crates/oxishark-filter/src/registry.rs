@@ -4044,9 +4044,34 @@ static FIELDS: &[FieldDef] = &[
         source: Source::Direct("icmp.mpls.ttl"),
     },
     FieldDef {
+        name: "icmp.mpls.s",
+        ty: FieldType::Bool,
+        source: Source::Direct("icmp.mpls.s"),
+    },
+    FieldDef {
         name: "icmp.int_info.role",
         ty: FieldType::Uint(8),
         source: Source::Direct("icmp.int_info.role"),
+    },
+    FieldDef {
+        name: "icmp.int_info.ifindex",
+        ty: FieldType::Bool,
+        source: Source::Direct("icmp.int_info.ifindex"),
+    },
+    FieldDef {
+        name: "icmp.int_info.ipaddr",
+        ty: FieldType::Bool,
+        source: Source::Direct("icmp.int_info.ipaddr"),
+    },
+    FieldDef {
+        name: "icmp.int_info.name_present",
+        ty: FieldType::Bool,
+        source: Source::Direct("icmp.int_info.name_present"),
+    },
+    FieldDef {
+        name: "icmp.int_info.mtu_present",
+        ty: FieldType::Bool,
+        source: Source::Direct("icmp.int_info.mtu_present"),
     },
     FieldDef {
         name: "icmp.int_info.reserved",
@@ -4214,6 +4239,11 @@ static FIELDS: &[FieldDef] = &[
         source: Source::Direct("icmpv6.nd.ra.flag.p"),
     },
     FieldDef {
+        name: "icmpv6.nd.ra.flag.s",
+        ty: FieldType::Bool,
+        source: Source::Direct("icmpv6.nd.ra.flag.s"),
+    },
+    FieldDef {
         name: "icmpv6.nd.ra.flag.rsv",
         ty: FieldType::Uint(8),
         source: Source::Direct("icmpv6.nd.ra.flag.rsv"),
@@ -4312,6 +4342,11 @@ static FIELDS: &[FieldDef] = &[
         name: "icmpv6.opt.prefix.flag.r",
         ty: FieldType::Bool,
         source: Source::Direct("icmpv6.opt.prefix.flag.r"),
+    },
+    FieldDef {
+        name: "icmpv6.opt.prefix.flag.p",
+        ty: FieldType::Bool,
+        source: Source::Direct("icmpv6.opt.prefix.flag.p"),
     },
     FieldDef {
         name: "icmpv6.opt.prefix.flag.reserved",
