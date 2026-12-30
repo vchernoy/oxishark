@@ -139,6 +139,8 @@ pub struct FieldPlan(
     Unread,
     /// Keep the texts of the packet list too (see [`Fields::note_line`]).
     bool,
+    /// Keep taps enabled without promoting a narrow statistics plan to all fields.
+    bool,
 );
 
 /// What a [`FieldPlan`] leaves out although it keeps everything else.
@@ -230,7 +232,7 @@ impl FieldPlan {
             NameTable::new(names.chain(internal)),
             NameTable::new(protocols),
         );
-        Self(Some(Arc::new(selection)), Unread::Nothing, false)
+        Self(Some(Arc::new(selection)), Unread::Nothing, false, false)
     }
 
     /// Keeps what either plan keeps.
@@ -297,7 +299,7 @@ impl FieldPlan {
     /// same result.
     #[must_use]
     pub fn certificates_later() -> Self {
-        Self(None, Unread::Later, false)
+        Self(None, Unread::Later, false, false)
     }
 
     /// Whether a field of TLS is kept.
@@ -309,7 +311,7 @@ impl FieldPlan {
     /// [`depends_on_certificates`]), which take longer to read than all the rest of a handshake.
     #[must_use]
     pub fn without_certificates() -> Self {
-        Self(None, Unread::Certificates, false)
+        Self(None, Unread::Certificates, false, false)
     }
 
     /// The plan that keeps every field, those of TLS only when one of `readers` keeps any, and those
@@ -318,7 +320,7 @@ impl FieldPlan {
     #[must_use]
     pub fn all_but_unread(readers: impl IntoIterator<Item = Self>) -> Self {
         let unread = readers.into_iter().map(|plan| plan.unread()).min();
-        Self(None, unread.unwrap_or(Unread::Tls), false)
+        Self(None, unread.unwrap_or(Unread::Tls), false, false)
     }
 
     /// The same plan for a run that prints the packet list ([`crate::info`]).
@@ -335,11 +337,18 @@ impl FieldPlan {
         self.2
     }
 
+    /// Mark the narrow io,phs plan: taps remain enabled, but unused fields are not rendered.
+    #[must_use]
+    pub fn with_narrow_stats(mut self) -> Self {
+        self.3 = true;
+        self
+    }
+
     /// Whether both are the same plan object (or keep everything).
     fn same(&self, other: &Self) -> bool {
         match (&self.0, &other.0) {
-            (None, None) => self.1 == other.1 && self.2 == other.2,
-            (Some(a), Some(b)) => Arc::ptr_eq(a, b) && self.2 == other.2,
+            (None, None) => self.1 == other.1 && self.2 == other.2 && self.3 == other.3,
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b) && self.2 == other.2 && self.3 == other.3,
             _ => false,
         }
     }
@@ -437,8 +446,8 @@ impl FieldPlan {
             matched: None,
         });
         // The plan stays in the buffer from frame to frame.
-        if collect_stats && !self.2 {
-            fields.8 = Self(None, Unread::Nothing, false);
+        if collect_stats && !self.2 && !self.3 {
+            fields.8 = Self(None, Unread::Nothing, false, false);
         } else if !fields.8.same(self) {
             fields.8 = self.clone();
         }
@@ -5463,6 +5472,36 @@ mod reuse_tests {
             dissect_into(&frame, Compat::V46, &mut fields, enabled);
             assert_eq!(fields.5.eth.len(), usize::from(enabled));
         }
+    }
+
+    #[test]
+    fn narrow_stats_plan_keeps_taps_without_rendering_all_fields() {
+        let data = [
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 0x08, 0x00, 0x45, 0, 0, 28, 0, 0, 0, 0, 64, 17,
+            0, 0, 192, 0, 2, 1, 192, 0, 2, 2, 0, 1, 0, 2, 0, 8, 0, 0,
+        ];
+        let frame = Frame {
+            number: 1,
+            ts_sec: 1,
+            ts_nsec: 0,
+            linktype: 1,
+            orig_len: data.len() as u32,
+            data: &data,
+        };
+
+        let narrow = super::FieldPlan::new(std::iter::empty()).with_narrow_stats();
+        let mut fields = Fields::default();
+        narrow.extract_with_flags(&frame, Compat::V46, &mut fields, true, None, 0);
+        assert_eq!(fields.0, []);
+        assert_eq!(fields.chain(), &["eth", "ip", "udp"]);
+        assert_eq!(fields.5.eth.len(), 1);
+        assert_eq!(fields.5.ip.len(), 1);
+        assert_eq!(fields.5.udp.len(), 1);
+
+        let ordinary = super::FieldPlan::new(std::iter::empty());
+        let mut fields = Fields::default();
+        ordinary.extract_with_flags(&frame, Compat::V46, &mut fields, true, None, 0);
+        assert!(fields.0.iter().any(|(name, _)| *name == "udp.srcport"));
     }
 }
 

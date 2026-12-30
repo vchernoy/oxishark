@@ -312,17 +312,14 @@ impl<'f> Dissection<'f> {
                 format.is_some() && o.hex.is_none(),
             )
         });
-        // The taps read fields that no list has, but none of TLS.
-        let tapped = taps.then(|| {
-            let shown =
-                (format.is_some() || !selectors.is_empty()).then(|| field_plan(format, selectors));
-            FieldPlan::all_but_unread(filters.map(filter::plan).chain(shown))
-        });
+        let (phs_plan, tapped) = tapped_plan(o, format, selectors, taps, filters);
         let flow_plan = tapped.clone().unwrap_or_else(|| {
             lazy.as_ref()
                 .map_or_else(|| plan.clone(), filter::Lazy::flow_plan)
         });
-        let plan = tapped.filter(|_| plan.keeps_everything()).unwrap_or(plan);
+        let plan = tapped
+            .filter(|_| plan.keeps_everything() || phs_plan)
+            .unwrap_or(plan);
         let (plan, flow_plan) = if o.text_summary() {
             // Without anything else that reads the packets, only what the lines need is kept.
             let alone = tables.is_empty()
@@ -382,6 +379,39 @@ impl<'f> Dissection<'f> {
         }
         true
     }
+}
+
+fn tapped_plan<'f>(
+    o: &Options,
+    format: Option<&str>,
+    selectors: &[output::Selector<'_>],
+    taps: bool,
+    filters: impl Iterator<Item = &'f oxishark_filter::Filter>,
+) -> (bool, Option<FieldPlan>) {
+    // io,phs reads only protocol chains, taps and SSDP's two HTTP fields (included in every
+    // selective FieldPlan); other taps read fields that no list has, except TLS.
+    let phs_plan = o.phs_only()
+        && !o.reference
+        && format.is_none()
+        && selectors.is_empty()
+        && !o.capture_dns
+        && !o.write_names
+        && !o.text_summary()
+        && !o.ox_log.on();
+    let plan = taps.then(|| {
+        if phs_plan {
+            filters
+                .fold(FieldPlan::new(std::iter::empty()), |acc, f| {
+                    acc.union(&filter::plan(f))
+                })
+                .with_narrow_stats()
+        } else {
+            let shown =
+                (format.is_some() || !selectors.is_empty()).then(|| field_plan(format, selectors));
+            FieldPlan::all_but_unread(filters.map(filter::plan).chain(shown))
+        }
+    });
+    (phs_plan, plan)
 }
 
 fn field_plan(format: Option<&str>, selectors: &[output::Selector<'_>]) -> FieldPlan {
@@ -646,7 +676,7 @@ fn feed(
             }
             Stat::Phs(h) => {
                 if passes() {
-                    h.add_frame(dissected, fr.orig_len, compat());
+                    h.add_frame(dissected, fr.orig_len, dissected.compat());
                 }
             }
             Stat::Io(io, active) => {
