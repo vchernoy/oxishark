@@ -142,7 +142,7 @@ pub struct FieldPlan(
     bool,
     /// Keep taps enabled without promoting a narrow statistics plan to all fields.
     bool,
-    /// Leave out the fields of [`ON_REQUEST`], which nothing reads, although the plan keeps the rest.
+    /// The fields of [`ON_REQUEST`] are left out: nothing reads them.
     bool,
 );
 
@@ -239,12 +239,15 @@ impl FieldPlan {
             NameTable::new(names.chain(internal)),
             NameTable::new(protocols),
         );
+        let asked = ON_REQUEST
+            .iter()
+            .any(|name| selection.keeps(name_hash(name), name));
         Self(
             Some(Arc::new(selection)),
             Unread::Nothing,
             false,
             false,
-            false,
+            !asked,
         )
     }
 
@@ -322,7 +325,7 @@ impl FieldPlan {
 
     /// Whether the plan keeps a field of [`ON_REQUEST`].
     pub(crate) fn wants_on_request(&self) -> bool {
-        !self.4 && ON_REQUEST.iter().any(|name| self.wants(name))
+        !self.4
     }
 
     /// The plan for the summary of a frame. It keeps every field but those of certificates (see
