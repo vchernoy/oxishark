@@ -394,6 +394,30 @@ fn a_segment_of_unknown_length_shows_the_window_as_sent_up_to_4_4() {
     }
 }
 
+/// A SYN without the option turns the scaling off, unless its options throw before the end: a note
+/// about bytes that are not there does so up to 4.4.
+#[test]
+fn a_note_over_missing_options_ends_the_segment_up_to_4_4() {
+    let syn = Seg::new(C, S, 100, 0, SYN, 0).shift(3).bytes();
+    let ack = Seg::new(C, S, 101, 501, ACK, 0).bytes();
+    for options in [[0x47, 69, 1, 1], [0, 1, 1, 1]] {
+        let mut answer = Seg::new(S, C, 500, 101, SYN | ACK, 0);
+        answer.options = options.to_vec();
+        let mut answer = answer.bytes();
+        answer[14 + 20 + 12] = 15 << 4;
+        let frames = [(0, syn.clone()), (1, answer), (2, ack.clone())];
+        for (compat, window) in [
+            (Compat::V42, "8000"),
+            (Compat::V44, "8000"),
+            (Compat::V46, "1000"),
+        ] {
+            let flows = Flows::new(Prefs::default(), Limits::default());
+            let rows = run_frames(flows, compat, &frames, &["tcp.window_size"]);
+            assert_eq!(rows[2], [window], "{options:?} {compat:?}");
+        }
+    }
+}
+
 /// Puts the IPv4 packet of `frame` into an ICMP error from 10.0.0.2 to 10.0.0.1.
 fn quoted(frame: &[u8]) -> Vec<u8> {
     let (ethernet, packet) = frame.split_at(14);
@@ -403,6 +427,27 @@ fn quoted(frame: &[u8]) -> Vec<u8> {
     error.extend([10, 0, 0, 2, 10, 0, 0, 1, 3, 1, 0, 0, 0, 0, 0, 0]);
     error.extend(packet);
     error
+}
+
+#[test]
+fn a_short_option_ends_a_segment_but_not_a_quoted_header() {
+    let names = ["tcp.options.wscale.shift", "tcp.window_size"];
+    for compat in [Compat::V42, Compat::V44, Compat::V46] {
+        for short in [vec![30, 2], vec![5, 3, 0], vec![5, 4, 0, 0]] {
+            let mut first = Seg::new(C, S, 100, 0, ACK, 0);
+            first.options = [short, vec![3, 3, 5, 1, 1, 1]].concat();
+            first.options.truncate(8);
+            let first = first.bytes();
+            let next = Seg::new(C, S, 100, 0, ACK, 0).bytes();
+            for (frame, shift, window) in [(quoted(&first), "5", "32000"), (first, "", "1000")] {
+                let flows = Flows::new(Prefs::default(), Limits::default());
+                let frames = [(0, frame), (1, next.clone())];
+                let rows = run_frames(flows, compat, &frames, &names);
+                assert_eq!(rows[0], [shift, "1000"]);
+                assert_eq!(rows[1], ["", window]);
+            }
+        }
+    }
 }
 
 #[test]

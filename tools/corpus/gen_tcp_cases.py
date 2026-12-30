@@ -1434,6 +1434,16 @@ WINDOW_CASES = [
         _segments((True, "S", _shift(3), 1, _quoted(n)), (True, "A", b"", 1), *_BOTH)
         for n in (16, 24)
     ),
+    # options that throw, but not in a quoted header, and header lengths beyond the segment
+    *(
+        _segments((True, "SA", throws + _shift(3), 1, *shape), *_BOTH)
+        for throws in (THROWS, bytes([5, 3, 0]), bytes([21, 6, 0, 0, 0, 0]))
+        for shape in ([], [_quoted(40)])
+    ),
+    *(
+        _segments((True, "S", _shift(3), 1), (False, "SA", options, 1, _header_length(15)), *_BOTH)
+        for options in (b"\x47\x45", b"\x00\x01", b"\x01\x01", _shift(7) + b"\x47\x45")
+    ),
     # the first fragment of a datagram that ends in another one
     _windows(3, 7, [(True, "A", b"", 1, _first_fragment), *_BOTH]),
     _segments((True, "S", _shift(3), 1, _first_fragment), (True, "A", b"", 1), *_BOTH),

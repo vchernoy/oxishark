@@ -4882,6 +4882,9 @@ fn tcp_options(d: &[u8], hl: usize, f: &mut Fields) -> OptionWalk {
     let mut sack = Sack::default();
     let declared = hl - 20;
     let mut eol = false;
+    // A note over bytes that are not there throws up to 4.4.
+    let notes_throw = f.compat().dissects_like_42();
+    let quoted = f.2.as_deref().is_some_and(|sg| sg.in_error);
     // Reading a byte that the header declares but the capture does not hold throws.
     while pos < declared {
         let Some(&kind) = opts.get(pos) else {
@@ -4890,7 +4893,7 @@ fn tcp_options(d: &[u8], hl: usize, f: &mut Fields) -> OptionWalk {
         if eol && kind != 0 {
             // "Non-zero header padding" is noted over the whole rest of the options: a capture
             // that ends before them throws.
-            if opts.len() < declared {
+            if notes_throw && opts.len() < declared {
                 return OptionWalk::Cut;
             }
             break;
@@ -4917,7 +4920,7 @@ fn tcp_options(d: &[u8], hl: usize, f: &mut Fields) -> OptionWalk {
                 if pos + olen > declared {
                     // Noted over the rest of the options except the two bytes read: a capture
                     // that ends before that throws.
-                    if opts.len() + 2 < declared {
+                    if notes_throw && opts.len() + 2 < declared {
                         return OptionWalk::Cut;
                     }
                     break;
@@ -4941,7 +4944,8 @@ fn tcp_options(d: &[u8], hl: usize, f: &mut Fields) -> OptionWalk {
                 } else {
                     option_throws(kind, olen, opt, f.compat())
                 };
-                if threw {
+                // (in a header quoted in an ICMP error only the end of the capture stops it)
+                if threw && (cut || !quoted) {
                     return if cut {
                         OptionWalk::Cut
                     } else {

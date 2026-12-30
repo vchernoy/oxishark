@@ -395,9 +395,11 @@ error with its options cut off by the end of the quote can leave another scale f
 **When the analysis is shown.** The analysis runs before the options are read but is shown after them, so a TCP option
 that throws hides it, and the payload dissectors (HTTP, DNS) as well. What throws is described under the TCP options in
 the rules above: options cut by the end of the capture throw only with the right length for fixed-length kinds (MSS 4,
-window scale 3, SACK permitted 2, timestamps 10, MPTCP 18...), non-zero padding after the end-of-options byte throws when
-the capture ends before the declared header, kinds 21 and 30 always throw, and Riverbed's kind 78 with length 16 throws
-only after the analysis (the analysis is shown, the payload is not dissected). `tcp.analysis.*` fields exist only if the
+window scale 3, SACK permitted 2, timestamps 10, MPTCP 18...), non-zero padding after the end-of-options byte and an option
+that reaches past the declared header throw when the capture or the segment ends before that header (**[4.2, 4.4]**; **[4.6]**
+goes on with the analysis), kinds 21 and 30 always throw, and Riverbed's kind 78 with length 16 throws
+only after the analysis (the analysis is shown, the payload is not dissected). In a header quoted in an ICMP error an option
+of kind 5, 21 or 30 with a length that would throw does not: the options and the payload behind it are read. `tcp.analysis.*` fields exist only if the
 analysis created a result for the segment; `initial_rtt` only then.
 **[4.6]** the analysis runs only if the window field is captured (16 bytes of TCP).
 
