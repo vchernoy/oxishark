@@ -100,10 +100,7 @@ async function checkInteraction(page, file) {
 /** A delayed header read must not satisfy readiness using the previous capture's status. */
 async function checkCaptureReadiness(browser) {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
-  page.on("pageerror", (e) => {
-    const message = String(e);
-    if (!message.includes("ResizeObserver loop completed with undelivered notifications")) fail("page error", message);
-  });
+  page.on("pageerror", (e) => fail("page error", String(e)));
   try {
     await page.goto(base);
     await openCapture(page, join(root, "corpus/synthetic/vlan.pcap"));
@@ -141,13 +138,62 @@ async function checkCaptureReadiness(browser) {
   }
 }
 
+/** WebKit can go on behind the read of the file header right after a resize callback, while it still
+ *  delivers sizes. Here the read always ends there: the page must not change its layout yet (#1311). */
+async function checkOpenDuringResize(browser) {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  page.on("pageerror", (e) => fail("page error", String(e)));
+  await page.addInitScript(() => {
+    window.readsInResize = 0;
+    window.errorsSeen = []; // (Chromium has no pageerror for this one)
+    window.addEventListener("error", (e) => window.errorsSeen.push(e.message));
+    let finish = null;
+    const slice = File.prototype.slice;
+    File.prototype.slice = function(start, end) {
+      const blob = slice.call(this, start, end);
+      if (this.name !== "vlan.pcap" || start !== 0) return blob;
+      File.prototype.slice = slice;
+      const bytes = blob.arrayBuffer();
+      return { arrayBuffer: () => new Promise(resolve => { void bytes.then(b => { finish = () => resolve(b); }); }) };
+    };
+    const NativeObserver = window.ResizeObserver;
+    window.ResizeObserver = class extends NativeObserver {
+      constructor(callback) {
+        super((entries, observer) => {
+          callback(entries, observer);
+          if (!finish || !entries.some(entry => entry.target.id === "stats")) return;
+          window.readsInResize++;
+          finish();
+          finish = null;
+        });
+      }
+    };
+  });
+  try {
+    await page.goto(base);
+    await openCapture(page, join(root, "web/examples/small.pcap"));
+    await pageTable(page, "io", { interval: "1", filter: "" });
+    const opening = openCapture(page, join(root, "corpus/synthetic/vlan.pcap"));
+    // The bytes can be there only after the chooser has already changed the size: change it until they are used.
+    for (let height = 780; await page.evaluate(() => !window.readsInResize); height -= 20) {
+      assert.ok(height > 400, "the header was not read during a resize notification");
+      await page.setViewportSize({ width: 1280, height });
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    }
+    await opening;
+    assert.equal(await page.textContent("#capture-name"), "vlan.pcap");
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.deepEqual(await page.evaluate(() => window.errorsSeen), []);
+    console.log(`[${browserName}] a file header read during a resize notification: no layout change in it`);
+  } finally {
+    await page.close();
+  }
+}
+
 /** Resize notifications must not redraw the chart or table synchronously inside observer delivery. */
 async function checkChartResize(browser, url) {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
-  page.on("pageerror", (e) => {
-    const message = String(e);
-    if (!message.includes("ResizeObserver loop completed with undelivered notifications")) fail("page error", message);
-  });
+  page.on("pageerror", (e) => fail("page error", String(e)));
   await page.addInitScript(() => {
     const NativeObserver = window.ResizeObserver;
     window.statsResize = { callbacks: 0, writes: 0 };
@@ -205,10 +251,7 @@ async function checkChartResize(browser, url) {
 /** Phone layout (#172): the tab strip, the tables (inside their own scroll area) and the chart fit 390 px. */
 async function checkPhone(browser, file) {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
-  page.on("pageerror", (e) => {
-    const message = String(e);
-    if (!message.includes("ResizeObserver loop completed with undelivered notifications")) fail("page error", message);
-  });
+  page.on("pageerror", (e) => fail("page error", String(e)));
   try {
     await page.goto(base);
     await openCapture(page, file);
@@ -238,10 +281,7 @@ const base = `http://127.0.0.1:${server.address().port}/`;
 const browser = await playwright[browserName].launch();
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
-  page.on("pageerror", (e) => {
-    const message = String(e);
-    if (!message.includes("ResizeObserver loop completed with undelivered notifications")) fail("page error", message);
-  });
+  page.on("pageerror", (e) => fail("page error", String(e)));
   const playwrightVersion = createRequire(import.meta.url)("playwright/package.json").version;
   await installStatsFailureTrace(page, `${browserName} ${browser.version()}, Playwright ${playwrightVersion}, ${process.platform}/${process.arch} ${release()}`);
   await page.goto(base);
@@ -274,6 +314,7 @@ try {
   await page.close();
   await checkPhone(browser, join(root, "web/examples/varied.pcap"));
   await checkCaptureReadiness(browser);
+  await checkOpenDuringResize(browser);
   await checkChartResize(browser, base);
   await checkChartResize(browser, pathToFileURL(join(root, "web/pkg/oxishark.html")).href);
 } finally {

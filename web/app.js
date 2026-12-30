@@ -1423,6 +1423,8 @@ async function selectFiles(files, opener) {
   retainInputChooser();
   inputStatus("Checking file headers…");
   const choice = await classifySelection(files, current);
+  // WebKit can go on here while it delivers a resize notification. The layout changes in a task of its own (#1311).
+  await new Promise(resolve => setTimeout(resolve));
   if (!current() || !choice) return;
   inputPending = false;
   if (choice.error) {
