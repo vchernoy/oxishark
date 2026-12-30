@@ -58,7 +58,8 @@ Rules found by cross-checking (all in `crates/oxishark-core/src/dissect.rs` with
   - A redirect (type 5) cuts the embedded packet to `4 * (low nibble of the first byte) + 8` bytes, regardless of version.
   - An embedded TCP inside IPv4: no `tcp.seq_raw`; inside any packet, no `tcp.len`.
   - An error inside an error: **[4.2, 4.6.0-4.6.9]** dissects its embedded part too, with no depth limit (`4|4|3`), **[4.6.10+]**
-    stops at one level (the inner error's embedded part is shown as data).
+    stops at an ICMPv4 error inside an error (its embedded part is shown as data). An ICMPv6 error inside an ICMPv4 or ICMPv6 error is
+    dissected in every release (#1273; whole and cut at every byte on 4.2.2, 4.4.19 and 4.6.10, two and three errors deep).
 - **Length minimums:** `tcp.srcport`+`tcp.dstport` and `udp.srcport`+`udp.dstport` appear only together, from 4 bytes
   of header. ICMPv4 shorter than 6 bytes gives nothing (not even type and code), ICMPv6 gives `icmpv6.type` from the 1st byte.
   `ipv6.plen` and `ipv6.nxt` come together: a header shorter than 7 bytes gives only the version.
@@ -1609,7 +1610,7 @@ Observed with `tshark -G values`, restricted to the fields oxishark lists (tshar
 
 Comparison runs against whichever tshark is in `PATH` (4.2.2 locally, 4.6.4 in CI; 4.6.4 and 4.6.10 were unpacked from packages only for comparison); `generated` is 100% on all three.
 Differences of 4.6 from 4.2.2 that we replicate (marked **[4.2]**/**[4.6]** in the rules above):
-TCP shorter than 16 bytes; an error inside an error (up to 4.6.10 inclusive); IPv4 options with a truncated header; TCP option 21 (up to 4.6.10); a DNS record with a data length beyond the
+TCP shorter than 16 bytes; an ICMPv4 error inside an error (up to 4.6.10 inclusive); IPv4 options with a truncated header; TCP option 21 (up to 4.6.10); a DNS record with a data length beyond the
 capture limit; ports 853, 5678, 21105, 21106 / 502, 2002, 2003, 3702, 4059, 6277, 7010, 7943, 8472, 30511 in the UDP dissectors;
 in `-T fields`: exit code 14 instead of 2 on a truncated file (4.4.19 still gives 2), value escaping and field names (below; these two are already in 4.4.19). 4.6's `-T fields` also
 doubles the backslash: the oracle (`tools/oracle/tshark_table.py`) normalizes this to the 4.2 form when comparing the table, while in the flag

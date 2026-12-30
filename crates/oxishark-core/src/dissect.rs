@@ -125,7 +125,8 @@ impl Compat {
         !self.is_40_or_42()
     }
 
-    /// Releases before 4.6.10 unpack an ICMP error quoted inside an ICMP error, to any depth.
+    /// Releases before 4.6.10 unpack an ICMP error quoted inside an error, to any depth. (All do
+    /// so for `ICMPv6`.)
     pub(crate) fn follows_nested_errors(self) -> bool {
         self != Self::V46
     }
@@ -3974,8 +3975,8 @@ fn icmp(d: &[u8], reported: Option<usize>, context: (bool, bool), f: &mut Fields
             icmp::length_past_end(d, n, v6, f.compat())
                 && (d.len() >= n || icmp::quote_is_whole(quote, v6))
         });
-    // tshark before 4.6.10 also unpacks an error quoted inside an error (`4|4|3`, to any depth); later
-    // releases stop after one level and shows the rest as data.
+    // An error quoted inside an error is unpacked too, to any depth. From 4.6.10 on that is so for
+    // ICMPv6 only: in ICMP the rest is data.
     if carries_packet && !quoted && d.len() >= 8 {
         let misses_tap = (!past_end || quote.is_empty())
             && quote_cut_short(
@@ -3994,7 +3995,7 @@ fn icmp(d: &[u8], reported: Option<usize>, context: (bool, bool), f: &mut Fields
             f.9.mark(HeaderPresence::SHORT);
         }
     }
-    if carries_packet && (!quoted || f.compat().follows_nested_errors()) {
+    if carries_packet && (!quoted || v6 || f.compat().follows_nested_errors()) {
         if let Some(inner) = d.get(8..).filter(|i| !i.is_empty()) {
             let mut rem = reported.map_or(0, |r| r.saturating_sub(8));
             let mut inner = inner;
