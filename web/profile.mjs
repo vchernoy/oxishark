@@ -206,8 +206,8 @@ function validateWatchCustom(sections, checker) {
 /** A same-build checker for the codec. Parsing uses a fresh empty capture
  * and discarded results; it never applies rules to the active capture.
  * Enable the optional fingerprint schema so rules may name its fields.
- * A future adapter must also validate the effective switches when applying
- * a bundle that omits watchRuleSwitches (destination switches are retained). */
+ * Use stageProfileForApply before applying either partial alert section,
+ * since the destination's omitted settings are retained. */
 export function makeWatchCustomChecker(Session) {
   return (rules, lists, switches) => {
     const session = Session.streaming();
@@ -299,4 +299,39 @@ export function encodeProfile(sections, context) {
 /** Return a detached preview or throw. No partial state is applied or saved. */
 export function stageProfile(text, context) {
   return validate(parse(text, byteLimit(context)), context);
+}
+
+/** Stage a replacement against the current destination's applied alert settings.
+ * Neither alert section is implicitly added to the returned preview. A selected
+ * custom bundle can conflict with retained switches; selected switches can
+ * likewise conflict with retained custom rules. Require the omitted section
+ * from a trusted destination snapshot and validate the effective combination
+ * on a detached engine. The same bounded custom bundle limits apply to this
+ * snapshot; an oversized retained bundle must be resolved separately.
+ *
+ * The caller must stage again with current applied settings after confirmation
+ * (before mutating any section), and not apply a preview from a stale snapshot.
+ * This function does not save settings or execute rules on the active capture.
+ */
+export function stageProfileForApply(text, context, destination) {
+  const staged = stageProfile(text, context);
+  const { sections } = staged;
+  const hasCustom = Object.hasOwn(sections, "watchCustom");
+  const hasSwitches = Object.hasOwn(sections, "watchRuleSwitches");
+  if (hasCustom === hasSwitches) return staged;
+
+  if (hasCustom) {
+    const switches = watchRuleSwitches(destination?.watchRuleSwitches, context.watchLibrary);
+    validateWatchCustom({ watchCustom: sections.watchCustom, watchRuleSwitches: switches },
+      context.checkWatchCustom);
+  } else {
+    const custom = watchCustom(destination?.watchCustom);
+    // With no retained custom rules, preserve the existing switch-only
+    // semantics (example-library remarks are not custom-rule failures).
+    if (custom.rules.trim() || custom.lists.length) {
+      validateWatchCustom({ watchCustom: custom, watchRuleSwitches: sections.watchRuleSwitches },
+        context.checkWatchCustom);
+    }
+  }
+  return staged;
 }
