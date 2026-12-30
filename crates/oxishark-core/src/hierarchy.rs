@@ -119,6 +119,11 @@ impl Hierarchy {
             self.count(prefix.iter().copied().chain(["data"]), u64::from(bytes));
             return;
         }
+        // The exception of an ICMP error that ends behind its quote stays when the quote goes.
+        let behind = fields
+            .chain()
+            .last()
+            .filter(|n| fields.5.past_end && n.starts_with("_ws."));
         // A whole first fragment quoted in an ICMP error is opaque by default, and not counted.
         if let Some(prefix) = fields
             .5
@@ -126,7 +131,7 @@ impl Hierarchy {
             .filter(|_| !self.first_fragments)
             .and_then(|(start, _)| fields.chain().get(..start.1))
         {
-            self.count(prefix.iter().copied(), u64::from(bytes));
+            self.count(prefix.iter().chain(behind).copied(), u64::from(bytes));
             return;
         }
         // The payload of a TCP segment quoted in an ICMP error has fields, but no node here.
@@ -147,18 +152,18 @@ impl Hierarchy {
         // 4.6 has no tcp.segments pseudo-protocol; IPv6 AH has no node in io,phs
         // (observed on 4.0.17, 4.2.2 and 4.6.10, #1113).
         let mut in_v6 = false;
-        let chain = quoted
-            .unwrap_or(fields.chain())
-            .iter()
-            .copied()
-            .filter(|name| {
-                if *name == "ipv6" {
-                    in_v6 = true;
-                } else if *name == "ip" {
-                    in_v6 = false;
-                }
-                (!v46 || *name != "tcp.segments") && !(in_v6 && *name == "ah")
-            });
+        let chain = match quoted {
+            Some(own) => own.iter().chain(behind),
+            None => fields.chain().iter().chain(None),
+        };
+        let chain = chain.copied().filter(|name| {
+            if *name == "ipv6" {
+                in_v6 = true;
+            } else if *name == "ip" {
+                in_v6 = false;
+            }
+            (!v46 || *name != "tcp.segments") && !(in_v6 && *name == "ah")
+        });
         self.count(chain, u64::from(bytes));
     }
 

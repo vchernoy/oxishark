@@ -128,6 +128,49 @@ fn a_quote_that_ends_early_is_not_malformed() {
 }
 
 #[test]
+fn a_length_past_the_end_of_an_error_is_malformed_behind_the_quote() {
+    let error = |mut quote: Vec<u8>| {
+        quote.resize(140, 0);
+        let mut icmp = vec![11, 0, 0, 0, 0, 36, 0, 0];
+        icmp.extend(quote);
+        ip(3, 1, 1, false, &icmp)
+    };
+    let datagram = ip(1, 2, 17, false, &udp(33434, 12, &[1, 2, 3, 4]));
+    // The segment comes twice: the second one repeats data the conversation has.
+    let segment = ip(1, 2, 6, false, &tcp((40100, 80), 1, 1, 100, GET));
+    let fragment = ip(1, 2, 17, true, &udp(33434, 12, &[1, 2, 3, 4]));
+    let packets = [&datagram, &fragment, &segment, &segment].map(|q| whole(error(q.clone())));
+    for (compat, first) in [
+        (Compat::V42, "ip:icmp:data:_ws.malformed"),
+        (Compat::V44, "ip:icmp:data:_ws.malformed"),
+        (Compat::V46, "ip:icmp:_ws.malformed"),
+    ] {
+        for desegment in [true, false] {
+            let got = chains_with(compat, desegment, &packets);
+            let tcp = "ip:icmp:_ws.malformed";
+            assert_eq!(got, [first, first, tcp, tcp], "{compat:?} {desegment}");
+        }
+    }
+    // With defragmentation nothing of a whole first fragment stays, though its DNS is malformed.
+    let datagram = ip(1, 2, 17, true, &udp(53, 13, b"hello"));
+    let segment = ip(1, 2, 6, true, &tcp((40101, 53), 1, 1, 100, &[0; 7]));
+    for packet in [error(datagram), error(segment)] {
+        let frame = Frame {
+            number: 1,
+            ts_sec: 1,
+            ts_nsec: 0,
+            linktype: 228,
+            orig_len: u32::try_from(packet.len()).expect("small"),
+            data: &packet,
+        };
+        let mut flows = Flows::new(Prefs::default(), Limits::default());
+        flows.set_ip_defrag(true);
+        let fields = flows.dissect(&frame, Compat::V46);
+        assert!(fields.chain().ends_with(&["icmp", "_ws.malformed"]));
+    }
+}
+
+#[test]
 fn a_first_fragment_lacks_what_the_others_hold() {
     let cut = udp(53, 20, &[0, 1, 1, 0, 0, 1]);
     assert_eq!(one(ip(1, 2, 17, false, &cut)), "ip:udp:dns:_ws.malformed");
@@ -832,4 +875,39 @@ fn dns_without_reassembly_goes_on_where_the_message_ends() {
     let got = chains_with(Compat::V42, false, &sent);
     let first = "ip:tcp:dns:_ws.unreassembled";
     assert_eq!(got, [first, "ip:tcp", "ip:tcp:dns", "ip:tcp", "ip:tcp:dns"]);
+}
+
+/// What the first fragment lacks is in the others: without defragmentation the same error in it is
+/// no malformed packet (4.2.2, 4.4.19 and 4.6.10).
+#[test]
+fn a_length_past_the_end_of_an_error_in_a_first_fragment_is_unreassembled() {
+    let mut quote = ip(1, 2, 17, false, &udp(33434, 12, &[1, 2, 3, 4]));
+    quote.resize(144, 0);
+    let mut icmp = vec![11, 0, 0, 0, 0, 40, 0, 0];
+    icmp.extend(&quote);
+    let v4 = ip(3, 1, 1, true, &icmp);
+    for (compat, want) in [
+        (Compat::V42, "ip:icmp:data:_ws.unreassembled"),
+        (Compat::V44, "ip:icmp:data:_ws.unreassembled"),
+        (Compat::V46, "ip:icmp:_ws.unreassembled"),
+    ] {
+        assert_eq!(chains_with(compat, true, &[whole(v4.clone())]), [want]);
+    }
+    let mut v6 = vec![0x60, 0, 0, 0, 0, 160, 44, 64];
+    v6.extend([0x20, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]);
+    v6.extend([0x20, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2]);
+    v6.extend([58, 0, 0, 1, 0, 0, 0, 9, 1, 0, 0, 0, 40, 0, 0, 0]);
+    v6.extend(&quote);
+    let frame = Frame {
+        number: 1,
+        ts_sec: 1,
+        ts_nsec: 0,
+        linktype: 229,
+        orig_len: u32::try_from(v6.len()).expect("small"),
+        data: &v6,
+    };
+    // Statistics count such a fragment as data; without them it is dissected.
+    let mut fields = oxishark_core::Fields::default();
+    oxishark_core::dissect::dissect_into(&frame, Compat::V46, &mut fields, false);
+    assert_eq!(fields.chain().last(), Some(&"_ws.unreassembled"));
 }

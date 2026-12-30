@@ -861,3 +861,127 @@ fn headers_after_a_continuation_line_are_read() {
         assert_eq!(methods.contains(&"POST"), next, "{rest:?}");
     }
 }
+
+/// An ICMP error: the byte with the length of the original datagram, the third and fourth byte of
+/// the quoted packet, and the size of all that is behind the header.
+fn icmp_error(kind: u8, length: u8, quoted: u16, size: usize) -> Vec<u8> {
+    let mut quote = ipv4(17, &[], &udp(40000, 33434, 72, &[0; 64]));
+    quote.splice(2..4, quoted.to_be_bytes());
+    quote.resize(size, 0);
+    let mut message = vec![kind, 0, 0, 0, 0, length, 0, 0];
+    message.extend(quote);
+    eth([8, 0], &ipv4(1, &[], &message))
+}
+
+fn thrown(f: &oxishark_core::Fields) -> Option<&str> {
+    f.chain().last().copied().filter(|n| n.starts_with("_ws."))
+}
+
+#[test]
+fn an_icmp_length_past_the_end_of_the_message_is_malformed() {
+    let malformed = |d: &[u8]| thrown(&run(d, Compat::V46)) == Some("_ws.malformed");
+    for (kind, length, quoted, size, want) in [
+        (11, 35, 92, 140, false),
+        (11, 36, 92, 140, true),
+        (3, 36, 92, 140, true),
+        (4, 36, 92, 140, true),
+        (5, 36, 92, 140, true),
+        (12, 36, 92, 140, true),
+        // Any other message has no such length.
+        (8, 255, 92, 140, false),
+        (13, 255, 92, 140, false),
+        (11, 0, 92, 140, false),
+        // tshark looks at it from 129 bytes on, and for a quoted length of at most 128.
+        (11, 255, 92, 128, false),
+        (11, 33, 92, 129, true),
+        (11, 255, 128, 140, true),
+        (11, 255, 129, 140, false),
+    ] {
+        let d = icmp_error(kind, length, quoted, size);
+        assert_eq!(malformed(&d), want, "{kind} {length} {quoted} {size}");
+    }
+    let d = icmp_error(11, 36, 92, 140);
+    let f = run(&d, Compat::V46);
+    assert_eq!(f.get("icmp.length"), Some("36"));
+    assert_eq!(f.get("icmp.length.original_datagram"), Some("144"));
+    assert_eq!(all(&f, "udp.dstport"), ["33434"]);
+    assert_eq!(f.get("icmp.ext"), None);
+    // An error inside an error has no such exception.
+    let mut outer = vec![3, 1, 0, 0, 0, 0, 0, 0];
+    outer.extend(&d[14..]);
+    assert!(!malformed(&eth([8, 0], &ipv4(1, &[], &outer))));
+}
+
+#[test]
+fn an_icmp_length_is_read_in_a_cut_frame_too() {
+    let d = icmp_error(11, 36, 92, 140);
+    for cut in 0..d.len() {
+        let frame = Frame {
+            number: 1,
+            ts_sec: 1,
+            ts_nsec: 0,
+            orig_len: d.len() as u32,
+            linktype: 1,
+            data: &d[..cut],
+        };
+        let f = dissect_as(&frame, Compat::V46);
+        // From the end of the quoted datagram on.
+        let malformed = thrown(&f) == Some("_ws.malformed");
+        assert_eq!(malformed, cut >= 14 + 20 + 8 + 92, "{cut}");
+    }
+}
+
+#[test]
+fn an_icmp_extension_starts_at_128_bytes_or_later_from_4_4_on() {
+    let mut d = icmp_error(11, 5, 92, 140);
+    // Version 2 at 20 bytes, where the length points, and version 1 at 128.
+    d[14 + 20 + 8 + 20] = 0x20;
+    d[14 + 20 + 8 + 128] = 0x10;
+    for (compat, version) in [
+        (Compat::V42, "2"),
+        (Compat::V44, "1"),
+        (Compat::V46Early, "1"),
+        (Compat::V46, "1"),
+    ] {
+        assert_eq!(run(&d, compat).get("icmp.ext.version"), Some(version));
+    }
+    // Of an unknown version no object is read.
+    d[14 + 20 + 8 + 128..][..8].copy_from_slice(&[0x30, 0, 0, 0, 0, 8, 4, 1]);
+    let f = run(&d, Compat::V46);
+    assert_eq!(f.get("icmp.ext.version"), Some("3"));
+    assert_eq!(f.get("icmp.ext.length"), None);
+}
+
+#[test]
+fn an_icmpv6_length_counts_signed_units_of_eight_bytes() {
+    let error = |kind: u8, units: u8, size: usize| {
+        let mut message = vec![kind, 0, 0, 0, units, 1, 2, 3];
+        let mut quote = ipv6(17, &udp(40000, 33434, 12, &[0; 4]));
+        quote.resize(size, 0);
+        message.extend(quote);
+        eth([0x86, 0xdd], &ipv6(58, &message))
+    };
+    for (kind, units, size, want) in [
+        (1, 0, 100, false),
+        (1, 12, 100, false),
+        (1, 13, 100, true),
+        (3, 13, 100, true),
+        // The path MTU and the pointer have their own word there.
+        (2, 13, 100, false),
+        (4, 13, 100, false),
+        // -128 * 8 to -1 * 8: counted back from the end of the header.
+        (3, 127, 228, true),
+        (3, 128, 228, true),
+        (3, 225, 228, true),
+        (3, 226, 228, false),
+        (3, 255, 228, false),
+    ] {
+        let f = run(&error(kind, units, size), Compat::V46);
+        let got = thrown(&f) == Some("_ws.malformed");
+        assert_eq!(got, want, "{kind} {units} {size}");
+    }
+    let f = run(&error(1, 13, 100), Compat::V46);
+    assert_eq!(f.get("icmpv6.reserved"), Some("010203"));
+    let f = run(&error(1, 0, 100), Compat::V46);
+    assert_eq!(f.get("icmpv6.reserved"), Some("00010203"));
+}
