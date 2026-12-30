@@ -1960,16 +1960,31 @@ cases with this prefix and minimum length in the four logged matrices
 94 non-overruns, with no conflicting exception selections. This
 does not establish a general OpenVPN layout or verify authentication.
 
-The 4.6-family implementation uses only this complete-datagram
-array-overrun check after its existing session-ID boundary, skipping
-fragment/segment continuations and captured/reported length mismatches.
-The default 4.6 profile shares this check; the evidence is from 4.6.4.
-Unmeasured later reads, plain-layout overruns, other opcode classes,
-and other releases remain outside this change. The 4.6.4 oracle now
-gates the exact holdout selections on 192 complete cases (excluding
-64 known plain-layout overruns and 32 short-wire/snapshot controls)
-and requires frame 155 in the original capture's malformed selection.
-The historical 97/98 measurement above is the pre-change result.
+The [4.6.4 array-overrun verification](https://github.com/vchernoy/oxishark/actions/runs/52675036243/job/163015596403)
+passed all 192 initially gated complete cases and matched all 98
+malformed and 878 short frames of the original edge capture, including
+frame 155. The historical 97/98 measurement above is the pre-change result.
+
+In those same logged matrices, the complementary complete opcode-7
+cases with at least 38 bytes and without the alternate prefix select
+the count at offset 9. All 108 of 402 such cases with an overlong
+array (`10 + 4 * count > reported`) select malformed and not short;
+all 294 non-overruns select neither. These include 64 plain-layout
+overruns in the independent full holdout. No conflicting count,
+HMAC-presence or exception selection was observed in that subset.
+
+The 4.6-family implementation uses only these complete-datagram
+array-overrun checks after its existing session-ID boundary, skipping
+fragment/segment continuations, captures shorter than 38 bytes and
+captured/reported length mismatches. The default 4.6 profile shares
+the checks; the evidence is from 4.6.4. Unmeasured later reads, other
+opcode classes and other releases remain outside this change. The
+4.6.4 oracle gates all 256 full holdout cases (88 malformed, zero
+short; 32 short-wire/snapshot controls excluded) and requires frame
+155 in the original capture's malformed selection. The Node/Wasm
+parity check uses the same synthetic input, compares the exact
+complete-case selections to the native 4.6.4 profile, and exercises
+memory and spooled scans with summaries both on and off.
 
 ## Display filters (`-Y`, tshark 4.2.2, found by `tools/oracle/filters.py`)
 
