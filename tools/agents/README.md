@@ -141,7 +141,11 @@ shell comparison, complete uncut responses, typed cells, text-from-packets
 labels, five observed answer projections and four unknown cases' contextual
 frames. It also verifies the four pages of the DNS request-only view and that
 a deliberately truncated capture cannot be called complete. It fails on a
-changed fixture, incomplete response, mismatch, tool error or timeout. No model,
+changed fixture, incomplete response, mismatch, tool error or timeout. A missing
+or non-executable MCP binary reports its OS startup error and how to locate
+the executable, separately from a server that starts but returns no response.
+The regression controls for these cases and temporary-root cleanup run with
+`node --test tools/agents/evidence.test.mjs` without native binaries. No model,
 network service, user capture or private capture folder is used.
 
 The report's wire byte counts include discovery, pagination and partial-input

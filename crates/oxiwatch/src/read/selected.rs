@@ -31,6 +31,49 @@ pub struct Imported {
 /// incompatible known type, malformed row or exceeded limit. Limits are `8 MiB` per
 /// file, `16 MiB` and 50,000 rows total, `64 KiB` per line and 128 columns per log.
 pub fn import(files: &[&[u8]]) -> Result<Vec<Imported>, String> {
+    select(files, false, |meta, bytes| {
+        let output = log(meta.spec.ok_or("unsupported #path")?, bytes)?;
+        if output.rows.len() != meta.lines.len() {
+            return Err("projection lost source rows".into());
+        }
+        Ok(Imported {
+            output,
+            columns: meta.columns,
+            lines: meta.lines,
+            closed: meta.closed,
+        })
+    })
+}
+
+/// Source metadata only. No projected rows or rule input.
+pub struct ViewerLog<'a> {
+    /// Original validated Zeek identifier, independent of the filename.
+    pub path: &'a str,
+    /// A registered schema, or None for a generic external log.
+    pub spec: Option<&'static LogSpec>,
+    /// Original field names and types in source order.
+    pub columns: Vec<(String, String)>,
+    /// One-based source line of each row.
+    pub lines: Vec<usize>,
+    /// Whether a closing directive was present.
+    pub closed: bool,
+}
+
+/// Inspect a viewer selection with the same bounds as [`import`]. Unknown
+/// schemas are display-only and their non-time columns remain opaque.
+///
+/// # Errors
+/// Reject the entire selection for unsafe or duplicate paths, malformed
+/// input, incompatible known types or exceeded limits.
+pub fn inspect_selection<'a>(files: &[&'a [u8]]) -> Result<Vec<ViewerLog<'a>>, String> {
+    select(files, true, |meta, _| Ok(meta))
+}
+
+fn select<'a, T>(
+    files: &[&'a [u8]],
+    generic: bool,
+    finish: impl Fn(ViewerLog<'a>, &'a [u8]) -> Result<T, String>,
+) -> Result<Vec<T>, String> {
     if !(1..=16).contains(&files.len()) {
         return Err("select 1 to 16 logs".into());
     }
@@ -46,18 +89,20 @@ pub fn import(files: &[&[u8]]) -> Result<Vec<Imported>, String> {
     }
 
     let registry = specs();
-    let mut logs: Vec<Imported> = Vec::new();
+    let mut logs = Vec::new();
+    let mut paths = Vec::new();
     let mut rows = ROWS;
     for (index, file) in files.iter().enumerate() {
         let number = index + 1;
         let context = |e: String| format!("file {number}: {e}");
-        let selected = parse(file, &registry, rows).map_err(context)?;
-        let path = selected.output.spec.path;
-        if logs.iter().any(|other| other.output.spec.path == path) {
+        let selected = parse(file, &registry, rows, generic).map_err(context)?;
+        let path = selected.path;
+        if paths.contains(&path) {
             return Err(format!("file {number}: duplicate log {path}"));
         }
         rows -= selected.lines.len();
-        logs.push(selected);
+        paths.push(path);
+        logs.push(finish(selected, file).map_err(context)?);
     }
     Ok(logs)
 }
@@ -76,7 +121,11 @@ fn stamp(line: &str, name: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn schema(spec: &LogSpec, fields: &str, types: &str) -> Result<Vec<(String, String)>, String> {
+fn schema(
+    spec: Option<&LogSpec>,
+    fields: &str,
+    types: &str,
+) -> Result<Vec<(String, String)>, String> {
     let mut columns: Vec<(String, String)> = Vec::new();
     let mut kinds = types.split('\t');
     for name in fields.split('\t') {
@@ -90,8 +139,10 @@ fn schema(spec: &LogSpec, fields: &str, types: &str) -> Result<Vec<(String, Stri
         if columns.iter().any(|(n, _)| n == name) {
             return Err(format!("duplicate column {name}"));
         }
-        let known = spec.fields.iter().find(|(n, _)| *n == name);
-        if known.is_some_and(|(_, expected)| kind != *expected) {
+        let known = spec.and_then(|s| s.fields.iter().find(|(n, _)| *n == name));
+        if known.is_some_and(|(_, expected)| kind != *expected)
+            || (spec.is_none() && name == "ts" && kind != "time")
+        {
             return Err(format!("wrong type for {name}"));
         }
         columns.push((name.to_owned(), kind.to_owned()));
@@ -116,7 +167,12 @@ fn validate_row(line: &str, width: usize, time: usize) -> Result<(), String> {
     Ok(())
 }
 
-fn parse(bytes: &[u8], registry: &[&'static LogSpec], limit: usize) -> Result<Imported, String> {
+fn parse<'a>(
+    bytes: &'a [u8],
+    registry: &[&'static LogSpec],
+    limit: usize,
+    generic: bool,
+) -> Result<ViewerLog<'a>, String> {
     let text = std::str::from_utf8(bytes).map_err(|e| format!("expected UTF-8: {e}"))?;
     for (index, line) in text.lines().enumerate() {
         if line.len() > LINE_BYTES || line.contains(['\r', '\0']) {
@@ -139,11 +195,21 @@ fn parse(bytes: &[u8], registry: &[&'static LogSpec], limit: usize) -> Result<Im
         }
     }
     let path = directive(input.next().map_or("", |(_, line)| line), "#path")?;
-    let spec = registry
-        .iter()
-        .copied()
-        .find(|s| s.path == path)
-        .ok_or("unsupported #path")?;
+    let spec = registry.iter().copied().find(|s| s.path == path);
+    if spec.is_none() {
+        if !generic {
+            return Err("unsupported #path".into());
+        }
+        if path.starts_with('.')
+            || path.ends_with('.')
+            || path.contains("..")
+            || !path
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+        {
+            return Err("unsafe #path".into());
+        }
+    }
     if let Some((_, line)) = input.next_if(|(_, line)| line.starts_with("#open")) {
         stamp(line, "#open")?;
     }
@@ -173,12 +239,9 @@ fn parse(bytes: &[u8], registry: &[&'static LogSpec], limit: usize) -> Result<Im
         validate_row(line, columns.len(), time).map_err(|e| format!("line {number}: {e}"))?;
         lines.push(number);
     }
-    let output = log(spec, bytes)?;
-    if output.rows.len() != lines.len() {
-        return Err("projection lost source rows".into());
-    }
-    Ok(Imported {
-        output,
+    Ok(ViewerLog {
+        path,
+        spec,
         columns,
         lines,
         closed,
@@ -259,9 +322,9 @@ mod tests {
         let names: Vec<_> = (1..COLUMNS).map(|i| format!("extra{i}")).collect();
         let fields = format!("ts\t{}", names.join("\t"));
         let types = format!("time{}", "\tcount".repeat(names.len()));
-        assert_eq!(schema(spec, &fields, &types).unwrap().len(), COLUMNS);
+        assert_eq!(schema(Some(spec), &fields, &types).unwrap().len(), COLUMNS);
         let wider = format!("{fields}\tmore");
-        assert!(schema(spec, &wider, &format!("{types}\tcount")).is_err());
+        assert!(schema(Some(spec), &wider, &format!("{types}\tcount")).is_err());
     }
 
     #[test]
@@ -283,5 +346,93 @@ mod tests {
         let half = &huge[..FILE_BYTES];
         let error = import(&[half, half, b"x"]).err().unwrap();
         assert!(error.contains("16 MiB"));
+    }
+
+    #[test]
+    fn generic_is_viewer_only_and_keeps_source_positions() {
+        let q = format!(
+            "{}abc\t2\t1\nxyz\t1\t2\n#close\tx",
+            DNS.replace("dns", "quic")
+        );
+        let conn = DNS.replace("dns", "conn");
+        let other = q.replace("quic", "custom-1.test");
+        let (q, c, d) = (q.as_bytes(), conn.as_bytes(), DNS.as_bytes());
+        for files in [[q, c, d], [c, q, d]] {
+            assert!(import(&files).err().unwrap().contains("unsupported #path"));
+            let logs = inspect_selection(&files).unwrap();
+            for (file, log) in files.iter().zip(logs) {
+                if *file == q {
+                    assert_eq!(log.path, "quic");
+                    assert!(log.spec.is_none() && log.closed);
+                    assert_eq!(log.lines, [9, 10]);
+                    assert_eq!(log.columns[0].0, "query");
+                } else {
+                    assert!(log.spec.is_some());
+                }
+            }
+        }
+        assert!(
+            inspect_selection(&[q, other.as_bytes()])
+                .unwrap()
+                .iter()
+                .all(|l| l.spec.is_none())
+        );
+        assert!(inspect_selection(&[q, d, q]).is_err());
+        assert!(inspect_selection(&[q, DNS.replace("string", "count").as_bytes()]).is_err());
+    }
+
+    #[test]
+    fn generic_cannot_bypass_structure_or_selection_limits() {
+        let q = DNS.replace("dns", "quic");
+        let row = "a\t1\t0\n";
+        for bad in [
+            q.replace("quic", "../dns"),
+            q.replace("quic", "sub/log"),
+            q.replace("quic", "a\\b"),
+            q.replace("quic", "a\tb"),
+            q.replace("time", "string"),
+            q.replace("ts", "timestamp"),
+            q.replace("extra", "query"),
+            q.replace("\tcount", ""),
+            q.replace("\\x09", ","),
+            format!("{q}#path\tquic"),
+            format!("{q}a\t1"),
+            format!("{q}a\t1.123456x\t0"),
+            format!("{q}{}\t1\t0", "a".repeat(LINE_BYTES)),
+            q.replace(
+                "extra",
+                &(0..127)
+                    .map(|i| format!("x{i}"))
+                    .collect::<Vec<_>>()
+                    .join("\t"),
+            )
+            .replace("count", &["count"; 127].join("\t")),
+        ] {
+            assert!(inspect_selection(&[DNS.as_bytes(), bad.as_bytes()]).is_err());
+        }
+        assert!(inspect_selection(&[&[q.as_bytes(), &[0xff]].concat()]).is_err());
+        let full = format!("{q}{}", row.repeat(ROWS));
+        assert_eq!(
+            inspect_selection(&[full.as_bytes()]).unwrap()[0]
+                .lines
+                .len(),
+            ROWS
+        );
+        assert!(inspect_selection(&[full.as_bytes(), format!("{DNS}{row}").as_bytes()]).is_err());
+        let huge = vec![0; FILE_BYTES + 1];
+        assert!(inspect_selection(&[&huge]).err().unwrap().contains("8 MiB"));
+        let half = &huge[..FILE_BYTES];
+        assert!(
+            inspect_selection(&[half, half, b"x"])
+                .err()
+                .unwrap()
+                .contains("16 MiB")
+        );
+        assert!(
+            inspect_selection(&[q.as_bytes(); 17])
+                .err()
+                .unwrap()
+                .contains("16 logs")
+        );
     }
 }

@@ -341,6 +341,25 @@ def check_first_fragments(v6):
     print(f"{label}: {len(pieces)} frames, {len(found)} unreassembled and none malformed")
 
 
+def other_version(frames, v6):
+    """The messages of `frames` (IPv6 if `v6`) behind a header of the other version of IP."""
+    out = []
+    for frame in frames:
+        message = frame[54 if v6 else 34 :]
+        if v6:
+            head = bytearray(
+                struct.pack(">BBHIBBH", 0x45, 0, 20 + len(message), 0, 64, 58, 0)
+                + bytes([10, 0, 0, 1, 10, 0, 0, 2])
+            )
+            head[10:12] = struct.pack(">H", gen_icmp.csum(bytes(head)))
+            out.append(frame[:12] + b"\x08\0" + head + message)
+        else:
+            head = struct.pack(">IHBB", 0x60000000, len(message), 1, 64)
+            addresses = b"".join(b"\x20\x01" + bytes(13) + bytes([n]) for n in (1, 2))
+            out.append(frame[:12] + b"\x86\xdd" + head + addresses + message)
+    return out
+
+
 if __name__ == "__main__":
     check_short_quotes()
     for v6 in (False, True):
@@ -353,3 +372,5 @@ if __name__ == "__main__":
     check("ICMP, no defragmentation", gen_icmp.v4(), False, V4, ["-o", "ip.defragment:FALSE"])
     if hasattr(gen_icmp, "v6"):
         check("ICMPv6", gen_icmp.v6() + gen_icmp.v6_options(), True, V6)
+        check("ICMP over IPv6", other_version(gen_icmp.v4(), False), True, V4)
+        check("ICMPv6 over IPv4", other_version(gen_icmp.v6(), True), False, V6)

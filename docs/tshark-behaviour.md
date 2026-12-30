@@ -4817,6 +4817,8 @@ Observed on tshark 4.2.2 and 4.6.10 with `tools/oracle/icmp.py`: every message o
 - A field is shown once all its bytes are captured. `icmp.checksum.status` is 1 or 0 only when the whole message is captured;
   a message cut by the snapshot length, quoted in an error, or sent in a fragment (more-fragments set) gives 2.
   `icmp.checksum_bad` (and `icmpv6.checksum_bad.expert`) is present for status 0. ICMPv6 sums a pseudo-header of the IPv6 addresses.
+- Either ICMP is read behind either version of IP: protocol 1 in IPv6 is `icmp`, protocol 58 in IPv4 `icmpv6` with a checksum over the IPv4
+  addresses (#1265; the messages of the first two captures in the other version, on 4.2.2, 4.4.19, 4.6.4 and 4.6.10).
 - Echo and timestamp/mask messages show `icmp.ident`, `icmp.ident_le`, `icmp.seq`, `icmp.seq_le`; `icmpv6.echo.identifier` is hex, the sequence decimal.
 - Types 3, 11 and 12 (RFC 4884): a non-zero byte 5 is `icmp.length` (words) with `icmp.length.original_datagram` (bytes), and the
   `icmp.unused` bytes around it are split in two. Type 3 code 4 shows `icmp.mtu`, type 12 `icmp.pointer`. Router advertisements

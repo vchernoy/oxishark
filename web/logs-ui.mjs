@@ -80,9 +80,12 @@ export function setupLogs($, workerURL, selectExample) {
     field.replaceChildren(new Option("Entire row"));
     for (const [name] of log.columns) field.add(new Option(name));
     status.textContent = `File ${index + 1}: ${active.names[index]} · ${log.count} rows` +
+      (log.flavor === "generic" ? " · Generic external log · Not analyzed or eligible for rules" : "") +
       (log.closed ? "" : " · Snapshot without #close, possibly incomplete");
     const extra = log.columns.filter(([, , known]) => !known).map(([name]) => name);
-    $("logs-fields").textContent = `Missing standard fields: ${log.missing.join(", ") || "none"}. ` +
+    $("logs-fields").textContent = log.flavor === "generic"
+      ? "Unrecognized schema. All columns are shown as original text."
+      : `Missing standard fields: ${log.missing.join(", ") || "none"}. ` +
       `Extra fields shown as text: ${extra.join(", ") || "none"}.`;
     const head = document.createElement("tr");
     const columns = [["Source line", "1-based"], ...log.columns];
@@ -220,7 +223,7 @@ export function setupLogs($, workerURL, selectExample) {
   $("logs-download").addEventListener("click", () => {
     const index = picker.selectedIndex;
     const a = document.createElement("a");
-    a.download = active.logs[index].path + ".log";
+    a.download = active.names[index];
     a.href = URL.createObjectURL(active.originals[index]);
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 60000);

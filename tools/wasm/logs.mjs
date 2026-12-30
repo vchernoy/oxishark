@@ -6,11 +6,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
+const quic = Buffer.from([
+  "#separator \\x09", "#set_separator\t,", "#empty_field\t(empty)", "#unset_field\t-", "#path\tquic",
+  "#fields\tversion\tts", "#types\tstring\ttime", "<b>v1</b>\t2", "-\t1", "#close\tx", "",
+].join("\r\n"));
+
 async function checkFolder(page, dns, conn, rows, expected) {
   const dir = mkdtempSync(join(tmpdir(), "oxishark-logs-"));
   try {
     writeFileSync(join(dir, "renamed.tsv"), dns);
     writeFileSync(join(dir, "other"), conn);
+    writeFileSync(join(dir, "external.tsv"), quic);
     const [chooser] = await Promise.all([
       page.waitForEvent("filechooser"),
       page.locator("#logs-choose-folder").press("Enter"),
@@ -18,14 +24,16 @@ async function checkFolder(page, dns, conn, rows, expected) {
     assert.equal(await chooser.element().getAttribute("id"), "logs-folder");
     await chooser.setFiles(dir);
     await page.waitForSelector("#logs-body tr");
-    // Directory enumeration order varies. Headers must identify both logs.
-    assert.deepEqual((await page.locator("#logs-picker option").allTextContents()).sort(), ["conn.log", "dns.log"]);
-    for (const [label, buffer] of [["dns.log", dns], ["conn.log", conn]]) {
+    // Directory enumeration order varies. Headers must identify all logs.
+    assert.deepEqual((await page.locator("#logs-picker option").allTextContents()).sort(), ["conn.log", "dns.log", "quic.log"]);
+    for (const [label, buffer, name] of [["dns.log", dns, "renamed.tsv"], ["conn.log", conn, "other"], ["quic.log", quic, "external.tsv"]]) {
       await page.selectOption("#logs-picker", { label });
       await page.waitForSelector("#logs-body tr");
       assert.deepEqual(await rows(), expected(buffer));
       const status = await page.textContent("#logs-status");
-      assert.match(status, label === "dns.log" ? /^File [12]: renamed\.tsv · / : /^File [12]: other · /);
+      assert.match(status, /^File [123]: /);
+      assert.ok(status.includes(": " + name + " · "));
+      assert.equal(status.includes("Generic external"), buffer === quic);
     }
     assert.equal(await page.inputValue("#logs-folder"), "");
 
@@ -45,7 +53,7 @@ async function checkFolder(page, dns, conn, rows, expected) {
     assert.match(await page.textContent("#logs-status"), /\(notes\.txt\)$/);
     assert.deepEqual(await rows(), []);
 
-    for (let i = 0; i < 14; i++) writeFileSync(join(dir, String(i)), dns);
+    for (let i = 0; i < 13; i++) writeFileSync(join(dir, String(i)), dns);
     await page.setInputFiles("#logs-folder", dir);
     await page.waitForFunction(() => document.getElementById("logs-status").textContent.includes("up to 16"));
     assert.deepEqual(await rows(), []);
@@ -91,6 +99,28 @@ export async function checkLogs(browser, base, root, oxiwatch) {
       assert.deepEqual(await rows(), expected(conn));
       assert.equal(await page.locator("#logs-head th").first().getAttribute("aria-sort"), "ascending");
 
+      const external = upload("external.tsv", quic);
+      const other = upload("custom.log", Buffer.from(quic.toString().replace("quic", "custom")));
+      for (const files of [[external, input, upload("other", conn)], [input, external, upload("other", conn)], [external, other]]) {
+        await page.setInputFiles("#logs-input", files);
+        await page.waitForSelector("#logs-body tr");
+        assert.equal(await page.locator("#logs-picker option").count(), files.length);
+        await page.selectOption("#logs-picker", { label: "quic.log" });
+        await page.waitForSelector("#logs-body tr");
+        assert.deepEqual(await rows(), expected(quic));
+        assert.equal(await page.locator("#logs-body b").count(), 0);
+        assert.match(await page.textContent("#logs-status"), /external\.tsv .*Generic external log .*Not analyzed or eligible for rules/);
+        if (url === base) {
+          const [saved] = await Promise.all([page.waitForEvent("download"), page.click("#logs-download")]);
+          assert.equal(saved.suggestedFilename(), "external.tsv");
+          assert.deepEqual(readFileSync(await saved.path()), quic);
+        }
+      }
+      for (const [bad, error] of [[quic, "duplicate log"], [Buffer.from(quic.toString().replace("-\t1", "-\tbad")), "invalid ts"]]) {
+        await page.setInputFiles("#logs-input", [input, external, upload("bad.tsv", bad)]);
+        await page.waitForFunction(e => document.getElementById("logs-status").textContent.includes(e), error);
+        assert.deepEqual(await rows(), []);
+      }
       await page.setInputFiles("#logs-input", [input, upload("duplicate.tsv", dns)]);
       await page.waitForFunction(() => document.getElementById("logs-status").textContent.includes("duplicate log"));
       assert.deepEqual(await rows(), []);

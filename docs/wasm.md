@@ -52,8 +52,13 @@ You can reopen it in the corresponding viewer. Closing the viewer leaves any ope
 From the start screen (or **Open / Samples**), drop files or choose **Open files**.
 Select one or more uncompressed default UTF-8 TSV logs (such as `conn.log` or `dns.log`) from Zeek or OxiWatch.
 No capture is needed. The log viewer opens for a homogeneous log selection.
-Each file must have a distinct supported `#path`, matching `#fields` and `#types`, and
-a `ts` column. The header determines the log type even after a file is renamed.
+Each file must have a distinct `#path`, matching `#fields` and `#types`, and a `ts`
+column of type `time` with a valid timestamp in every row. The header determines
+the log type even after a file is renamed. Known schemas require their standard field types.
+Other schemas such as `quic` appear as **Generic external log**. Their paths may
+contain ASCII letters, digits, underscores, hyphens and single interior dots.
+The viewer shows and sorts every generic column as original text. These rows are
+ineligible for rules and provide no protocol analysis or reference validation.
 One invalid file rejects the entire selection. A missing `#close` marks a snapshot.
 
 Where supported, **Open Zeek folder** (or **Choose folder** inside the log viewer) selects all files in one folder. Use a folder
@@ -74,8 +79,8 @@ Standard numeric columns sort plain decimal values without rounding timestamps o
 large counts. In ascending order, unset values (`-`) come first, then decimals,
 then other values as text. Extra fields use text order even if labeled numeric.
 Sorting and searching affect only the view.
-**Source columns** lists missing standard fields and extra fields. **Download original**
-saves the complete selected file, including its header, regardless of the search or sort.
+For known logs, **Source columns** lists missing standard fields and extra fields. **Download original**
+saves the complete selected file, including its header, and suggests its original filename regardless of the search or sort.
 
 The viewer accepts up to 16 files, 8 MiB per file, 16 MiB and 50,000 rows in total,
 128 columns per file and 64 KiB per line. The Zeek viewer does not accept JSON or compressed logs.
@@ -172,7 +177,7 @@ crates/oxishark-wasm   cdylib: `Session` (push a capture in chunks, set a displa
                        parse_capture(bytes) -> JSON (whole table at once; used by check.mjs)
 web/                   index.html, app.js (virtual table, filter box, list of stored captures), legend.mjs and legend-ui.mjs (row-color legend chips), rules.mjs and rules-ui.mjs (user coloring rules), worker.js (reads the file, spools it to OPFS, scans with the filter, serves rows), store.js (stored captures in OPFS: manifest, forget, purge, eviction)
 web/examples/          sixteen built-in examples: small.pcap, reassembly.pcap, retransmission.pcap, nxdomain.pcap, arp.pcap, icmp.pcap, ndp.pcap, dhcp.pcap, fragments.pcap, portscan.pcap, teardown.pcap, vlan.pcap, httppipe.pcap, tls.pcap, varied.pcap, bad.pcap (in git)
-tools/wasm/            build.sh, check.mjs (Node), hostile.mjs (Node, memory of a hostile TLS capture), browser.mjs (Chromium), measure.mjs (sizes and timings), serve.mjs (static server), stamp.py (deploy)
+tools/wasm/            build.sh, check.mjs (Node), hostile.mjs (Node, memory of a hostile TLS capture), browser.mjs (Chromium), webkit.mjs (WebKit), together.mjs (runs their independent checks at the same time), measure.mjs (sizes and timings), serve.mjs (static server), stamp.py (deploy)
 ```
 
 - The web build enables the optional `compression` feature of `oxishark-core` for
