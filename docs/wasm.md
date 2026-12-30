@@ -184,7 +184,7 @@ tools/wasm/            build.sh, check.mjs (Node), hostile.mjs (Node, memory of 
 # Install Node.js with npm, Python 3, Clang with the wasm32 target and a compatible archiver.
 # Tests also use the zstd command to generate archives.
 rustup target add wasm32-unknown-unknown
-cargo install wasm-bindgen-cli --version =0.2.130 --locked   # same version as the wasm-bindgen crate
+cargo install wasm-bindgen-cli --version =0.2.131 --locked   # same version as the wasm-bindgen crate
 make wasm            # tools/wasm/build.sh -> web/pkg/ (not in git)
 make wasm-check      # + cargo build --release + node tools/wasm/check.mjs and hostile.mjs
 node tools/wasm/serve.mjs 8080   # http://127.0.0.1:8080/

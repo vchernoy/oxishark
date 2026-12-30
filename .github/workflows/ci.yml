@@ -234,7 +234,7 @@ jobs:
       playwright_version: ${{ steps.playwright.outputs.version }}
     # `site` (the web bundle, the HTML documentation and its links) is on whenever `browser` is.
     env:
-      WASM_BINDGEN_VERSION: "0.2.130"
+      WASM_BINDGEN_VERSION: "0.2.131"
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -245,13 +245,12 @@ jobs:
         if: needs.changes.outputs.site == 'true'
       - uses: actions/cache@v6
         if: needs.changes.outputs.site == 'true'
-        id: bindgen
         with:
-          path: ~/.cargo/bin/wasm-bindgen
-          key: wasm-bindgen-cli-${{ env.WASM_BINDGEN_VERSION }}
+          path: ${{ runner.temp }}/oxishark-wasm-bindgen-cli
+          key: wasm-bindgen-cli-isolated-${{ runner.os }}-${{ runner.arch }}-${{ env.WASM_BINDGEN_VERSION }}
       - name: wasm-bindgen-cli
-        if: needs.changes.outputs.site == 'true' && steps.bindgen.outputs.cache-hit != 'true'
-        run: cargo install wasm-bindgen-cli --version =$WASM_BINDGEN_VERSION --locked
+        if: needs.changes.outputs.site == 'true'
+        run: tools/wasm/install-cli.sh
       - name: Build the web bundle (wasm32-unknown-unknown + wasm-bindgen)
         if: needs.changes.outputs.site == 'true'
         run: tools/wasm/build.sh

@@ -31,7 +31,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  WASM_BINDGEN_VERSION: "0.2.130"
+  WASM_BINDGEN_VERSION: "0.2.131"
 
 jobs:
   perf:
@@ -50,12 +50,11 @@ jobs:
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
       - uses: actions/cache@v6
-        id: bindgen
         with:
-          path: ~/.cargo/bin/wasm-bindgen
-          key: wasm-bindgen-cli-${{ env.WASM_BINDGEN_VERSION }}
-      - if: steps.bindgen.outputs.cache-hit != 'true'
-        run: cargo install wasm-bindgen-cli --version =$WASM_BINDGEN_VERSION --locked
+          path: ${{ runner.temp }}/oxishark-wasm-bindgen-cli
+          key: wasm-bindgen-cli-isolated-${{ runner.os }}-${{ runner.arch }}-${{ env.WASM_BINDGEN_VERSION }}
+      - name: wasm-bindgen-cli
+        run: tools/wasm/install-cli.sh
       - run: sudo apt-get update && sudo apt-get install -y valgrind
 
       - name: Build and measure this ref
