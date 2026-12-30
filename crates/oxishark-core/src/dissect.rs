@@ -3343,7 +3343,14 @@ fn ipv4_upper<'a>(
                 ipv6_ext_fields(proto, payload, size, f);
             }
         }
-        1 => icmp(payload, reported, (quoted, more_fragments), f, false),
+        // (tshark reads either ICMP behind either version of IP)
+        1 | 58 => {
+            if proto == 58 && !quoted && payload.is_empty() && reported.is_some_and(|n| n > 0) {
+                f.9.mark(HeaderPresence::ICMPV6);
+            }
+            let context = (quoted, more_fragments);
+            icmp(payload, reported, context, f, proto == 58);
+        }
         2 if reported.is_some_and(|n| n > 0) => {
             if !quoted {
                 f.proto("igmp");
@@ -3966,6 +3973,7 @@ fn ipv6_upper<'a>(
             }
             icmp(payload, reported, (quoted, fragmented), f, true);
         }
+        1 => icmp(payload, reported, (quoted, fragmented), f, false),
         33 => dccp_header(payload, quoted, f),
         89 => ospf_header(payload, quoted, f),
         112 => vrrp_header(payload, quoted, f),

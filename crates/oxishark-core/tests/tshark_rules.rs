@@ -391,6 +391,33 @@ fn an_icmpv6_error_quoted_inside_an_error_is_always_followed() {
     }
 }
 
+/// tshark reads either ICMP behind either version of IP; the checksum of `ICMPv6` then covers the
+/// addresses of the IPv4 header (#1265).
+#[test]
+fn icmp_behind_the_other_version_of_ip_is_read() {
+    let old = eth([0x86, 0xdd], &ipv6(1, &[8, 0, 0xf7, 0xff, 0, 0, 0, 0]));
+    let new = eth([8, 0], &ipv4(58, &[], &[128, 0, 0x6b, 0xba, 0, 0, 0, 0]));
+    for (frame, chain, kind, status) in [
+        (old, ["eth", "ipv6", "icmp"], ("icmp.type", "8"), "icmp"),
+        (
+            new,
+            ["eth", "ip", "icmpv6"],
+            ("icmpv6.type", "128"),
+            "icmpv6",
+        ),
+    ] {
+        for compat in [Compat::V42, Compat::V44, Compat::V46Early, Compat::V46] {
+            let f = run(&frame, compat);
+            assert_eq!(f.chain(), chain);
+            assert_eq!(f.get(kind.0), Some(kind.1));
+            let status = f
+                .get(&format!("{status}.checksum.status"))
+                .map(str::to_owned);
+            assert_eq!(status.as_deref(), Some("1"));
+        }
+    }
+}
+
 fn dns_datagram(sport: u16, dport: u16, flags: u16, qd: u16, tail: &[u8]) -> Vec<u8> {
     let mut m = vec![0x12, 0x34];
     for v in [flags, qd, 0, 0, 0] {
