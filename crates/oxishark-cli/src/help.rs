@@ -81,6 +81,9 @@ oxishark {}: packet analyzer with tshark-compatible options
 What is in this capture (JSON):
   oxishark summary file.pcap
 
+Investigate this capture:
+  oxishark analyze file.pcap
+
 Find problems and related frames:
   oxishark problems file.pcap
 

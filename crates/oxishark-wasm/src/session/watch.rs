@@ -287,15 +287,10 @@ impl Session {
         let Some(watch) = self.stats.as_ref().and_then(|r| r.watch()) else {
             return failure("no finished Connections pass");
         };
-        let conns = &watch.finished().conns;
-        let tcp = conns.iter().filter(|c| c.proto == oxiwatch::Proto::Tcp);
-        let tcp_count = tcp.clone().count();
-        let failed = tcp
-            .filter(|c| matches!(c.state, "S0" | "REJ" | "RSTOS0"))
-            .count();
+        let counts = oxiwatch::overview::ConnectionCounts::from_conns(&watch.finished().conns);
         format!(
-            "{{\"ok\":true,\"connections\":{},\"tcp_connections\":{tcp_count},\"failed_attempts\":{failed}}}",
-            conns.len(),
+            "{{\"ok\":true,\"connections\":{},\"tcp_connections\":{},\"failed_attempts\":{}}}",
+            counts.connections, counts.tcp_connections, counts.failed_attempts
         )
     }
 

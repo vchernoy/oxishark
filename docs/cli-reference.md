@@ -969,6 +969,39 @@ Each filter applies only to its own table.
 object with capture totals, UDP conversations, TCP streams and analysis flags linked to frame
 numbers. See the [v1 contract and limits](summary.md).
 
+## Analyze
+
+`oxishark analyze FILE [--json] [--ox-strict]` gives a human-readable first pass on the whole
+capture (no display filter). The same command accepts standard input (`-`) and
+the compressed inputs supported by the ordinary reader. Use `--json` for the
+versioned object. It does not change `summary` v1 or TShark-compatible options.
+
+Capture facts count fully read records and captured packet bytes, not file or
+wire lengths. Duration is earliest-to-latest valid timestamp, independent of
+file order; if no timestamp is valid it is unavailable; if only part of the
+capture has valid timing, it is partial. Bytes and nanosecond span are decimal
+strings for exact interoperability. Protocol counts count each named dissection
+layer once per frame; protocols can overlap. These are not mutually exclusive
+packet totals.
+
+Connection counts use OxiWatch's connection rows (same metrics as web Capture
+Overview). The connection pass accepts up to 100,000 records, 64 MiB of
+captured bytes and 20,000 connection rows. Above any limit, the connection counts
+become unavailable, not zero; other streaming facts and Problems continue
+through the whole capture. TCP failed attempts (S0, REJ, RSTOS0) do not prove
+network loss. Separate OxiWatch rules/notices are not evaluated (null, not zero).
+Problems uses the same named filters and matching-frame catalog as the Web
+Problems view, with five representative frame numbers per group independent of
+the total; copy its selector into `oxishark -r FILE -Y 'SELECTOR' -T fields -e frame.number`.
+
+An empty complete capture reports zero counts with unavailable duration.
+Partial reads report the observed subset; lost conversation or reassembly
+state is disclosed and the analysis is marked incomplete. Connection counts are
+unavailable if the capture or analysis is incomplete. Diagnostics remain on
+stderr, and exit statuses follow the existing reader/Problems conventions.
+`--ox-strict` returns status 20 only when analysis state was lost and the read
+otherwise succeeded; the input/row budget is separately reported, not state loss.
+
 ## Problems
 
 oxishark problems FILE (or - for standard input) is the terminal equivalent
