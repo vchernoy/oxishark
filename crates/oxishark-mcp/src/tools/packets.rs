@@ -5,10 +5,11 @@ use super::args::{Args, quoted, schema};
 use crate::answer::{CELL, Cursor, LONG_CELL, Table, begin, within};
 use crate::files::Root;
 use crate::pass::{Limits, Pass};
+use crate::settings::{Decoder, Settings};
 use crate::text::{head, visible};
 use oxishark_core::capture::{PacketInterface, RecordInfo};
 use oxishark_core::table::{self, field_values, is_supported_field};
-use oxishark_core::{Compat, Fields, Flows, Frame, Prefs};
+use oxishark_core::{Compat, Fields, Frame};
 use oxishark_filter::Filter;
 use oxishark_filter::registry::{self, CAPTURE_TIMES};
 use oxishark_filter::value::{FieldType, Value as Bit};
@@ -58,7 +59,8 @@ pub(super) fn one_input() -> Value {
 /// Reads frames the way `oxishark -Y .. -T fields` does: in file order, through the table of
 /// conversations.
 struct Dissector {
-    flows: Flows,
+    decoder: Decoder,
+    compat: Compat,
     /// Times in nanoseconds: of the first frame, the frame before and the last one that was selected.
     first: Option<i128>,
     before: Option<i128>,
@@ -66,11 +68,10 @@ struct Dissector {
 }
 
 impl Dissector {
-    fn new() -> Self {
-        let mut flows = Flows::new(Prefs::default(), oxishark_core::Limits::default());
-        flows.set_ip_defrag(true);
+    fn new(settings: &Settings) -> Self {
         Self {
-            flows,
+            decoder: Decoder::new(settings),
+            compat: settings.compat,
             first: None,
             before: None,
             selected: None,
@@ -78,17 +79,26 @@ impl Dissector {
     }
 
     /// The fields of the next frame, and its time.
-    fn frame(&mut self, frame: &Frame<'_>, info: RecordInfo<'_>) -> (Fields, Option<i128>) {
-        let mut fields = table::record_fields(frame, &info, &mut self.flows, Compat::default());
+    fn frame(
+        &mut self,
+        frame: &Frame<'_>,
+        info: RecordInfo<'_>,
+    ) -> Result<(Fields, Option<i128>), String> {
+        let mut fields = self.decoder.frame(frame, &info)?;
         info.add_packet_fields(&mut fields);
         let now = info
             .precision
             .map(|_| i128::from(frame.ts_sec) * 1_000_000_000 + i128::from(frame.ts_nsec));
+        // tshark 4.0 takes a frame without a time as one at 0.
+        let known = now.or((self.compat == Compat::V40).then_some(0));
+        self.first = self.first.or(known);
         if let Some(now) = now {
-            let first = *self.first.get_or_insert(now);
-            let since = [self.before, self.selected, Some(first)];
+            let since = [self.before, self.selected, self.first];
+            // Before 4.6 the first frame is 0 seconds behind itself.
+            let new = matches!(self.compat, Compat::V46 | Compat::V46Early);
+            let none = (!new).then_some(now);
             for (name, since) in CAPTURE_TIMES.into_iter().zip(since) {
-                if let Some(since) = since {
+                if let Some(since) = since.or(none) {
                     let sign = if now < since { "-" } else { "" };
                     let n = (now - since).unsigned_abs();
                     let text = format!("{sign}{}.{:09}", n / 1_000_000_000, n % 1_000_000_000);
@@ -96,8 +106,8 @@ impl Dissector {
                 }
             }
         }
-        self.before = now;
-        (fields, now)
+        self.before = known;
+        Ok((fields, known))
     }
 }
 
@@ -180,11 +190,14 @@ fn no_field(name: &str) -> String {
 }
 
 /// A value as JSON: a number when the field is one and it is written in decimal, true or false when
-/// it is a flag.
-fn json_value(name: &str, text: &str) -> Value {
+/// it is a flag (tshark 4.0 writes 1 and 0 for them).
+fn json_value(name: &str, text: &str, compat: Compat) -> Value {
+    let old = compat == Compat::V40;
     match (registry::lookup(name).map(|f| f.ty), text) {
         (Some(FieldType::Bool), "True") => return true.into(),
         (Some(FieldType::Bool), "False") => return false.into(),
+        (Some(FieldType::Bool), "1") if old => return true.into(),
+        (Some(FieldType::Bool), "0") if old => return false.into(),
         (Some(FieldType::Uint(_) | FieldType::Int8), _) => {
             if let Some(n) = text.parse::<i64>().ok().filter(|n| n.to_string() == text) {
                 return n.into();
@@ -239,7 +252,8 @@ fn cell(frame: &Frame<'_>, fields: &Fields, name: &str) -> Value {
             .collect()
     } else {
         let values = field_values(frame, fields, name);
-        values.iter().map(|v| json_value(name, v)).collect()
+        let compat = fields.compat();
+        values.iter().map(|v| json_value(name, v, compat)).collect()
     };
     match values.len() {
         0 => Value::Null,
@@ -248,13 +262,13 @@ fn cell(frame: &Frame<'_>, fields: &Fields, name: &str) -> Value {
     }
 }
 
-pub(super) fn call(root: &Root, limits: &Limits, args: &Args<'_>) -> Answer {
+pub(super) fn call(root: &Root, settings: &Settings, limits: &Limits, args: &Args<'_>) -> Answer {
     let opened = root.open(args.needed("capture")?)?;
     let text = args.text("filter")?.unwrap_or_default().trim();
     let filter = if text.is_empty() {
         None
     } else {
-        let parsed = Filter::parse_with_record(text, Compat::default());
+        let parsed = Filter::parse_with_record(text, settings.compat);
         Some(parsed.map_err(|e| filter_error(text, &e.to_string()))?)
     };
     let mut fields = args.list("fields")?;
@@ -267,16 +281,16 @@ pub(super) fn call(root: &Root, limits: &Limits, args: &Args<'_>) -> Answer {
     }
     let count = args.flag("count")?;
     let (limit, bytes) = args.bounds()?;
-    let cursor = Cursor::new(&["packets", text], &opened.stamp);
+    let cursor = Cursor::new(&settings.asked(&["packets", text]), &opened.stamp);
     let after = cursor.read(args.text("cursor")?)?;
 
     let mut pass = Pass::new(opened, limits)?;
-    let mut dissector = Dissector::new();
+    let mut dissector = Dissector::new(settings);
     let names = fields.iter().map(|f| (*f).to_owned()).collect();
     let mut table = Table::new(names, limit, bytes.saturating_sub(500), CELL);
     let (mut matched, mut last, mut more) = (0_u64, after, false);
     while let Some((frame, info)) = pass.next_frame()? {
-        let (dissected, time) = dissector.frame(&frame, info);
+        let (dissected, time) = dissector.frame(&frame, info)?;
         if !filter
             .as_ref()
             .is_none_or(|f| f.matches(frame.number, &dissected))
@@ -328,20 +342,21 @@ fn filter_error(filter: &str, error: &str) -> String {
     format!("filter: {}{hint}", visible(head(error, 500)))
 }
 
-pub(super) fn one(root: &Root, limits: &Limits, args: &Args<'_>) -> Answer {
+pub(super) fn one(root: &Root, settings: &Settings, limits: &Limits, args: &Args<'_>) -> Answer {
     let opened = root.open(args.needed("capture")?)?;
     let number = args.number("frame")?.ok_or("frame is missing")?;
     let part = args.text("names")?.unwrap_or_default().to_ascii_lowercase();
     let (limit, bytes) = args.bounds()?;
-    let cursor = Cursor::new(&["packet", &number.to_string(), &part], &opened.stamp);
+    let asked = number.to_string();
+    let cursor = Cursor::new(&settings.asked(&["packet", &asked, &part]), &opened.stamp);
     let from = usize::try_from(cursor.read(args.text("cursor")?)?).unwrap_or(usize::MAX);
 
     let mut pass = Pass::new(opened, limits)?;
-    let mut dissector = Dissector::new();
+    let mut dissector = Dissector::new(settings);
     let mut frames = 0;
     while let Some((frame, info)) = pass.next_frame()? {
         frames = frame.number;
-        let (dissected, _) = dissector.frame(&frame, info);
+        let (dissected, _) = dissector.frame(&frame, info)?;
         if frame.number != number {
             continue;
         }
@@ -394,10 +409,16 @@ mod tests {
 
     #[test]
     fn numbers_and_texts() {
-        assert_eq!(json_value("tcp.dstport", "80"), json!(80));
-        assert_eq!(json_value("tcp.flags", "0x0002"), json!("0x0002"));
-        assert_eq!(json_value("http.request", "True"), json!(true));
-        assert_eq!(json_value("http.host", "True"), json!("True"));
-        assert_eq!(json_value("ip.src", "10.0.0.1"), json!("10.0.0.1"));
+        let value = |name, text| json_value(name, text, Compat::default());
+        assert_eq!(value("tcp.dstport", "80"), json!(80));
+        assert_eq!(value("tcp.flags", "0x0002"), json!("0x0002"));
+        assert_eq!(value("http.request", "True"), json!(true));
+        assert_eq!(value("http.request", "1"), json!("1"));
+        assert_eq!(value("http.host", "True"), json!("True"));
+        assert_eq!(value("ip.src", "10.0.0.1"), json!("10.0.0.1"));
+        let old = |name, text| json_value(name, text, Compat::V40);
+        assert_eq!(old("http.request", "1"), json!(true));
+        assert_eq!(old("http.request", "0"), json!(false));
+        assert_eq!(old("tcp.dstport", "1"), json!(1));
     }
 }

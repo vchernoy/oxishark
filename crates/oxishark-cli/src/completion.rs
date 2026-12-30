@@ -1,4 +1,5 @@
 //! Shell scripts and their line-oriented field lookup helpers.
+use oxishark_core::options::Decoding;
 use std::io::{self, Write};
 use std::process::ExitCode;
 
@@ -19,7 +20,7 @@ pub(crate) fn handle(args: &[String]) -> Option<ExitCode> {
         "--complete-reports" => complete_reports(&mut out),
         "--complete-pref" => {
             let prefix = rest.first().map_or("", String::as_str);
-            for (name, _) in crate::args::default_preferences() {
+            for (name, _) in Decoding::default().preferences() {
                 for value in ["TRUE", "FALSE"] {
                     let candidate = format!("{name}:{value}");
                     if candidate.starts_with(prefix) {
@@ -120,9 +121,7 @@ fn complete_decode_as(out: &mut impl Write, prefix: &str) {
             "dns", "mdns", "llmnr", "dhcp", "ntp", "data", "ssdp", "vxlan",
         ] {
             let rule = format!("{selector},{protocol}");
-            if rule.starts_with(prefix)
-                && crate::args::decode_udp(&mut crate::args::Options::default(), &rule).is_ok()
-            {
+            if rule.starts_with(prefix) && Decoding::default().decode_as(&rule).is_ok() {
                 let _ = writeln!(out, "{rule}");
             }
         }

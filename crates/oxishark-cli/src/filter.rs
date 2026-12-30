@@ -113,7 +113,7 @@ impl<'f> Lazy<'f> {
             compat,
             dissected,
             false,
-            o.udp_ports.clone(),
+            o.decoding.udp_ports.clone(),
             Some(info),
         );
         let note = if self.flows {
@@ -133,7 +133,7 @@ impl<'f> Lazy<'f> {
                 compat,
                 dissected,
                 false,
-                o.udp_ports.clone(),
+                o.decoding.udp_ports.clone(),
                 Some(info),
             );
             if let Some(note) = &note {
