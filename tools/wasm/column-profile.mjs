@@ -7,7 +7,22 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { serve } from "./serve.mjs";
 
+function isStaticBootRequest(asset, { method, hasBody, resourceType }) {
+  return !!asset && method === "GET" && !hasBody && asset.types.includes(resourceType);
+}
+
 export async function checkColumnProfile(browser, root) {
+  // A matching URL alone is not permission to send private data during boot.
+  const icon = { types: ["image", "other"] };
+  assert.ok(isStaticBootRequest(icon, { method: "GET", hasBody: false, resourceType: "other" }));
+  for (const observation of [
+    { method: "POST", hasBody: false, resourceType: "other" },
+    { method: "GET", hasBody: true, resourceType: "other" },
+    ...["fetch", "xhr", "ping"].map(resourceType => ({ method: "GET", hasBody: false, resourceType })),
+    { method: "GET", hasBody: false, resourceType: "script" },
+  ]) assert.equal(isStaticBootRequest(icon, observation), false);
+  assert.equal(isStaticBootRequest(undefined, { method: "GET", hasBody: false, resourceType: "document" }), false);
+
   const dir = mkdtempSync(join(tmpdir(), "oxishark-profile-"));
   const revision = "a".repeat(40);
   const fields = ["dns.qry.name", "frame.number", "frame.time_epoch"];
@@ -27,8 +42,38 @@ export async function checkColumnProfile(browser, root) {
         localStorage.setItem("oxishark.columns", JSON.stringify({ v: 1, columns, time: "r" }));
         localStorage.setItem("oxishark.layouts.v1", JSON.stringify([{ name: "PRIVATE_MARKER", summary: true }]));
       }, fields);
-      await page.goto(url);
-      page.on("request", r => { if (/^https?:/.test(r.url())) requests.push(r.url()); });
+      // The browser may request the favicon just after the load event. Observe
+      // every startup HTTP request (including worker requests), permit only
+      // bodyless GETs for exact local stamped assets with their static resource
+      // types, then wait for network idle. A cached, omitted or failed favicon
+      // need not produce a response. Chromium classifies icons as "other".
+      const bootAssets = new Map(source ? [
+        ["/", ["document"]],
+        ["style.css", ["stylesheet"]],
+        ["pkg/app.js", ["script"]],
+        ["icon.svg", ["image", "other"]],
+        ["manifest.webmanifest", ["manifest", "other"]],
+      ].map(([path, types]) => [new URL(path === "/" ? path : path + "?v=" + revision.slice(0, 12), url).href, { path, types }]) : []);
+      const bootRequests = [];
+      let starting = true;
+      page.context().on("request", r => {
+        if (!/^https?:/.test(r.url())) return;
+        const asset = bootAssets.get(r.url());
+        // Record only a known asset name (not an unexpected URL) and whether
+        // a body exists, never potentially private query or body contents.
+        const observation = {
+          asset: asset?.path ?? "unexpected",
+          method: r.method(),
+          hasBody: r.postDataBuffer() !== null,
+          resourceType: r.resourceType(),
+        };
+        if (starting) {
+          bootRequests.push({ ...observation, allowed: isStaticBootRequest(asset, observation) });
+        } else requests.push(observation);
+      });
+      await page.goto(url, { waitUntil: "networkidle" });
+      assert.deepEqual(bootRequests.filter(request => !request.allowed), [], "unexpected startup HTTP request");
+      starting = false;
       await page.context().setOffline(true);
       await page.click('[data-example="nxdomain.pcap"]');
       await page.waitForSelector("#rows .r");

@@ -72,12 +72,11 @@ export async function checkLogs(browser, base, root, oxiwatch) {
       const errors = [];
       page.on("pageerror", (err) => errors.push(err.message));
       await page.goto(url);
-      await page.waitForSelector("#open-logs");
+      await page.waitForSelector("#pick");
       const requests = [];
       page.on("request", (r) => { if (/^https?:/.test(r.url())) requests.push(r.url()); });
       await page.context().setOffline(true);
-      await page.click("#open-logs");
-      await page.setInputFiles("#logs-input", [input, upload("other", conn)]);
+      await page.setInputFiles("#file", [input, upload("other", conn)]);
       await page.waitForSelector("#logs-body tr");
       const rows = () => page.$$eval("#logs-body tr", (trs) => trs.map((tr) => Array.from(tr.cells, (cell) => cell.textContent)));
       const expected = (buffer) => buffer.toString().split(/\r?\n/).flatMap((line, i) =>
@@ -152,16 +151,17 @@ export async function checkLogs(browser, base, root, oxiwatch) {
       }
       await page.keyboard.press("Escape");
       await page.waitForSelector("#logs", { state: "hidden" });
-      await page.click("#open-logs");
       assert.deepEqual(await rows(), []);
+      await page.setInputFiles("#file", input);
+      await page.waitForSelector("#logs-body tr");
+      assert.deepEqual(await rows(), expected(dns));
       await page.click("#logs-close");
       assert.deepEqual(requests, []);
       assert.deepEqual(errors, []);
       await page.setInputFiles("#file", file);
       await page.waitForSelector("#rows .r");
       await page.click("#open-more");
-      await page.click("#open-logs");
-      await page.setInputFiles("#logs-input", input);
+      await page.setInputFiles("#file", input);
       await page.waitForSelector("#logs-body tr");
       assert.deepEqual(await rows(), expected(dns));
       await page.click("#logs-close");

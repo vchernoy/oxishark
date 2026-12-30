@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { serve } from "./serve.mjs";
+import { openCapture } from "./stats-helpers.mjs";
 
 const root = resolve(fileURLToPath(import.meta.url), "../../..");
 const playwright = createRequire(import.meta.url)("playwright");
@@ -48,8 +49,7 @@ function dnsCapture() {
 
 async function open(page, file) {
   if (await page.isVisible("#tab-packets")) await page.click("#tab-packets");
-  await page.setInputFiles("#file", file);
-  await page.waitForFunction(() => /frames (parsed|restored)|error/.test(document.getElementById("status").textContent), null, { timeout: 60000 });
+  await openCapture(page, file);
 }
 
 /** The cells of the rows drawn, once `ok(rows)` holds. */

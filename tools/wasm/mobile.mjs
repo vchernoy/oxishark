@@ -62,8 +62,8 @@ async function checkOpening(page) {
   await page.keyboard.press("Enter");
   const chooser = await choosing;
   await chooser.setFiles({ name: "unreadable.pcap", mimeType: "application/octet-stream", buffer: Buffer.alloc(64, 255) });
-  await page.waitForSelector("#recover");
-  assert.match(await page.textContent("#status"), /^error:/);
+  await page.waitForFunction(() => document.getElementById("input-status").textContent.includes("Unrecognized"));
+  assert.ok(await page.isVisible("#input-status"));
   const truncated = readFileSync(join(root, "corpus/synthetic/dns_basic.pcap")).subarray(0, -1);
   await page.locator("#dropzone").evaluate((zone, bytes) => {
     const dataTransfer = new DataTransfer();

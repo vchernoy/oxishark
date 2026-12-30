@@ -16,6 +16,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { clickDownload } from "./download.mjs";
 import { serve } from "./serve.mjs";
+import { openCapture } from "./stats-helpers.mjs";
 
 const root = resolve(fileURLToPath(import.meta.url), "../../..");
 const playwright = createRequire(import.meta.url)("playwright");
@@ -58,8 +59,7 @@ function unzip(path) {
 
 async function open(page, file) {
   if (await page.isVisible("#tab-packets")) await page.click("#tab-packets");
-  await page.setInputFiles("#file", file);
-  await page.waitForFunction(() => /frames (parsed|restored)|error/.test(document.getElementById("status").textContent), null, { timeout: 60000 });
+  await openCapture(page, file);
   await page.waitForFunction(() => !document.getElementById("objects-open").disabled, null, { timeout: 10000 });
 }
 
