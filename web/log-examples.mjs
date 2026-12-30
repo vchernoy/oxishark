@@ -30,6 +30,8 @@ export function bindLogExample($, id, name, text, open) {
   const link = $(id + "-original");
   link.download = name;
   link.href = URL.createObjectURL(file);
-  const button = $(id + "-example");
-  button.addEventListener("click", () => open(file, button));
+  $(id + "-example").addEventListener("click", () => {
+    $(id).showModal();
+    open(file);
+  });
 }

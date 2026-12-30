@@ -1,16 +1,16 @@
-"""Package one release build of oxishark and oxiwatch and smoke-test the unpacked archive.
+"""Package one release build of oxishark, oxiwatch and oxishark-mcp and smoke-test the archive.
 
 Used by .github/workflows/release.yml once per target. Steps:
 
 1. check that each executable really is a self-contained build for the requested target (static
    on Linux musl, no libzstd or non-system libraries on macOS, no MSVC runtime or zstd DLL on
    Windows);
-2. write ``oxishark-<target>.tar.gz`` (``.zip`` on Windows) with both executables, both
+2. write ``oxishark-<target>.tar.gz`` (``.zip`` on Windows) with all three executables, both
    licence files and the README, plus ``<archive>.sha256`` in ``sha256sum`` format;
-3. unpack the archive into an empty directory and run ``--version`` of both programs
-   (version and commit), the
-   README DNS query and ``oxiwatch``'s dns.log on both sample captures, with an environment that
-   holds nothing but the unpacked files.
+3. unpack the archive into an empty directory and run ``--version`` of all three programs
+   (version and commit), the README DNS query, ``oxiwatch``'s dns.log and ``oxishark-mcp``'s
+   ``list_captures`` on both sample captures, with an environment that holds nothing but the
+   unpacked files.
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 ROOT = Path(__file__).resolve().parents[2]
 SAMPLES = [ROOT / "docs/samples/dns_basic.pcap", ROOT / "docs/samples/dns_basic.pcapng"]
 EXPECTED = b"1\talpha.example\n3\tbeta.example\n"
-PROGRAMS = ["oxishark", "oxiwatch"]
+PROGRAMS = ["oxishark", "oxiwatch", "oxishark-mcp"]
 EXTRA_FILES = ["LICENSE-APACHE", "LICENSE-MIT", "README.md"]
 QUERY = ["-Y", "dns", "-T", "fields", "-e", "frame.number", "-e", "dns.qry.name"]
 # The query column of the dns.log that oxiwatch writes for the same captures.
@@ -203,7 +203,7 @@ def smoke(archive: Path, version: str) -> None:
             fail(f"unexpected archive contents: {names}")
         for sample in SAMPLES:
             shutil.copyfile(sample, work / sample.name)
-        cli, watch = (work / name for name in executables)
+        cli, watch, mcp = (work / name for name in executables)
         # Nothing from the builder: no toolchain on PATH, no library paths, no Cargo config.
         # Windows cannot start a process without SystemRoot.
         env = {"PATH": str(work), "HOME": str(work)}
@@ -213,7 +213,7 @@ def smoke(archive: Path, version: str) -> None:
         def run(program: Path, *args: str) -> bytes:
             return subprocess.check_output([str(program), *args], cwd=work, env=env, timeout=60)
 
-        for name, program in zip(PROGRAMS, (cli, watch), strict=True):
+        for name, program in zip(PROGRAMS, (cli, watch, mcp), strict=True):
             reported = run(program, "--version").decode().strip()
             if reported != f"{name} {version} ({commit})":
                 fail(f"--version printed {reported!r}, expected '{name} {version} ({commit})'")
@@ -228,13 +228,18 @@ def smoke(archive: Path, version: str) -> None:
             if queries != EXPECTED_DNS_LOG:
                 fail(f"unexpected dns.log queries for {sample.name}: {queries!r}")
             print(f"oxiwatch dns.log: {', '.join(queries)}")
+        listed = run(mcp, "--root", ".", "call", "list_captures").decode()
+        for sample in SAMPLES:
+            if sample.name not in listed:
+                fail(f"oxishark-mcp list_captures missed {sample.name}: {listed!r}")
+        print(f"oxishark-mcp list_captures: {', '.join(sample.name for sample in SAMPLES)}")
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--target", required=True, help="Rust target triple of the build")
     parser.add_argument(
-        "--bin-dir", type=Path, required=True, help="the folder with both built executables"
+        "--bin-dir", type=Path, required=True, help="the folder with the built executables"
     )
     parser.add_argument("--version", required=True, help="expected version, without the 'v'")
     parser.add_argument("--out", type=Path, default=ROOT / "dist")

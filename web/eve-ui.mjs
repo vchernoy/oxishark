@@ -2,7 +2,7 @@ import { bindLogExample, eveLog } from "./log-examples.mjs";
 import source from "./pkg/eve.txt";
 import { EVE_COLUMNS, MAX_EVE_BYTES } from "./eve.mjs";
 
-export function setupEve($, selectExample) {
+export function setupEve($) {
   const url = URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
   const dialog = $("eve");
   const input = $("eve-file");
@@ -13,7 +13,7 @@ export function setupEve($, selectExample) {
   const kind = $("eve-kind");
   const count = $("eve-count");
   const prev = $("eve-prev"), next = $("eve-next");
-  let active, request = 0, returnFocus = null;
+  let active, request = 0;
 
   function clear() {
     active?.worker?.terminate();
@@ -24,28 +24,9 @@ export function setupEve($, selectExample) {
     body.replaceChildren();
   }
 
-  function show(opener) {
-    returnFocus = opener;
-    if (!dialog.open) dialog.showModal();
-  }
-
-  function restoreFocus(onlyIfUnclaimed = false) {
-    const opener = returnFocus;
-    returnFocus = null;
-    const focused = document.activeElement;
-    // Native close events are queued. Do not steal focus from a control
-    // the user reached after the modal stopped being active.
-    if (onlyIfUnclaimed && focused && focused !== opener
-      && focused !== document.body && focused !== document.documentElement
-      && !dialog.contains(focused) && focused.getClientRects().length) return;
-    if (opener?.getClientRects().length && !opener.closest("[inert]")) opener.focus({ preventScroll: true });
-  }
-
-  function close(restore = false) {
+  function close() {
     clear();
-    if (!restore) returnFocus = null;
     dialog.close();
-    if (restore) restoreFocus();
   }
 
   function page(offset, refresh = false) {
@@ -133,23 +114,12 @@ export function setupEve($, selectExample) {
       fail(job, "Could not read EVE file.");
     }
   }
-  input.addEventListener("change", () => { void open(input.files[0]); });
-  bindLogExample($, "eve", "eve.json", eveLog, selectExample);
+  input.addEventListener("change", () => open(input.files[0]));
+  bindLogExample($, "eve", "eve.json", eveLog, open);
+  $("open-eve").addEventListener("click", () => dialog.showModal());
   $("eve-choose").addEventListener("click", () => input.click());
-  $("eve-close").addEventListener("click", () => close(true));
-  // Handle Escape in the same task as the native cancel request, like
-  // the explicit Close button. A delayed close callback must not move
-  // focus between the next keyboard action's keydown and keyup.
-  dialog.addEventListener("cancel", event => {
-    event.preventDefault();
-    close(true);
-  });
-  dialog.addEventListener("close", () => {
-    if (!dialog.open) {
-      clear();
-      restoreFocus(true);
-    }
-  });
+  $("eve-close").addEventListener("click", close);
+  dialog.addEventListener("close", () => { if (!dialog.open) clear(); });
   function find() {
     active.view.query = query.value;
     active.view.kind = kind.value;
@@ -162,5 +132,5 @@ export function setupEve($, selectExample) {
   });
   prev.addEventListener("click", () => page(active.offset - 25));
   next.addEventListener("click", () => page(active.end));
-  return { close, openFile(file, opener) { show(opener); void open(file); } };
+  return { close };
 }

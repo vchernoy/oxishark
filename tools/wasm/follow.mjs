@@ -12,8 +12,6 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { openCapture } from "./stats-helpers.mjs";
-import { installStatsFailureTrace } from "./stats-failure-trace.mjs";
 import { serve } from "./serve.mjs";
 
 const root = resolve(fileURLToPath(import.meta.url), "../../..");
@@ -28,7 +26,8 @@ const count = (file, filter) =>
 
 async function open(page, file) {
   if (await page.isVisible("#tab-packets")) await page.click("#tab-packets");
-  await openCapture(page, file);
+  await page.setInputFiles("#file", file);
+  await page.waitForFunction(() => /frames (parsed|restored)|error/.test(document.getElementById("status").textContent), null, { timeout: 60000 });
   await page.evaluate(() => { delete document.getElementById("stats-body")?.dataset.key; });
 }
 
@@ -81,7 +80,7 @@ async function closeDialog(page) {
   await page.waitForFunction(() => !document.getElementById("follow").open);
 }
 
-async function checkInspector(page, phase) {
+async function checkInspector(page) {
   const file = join(root, "web/examples/retransmission.pcap");
   await open(page, file);
   await inspect(page, 14); // a fast retransmission of stream 0
@@ -97,7 +96,6 @@ async function checkInspector(page, phase) {
   console.log(`[${browserName}] filter on this stream: tcp.stream == 0 shows ${want} packets`);
 
   const multi = join(root, "web/examples/varied.pcap");
-  phase("open varied capture");
   await open(page, multi);
   // A TCP segment of the second HTTP connection and a DNS datagram.
   const tcp = execFileSync(oxishark, ["-r", multi, "-T", "fields", "-e", "frame.number", "-e", "tcp.stream", "-Y", "tcp.len > 0 && tcp.stream > 0"], { encoding: "utf8" }).split("\n")[0].split("\t");
@@ -105,7 +103,6 @@ async function checkInspector(page, phase) {
   await page.click("#follow-stream");
   await compareModes(page, multi, "tcp", tcp[1], `varied.pcap, inspector, stream ${tcp[1]}`);
   await closeDialog(page);
-  phase("varied UDP inspector and dialog");
   const udp = execFileSync(oxishark, ["-r", multi, "-T", "fields", "-e", "frame.number", "-e", "ip.src", "-e", "udp.srcport", "-e", "ip.dst", "-e", "udp.dstport", "-Y", "dns && ip"], { encoding: "utf8" }).split("\n")[0].split("\t");
   await inspect(page, Number(udp[0]));
   assert.equal(await page.textContent("#follow-stream"), "Follow UDP stream");
@@ -117,7 +114,6 @@ async function checkInspector(page, phase) {
   const n = count(multi, filter);
   await page.waitForFunction((w) => document.querySelector("#displayed").textContent.startsWith(`${w} of`), n, { timeout: 30000 });
   console.log(`[${browserName}] filter on this UDP stream shows ${n} packets`);
-  phase("clear UDP stream filter");
   await page.fill("#filter", "");
   await page.press("#filter", "Escape");
 }
@@ -173,13 +169,10 @@ async function sequenceRows(page) {
     rows.map((r) => Array.from(r.cells, (c) => c.textContent)));
 }
 
-async function checkSequence(page, phase) {
+async function checkSequence(page) {
   async function fromPacket(file, frame) {
-    phase("sequence open " + file);
     await open(page, join(root, "web/examples", file));
-    phase("sequence inspect " + file);
     await inspect(page, frame);
-    phase("sequence dialog " + file);
     await page.click("#follow-stream");
     return sequenceRows(page);
   }
@@ -193,7 +186,6 @@ async function checkSequence(page, phase) {
   assert.deepEqual(duplicates.map((row) => Number(row[0])), [11, 12, 13, 18]);
   for (const n of [14, 19]) assert.match(tcp[n - 1][5], /retransmission/i);
   const links = page.locator("#follow-sequence button");
-  phase("sequence keyboard navigation");
   await links.first().focus();
   for (const [key, frame] of [["ArrowUp", 1], ["End", 23], ["ArrowDown", 23], ["Home", 1],
     ["ArrowDown", 2], ["End", 23], ["ArrowUp", 22], ["ArrowUp", 21], ["ArrowUp", 20], ["ArrowUp", 19]]) {
@@ -201,7 +193,6 @@ async function checkSequence(page, phase) {
     assert.equal(await page.evaluate(() => document.activeElement.textContent), String(frame));
   }
   assert.deepEqual(await links.evaluateAll(els => els.filter(e => e.tabIndex === 0).map(e => e.textContent)), ["19"]);
-  phase("sequence keyboard select");
   await page.keyboard.press("Enter");
   assert.equal(await page.inputValue("#filter"), "frame.number == 19");
   assert.ok(!(await page.isVisible("#follow")));
@@ -209,25 +200,21 @@ async function checkSequence(page, phase) {
   const split = await fromPacket("reassembly.pcap", 4);
   assert.deepEqual([4, 5, 7, 18, 19, 21].map((n) => split[n - 1][4]), ["38", "24", "41", "55", "51", "381"]);
   for (const n of [7, 21]) assert.match(split[n - 1][5], /HTTP request/);
-  phase("reassembly close dialog");
   await closeDialog(page);
 
   const fin = await fromPacket("teardown.pcap", 15);
   assert.deepEqual(fin.map((r) => Number(r[0])), Array.from({ length: 12 }, (_, i) => i + 11));
   assert.deepEqual(fin.filter((r) => r[3].includes("FIN")).map((r) => [r[0], r[2]]),
     [["15", "0 ⟶ 1"], ["21", "0 ⟵ 1"]]);
-  phase("teardown close and clear filter");
   await closeDialog(page);
   await page.fill("#filter", "");
   await page.press("#filter", "Escape");
   await page.waitForFunction(() => !document.querySelector("#displayed").textContent.startsWith("1 of"));
-  phase("teardown reset inspect and dialog");
   await inspect(page, 29);
   await page.click("#follow-stream");
   const reset = await sequenceRows(page);
   assert.deepEqual(reset.map((r) => Number(r[0])), [23, 24, 25, 26, 27, 28, 29, 30, 31]);
   assert.deepEqual(reset.filter((r) => r[3].includes("RST")).map((r) => r[0]), ["29", "31"]);
-  phase("reset close and clear filter");
   await closeDialog(page);
   await page.fill("#filter", "");
   await page.press("#filter", "Escape");
@@ -460,19 +447,11 @@ const browser = await playwright[browserName].launch();
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, acceptDownloads: true });
   page.on("pageerror", (e) => fail("page error", String(e)));
-  let phase = "startup";
-  const tracePhase = label => { phase = label; };
-  await installStatsFailureTrace(page, `follow ${browserName} ${browser.version()} served`, () => phase);
   await page.goto(base);
-  tracePhase("initial inspector");
-  await checkInspector(page, tracePhase);
-  tracePhase("sequence");
-  await checkSequence(page, tracePhase);
-  tracePhase("connection and conversation rows");
+  await checkInspector(page);
+  await checkSequence(page);
   await checkRows(page);
-  tracePhase("same-port connections");
   await checkSamePorts(page);
-  tracePhase("filtered connections");
   await checkFilteredConnections(page);
   await page.close();
   await checkPhone(browser);

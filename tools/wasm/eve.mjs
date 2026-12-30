@@ -1,4 +1,3 @@
-import { openOffline } from "./offline-boot.mjs";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -17,14 +16,17 @@ export async function checkEve(browser, base, root) {
     const requests = [], errors = [];
     page.on("pageerror", error => errors.push(error.message));
     try {
-      await openOffline(page, url, root, requests);
-      const input = (data, selector = "#eve-file") => page.setInputFiles(selector, {
+      await page.goto(url);
+      await page.context().setOffline(true);
+      page.context().on("request", r => { if (/^https?:/.test(r.url())) requests.push(r.url()); });
+      await page.locator("#open-eve").press("Enter");
+      const input = data => page.setInputFiles("#eve-file", {
         name: "renamed.jsonl", mimeType: "text/plain", buffer: Buffer.from(data),
       });
       const rows = page.locator("#eve-body tr");
       const first = rows.first().locator("td").first();
       const wait = text => page.waitForFunction(t => document.getElementById("eve-count").textContent === t, text);
-      await input(lines.join("\n"), "#file");
+      await input(lines.join("\n"));
       await wait("1–25 of 28");
       assert.match(await page.textContent("#eve-status"), /renamed.jsonl · External alerts: 26 · Other events.*: 1 · Invalid lines: 1/);
       assert.equal(await rows.count(), 25);
@@ -101,7 +103,8 @@ export async function checkEve(browser, base, root) {
       await page.click('[data-example="nxdomain.pcap"]');
       await page.waitForSelector("#rows .r");
       await page.click("#open-more");
-      await input(alert(1), "#file");
+      await page.click("#open-eve");
+      await input(alert(1));
       await wait("1–1 of 1");
       await page.click("#eve-close");
       await page.click("#open-more");

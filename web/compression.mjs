@@ -1,10 +1,13 @@
 import { Lz4Stream, ZstdStream } from "./pkg/oxishark_wasm.js";
 
-import { compressionMagic } from "./input-kind.mjs";
-
 // Detect by content, including a leading skippable Zstandard frame.
 export async function compression(file) {
-  return compressionMagic(new Uint8Array(await file.slice(0, 4).arrayBuffer()));
+  const [a, b, c, d] = new Uint8Array(await file.slice(0, 4).arrayBuffer());
+  if (a === 0x1f && b === 0x8b) return "gzip";
+  if (a === 0x04 && b === 0x22 && c === 0x4d && d === 0x18) return "lz4";
+  if (a === 0x28 && b === 0xb5 && c === 0x2f && d === 0xfd) return "zstd";
+  if ((a & 0xf0) === 0x50 && b === 0x2a && c === 0x4d && d === 0x18) return "zstd";
+  return null;
 }
 
 export async function* inflate(file, codec, limit) {

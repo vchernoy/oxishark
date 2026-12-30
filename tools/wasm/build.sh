@@ -38,7 +38,7 @@ ls -l web/pkg web/examples
 npm ci --prefix tools/wasm --no-audit --no-fund --ignore-scripts
 node tools/wasm/bundle.mjs
 node tools/wasm/docs.mjs
-node --test tools/wasm/docs-navigation.test.mjs tools/wasm/docs-topic-index.test.mjs tools/wasm/log-pages.test.mjs tools/wasm/eve.test.mjs tools/wasm/input-kind.test.mjs
+node --test tools/wasm/docs-navigation.test.mjs tools/wasm/docs-topic-index.test.mjs tools/wasm/log-pages.test.mjs tools/wasm/eve.test.mjs
 printf '# %s\n# %s\n# node %s\n' "$(rustc --version)" "$(wasm-bindgen --version)" "$(node --version)" > web/pkg/build.txt
 # The zstd decoder also depends on the wasm32 C toolchain.
 compiler=${CC_wasm32_unknown_unknown:-${TARGET_CC:-${CC:-clang}}}

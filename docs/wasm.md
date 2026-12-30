@@ -8,18 +8,13 @@ all six query and reply frames. In the standalone HTML, choose **Guided exercise
 
 ## Choose an input
 
-Drop files or choose **Open files** on the start screen or under **Open / Samples**.
-The browser checks a bounded prefix of each file to choose the reader from its contents,
-not the filename. It then validates the selection with that reader. Choose one PCAP/PCAPNG
-capture (uncompressed or gzip, LZ4 or Zstandard), one uncompressed Suricata EVE JSON Lines
-file, or 1–16 uncompressed Zeek/OxiWatch TSV logs. Do not mix file types or select multiple
-captures or EVE files. Neither log viewer needs a capture, and both are memory-only.
+Use the capture drop zone or **Open capture** for PCAP or PCAPNG, uncompressed or
+compressed with gzip, LZ4 or Zstandard. The browser indexes at most 8,388,608 frames;
+without browser storage, the uncompressed capture limit is 3 GiB. Larger captures
+may be constrained by the device or storage quota. Use the CLI for captures that exceed these limits.
 
-The browser indexes at most 8,388,608 capture frames; without browser storage, the
-uncompressed capture limit is 3 GiB. Larger captures may be constrained by the device or
-storage quota. Use the CLI for captures that exceed these limits. Capture retention is
-opt-in and does not apply to imported logs. An unrecognized or mixed selection does not
-close an open capture. Recognized captures are still checked by the existing capture reader.
+Use the separate **Open Zeek / OxiWatch logs** or **Open Suricata alerts (eve.json)**
+buttons for local logs, not the capture drop zone. Both log viewers are memory-only.
 
 ## Explore a capture
 
@@ -49,14 +44,14 @@ You can reopen it in the corresponding viewer. Closing the viewer leaves any ope
 
 ## Open existing Zeek logs
 
-From the start screen (or **Open / Samples**), drop files or choose **Open files**.
+From the start screen (or **Open / Samples**), choose **Open Zeek / OxiWatch logs → Choose logs**.
 Select one or more uncompressed default UTF-8 TSV logs (such as `conn.log` or `dns.log`) from Zeek or OxiWatch.
-No capture is needed. The log viewer opens for a homogeneous log selection.
+No capture is needed. Use the separate capture drop zone only for packet captures.
 Each file must have a distinct supported `#path`, matching `#fields` and `#types`, and
 a `ts` column. The header determines the log type even after a file is renamed.
 One invalid file rejects the entire selection. A missing `#close` marks a snapshot.
 
-Where supported, **Open Zeek folder** (or **Choose folder** inside the log viewer) selects all files in one folder. Use a folder
+Where supported, **Choose folder** selects all files in one folder. Use a folder
 containing only logs. The browser may list files in subfolders, but the viewer
 rejects a selection containing nested files before reading any file contents.
 It does not skip unrelated files or filter by extension. To open just a subset,
@@ -86,9 +81,8 @@ to packets. Imported notices are existing results. For rule evaluation, see
 
 ## Open Suricata EVE alerts
 
-Drop a file or choose **Open files** on the start screen or under **Open / Samples**.
-Select one uncompressed UTF-8 JSON Lines file with an EVE `event_type` field near the
-beginning. The filename can differ. The EVE viewer opens without a capture.
+Choose **Open Suricata alerts (eve.json)** on the start screen or under **Open / Samples**.
+Select one uncompressed UTF-8 JSON Lines file. The filename can differ. No capture is needed.
 These are external results. The viewer does not run detection rules or associate events with
 packets, OxiWatch notices or Zeek records. An empty alert selection cannot establish that traffic was safe.
 

@@ -12,7 +12,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { cli, openCapture } from "./stats-helpers.mjs";
+import { cli } from "./stats-helpers.mjs";
 import { serve } from "./serve.mjs";
 import { MORE_STATS, parseTree } from "../../web/more-stats.mjs";
 
@@ -57,7 +57,8 @@ async function pageResult(page, stat, filter) {
 async function checkFile(page, file, k) {
   const name = basename(file);
   if (await page.isVisible("#tab-packets")) await page.click("#tab-packets");
-  await openCapture(page, file);
+  await page.setInputFiles("#file", file);
+  await page.waitForFunction(() => /frames (parsed|restored)|error/.test(document.getElementById("status").textContent), null, { timeout: 60000 });
   for (const filter of k % 2 ? FILTERS : FILTERS.slice(0, 2)) {
     for (const [stat, , applies] of MORE_STATS) {
       const tag = `${name} ${stat}${filter ? ` [${filter}]` : ""}`;
@@ -93,7 +94,7 @@ async function checkFile(page, file, k) {
 async function checkInteraction(page) {
   const varied = join(root, "web/examples/varied.pcap");
   if (await page.isVisible("#tab-packets")) await page.click("#tab-packets");
-  await openCapture(page, varied);
+  await page.setInputFiles("#file", varied);
   await page.waitForFunction(() => document.querySelector("#displayed").textContent.includes("531"));
   await pageResult(page, "plen,tree", "");
   const [download] = await Promise.all([page.waitForEvent("download"), page.click("#more-download")]);
@@ -103,7 +104,8 @@ async function checkInteraction(page) {
 
   const nxdomain = join(root, "web/examples/nxdomain.pcap");
   if (await page.isVisible("#tab-packets")) await page.click("#tab-packets");
-  await openCapture(page, nxdomain);
+  await page.setInputFiles("#file", nxdomain);
+  await page.waitForFunction(() => /frames (parsed|restored)/.test(document.getElementById("status").textContent), null, { timeout: 60000 });
   const hosts = await pageResult(page, "hosts", "");
   assert.ok(hosts.rows.length > 0, "nxdomain.pcap has host names");
   const first = await page.$eval("#stats-table tbody tr", (r) => r.dataset.filter);
@@ -123,7 +125,8 @@ async function checkPhone(browser) {
   page.on("pageerror", (e) => fail("page error", String(e)));
   try {
     await page.goto(base);
-    await openCapture(page, join(root, "web/examples/varied.pcap"));
+    await page.setInputFiles("#file", join(root, "web/examples/varied.pcap"));
+    await page.waitForFunction(() => /frames (parsed|restored)|error/.test(document.getElementById("status").textContent), null, { timeout: 60000 });
     for (const stat of ["dests,tree", "icmp,srt"]) {
       await pageResult(page, stat, "");
       const m = await page.evaluate(() => {
