@@ -4566,7 +4566,7 @@ fn udp_app(payload: &[u8], reported: usize, cut: bool, (src, dst): (u16, u16), f
 }
 
 /// The initial opcode/key and session-ID boundary, plus the measured complete
-/// control-reset V2 (7) alternate-layout ACK array overrun (#726).
+/// control-reset V2 (7) ACK array overruns for both measured layouts (#726).
 /// Other opcodes and later reads remain unmodelled; no authentication is verified.
 fn openvpn_udp(payload: &[u8], reported: usize, f: &mut Fields) {
     if f.thrown() {
@@ -4586,15 +4586,10 @@ fn openvpn_udp(payload: &[u8], reported: usize, f: &mut Fields) {
         && f.16.is_none()
         && payload.len() == reported
         && byte(payload, 0).is_some_and(|first| first >> 3 == 7)
-        && byte(payload, 9).is_some_and(|count| count != 0)
-        && payload
-            .get(10..13)
-            .is_some_and(|id| id.iter().filter(|&&b| b != 0).count() >= 2)
-        && byte(payload, 37).is_some_and(|count| 38 + 4 * usize::from(count) > reported)
+        && openvpn_ack_overrun(payload)
     {
-        // 4.6.4 complete datagram observations select the count at offset 37
-        // for this prefix. Only mark an array overrun, not missing tail fields
-        // or partially captured/reassembled datagrams. See tshark-behaviour.md.
+        // Only mark a complete array overrun, not missing tail fields or
+        // partially captured/reassembled datagrams. See tshark-behaviour.md.
         f.exception(false);
     }
     // The shared initial boundary check gives reported length precedence over
@@ -4604,6 +4599,24 @@ fn openvpn_udp(payload: &[u8], reported: usize, f: &mut Fields) {
         Some(&"_ws.short") => f.9.mark(HeaderPresence::SHORT),
         _ => {}
     }
+}
+
+/// 4.6.4 observations of complete opcode-7 datagrams of at least 38 bytes:
+/// the measured alternate prefix selects count offset 37; otherwise offset 9.
+/// This is a bounded exception model, not authentication or full dissection.
+fn openvpn_ack_overrun(payload: &[u8]) -> bool {
+    if payload.len() < 38 {
+        return false;
+    }
+    let alternate = byte(payload, 9).is_some_and(|count| count != 0)
+        && payload
+            .get(10..13)
+            .is_some_and(|id| id.iter().filter(|&&b| b != 0).count() >= 2);
+    let offset = if alternate { 37 } else { 9 };
+    let Some(count) = byte(payload, offset) else {
+        return false;
+    };
+    offset + 1 + 4 * usize::from(count) > payload.len()
 }
 
 /// The DNS dissector, under the name of the protocol that owns the port.
@@ -5563,6 +5576,41 @@ mod openvpn_tests {
         let mut f = Fields::default();
         openvpn_udp(&payload[..43], 43, &mut f);
         assert_eq!(f.chain(), &["openvpn"]);
+    }
+
+    #[test]
+    fn measured_complete_plain_layout_array_overrun() {
+        let mut payload = control();
+        // One of the first three ID bytes, plus the fourth: plain layout.
+        payload[12] = 0;
+        payload[9] = 128;
+        for compat in [Compat::V46Early, Compat::V46] {
+            for length in [43, 83] {
+                let mut f = Fields::scratch(compat);
+                let datagram = payload.get(..length).unwrap_or_default();
+                openvpn_udp(datagram, length, &mut f);
+                assert_eq!(f.chain(), &["openvpn", "_ws.malformed"]);
+                assert!(f.fieldless_protocol("_ws.malformed"));
+                assert!(!f.fieldless_protocol("_ws.short"));
+            }
+        }
+        for (captured, reported) in [(37, 37), (43, 83)] {
+            let mut f = Fields::default();
+            openvpn_udp(
+                payload.get(..captured).unwrap_or_default(),
+                reported,
+                &mut f,
+            );
+            assert_eq!(f.chain(), &["openvpn"]);
+        }
+        // The alternate count overflows 43 bytes, but is not selected here.
+        for count in [0, 3] {
+            payload[9] = count;
+            let mut f = Fields::default();
+            openvpn_udp(&payload[..43], 43, &mut f);
+            assert_eq!(f.chain(), &["openvpn"]);
+            assert!(!f.fieldless_protocol("_ws.malformed"));
+        }
     }
 
     #[test]
