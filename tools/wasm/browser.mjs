@@ -924,7 +924,10 @@ try {
     const page = await browser.newPage({ viewport: { width: 1280, height: 700 }, deviceScaleFactor: 1 });
     await page.addInitScript(() => localStorage.setItem("oxishark.preset", "all"));
     const errors = [];
-    page.on("pageerror", (e) => {\n      const message = String(e);\n      if (!message.includes("ResizeObserver loop completed with undelivered notifications")) errors.push(message);\n    });
+    page.on("pageerror", (e) => {
+      const message = String(e);
+      if (!message.includes("ResizeObserver loop completed with undelivered notifications")) errors.push(message);
+    });
     page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
     const requests = [];
     page.on("request", (r) => requests.push(`${r.method()} ${r.url()}`));
