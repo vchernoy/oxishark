@@ -12,6 +12,7 @@ mod conn;
 mod dtoa;
 mod frag;
 pub mod log;
+pub mod overview;
 mod packet;
 pub mod read;
 pub mod rules;

@@ -1,40 +1,26 @@
-//! Whole-read capture facts, accumulated when the frame index is built or restored. No second
-//! packet scan, no sampling, and no per-frame fields allocated for the overview.
+//! Presentation of the shared whole-read capture facts.
 
-use oxishark_core::Frame;
+use oxishark_core::{Frame, overview::CaptureFacts as Facts};
 use std::fmt::Write as _;
 
 #[derive(Default)]
-pub(super) struct CaptureFacts {
-    bytes: u64,
-    timed: usize,
-    first: Option<(u64, u32)>,
-    last: Option<(u64, u32)>,
-}
+pub(super) struct CaptureFacts(Facts);
 
 impl CaptureFacts {
-    /// Count captured bytes, not packet wire lengths, file headers, or on-disk compressed bytes.
-    /// An untimed or legacy record must not make the measured time span start at epoch zero.
     pub(super) fn observe(&mut self, frame: &Frame<'_>, precision: Option<u8>) {
-        self.bytes += frame.data.len() as u64;
-        if matches!(precision, Some(0..=9)) && frame.ts_nsec < 1_000_000_000 {
-            let t = (frame.ts_sec, frame.ts_nsec);
-            self.timed += 1;
-            self.first = Some(self.first.map_or(t, |previous| previous.min(t)));
-            self.last = Some(self.last.map_or(t, |previous| previous.max(t)));
-        }
+        self.0.observe(frame, precision.map(u32::from));
     }
 
     pub(super) fn push_json(&self, out: &mut String) {
-        // Strings for exact integer arithmetic in the browser, including very large timestamps.
+        // Strings preserve exact integer values in JavaScript, even at very large epochs.
         let _ = write!(
             out,
             "{{\"captured_bytes\":\"{}\",\"timed_frames\":{},\"span_ns\":",
-            self.bytes, self.timed
+            self.0.bytes(),
+            self.0.timed_frames()
         );
-        if let Some((first, last)) = self.first.zip(self.last) {
-            let ns = |(sec, nano)| u128::from(sec) * 1_000_000_000 + u128::from(nano);
-            let _ = write!(out, "\"{}\"", ns(last) - ns(first));
+        if let Some(span) = self.0.span_ns() {
+            let _ = write!(out, "\"{span}\"");
         } else {
             out.push_str("null");
         }

@@ -8,6 +8,10 @@ use oxishark_filter::{
 use std::io::Write as _;
 use std::process::ExitCode;
 
+mod analyze;
+
+pub(crate) use analyze::command as analyze_command;
+
 const EXAMPLES: usize = 100;
 
 struct Request<'a> {
@@ -207,7 +211,7 @@ pub(crate) fn command(args: &[String]) -> ExitCode {
             }
         }
     };
-    run(&request, problems, scope.as_ref(), compat)
+    run(&request, problems, scope.as_ref(), compat, false)
 }
 
 fn run(
@@ -215,6 +219,7 @@ fn run(
     problems: Problems,
     scope: Option<&Filter>,
     compat: Compat,
+    analyze: bool,
 ) -> ExitCode {
     let mut reader = match super::cli_reader(request.path, false) {
         Ok(r) => r,
@@ -237,6 +242,7 @@ fn run(
         lost: LostState::default(),
         read_status: "complete",
     };
+    let mut overview = analyze.then(analyze::Overview::default);
     let mut read_failure = None;
     loop {
         match reader.next_record() {
@@ -245,7 +251,8 @@ fn run(
                 // Annotate *every* frame before filtering. Record flags and options must agree
                 // with the Web session's frame dissection and filters.
                 plan.extract_record(&frame, compat, &mut fields, false, None, Some(&info));
-                if let Some(note) = flows.annotate(&frame, &fields) {
+                let note = flows.annotate(&frame, &fields);
+                if let Some(note) = &note {
                     note.apply(&mut fields);
                 }
                 info.interface.add_fields(&mut fields);
@@ -253,6 +260,9 @@ fn run(
                 let pass = scope.is_none_or(|scope| scope.matches(frame.number, &fields));
                 data.scoped += u64::from(pass);
                 data.problems.count(frame.number, &fields, pass);
+                if let Some(overview) = &mut overview {
+                    overview.observe(&frame, &info, &fields, note.as_ref(), compat);
+                }
             }
             Ok(None) => break,
             Err(e) => {
@@ -270,7 +280,9 @@ fn run(
         "complete"
     };
     data.lost = flows.lost();
-    let out = if request.json {
+    let out = if let Some(overview) = overview {
+        overview.render(&data, compat, request.json)
+    } else if request.json {
         data.render_json(request.scope, compat)
     } else {
         data.render_text(request.scope, compat)

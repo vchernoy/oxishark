@@ -6,6 +6,7 @@ usage: oxishark -r <file|-> [options]                 read a capture
        oxishark -i <interface> [options] [<filter>]   capture live
        oxishark summary <file|->                     overview (see summary -h)
        oxishark problems <file|-> [options]           see problems -h
+       oxishark analyze <file|-> [options]            see analyze -h
 
 Files are pcap, pcapng or snoop, also compressed (gzip, LZ4, zstd); - is the
 standard input. Without other options the output is a list of the packets, one

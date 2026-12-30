@@ -35,6 +35,7 @@ pub mod nametable;
 mod note;
 pub mod objects;
 pub mod options;
+pub mod overview;
 mod ports;
 mod protoports;
 mod reasm;
