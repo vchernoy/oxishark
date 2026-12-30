@@ -170,9 +170,10 @@ still published. Pre-releases never update the tap. To enable it:
 
 ## crates.io
 
-An official release publishes `oxishark-core`, `oxishark-filter`, `oxishark-input`, `oxiwatch`
-and `oxishark` at the workspace version, in that order (`oxishark` uses `oxiwatch`), and skips any crate whose version is
-already on crates.io. Pre-releases do not publish crates: crates.io versions cannot be deleted.
+An official release publishes `oxishark-core`, `oxishark-filter`, `oxishark-input`, `oxiwatch`,
+`oxishark` and `oxishark-mcp` at the workspace version, in that order (`oxishark` and
+`oxishark-mcp` use `oxiwatch`), and skips any crate whose version is already on crates.io.
+Pre-releases do not publish crates: crates.io versions cannot be deleted.
 
 The job uses crates.io Trusted Publishing, so the repository stores no crates.io token. Once per
 crate, on crates.io → the crate → Settings → Trusted Publishing, add GitHub with owner
@@ -180,8 +181,12 @@ crate, on crates.io → the crate → Settings → Trusted Publishing, add GitHu
 before it can be configured, so its first version is published by hand:
 
 ```sh
-git pull && cargo publish --locked -p oxishark-core -p oxishark-filter -p oxishark-input -p oxishark -p oxiwatch
+git pull && cargo publish --locked -p oxishark-core -p oxishark-filter -p oxishark-input -p oxishark -p oxiwatch -p oxishark-mcp
 ```
+
+`oxishark-mcp` joins crates.io with `0.3.0`: publish its first version by hand (once `0.3.0` is
+ready) and enable Trusted Publishing on crates.io before running the official `release.yml`
+workflow, otherwise the publish job will fail on `oxishark-mcp` after the other five crates.
 
 ## Not done yet
 
