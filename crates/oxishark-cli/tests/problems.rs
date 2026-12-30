@@ -320,3 +320,211 @@ fn pcapng_record_options_match_the_exact_scoped_filter() {
         assert_eq!(group["frames"], json!(frames));
     }
 }
+
+/// An IPv4 packet over Ethernet. `client` sends from port 40000 and the other end from `port`.
+fn packet(client: bool, protocol: u8, transport: &[u8]) -> Vec<u8> {
+    let mut d = vec![2, 0, 0, 0, 0, 1, 2, 0, 0, 0, 0, 2, 8, 0, 0x45, 0];
+    d.extend(u16::try_from(20 + transport.len()).unwrap().to_be_bytes());
+    d.extend([0, 0, 0x40, 0, 64, protocol, 0, 0]);
+    let (a, b) = ([10, 0, 0, 1], [10, 0, 0, 2]);
+    d.extend(if client { [a, b] } else { [b, a] }.concat());
+    d.extend(transport);
+    d
+}
+
+/// The two ends of one TCP connection with the next sequence number of each.
+struct Talk {
+    port: u16,
+    next: [u32; 2],
+}
+
+impl Talk {
+    fn segment(&self, client: bool, seq: u32, flags: u8, data: &[u8]) -> Vec<u8> {
+        let ports = if client {
+            [40000, self.port]
+        } else {
+            [self.port, 40000]
+        };
+        let mut d: Vec<u8> = ports.iter().flat_map(|p| p.to_be_bytes()).collect();
+        d.extend(seq.to_be_bytes());
+        d.extend(self.next[usize::from(client)].to_be_bytes());
+        d.extend([0x50, flags, 0xff, 0xff, 0, 0, 0, 0]);
+        d.extend(data);
+        packet(client, 6, &d)
+    }
+
+    fn send(&mut self, client: bool, data: &[u8]) -> Vec<u8> {
+        let side = usize::from(!client);
+        let d = self.segment(client, self.next[side], 0x18, data);
+        self.next[side] += u32::try_from(data.len()).unwrap();
+        d
+    }
+
+    /// A connection and its three opening segments.
+    fn open(port: u16, frames: &mut Vec<Vec<u8>>) -> Self {
+        let mut talk = Self {
+            port,
+            next: [1000, 0],
+        };
+        frames.push(talk.segment(true, 1000, 0x02, &[]));
+        talk.next = [1001, 5000];
+        frames.push(talk.segment(false, 5000, 0x12, &[]));
+        talk.next = [1001, 5001];
+        frames.push(talk.segment(true, 1001, 0x10, &[]));
+        talk
+    }
+}
+
+/// HTTP responses without a body, back to back.
+fn responses(codes: &[u16]) -> Vec<u8> {
+    let mut d = Vec::new();
+    for code in codes {
+        write!(d, "HTTP/1.1 {code} Text\r\nContent-Length: 0\r\n\r\n").unwrap();
+    }
+    d
+}
+
+/// DNS responses with these response codes to `a. A IN`, as DNS over TCP sends them.
+fn answers(codes: &[u8]) -> Vec<u8> {
+    let mut d = Vec::new();
+    for (id, code) in (1..).zip(codes) {
+        d.extend([0, 19, 0, id, 0x81, 0x80 | code, 0, 1, 0, 0, 0, 0, 0, 0]);
+        d.extend([1, b'a', 0, 0, 1, 0, 1]);
+    }
+    d
+}
+
+/// Frames with several messages, a keep-alive and a frame that the capture cuts.
+fn several_messages() -> Vec<u8> {
+    let mut frames = Vec::new();
+    let mut http = Talk::open(80, &mut frames);
+    let get = "GET / HTTP/1.1\r\nHost: a\r\n\r\n".repeat(9);
+    frames.push(http.send(true, get.as_bytes()));
+    for codes in [
+        &[302, 503][..], // frame 5: 503 is no 4xx, and 302 does not make it one
+        &[404, 200],
+        &[404, 500],
+        &[200, 999], // frame 8: neither 4xx nor 5xx
+        &[599],
+    ] {
+        frames.push(http.send(false, &responses(codes)));
+    }
+    frames.push(http.segment(true, http.next[0], 0x10, &[]));
+    frames.push(http.segment(true, http.next[0] - 1, 0x10, &[])); // frame 11: keep-alive
+    frames.push(http.segment(false, http.next[1], 0x10, &[])); // and its answer
+    let mut dns = Talk::open(53, &mut frames);
+    for codes in [&[0, 5][..], &[2, 3], &[0], &[1], &[15, 2], &[4]] {
+        frames.push(dns.send(false, &answers(codes)));
+    }
+    let mut d = [0xd4, 0xc3, 0xb2, 0xa1, 2, 0, 4, 0].to_vec();
+    d.extend([0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0, 0, 1, 0, 0, 0]);
+    let last = frames.len() + 1;
+    let udp = [&[0x9c, 0x40, 0x27, 0x10, 0, 108, 0, 0][..], &[0; 100]].concat();
+    frames.push(packet(true, 17, &udp));
+    for (i, frame) in (1..).zip(&frames) {
+        // (the capture has only the headers of the last one)
+        let captured = &frame[..if i == last { 42 } else { frame.len() }];
+        d.extend(u32::try_from(i).unwrap().to_le_bytes());
+        d.extend([0; 4]);
+        for part in [captured, frame] {
+            d.extend(u32::try_from(part.len()).unwrap().to_le_bytes());
+        }
+        d.extend(captured);
+    }
+    d
+}
+
+/// The frames of `"1-3 7"`.
+fn numbers(ranges: &str) -> Vec<u64> {
+    ranges
+        .split(' ')
+        .flat_map(|r| {
+            let (a, b) = r.split_once('-').unwrap_or((r, r));
+            a.parse().unwrap()..=b.parse::<u64>().unwrap()
+        })
+        .collect()
+}
+
+/// The frames that tshark 4.6.10 selects with the filter of each group. A group that is not named
+/// has none, so a filter of another group cannot stand in for the right one.
+#[test]
+fn every_group_has_the_expected_frames() {
+    let example = |name| std::fs::read(fixture(name)).unwrap();
+    let mut seen = std::collections::BTreeSet::new();
+    for (name, bytes, expected) in [
+        (
+            "bad.pcap",
+            example("bad.pcap"),
+            &[
+                (
+                    "malformed",
+                    "21-28 30-41 43-46 49-56 58-61 64-71 73-86 88-89 104 108-112 114 119 156 162 \
+                     175-177 181",
+                ),
+                ("checksum", "89-93 153 164-166 170-172"),
+                ("lost", "8"),
+                ("ack-lost", "62"),
+                ("out-of-order", "16-17 139"),
+                ("rst", "18-19"),
+                (
+                    "retransmission",
+                    "5-6 9-11 97 101-102 105-106 121-122 125 127 129-131 133-135 140 142-150",
+                ),
+                ("spurious-retransmission", "106 127 129-131 133-135"),
+                ("duplicate-ack", "12-15"),
+            ][..],
+        ),
+        (
+            "retransmission.pcap",
+            example("retransmission.pcap"),
+            &[
+                ("retransmission", "14 19"),
+                ("fast-retransmission", "14"),
+                ("duplicate-ack", "11-13 18"),
+            ],
+        ),
+        (
+            "teardown.pcap",
+            example("teardown.pcap"),
+            &[
+                ("zero-window", "38"),
+                ("window-full", "37"),
+                ("rst", "29 31"),
+            ],
+        ),
+        (
+            "nxdomain.pcap",
+            example("nxdomain.pcap"),
+            &[
+                ("servfail", "10"),
+                ("nxdomain", "4 8 16"),
+                ("dns-error", "12"),
+            ],
+        ),
+        (
+            "several messages",
+            several_messages(),
+            &[
+                ("short", "22"),
+                ("servfail", "17 20"),
+                ("http-5xx", "5 7 9"),
+                ("keep-alive", "11"),
+                ("nxdomain", "17"),
+                ("dns-error", "16 19-21"),
+                ("http-4xx", "6-7"),
+            ],
+        ),
+    ] {
+        let out = pipe(&["problems", "-", "--json"], &bytes);
+        assert!(out.status.success(), "{name} {out:?}");
+        for group in value(&out)["groups"].as_array().unwrap() {
+            let id = group["id"].as_str().unwrap();
+            let frames = expected.iter().find(|(e, _)| *e == id);
+            seen.extend(frames.map(|(e, _)| *e));
+            let frames = frames.map_or_else(Vec::new, |(_, r)| numbers(r));
+            assert_eq!(group["frames"], json!(frames), "{name} {id}");
+        }
+    }
+    let ids = oxishark_filter::problems::GROUPS.iter().map(|g| g.id);
+    assert_eq!(seen, ids.collect());
+}
