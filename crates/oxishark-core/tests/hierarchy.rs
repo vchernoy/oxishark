@@ -199,6 +199,45 @@ fn a_first_fragment_lacks_what_the_others_hold() {
     );
 }
 
+/// Some protocols that only the port names read their whole payload (#1286).
+#[test]
+fn a_cut_payload_is_short_when_its_protocol_reads_all_of_it() {
+    let payload = b"SSH-2.0-x a line of text\r\n";
+    for compat in [Compat::V42, Compat::V44, Compat::V46] {
+        let new = compat != Compat::V42;
+        for (port, name, cut_short) in [
+            (22, "ip:tcp:ssh", true),
+            (554, "ip:tcp:rtsp", true),
+            (110, "ip:tcp:pop", false),
+            (514, "ip:udp:syslog", new),
+            (9, "ip:udp:discard", true),
+            (7, "ip:udp:echo", false),
+        ] {
+            let packet = if name.contains("tcp") {
+                ip(1, 2, 6, false, &tcp((40100, port), 1, 1, 100, payload))
+            } else {
+                ip(1, 2, 17, false, &udp(port, 8 + 26, payload))
+            };
+            let start = packet.len() - payload.len();
+            let short = format!("{name}:_ws.short");
+            let empty = if name.contains("tcp") {
+                "ip:tcp"
+            } else {
+                "ip:udp:_ws.short"
+            };
+            for (cut, want) in [
+                (0, empty),
+                (1, if cut_short { &short } else { name }),
+                (25, if cut_short { &short } else { name }),
+                (26, name),
+            ] {
+                let got = chains_with(compat, true, &[(packet.clone(), start + cut)]);
+                assert_eq!(got, [want], "{compat:?} {name} {cut}");
+            }
+        }
+    }
+}
+
 #[test]
 fn a_header_is_short_or_malformed_where_the_read_that_fails_ends() {
     let segment = tcp((40100, 5001), 1, 0, 100, &[]);
