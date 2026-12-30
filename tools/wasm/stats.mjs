@@ -8,10 +8,12 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
-import { basename, join, resolve } from "node:path";
+import { release } from "node:os";
+import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { cli, cliHierarchy, cliIo, cliTable, pageTable, words } from "./stats-helpers.mjs";
+import { captureReady, openCapture, cli, cliHierarchy, cliIo, cliTable, pageTable, words } from "./stats-helpers.mjs";
 import { serve } from "./serve.mjs";
+import { installStatsFailureTrace } from "./stats-failure-trace.mjs";
 
 const root = resolve(fileURLToPath(import.meta.url), "../../..");
 const playwright = createRequire(import.meta.url)("playwright");
@@ -35,18 +37,6 @@ function same(tag, got, want) {
   if (JSON.stringify(g) === JSON.stringify(want)) { console.log(`[${browserName}] ${tag}: ${want.length} rows equal`); return; }
   const i = g.findIndex((r, k) => JSON.stringify(r) !== JSON.stringify(want[k]));
   fail(`${tag}: page ${g.length} rows, CLI ${want.length}; first difference at row ${i}`, JSON.stringify([g[i], want[i]]));
-}
-
-// A picker change now sniffs file headers asynchronously, leaving the previous
-// capture visible until routing finishes. Wait for the requested capture, not
-// merely the previous capture's successful status.
-const captureReady = name => document.getElementById("capture-name").textContent === name
-  && !document.getElementById("input-status").textContent
-  && /frames (parsed|restored)|error/.test(document.getElementById("status").textContent);
-
-async function openCapture(page, file) {
-  await page.setInputFiles("#file", file);
-  await page.waitForFunction(captureReady, basename(file), { timeout: 60000 });
 }
 
 async function checkFile(page, file) {
@@ -240,6 +230,8 @@ const browser = await playwright[browserName].launch();
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   page.on("pageerror", (e) => fail("page error", String(e)));
+  const playwrightVersion = createRequire(import.meta.url)("playwright/package.json").version;
+  await installStatsFailureTrace(page, `${browserName} ${browser.version()}, Playwright ${playwrightVersion}, ${process.platform}/${process.arch} ${release()}`);
   await page.goto(base);
   for (const f of files) await checkFile(page, f);
   await checkInteraction(page, join(root, "corpus/synthetic/tcp_http.pcap"));

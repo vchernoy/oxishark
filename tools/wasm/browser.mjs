@@ -18,12 +18,12 @@ import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { readdirSync, cpSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { patchWorker } from "./patch-worker.mjs";
 import { serve } from "./serve.mjs";
 import { checkExampleGroups, checkMobile } from "./mobile.mjs";
-import { cliHierarchy, cliIo, cliTable, pageTable, words } from "./stats-helpers.mjs";
+import { captureReady, cliHierarchy, cliIo, cliTable, openCapture, pageTable, words } from "./stats-helpers.mjs";
 import { checkTopicSearch } from "./docs-search.mjs";
 import { checkExports, checkScope, download } from "./export.mjs";
 import { checkCompletion } from "./completion.mjs";
@@ -282,8 +282,7 @@ async function checkBig(page, file, copies) {
   const large = process.env.OXISHARK_LARGE_TEST === "1";
   const big = bigCapture(file, large ? 200 : copies);
   await page.goto(page.url());
-  await page.setInputFiles("#file", big);
-  await page.waitForFunction(() => /frames parsed|error/.test(document.getElementById("status").textContent), null, { timeout: 120000 });
+  await openCapture(page, big, 120000);
   const all = tableTsv(big);
   console.log(`[big] ${await page.textContent("#status")}`);
   if (large) {
@@ -360,8 +359,7 @@ const storageInfo = (page) => page.$eval("#storage", (e) => ({ mode: e.dataset.m
 const openFile = async (page, file) => {
   await page.setInputFiles("#file", []); // picking the same file again fires no change event otherwise
   await page.evaluate(() => { document.getElementById("status").textContent = "reading..."; });
-  await page.setInputFiles("#file", file);
-  await page.waitForFunction(() => /frames (parsed|restored)|error/.test(document.getElementById("status").textContent), null, { timeout: 120000 });
+  await openCapture(page, file, 120000);
   await page.waitForFunction(() => Boolean(document.querySelector("#rows .r .c")?.textContent), null, { timeout: 10000 });
 };
 /** Opens the first stored capture of the list (the page restores it without a file). */
@@ -904,8 +902,7 @@ async function checkSaveFallbacks(browser, base) {
     await patchWorker(page, patch);
     page.on("pageerror", (e) => fail(`[${tag}] page error`, String(e)));
     await page.goto(base);
-    await page.setInputFiles("#file", file);
-    await page.waitForFunction(() => /frames parsed|error/.test(document.getElementById("status").textContent), null, { timeout: 30000 });
+    await openCapture(page, file, 30000);
     try {
       if (tag === "save/memory") await checkSave(page, { cli, file, tag, picker: "none", formats: ["pcapng", "pcap"], filters: ["", "tcp"], total: frames });
       else await checkSaveStorage(page, tag);
@@ -934,9 +931,10 @@ try {
     // iOS greys out files whose type an `accept` list does not cover (a .pcap in iCloud Drive): the format comes from the content.
     assert.equal(await page.getAttribute("#file", "accept"), null, "the file input must not restrict types with accept");
     if (examples && c === cases[0]) await checkExampleGroups(page, 2);
-    if (c.button) await page.click(c.button);
-    else await page.setInputFiles("#file", c.file);
-    await page.waitForFunction(() => /frames parsed|error/.test(document.getElementById("status").textContent), null, { timeout: 30000 });
+    if (c.button) {
+      await page.click(c.button);
+      await page.waitForFunction(captureReady, basename(c.file), { timeout: 30000 });
+    } else await openCapture(page, c.file, 30000);
     const status = await page.textContent("#status");
     const tsv = tableTsv(c.file);
     await page.waitForFunction(() => Boolean(document.querySelector("#rows .r .c")?.textContent), null, { timeout: 10000 });

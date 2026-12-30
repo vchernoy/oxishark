@@ -14,6 +14,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
+import { openCapture } from "./stats-helpers.mjs";
 import { fileURLToPath } from "node:url";
 import { serve } from "./serve.mjs";
 import { checkLogExamples } from "./log-examples.mjs";
@@ -38,8 +39,7 @@ const body = (text) => text.split("\n").filter((l) => l && !l.startsWith("#open"
 
 async function open(page, file) {
   if (await page.isVisible("#tab-packets")) await page.click("#tab-packets");
-  await page.setInputFiles("#file", file);
-  await page.waitForFunction(() => /frames (parsed|restored)|error/.test(document.getElementById("status").textContent), null, { timeout: 60000 });
+  await openCapture(page, file);
   // Forget which pass the old table was for, so the next wait sees this capture's table.
   await page.evaluate(() => { delete document.getElementById("stats-body").dataset.key; });
 }

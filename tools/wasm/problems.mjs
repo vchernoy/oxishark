@@ -9,7 +9,7 @@ import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { cli } from "./stats-helpers.mjs";
+import { cli, openCapture } from "./stats-helpers.mjs";
 import { serve } from "./serve.mjs";
 
 const root = resolve(fileURLToPath(import.meta.url), "../../..");
@@ -24,7 +24,6 @@ const FILTERS = ["", "tcp", "ip.addr == 10.0.0.0/8"];
 let failed = false;
 const fail = (msg, extra) => { failed = true; console.log(`FAIL ${msg}`, extra ?? ""); };
 const shown = (file, filter) => execFileSync(cli, ["-r", file, "-Y", filter, "-T", "fields", "-e", "frame.number"], { encoding: "utf8", maxBuffer: 1 << 28 }).split("\n").filter(Boolean).length;
-const opened = (page) => page.waitForFunction(() => /frames (parsed|restored)|error/.test(document.getElementById("status").textContent), null, { timeout: 60000 });
 
 /** Opens the Problems tab with `filter`; returns the groups found and those with no frames. */
 async function pageProblems(page, filter) {
@@ -42,8 +41,7 @@ async function pageProblems(page, filter) {
 async function checkFile(page, file) {
   const name = basename(file);
   if (await page.isVisible("#tab-packets")) await page.click("#tab-packets");
-  await page.setInputFiles("#file", file);
-  await opened(page);
+  await openCapture(page, file);
   for (const filter of FILTERS) {
     const got = await pageProblems(page, filter);
     assert.ok(got.found.length + got.clean.length >= 19, `${name}: every group is listed`);
@@ -64,8 +62,7 @@ async function checkFile(page, file) {
 async function checkClick(page) {
   const file = join(root, "web/examples/teardown.pcap");
   if (await page.isVisible("#tab-packets")) await page.click("#tab-packets");
-  await page.setInputFiles("#file", file);
-  await opened(page);
+  await openCapture(page, file);
   const got = await pageProblems(page, "");
   const rst = got.found.find((g) => g.id === "rst");
   assert.ok(rst, "teardown.pcap has resets");
@@ -91,8 +88,7 @@ async function checkPhone(browser) {
   page.on("pageerror", (e) => fail("page error", String(e)));
   try {
     await page.goto(base);
-    await page.setInputFiles("#file", join(root, "web/examples/bad.pcap"));
-    await opened(page);
+    await openCapture(page, join(root, "web/examples/bad.pcap"));
     await pageProblems(page, "");
     const m = await page.evaluate(() => {
       const right = (e) => e?.getBoundingClientRect().right ?? 0;

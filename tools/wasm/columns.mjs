@@ -11,6 +11,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { csvLine } from "../../web/csv.mjs";
 import { download } from "./export.mjs";
 import { checkSave } from "./save.mjs";
+import { openCapture } from "./stats-helpers.mjs";
 import { epochNs, formatUtc, parseUtc, referenceTime, summary } from "../../web/summary.mjs";
 
 const root = resolve(fileURLToPath(import.meta.url), "../../..");
@@ -106,8 +107,7 @@ async function rowsAre(page, want, colors, what) {
 }
 
 async function pick(page, file) {
-  await page.setInputFiles("#file", file);
-  await page.waitForFunction(() => /frames (parsed|restored)/.test(document.getElementById("status").textContent), null, { timeout: 30000 });
+  await openCapture(page, file, 30000);
   await page.evaluate(() => { document.getElementById("view").open = true; document.getElementById("columns").open = true; });
 }
 
@@ -457,7 +457,7 @@ async function checkTimeReference(browser, base) {
     await times(["-0.012 s", "0 s"]);
     await alignClock(page, "1970-01-01T00:00:00Z");
 
-    await page.setInputFiles("#file", join(root, "web/examples/retransmission.pcap"));
+    await openCapture(page, join(root, "web/examples/retransmission.pcap"));
     await times(["0.000000", "0.020000"]);
     assert.ok(await page.isHidden("#time-reference"));
     await page.setViewportSize({ width: 390, height: 844 });
