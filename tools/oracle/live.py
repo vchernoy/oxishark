@@ -270,8 +270,9 @@ def main():
         for args in [
             three,
             [*three, "-F", "pcap"],
-            # pcapng, because dumpcap writes no pcap for several interfaces.
-            ["-i", "lo", *three, "-F", "pcap"],
+            # pcapng, because dumpcap writes no pcap for several interfaces. Both have the filter: a
+            # packet of another program on the interface would be in one of the files only (#1293).
+            [*only, *three, "-F", "pcap"],
             *([] if OLD else [[*three, "-F", "nsecpcap"]]),
             [*only, "-b", "packets:2", "-b", "nametimenum:2", "-c", "3"],
             [*three, "-g"],
