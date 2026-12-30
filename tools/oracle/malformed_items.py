@@ -283,6 +283,28 @@ def tcp_headers():
     return out
 
 
+def tcp_options():
+    """One option that ends the header, cut at every byte: which bytes tshark reads (#1289)."""
+    out = Capture()
+    plain = (*range(2, 5), *range(6, 30), 34, 69, 70, 78, 172, 173, 174, 252, 253, 254, 255)
+    bodies = [(kind, b"") for kind in plain]
+    bodies += [(30, bytes([subtype << 4])) for subtype in range(16) if subtype != 2]
+    bodies += [(30, bytes([0x20, flags])) for flags in range(32)]
+    bodies += [(76, bytes([first])) for first in range(256)]
+    for (kind, start), size in itertools.product(bodies, range(2, 41)):
+        if size + -size % 4 > 40:
+            continue
+        option = (bytes([kind, size]) + start).ljust(size, b"\0")[:size]
+        options = b"\1" * (-size % 4) + option
+        segment = tcp(b"", options, (3000, 4000))
+        # (all of the first bytes, then only around the places where fields end)
+        for have in range(2, size + 1):
+            if have < 5 or have >= size - 1 or have % 4 in (1, 2) or kind != 76:
+                name = f"option {option.hex()}, {have} bytes captured"
+                out.add(name, ipv4, 6, segment, len(segment) - size + have)
+    return out
+
+
 # Messages whose fields are not read here (Node Information, Inverse Neighbor Discovery, FMIPv6,
 # HMIPv6, RPL, 6LoWPAN and others), and options: 11 is a certificate; 16, 20 and 21 have more rules;
 # of 29 and 30 the releases say different things.
@@ -366,6 +388,7 @@ def main():
         ("HTTP in pieces, no reassembly", http_pieces(), NO_REASSEMBLY),
         ("SSDP", ssdp(), []),
         ("TCP header", tcp_headers(), []),
+        ("TCP options", tcp_options(), []),
         ("ICMPv6", icmpv6(), []),
         ("lengths", lengths(), []),
     ):

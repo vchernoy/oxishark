@@ -633,6 +633,60 @@ fn some_tcp_options_throw_only_on_some_releases() {
 }
 
 #[test]
+fn an_option_with_a_wrong_length_is_not_read() {
+    // (the bytes of the option there are, and whether the request behind it is reached)
+    for (option, reached) in [
+        // An echo has six bytes; Quick-Start of eight is read up to the fourth.
+        (&[6, 8, 0, 0, 0, 0, 0, 0][..], true),
+        (&[27, 8, 0, 0, 0, 0, 0, 0], true),
+        // Multipath TCP: a data sequence signal is as long as its flags say, a fallback has 12.
+        (&[30, 8, 0x20, 1, 0, 0, 0, 0], true),
+        (&[30, 8, 0x20, 4, 0, 0, 0, 0], false),
+        (&[30, 8, 0x60, 0, 0, 0, 0, 0], false),
+        (&[30, 8, 0x40, 0, 0, 0, 0, 0], true),
+        // Riverbed's probe: by its version and type.
+        (&[76, 8, 0x10, 0, 0, 0, 0, 0], true),
+        (&[76, 8, 0x11, 0, 0, 0, 0, 0], false),
+        (&[76, 4, 0x01, 0], false),
+        (&[76, 4, 0x02, 0], true),
+    ] {
+        for compat in [Compat::V42, Compat::V46] {
+            let f = run(&tcp_with_options(option), compat);
+            let method = f.get("http.request.method");
+            assert_eq!(method.is_some(), reached, "{option:?} {compat:?}");
+        }
+    }
+    // Missing bytes matter only where tshark reads them.
+    for (option, there, malformed) in [
+        (&[6, 8, 0, 0, 0, 0, 0, 0][..], 2, Some(false)),
+        (&[6, 6, 0, 0, 0, 0, 1, 1], 5, None),
+        (&[27, 8, 0, 0, 0, 0, 0, 0], 4, Some(false)),
+        (&[27, 8, 0, 0, 0, 0, 0, 0], 3, None),
+        // The first field that is not there decides: it ends behind the option, or it is cut.
+        (&[30, 8, 0x60, 0, 0, 0, 0, 0], 4, Some(true)),
+        (&[30, 8, 0x60, 0, 0, 0, 0, 0], 3, None),
+    ] {
+        let whole = tcp_with_options(option);
+        let frame = Frame {
+            number: 1,
+            ts_sec: 1,
+            ts_nsec: 0,
+            orig_len: whole.len() as u32,
+            linktype: 1,
+            data: &whole[..14 + 20 + 20 + there],
+        };
+        let f = dissect_as(&frame, Compat::V46);
+        let last = f.chain().last().copied();
+        let want = match malformed {
+            Some(false) => "tcp",
+            Some(true) => "_ws.malformed",
+            None => "_ws.short",
+        };
+        assert_eq!(last, Some(want), "{option:?} {there}");
+    }
+}
+
+#[test]
 fn versions_map_to_profiles() {
     assert_eq!(Compat::parse("4.2.2"), Some(Compat::V42));
     assert_eq!(Compat::parse("4.0.17"), Some(Compat::V40));

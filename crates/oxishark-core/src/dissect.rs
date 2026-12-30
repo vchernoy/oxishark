@@ -4994,36 +4994,84 @@ fn sack_throws(opt: &[u8], len: usize, ack: u32, st: &mut Sack) -> bool {
     (!before(ack, first_right) || inside_second) && len < 10
 }
 
-/// TCP options whose dissector reads past its own length and throws, which ends the dissection of
-/// the segment (nothing above TCP is reached). Found by scanning every kind and length on 4.2.2
-/// and 4.6.10; the others only add an expert note when their length is wrong.
-fn option_throws(kind: u8, len: usize, opt: &[u8], compat: Compat) -> bool {
-    match kind {
-        21 => compat != Compat::V46 && len == 6,
-        30 => {
-            // Multipath TCP: the subtype is the high nibble of the first data byte.
-            let subtype = byte(opt, 2).map_or(0, |b| b >> 4);
-            match subtype {
-                6 | 7 => (2..=11).contains(&len),
-                0 | 2 | 3 | 8 => len <= 3,
-                _ => len == 2,
-            }
-        }
-        _ => false,
-    }
+/// Where the fields end that tshark reads in a TCP option, in the order of reading, from the first
+/// byte of the option on: `len` is its length byte, `opt` what there is of it. The first one behind
+/// `len` is an exception, and so is one behind the captured bytes. An option with a length that its
+/// kind does not have only gets a note, and nothing in it is read (#1289; every kind and length, cut
+/// at every byte, 4.2.2 to 4.6.10). SACK (5) has rules of its own.
+fn option_fields(kind: u8, len: usize, opt: &[u8], compat: Compat) -> [usize; 6] {
+    let layouts: &[usize] = match kind {
+        3 => &[3],
+        2 | 20 | 28 => &[4],
+        4 | 22 | 23 => &[],
+        21 if len == 6 && compat != Compat::V46 => return [6, 7, 7, 7, 7, 7],
+        6 | 7 | 11..=13 | 21 => &[6],
+        8 => &[10],
+        19 => &[18],
+        // (an experiment has a number of two bytes)
+        29 | 253 | 254 if len < 4 => return [2; 6],
+        27 => return [if len == 8 { 4 } else { 2 }; 6],
+        30 => return multipath_fields(len, opt),
+        76 => return probe_fields(len, opt),
+        78 => &[16],
+        172 | 174 => &[5, 8, 11],
+        _ => return [len; 6],
+    };
+    [if layouts.contains(&len) { len } else { 2 }; 6]
 }
 
-/// The length of TCP options that have only one: their body is read when it is the right one.
-fn fixed_option(kind: u8) -> Option<usize> {
-    match kind {
-        2 | 28 => Some(4),
-        3 => Some(3),
-        4 => Some(2),
-        8 => Some(10),
-        19 => Some(18),
-        78 => Some(16),
-        _ => None,
-    }
+/// [`option_fields`] for Multipath TCP (30), whose subtype is the high half of the third byte.
+fn multipath_fields(len: usize, opt: &[u8]) -> [usize; 6] {
+    let Some(first) = byte(opt, 2) else {
+        return [3; 6];
+    };
+    let (layouts, other): (&[usize], _) = match first >> 4 {
+        0 => (&[4, 12, 20, 22, 24], 4),
+        1 => (&[12, 16, 24], 3),
+        2 => {
+            // The flags of a data sequence signal announce the numbers in it.
+            let Some(flags) = byte(opt, 3) else {
+                return [4; 6];
+            };
+            let number = |there: u8, wide: u8| match (flags & there, flags & wide) {
+                (0, _) => 0,
+                (_, 0) => 4,
+                _ => 8,
+            };
+            let ack = 4 + number(1, 2);
+            let data = ack + number(4, 8);
+            if data == ack {
+                return [4, ack, ack, ack, ack, ack];
+            }
+            let checksum = if len >= data + 10 { 8 } else { 6 };
+            return [4, ack, data, data + 4, data + 6, data + checksum];
+        }
+        3 => (&[8, 10, 16, 18, 20, 22, 28, 30], 4),
+        4 => return [len.max(3); 6],
+        5 => (&[4], 3),
+        6 | 7 => return [4, 12, 12, 12, 12, 12],
+        8 => return [4; 6],
+        _ => return [3; 6],
+    };
+    [if layouts.contains(&len) { len } else { other }; 6]
+}
+
+/// [`option_fields`] for Riverbed's probe (76), by the version and the type in the third byte.
+fn probe_fields(len: usize, opt: &[u8]) -> [usize; 6] {
+    let end = match byte(opt, 2) {
+        _ if len < 3 => len,
+        Some(0x0c | 0x0e | 0x14) => 4,
+        Some(0x10 | 0x12) => 8,
+        Some(first) if first & 1 == 1 => match first >> 4 {
+            0 | 3 | 4 => 10,
+            1 => 14,
+            5 => 18,
+            6..=10 => 8,
+            _ => 3,
+        },
+        _ => 3,
+    };
+    [4, 8, 12, 16, end, end].map(|at: usize| at.min(end))
 }
 
 /// Whether tshark notes that a SACK option of `olen` bytes ends inside a block ("suboption would go
@@ -5035,7 +5083,9 @@ fn sack_remainder(opt: &[u8], olen: usize) -> (bool, bool) {
     let have = opt.len().min(olen).saturating_sub(at);
     // The left edge of the block is read when it is there, and then the right one is missing.
     let edge = rest >= 4 && have >= 4;
-    (edge || (1..4).contains(&rest) && have > 0, edge)
+    // (a rest of one to three bytes is noted when the capture ends in front of it, too)
+    let noted = (1..4).contains(&rest) && opt.len() >= at;
+    (edge || noted, edge)
 }
 
 /// Keep the SACK blocks read before an exception for the bytes-in-flight calculation.
@@ -5115,20 +5165,19 @@ fn tcp_options(d: &[u8], hl: usize, reported: usize, f: &mut Fields) -> OptionWa
                 }
                 // The option's own bytes are cut off: its fields are read as far as they go, then
                 // the dissector throws.
-                let mut cut =
-                    pos + olen > opts.len() && fixed_option(kind).is_none_or(|n| n == olen);
                 let opt = opts.get(pos..).unwrap_or(&[]);
-                if kind == 5 {
+                let (threw, cut) = if kind == 5 {
                     let (noted, left) = sack_remainder(opt, olen);
-                    cut &= !left;
                     if noted {
                         f.9.mark(HeaderPresence::MALFORMED);
                     }
-                }
-                let threw = if kind == 5 {
-                    sack_option(opt, olen, be32(d, 8).unwrap_or(0), &mut sack, f)
+                    let threw = sack_option(opt, olen, be32(d, 8).unwrap_or(0), &mut sack, f);
+                    (threw, olen > opt.len() && !left)
                 } else {
-                    option_throws(kind, olen, opt, f.compat())
+                    let fields = option_fields(kind, olen, opt, f.compat());
+                    let missing = fields.into_iter().find(|&end| end > olen.min(opt.len()));
+                    let threw = missing.is_some_and(|end| end > olen);
+                    (threw, missing.is_some() && !threw)
                 };
                 // (in a header quoted in an ICMP error only the end of the capture stops it)
                 if threw && (cut || !quoted) {
