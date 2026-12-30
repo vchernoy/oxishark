@@ -141,7 +141,7 @@ impl Compat {
 
     /// Releases before 4.6.10 read the identifiers of a compact routing header up to a zero one
     /// (#1049; 4.6.4 still does).
-    pub(crate) fn compact_routing_ends_at_zero(self) -> bool {
+    pub(crate) fn reads_compact_ids_to_zero(self) -> bool {
         self != Self::V46
     }
 
@@ -3597,7 +3597,7 @@ fn routing_need(h: &[u8], size: usize, compat: Compat) -> usize {
         Some(kind @ (5 | 6)) => {
             let size = if kind == 5 { 2 } else { 4 };
             let ids = h.get(4..).unwrap_or_default().chunks_exact(size);
-            let count = if compat.compact_routing_ends_at_zero() {
+            let count = if compat.reads_compact_ids_to_zero() {
                 ids.take_while(|id| id.iter().any(|&b| b != 0)).count()
             } else {
                 0
@@ -3871,7 +3871,8 @@ fn ipv6_headers<'a>(
                     ipv6_ext_fields(nh, h, size, f);
                 }
                 if nh == 43 {
-                    let header = d.get(off..end)?;
+                    // (a quote may say that it ends before the header)
+                    let header = d.get(off..end).unwrap_or_default();
                     let over = !quoted && routing_overrun(header, size, f.1);
                     // (the overrun is malformed in a first fragment too, where the exception is not)
                     if over || odd_routing_length(header) {
