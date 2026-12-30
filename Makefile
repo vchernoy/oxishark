@@ -223,7 +223,7 @@ matrix-corpus:
 oracle-matrix: matrix-corpus
 	cargo build --release
 	python3 -I tools/oracle/fetch_tshark.py
-	python3 tools/oracle/matrix.py --md docs/compatibility.md
+	python3 tools/oracle/matrix.py --corpus-manifest target/oracle/matrix-corpus.json --md docs/compatibility.md
 
 # Benchmarks vs tshark (slow and noisy, not run in CI). Generated captures go to bench-data/ (ignored).
 bench:
