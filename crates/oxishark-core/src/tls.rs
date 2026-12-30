@@ -357,7 +357,7 @@ pub(crate) fn complete_end(d: &[u8], settled: bool) -> (usize, bool) {
 pub(crate) const LATER: &str = "tls.handshake.certificate later";
 
 /// Stands in a note for an expert item of the group "malformed" (see [`Sink::malformed`]).
-const MALFORMED: &str = "(tls.malformed)";
+pub(crate) const MALFORMED: &str = "(tls.malformed)";
 
 /// The fields of a note, packed: one byte string holds, for each field, the index of its name
 /// (one byte, `0xff` and four more bytes for a rare index above 254), the length of its value (a LEB128

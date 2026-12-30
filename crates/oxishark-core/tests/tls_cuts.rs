@@ -29,6 +29,10 @@ fn hello(kind: u8, session: &[u8], rest: &[u8]) -> Vec<u8> {
 /// The protocols above TCP and the values of `names` for every segment of one connection, and `!`
 /// when `_ws.malformed` matches without being one of the protocols.
 fn rows(compat: Compat, segments: &[Segment<'_>], names: &[&str]) -> Vec<String> {
+    rows_on(443, compat, segments, names)
+}
+
+fn rows_on(port: u16, compat: Compat, segments: &[Segment<'_>], names: &[&str]) -> Vec<String> {
     let mut flows = Flows::new(Prefs::default(), Limits::default());
     let (mut client_seq, mut server_seq) = (1u32, 1u32);
     let mut out = Vec::new();
@@ -36,11 +40,12 @@ fn rows(compat: Compat, segments: &[Segment<'_>], names: &[&str]) -> Vec<String>
         let size = u16::try_from(40 + payload.len()).expect("a small segment");
         let [hi, lo] = size.to_be_bytes();
         let mut d = vec![0x45, 0, hi, lo, 0, 1, 0, 0, 64, 6, 0, 0];
-        let (client, https) = ([10, 0, 0, 1, 0x9c, 0x41], [10, 0, 0, 2, 1, 187]);
+        let [hi, lo] = port.to_be_bytes();
+        let (client, host) = ([10, 0, 0, 1, 0x9c, 0x41], [10, 0, 0, 2, hi, lo]);
         let [from, to] = if server {
-            [https, client]
+            [host, client]
         } else {
-            [client, https]
+            [client, host]
         };
         d.extend_from_slice(&from[..4]);
         d.extend_from_slice(&to[..4]);
@@ -266,6 +271,28 @@ fn only_4_6_10_ends_a_client_hello_with_its_message() {
             "tls 41,60 32 !"
         };
         assert_eq!(got[0], want, "{compat:?}");
+    }
+}
+
+#[test]
+fn a_tunnel_keeps_what_is_malformed_in_it() {
+    let connect = b"CONNECT a:443 HTTP/1.1\r\n\r\n";
+    let accept = b"HTTP/1.1 200 OK\r\n\r\n";
+    let sent = [&[1, 0, 2, 8, 8], &[7; 15][..]].concat();
+    for (sent, want) in [
+        (record(24, &sent), "http:tls 24 !"),
+        (record(23, &[]), "http:tls:_ws.malformed 23"),
+        (record(23, &[7]), "http:tls 23"),
+    ] {
+        for compat in RELEASES {
+            let segments = [
+                (false, &connect[..], connect.len()),
+                (true, &accept[..], accept.len()),
+                (false, &sent[..], sent.len()),
+            ];
+            let got = rows_on(8080, compat, &segments, &["tls.record.content_type"]);
+            assert_eq!(got[2], want, "{compat:?} {sent:?}");
+        }
     }
 }
 

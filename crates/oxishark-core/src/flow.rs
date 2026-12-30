@@ -2247,6 +2247,9 @@ impl Conv {
                 tcp.push(pair);
             }
         }
+        if f.is_tls_malformed() {
+            fields.push((crate::tls::MALFORMED, String::new()));
+        }
         let mut chain = vec!["http"; passed.len()];
         if bound {
             fields.clear();

@@ -993,6 +993,11 @@ impl Fields {
         self.9.mark(HeaderPresence::TLS_MALFORMED);
     }
 
+    /// Whether there is an item of [`Fields::tls_malformed`].
+    pub(crate) fn is_tls_malformed(&self) -> bool {
+        self.9.0 & HeaderPresence::TLS_MALFORMED != 0
+    }
+
     /// Forgets the items of [`Fields::tls_malformed`].
     pub(crate) fn forget_tls_malformed(&mut self) {
         self.9.0 &= !HeaderPresence::TLS_MALFORMED;
