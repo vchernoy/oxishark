@@ -397,8 +397,15 @@
 *|F|Request Version|http.request.version|FT_STRING|http||0x0|HTTP Request HTTP-Version
 4.0|F|Status Code|http.response.code|FT_UINT16|http|BASE_DEC|0x0|HTTP Response Status Code
 4.2,4.4,4.6|F|Status Code|http.response.code|FT_UINT24|http|BASE_DEC|0x0|HTTP Response Status Code
+*|F|Content-Type|http.content_type|FT_STRING|http||0x0|HTTP Content-Type header
 *|F|Content length|http.content_length|FT_UINT64|http|BASE_DEC|0x0|
+*|F|User-Agent|http.user_agent|FT_STRING|http||0x0|HTTP User-Agent header
 *|F|Host|http.host|FT_STRING|http||0x0|HTTP Host
+*|F|Cookie|http.cookie|FT_STRING|http||0x0|HTTP Cookie
+*|F|Referer|http.referer|FT_STRING|http||0x0|HTTP Referer
+*|F|Server|http.server|FT_STRING|http||0x0|HTTP Server
+*|F|Location|http.location|FT_STRING|http||0x0|HTTP Location
+*|F|Set-Cookie|http.set_cookie|FT_STRING|http||0x0|HTTP Set Cookie
 *|P|Internet Control Message Protocol|icmp
 *|F|Type|icmp.type|FT_UINT8|icmp|BASE_DEC|0x0|
 *|F|Code|icmp.code|FT_UINT8|icmp|BASE_DEC|0x0|
@@ -531,6 +538,8 @@
 *|F|Home Agent Preference|icmpv6.opt.home_agent_lifetime|FT_UINT16|icmpv6|BASE_DEC|0x0|The lifetime associated with the home agent in units of seconds.
 *|F|Lifetime|icmpv6.opt.rdnss.lifetime|FT_UINT32|icmpv6|BASE_DEC|0x0|
 *|F|Recursive DNS Servers|icmpv6.opt.rdnss|FT_IPv6|icmpv6||0x0|
+*|F|Lifetime|icmpv6.opt.dnssl.lifetime|FT_UINT32|icmpv6|BASE_DEC|0x0|
+*|F|Domain Names|icmpv6.opt.dnssl|FT_STRING|icmpv6||0x0|
 *|F|Captive Portal|icmpv6.opt.captive_portal|FT_STRING|icmpv6||0x0|The contact URI for the captive portal that the user should connect to
 *|F|Scaled Lifetime|icmpv6.opt.pref64.scaled_lifetime|FT_UINT16|icmpv6|BASE_DEC|0xfff8|The maximum time in units of 8 seconds over which this NAT64 prefix MAY be used
 *|F|PLC (Prefix Length Code)|icmpv6.opt.pref64.plc|FT_UINT16|icmpv6|BASE_HEX|0x7|This field encodes the NAT64 Prefix Length
@@ -617,7 +626,9 @@
 *|P|Authentication Header|ah
 *|F|Next header|ah.next_header|FT_UINT8|ah|BASE_DEC|0x0|
 *|F|Length|ah.length|FT_UINT8|ah|BASE_DEC|0x0|
+*|F|Reserved|ah.reserved|FT_BYTES|ah||0x0|
 *|F|AH SPI|ah.spi|FT_UINT32|ah|BASE_HEX|0x0|IP Authentication Header Security Parameters Index
+*|F|AH ICV|ah.icv|FT_BYTES|ah||0x0|IP Authentication Header Integrity Check Value
 *|F|AH Sequence|ah.sequence|FT_UINT32|ah|BASE_DEC|0x0|IP Authentication Header Sequence Number
 *|P|Encapsulating Security Payload|esp
 *|F|ESP SPI|esp.spi|FT_UINT32|esp|BASE_HEX_DEC|0x0|IP Encapsulating Security Payload Security Parameters Index
@@ -870,6 +881,7 @@
 *|F|Syn|tcp.flags.syn|FT_BOOLEAN|tcp|12|0x2|
 *|F|Fin|tcp.flags.fin|FT_BOOLEAN|tcp|12|0x1|
 *|F|Window|tcp.window_size_value|FT_UINT16|tcp|BASE_DEC|0x0|The window size value from the TCP header
+*|F|Calculated window size|tcp.window_size|FT_UINT32|tcp|BASE_DEC|0x0|The scaled window size (if scaling has been used)
 *|F|Checksum|tcp.checksum|FT_UINT16|tcp|BASE_HEX|0x0|Details at: https://www.wireshark.org/docs/wsug_html_chunked/ChAdvChecksums.html
 *|F|TCP Analysis Flags|tcp.analysis.flags|FT_NONE|tcp||0x0|This frame has some of the TCP analysis flags set
 *|F|Duplicate ACK|tcp.analysis.duplicate_ack|FT_NONE|tcp||0x0|This is a duplicate ACK
@@ -893,6 +905,8 @@
 *|F|MSS Value|tcp.options.mss_val|FT_UINT16|tcp|BASE_DEC|0x0|
 *|F|Shift count|tcp.options.wscale.shift|FT_UINT8|tcp|BASE_DEC|0x0|Logarithmically encoded power of 2 scale factor
 *|F|Timestamp value|tcp.options.timestamp.tsval|FT_UINT32|tcp|BASE_DEC|0x0|Value of sending machine's timestamp clock
+*|F|Time since first frame in this TCP stream|tcp.time_relative|FT_RELATIVE_TIME|tcp||0x0|Time relative to first frame in this TCP stream
+*|F|Time since previous frame in this TCP stream|tcp.time_delta|FT_RELATIVE_TIME|tcp||0x0|Time delta from previous frame in this TCP stream
 *|F|This frame is a (suspected) retransmission|tcp.analysis.retransmission|FT_NONE|tcp||0x0|
 *|F|This frame is a (suspected) fast retransmission|tcp.analysis.fast_retransmission|FT_NONE|tcp||0x0|
 *|F|This frame is a (suspected) spurious retransmission|tcp.analysis.spurious_retransmission|FT_NONE|tcp||0x0|

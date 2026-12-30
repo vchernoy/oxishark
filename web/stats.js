@@ -11,6 +11,9 @@
 
 import { MORE_STATS, drawMore, moreSpec } from "./more-stats.mjs";
 import { drawProblems } from "./problems.mjs";
+import { connectionView, logView, noticeView, HISTORY_COL, NOTE_COL, STATE_COL } from "./log-views.mjs";
+
+export { connectionView, logView, noticeView };
 
 const SVG = "http://www.w3.org/2000/svg";
 const SHOW = 500; // rows drawn at first, and added by each "show more"
@@ -32,12 +35,6 @@ const svg = (tag, attrs = {}, ...kids) => {
   e.append(...kids);
   return e;
 };
-
-// Connections tab (conn.log). Cells come from Rust in the order of Zeek's #fields line.
-const F = { ts: 0, orig_h: 2, orig_p: 3, resp_h: 4, resp_p: 5, proto: 6, service: 7, duration: 8, orig_bytes: 9, resp_bytes: 10, state: 11, history: 15, orig_pkts: 16, resp_pkts: 18 };
-const CONN_COLUMNS = ["Start (s)", "Originator", "Responder", "Proto", "Service", "Duration (s)", "Bytes →", "Bytes ←", "Packets →", "Packets ←", "State", "History"];
-const STATE_COL = 10;
-const HISTORY_COL = 11;
 
 /** What each conn_state means, from Zeek's conn.log documentation, and how it is coloured. */
 export const STATES = {
@@ -62,56 +59,6 @@ export const HISTORY = {
   c: "bad checksum", g: "content gap", t: "retransmitted payload", w: "zero window",
   i: "inconsistent packet (SYN and RST)", q: "multi-flag packet (SYN and FIN, or SYN and RST)", "^": "direction flipped",
 };
-
-const hostPort = (h, p, proto) => (proto === "tcp" || proto === "udp" ? (h.includes(":") ? `[${h}]:${p}` : `${h}:${p}`) : h);
-
-const NUMERIC = new Set(["count", "int", "port", "time", "interval", "double"]);
-
-/**
- * The table shown for a protocol log of a conn result (`data.logs[i]`): Zeek's columns and cells,
- * sort keys for the numeric columns (an unset `-` sorts first).
- */
-export function logView(log) {
-  const numeric = log.types.map((t) => NUMERIC.has(t));
-  const keys = log.rows.map((r) => r.map((v, c) => (numeric[c] ? (v === "-" ? -Infinity : Number(v)) : null)));
-  return { columns: log.fields, rows: log.rows, keys };
-}
-
-/** Columns of the Alerts table: [title, notice.log column, numeric]. */
-const NOTICE_COLUMNS = [["Time", "ts", true], ["Alert", "note", false], ["Message", "msg", false], ["Detail", "sub", false],
-  ["Source", "src", false], ["Destination", "dst", false], ["Port", "p", true], ["Count", "n", true]];
-
-/** The table shown for an Alerts result: the chosen notice.log columns and the rows counted. */
-export function noticeView(data) {
-  const at = NOTICE_COLUMNS.map(([, name]) => data.fields.indexOf(name));
-  const rows = data.rows.map((r, i) => [...at.map((c) => r[c]), String(data.triggers[i])]);
-  const keys = rows.map((r) => r.map((v, c) => (c === at.length || NOTICE_COLUMNS[c]?.[2] ? (v === "-" ? -Infinity : Number(v)) : null)));
-  return { columns: [...NOTICE_COLUMNS.map(([t]) => t), "Rows"], rows, keys };
-}
-
-/** The table shown for a conn result: columns, display rows and sort keys (null: sort as text). */
-export function connectionView(data, epoch) {
-  const origin = Number(epoch) || 0;
-  const n = (v) => (v === "-" ? null : Number(v));
-  const rows = [];
-  const keys = [];
-  for (const c of data.rows) {
-    const start = Number(c[F.ts]) - origin;
-    const kind = c[F.proto] === "icmp" ? ` (type ${c[F.orig_p]}/${c[F.resp_p]})` : "";
-    rows.push([
-      origin ? start.toFixed(6) : c[F.ts],
-      hostPort(c[F.orig_h], c[F.orig_p], c[F.proto]),
-      hostPort(c[F.resp_h], c[F.resp_p], c[F.proto]),
-      c[F.proto] + kind, c[F.service], c[F.duration], c[F.orig_bytes], c[F.resp_bytes],
-      c[F.orig_pkts], c[F.resp_pkts], c[F.state], c[F.history],
-    ]);
-    keys.push([
-      origin ? start : Number(c[F.ts]), null, null, null, null, n(c[F.duration]) ?? 0,
-      n(c[F.orig_bytes]) ?? 0, n(c[F.resp_bytes]) ?? 0, n(c[F.orig_pkts]), n(c[F.resp_pkts]), null, null,
-    ]);
-  }
-  return { columns: CONN_COLUMNS, rows, keys };
-}
 
 function stateBadge(state) {
   const [tone, meaning] = STATES[state] ?? ["info", state];
@@ -162,7 +109,7 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
   let logName = "conn"; // the log the Connections tab shows
   // Which frames the connection pass (Connections tab and Alerts tab) works on: "whole" is every frame of
   // the input, as `oxiwatch -r` and `oxishark --ox-log` do, "matching" only those that pass the display filter.
-  // The display filter then only chooses what the packet list shows. A filter can remove the frames an alert
+  // Opening a row replaces the packet list filter. A filter can remove the frames an alert
   // is made of (the replies of an NXDOMAIN storm), so the Alerts tab starts with the whole input.
   const scopes = { connections: "matching", alerts: "whole" };
   const scoped = () => tab === "connections" || tab === "alerts";
@@ -181,6 +128,7 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
   let listErrors = [];
   /** The reading of picked files: one pick after the other, so the last one wins. */
   let listReading = Promise.resolve();
+  let pendingLists = 0;
   /** The text in the My rules box when it differs from the applied one. */
   let draft = null;
   /** The combined alerts that are open, by their cells. */
@@ -239,8 +187,13 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
     $("stats-hint").hidden = name === "connections" || name === "alerts" || name === "more" || name === "problems";
     $("stats-metric-label").hidden = name !== "io";
     if (stats) {
-      if (stale || shown?.key !== key()) start();
-      else if (shown && !shown.pending) draw(); // Connections and Alerts share a pass
+      if (stale || !shown || shown.key !== key() || (tab === "alerts" && shown.pending)) start();
+      else if (!shown.pending) {
+        // Connections and Alerts can share an unfiltered pass, but not the
+        // meaning of a later filter edit. Use the receiving tab's scope.
+        if (scoped()) shown.whole = scopes[tab] === "whole";
+        draw();
+      }
     } else {
       send({ type: "stats-cancel" });
       setBusy(false);
@@ -258,10 +211,22 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
     panel.setAttribute("aria-busy", String(on));
   }
 
+  // An alert row can select packets or download a log. Retire those actions
+  // together with the old scope, including during the filter debounce.
+  function retireAlerts() {
+    noticeSeq++;
+    libraryOpen = $("alert-library")?.open ?? libraryOpen;
+    shown = null;
+    body.replaceChildren();
+    delete body.dataset.key;
+    $("stats-scope").textContent = "";
+  }
+
   function start() {
     clearTimeout(timer);
     if (!open || tab === "packets") return;
     const id = ++seq;
+    if (tab === "alerts" || $("alert-library")) retireAlerts();
     $("log-cli")?.remove();
     shown = shown && { ...shown, pending: true };
     note.textContent = "counting...";
@@ -283,11 +248,19 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
     if (tab === "packets") { stale = !shown?.whole; return; }
     // On the whole input the filter text does not change the pass: nothing to count again.
     if (scoped() && scopes[tab] === "whole") {
+      if (tab === "alerts" && !shown && pendingKey?.id === seq && pendingKey.whole && !$("stats-progress").hidden) return;
       stale = shown?.key !== key();
       draw_scope();
       if (!stale) return;
     } else {
       stale = true;
+    }
+    if (tab === "alerts") {
+      // Reject replies already on their way before the new pass starts.
+      seq++;
+      retireAlerts();
+      setBusy(false);
+      note.textContent = "Updating alerts…";
     }
     $("log-cli")?.remove();
     clearTimeout(timer);
@@ -295,6 +268,7 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
   }
 
   function reset(isOpen, partial = false) {
+    clearTimeout(timer);
     open = isOpen;
     incomplete = partial;
     libraryOpen = false;
@@ -307,6 +281,7 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
     scopes.alerts = "whole";
     if (scoped()) $("stats-scope-choice").value = scopes[tab];
     shown = null;
+    delete body.dataset.key;
     stale = true;
     seq += 1;
     body.replaceChildren();
@@ -342,8 +317,9 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
       note.textContent = `counting: ${m.done.toLocaleString("en-US")} / ${m.total.toLocaleString("en-US")} frames`;
     } else if (m.type === "stats-error") {
       setBusy(false);
-      // A filter that does not parse is already reported next to the filter box; keep the last result.
-      note.textContent = m.kind ? "The filter is not valid; showing the last valid one." : m.message;
+      // Only promise a previous result when it is still on screen.
+      note.textContent = m.message;
+      if (m.kind) note.textContent = shown ? "The filter is not valid; showing the last valid one." : "The filter is not valid.";
       note.className = m.kind ? "" : "err";
       if (!m.kind) body.replaceChildren();
     } else if (m.type === "stats-result") {
@@ -362,8 +338,7 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
   function draw_scope() {
     if (!shown) return;
     if (scoped() && shown.whole) {
-      const f = filterText().trim();
-      $("stats-scope").textContent = "Scope: whole input" + (f ? ` (the display filter "${f}" only chooses the packets shown on a click)` : "");
+      $("stats-scope").textContent = "Scope: whole input" + (filterText().trim() ? " (opening a row replaces the display filter)" : "");
     } else if (scoped()) {
       $("stats-scope").textContent = "Scope: " + (shown.filter.trim() ? `frames matching "${shown.filter.trim()}"` : "whole input (no display filter)");
     } else {
@@ -660,14 +635,16 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
 
   /** Asks the worker for the notices of the rules that are on (the pass is finished). */
   function askNotices() {
-    $("log-cli")?.remove();
-    // Keep the editors available while the worker runs, but retire old results immediately.
-    if (tab === "alerts") {
-      $("alert-results")?.remove();
-      note.textContent = "Evaluating rules…";
-    }
-    shown.notices = null;
-    send({ type: "stats-notices", id: ++noticeSeq, off: rulesOff.join("\n"), on: rulesOn.join("\n"), custom: customRules, lists: listFiles.filter((f) => customRules.includes(f.name)), library: !shown.library });
+    // Keep the editors available, but invalidate earlier replies and downloads
+    // as soon as a list is picked. Only evaluate the final queued selection.
+    const id = ++noticeSeq;
+    $("alert-results")?.remove();
+    note.className = "";
+    note.textContent = pendingLists ? "Reading rule lists…" : "Evaluating rules…";
+    // Undefined means a later visit needs to ask, null means a reply is in flight.
+    shown.notices = pendingLists ? undefined : null;
+    if (pendingLists) return;
+    send({ type: "stats-notices", id, off: rulesOff.join("\n"), on: rulesOn.join("\n"), custom: customRules, lists: listFiles.filter((f) => customRules.includes(f.name)), library: !shown.library });
   }
 
   /**
@@ -676,14 +653,15 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
    * packets of the connections it counted.
    */
   function drawAlerts(time) {
-    if (shown.notices === undefined) askNotices();
+    if (shown.notices === undefined) return askNotices();
     const result = shown.notices;
     if (!result) {
-      note.textContent = "evaluating the rules...";
+      note.textContent = "Evaluating rules…";
       return;
     }
     let builtins = 0;
     let examples = 0;
+    const scope = shown.filter ? "matching frames" : incomplete ? "analyzed frames" : "the whole input";
     const rules = el("fieldset", { className: "metric rules", id: "alert-rules" }, el("legend", { textContent: "Rules" }));
     for (const r of shown.library ?? []) {
       const builtin = r.source === "built-in";
@@ -710,10 +688,10 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
       const over = r.log === "notice"; // counts the alerts of other rules
       const missing = r.needs.filter((n) => !rulesOn.includes(n)).map((n) => n.replace(/^Example::/, ""));
       const hint = over ? (r.reads ? `${count} with all rules on` : "no alerts to combine")
-        : r.reads ? `${count} on this file` : `no ${r.log}.log rows in this file`;
+        : r.reads ? `${count} in ${scope}` : `no ${r.log}.log rows in ${scope}`;
       rules.append(el("div", { className: `rule${r.reads ? "" : " idle"}` },
         el("label", { title: r.about }, box, ` ${r.source} / ${r.name}`), " ",
-        el("span", { className: "hint alert-count", textContent: hint }), " ", edit,
+        el("span", { className: "hint alert-count", textContent: incomplete ? `${hint} (possibly incomplete)` : hint }), " ", edit,
         on && missing.length ? el("div", { className: "err alert-needs", textContent: `Needs the example ${missing.join(", ")}, which is off.` }) : "",
         el("div", { className: "hint alert-about", textContent: r.about }),
         el("details", {}, el("summary", { textContent: "Rule definition" }), el("pre", { textContent: r.text }))));
@@ -739,7 +717,6 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
       return;
     }
     const view = noticeView(result);
-    const noteAt = NOTICE_COLUMNS.findIndex(([, name]) => name === "note");
     note.textContent = result.rows.length ? `${result.rows.length.toLocaleString("en-US")} alerts from ${shown.data.rows.length.toLocaleString("en-US")} connections in ${time}` : "No alerts.";
     if (incomplete) note.textContent += " Capture or analysis may be incomplete.";
     if (result.remark) note.textContent += ` Note: ${result.remark}.`;
@@ -757,7 +734,7 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
       }
       view.rows[i].forEach((v, c) => tr.append(el("td", { textContent: v, className: view.keys[i][c] !== null ? "num" : "" })));
       tbody.append(tr);
-      if (result.parts[i]) tr.children[noteAt]?.append(" ", behind(result, view, i, tr));
+      if (result.parts[i]) tr.children[NOTE_COL]?.append(" ", behind(result, view, i, tr));
     }
     tbody.addEventListener("click", (e) => { const r = e.target.closest("tr"); if (r?.dataset.filter && !e.target.closest("button")) select(r.dataset.filter); });
     tbody.addEventListener("keydown", (e) => {
@@ -860,11 +837,15 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
       const names = new Set(files.map((f) => f.name));
       listFiles = [...listFiles.filter((f) => !names.has(f.name)), ...read.filter(Boolean)];
       listErrors = errors;
-      if (shown) askNotices();
+      // Another tab may now own the pass. Leave its table and CLI hint alone.
+      pendingLists--;
+      if (!pendingLists && tab === "alerts" && shown && shown.data.ok !== false) askNotices();
     };
     input.addEventListener("change", () => {
       const files = [...input.files];
       takeDraft();
+      pendingLists++;
+      askNotices();
       listReading = listReading.then(() => take(files));
     });
     const names = listFiles.map((f) => f.name).join(", ");
@@ -1069,6 +1050,7 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
     r.addEventListener("change", () => { metric = r.value; if (shown?.data.kind === "io") draw(); });
   }
   $("stats-cancel").addEventListener("click", () => {
+    clearTimeout(timer);
     seq += 1;
     send({ type: "stats-cancel" });
     setBusy(false);

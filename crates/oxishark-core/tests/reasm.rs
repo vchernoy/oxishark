@@ -495,6 +495,27 @@ fn a_chunked_body_walked_in_pieces_keeps_what_follows_it() {
     }
 }
 
+/// A header cut by the end of a segment is whole in the frame that ends the message, with its control
+/// characters, and the message behind it shows its own (#1241).
+#[test]
+fn header_fields_come_with_the_last_segment_of_the_message() {
+    let names = &["http.user_agent", "http.cookie", "http.content_type"];
+    let head: &[u8] = b"POST /a HTTP/1.1\r\nUser-Agent: a\tb\r\nContent-Length: 2\r\n\
+        Cookie: c=d\r\nContent-Type: t/p\r\n\r\n";
+    let rest = b"xxGET /b HTTP/1.1\r\nUser-Agent: e\r\nCookie: \r\nCookie: f\tg\r\n\r\n";
+    let data = [head, rest].concat();
+    for cut in 1..=head.len() + 1 {
+        let (a, b) = data.split_at(cut);
+        let segs = [
+            (true, 0, ACK | PSH, a),
+            (true, u32::try_from(cut).unwrap(), ACK | PSH, b),
+        ];
+        let r = run(Prefs::default(), &segs, names);
+        assert_eq!(row(&r[0]), ",,", "cut at {cut}");
+        assert_eq!(row(&r[1]), "a\tb|e,c=d||f\tg,t/p", "cut at {cut}");
+    }
+}
+
 #[test]
 fn a_spurious_retransmission_shows_no_http_fields() {
     let resp: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nabcd";

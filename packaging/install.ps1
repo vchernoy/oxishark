@@ -1,12 +1,12 @@
-# Install the oxishark and oxiwatch command-line programs on Windows from a GitHub release,
-# without admin rights.
+# Install the oxishark, oxiwatch and oxishark-mcp command-line programs on Windows from a GitHub
+# release, without admin rights.
 #
 #   irm https://github.com/vchernoy/oxishark/releases/latest/download/install.ps1 | iex
 #
 # Picks the x64 or ARM64 build, downloads it with SHA256SUMS from the release, checks the
-# SHA-256, installs oxishark.exe and oxiwatch.exe into %LOCALAPPDATA%\oxishark\bin and adds that
-# folder to the user PATH. Releases up to 0.0.2 hold only oxishark.exe; then only that one is
-# installed. Works in Windows PowerShell 5.1 and PowerShell 7. Settings, all optional:
+# SHA-256, installs the programs it holds into %LOCALAPPDATA%\oxishark\bin and adds that folder
+# to the user PATH (older releases lack oxiwatch.exe and/or oxishark-mcp.exe).
+# Works in Windows PowerShell 5.1 and PowerShell 7. Settings, all optional:
 #
 #   $env:OXISHARK_VERSION        release to install, for example 0.1.0 (default: the latest)
 #   $env:OXISHARK_INSTALL_DIR    where to put the programs (default: %LOCALAPPDATA%\oxishark\bin)
@@ -66,9 +66,10 @@
         $unpacked = Join-Path $tmp 'unpacked'
         Expand-Archive -Path (Join-Path $tmp $archive) -DestinationPath $unpacked
         New-Item -ItemType Directory -Force -Path $dir | Out-Null
-        # Releases up to 0.0.2 were published without oxiwatch.
+        # Older releases omit oxiwatch.exe (<= 0.0.2) and/or oxishark-mcp.exe (<= 0.2.0).
         $programs = @('oxishark.exe')
         if (Test-Path (Join-Path $unpacked 'oxiwatch.exe')) { $programs += 'oxiwatch.exe' }
+        if (Test-Path (Join-Path $unpacked 'oxishark-mcp.exe')) { $programs += 'oxishark-mcp.exe' }
         foreach ($program in $programs) {
             Copy-Item -Force (Join-Path $unpacked $program) (Join-Path $dir $program)
         }
@@ -86,6 +87,12 @@
         Write-Host 'oxishark installer: this release has no oxiwatch (releases after 0.0.2 do)'
         if (Test-Path (Join-Path $dir 'oxiwatch.exe')) {
             Write-Host "oxishark installer: the oxiwatch.exe already in $dir was left unchanged"
+        }
+    }
+    if ($programs -notcontains 'oxishark-mcp.exe') {
+        Write-Host 'oxishark installer: this release has no oxishark-mcp'
+        if (Test-Path (Join-Path $dir 'oxishark-mcp.exe')) {
+            Write-Host "oxishark installer: the oxishark-mcp.exe already in $dir was left unchanged"
         }
     }
 

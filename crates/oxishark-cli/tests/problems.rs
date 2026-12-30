@@ -141,7 +141,7 @@ fn sample_cap_stdin_gzip_partial_and_invalid_scope() {
     assert_eq!(v["groups"][0]["count"], 600);
     assert_eq!(v["groups"][0]["frames"].as_array().unwrap().len(), 100);
     assert_eq!(v["groups"][0]["omitted_frames"], 500);
-    let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    let mut gzip = oxishark_core::compress::Encoder::gzip(Vec::new());
     gzip.write_all(&many).unwrap();
     let compressed = pipe(&args, &gzip.finish().unwrap());
     assert!(compressed.status.success(), "{compressed:?}");
@@ -228,7 +228,7 @@ fn dropped_state_is_not_a_complete_result() {
         .output()
         .unwrap();
     assert_eq!(duplicate.status.code(), Some(2), "{duplicate:?}");
-    assert!(duplicate.stdout.is_empty());
+    assert_eq!(duplicate.stdout, [] as [u8; 0]);
     assert!(String::from_utf8_lossy(&duplicate.stderr).contains("repeated"));
 }
 

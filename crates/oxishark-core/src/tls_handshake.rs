@@ -1331,6 +1331,8 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
                 .put("tls.handshake.certificate", || bytes(der.bytes()));
             if whole && self.reads_trees() {
                 self.certificate(der)?;
+            } else if whole {
+                self.check(der, Structure::Certificate)?;
             }
             at = e;
             if v13 {
@@ -1345,13 +1347,26 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
         !self.st.alone && self.out.wants_certificates()
     }
 
-    /// Reads the DER element at the start of an entry from `at` to `end`, if its fields are asked for.
+    /// Reads the DER element at the start of an entry from `at` to `end`, emitting its fields
+    /// when requested or checking that it does not cut the frame short.
     fn tree(&mut self, at: usize, end: usize, what: Structure) -> Read<()> {
-        if !self.reads_trees() {
-            return Ok(());
-        }
         let (der, whole) = Der::element(self.d, at, end, &mut self.st.over).ok_or(Cut)?;
-        if whole { self.show(der, what) } else { Ok(()) }
+        match whole {
+            true if self.reads_trees() => self.show(der, what),
+            true => self.check(der, what),
+            false => Ok(()),
+        }
+    }
+
+    /// Checks whether the DER structure can be read so later handshake messages stop in the same
+    /// place regardless of which fields are requested.
+    fn check(&mut self, der: Der<'_>, what: Structure) -> Read<()> {
+        let mut nothing = Sink::Nothing;
+        if Tree::new(&mut nothing, self.compat, timestamp_list).read(what, der) {
+            Ok(())
+        } else {
+            Err(Cut)
+        }
     }
 
     fn certificate(&mut self, der: Der<'_>) -> Read<()> {

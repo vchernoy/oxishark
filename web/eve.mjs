@@ -1,0 +1,130 @@
+// A display projection of external EVE records, never a packet or rule result.
+// Do not retain payloads, paths or flow_id (which can exceed JS integer precision).
+export const MAX_EVE_BYTES = 8 * 1024 * 1024;
+export const EVE_COLUMNS = ["Line", "Event", "Timestamp", "Severity", "Signature ID", "Signature",
+  "Category", "Action", "Protocol", "Source", "Source port", "Destination", "Destination port", "GID", "Revision"];
+
+function check(ok) {
+  if (!ok) throw new Error("Invalid EVE field");
+}
+
+function string(value) {
+  if (value == null) return null;
+  check(typeof value === "string" && value.length <= 1024);
+  return value;
+}
+
+function integer(value, max = 0xffffffff) {
+  if (value == null) return null;
+  check(Number.isSafeInteger(value) && value >= 0 && value <= max);
+  return value;
+}
+
+// Preserve the original timestamp for display. Sort at nanosecond precision,
+// accepting Z and offsets with or without a colon. Never assume local time.
+function instant(value) {
+  if (value == null) return null;
+  const match = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,9}))?(Z|[+-]\d\d:?\d\d)$/.exec(value);
+  check(match);
+  const [, seconds, fraction = "", zone] = match;
+  const utc = new Date(seconds + "Z");
+  check(utc.toISOString().slice(0, 19) === seconds);
+  const ms = Date.parse(seconds + zone.replace(/([+-]\d\d)(\d\d)$/, "$1:$2"));
+  check(Number.isFinite(ms));
+  return BigInt(ms) * 1000000n + BigInt(fraction.padEnd(9, "0"));
+}
+
+// Reject duplicate JSON properties, including escaped spellings, before the
+// last value can masquerade as the only one. Bound depth before the reviver.
+function record(text) {
+  let quoted = false, depth = 0, members = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quoted && c === "\\") i++;
+    else if (c === '"') quoted = !quoted;
+    else if (!quoted) {
+      if (c === "{" || c === "[") check(++depth <= 32);
+      if (c === "}" || c === "]") depth--;
+      if (c === ":") check(++members <= 1024);
+    }
+  }
+  const event = JSON.parse(text, (_, value) => {
+    if (value && typeof value === "object" && !Array.isArray(value)) members -= Object.keys(value).length;
+    return value;
+  });
+  // A positive remainder after parsing means at least one key was repeated.
+  // This count cannot tell whether the overwritten field was displayed.
+  if (members !== 0) return null;
+  check(string(event?.event_type));
+  return event;
+}
+
+function project(line, event) {
+  const stamp = string(event.timestamp);
+  const time = instant(stamp);
+  const alert = event.event_type === "alert";
+  const a = alert ? event.alert : {};
+  if (alert) check(a && typeof a === "object" && !Array.isArray(a));
+  const cells = [line, event.event_type, stamp, integer(a.severity), integer(a.signature_id),
+    string(a.signature), string(a.category), string(a.action), string(event.proto),
+    string(event.src_ip), integer(event.src_port, 65535), string(event.dest_ip),
+    integer(event.dest_port, 65535), integer(a.gid), integer(a.rev)];
+  return { cells, time, kind: alert ? "alert" : "other" };
+}
+
+export function readEve(bytes) {
+  if (!bytes.length || bytes.length > MAX_EVE_BYTES) throw new Error("Choose a nonempty file up to 8 MiB.");
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  const rows = [];
+  let alerts = 0, invalid = 0, oversized = 0, duplicateLines = 0;
+  for (let start = 0; start < bytes.length;) {
+    const newline = bytes.indexOf(10, start);
+    // The byte budget excludes the LF or CRLF delimiter.
+    const stop = newline < 0 ? bytes.length : newline;
+    const end = newline > start && bytes[newline - 1] === 13 ? newline - 1 : stop;
+    const line = rows.length + 1;
+    if (line > 20000) throw new Error("More than 20,000 lines. No events loaded.");
+    const tooLong = end - start > 65536;
+    let row, label = "Invalid line";
+    if (tooLong) {
+      oversized++;
+      label = "Invalid line (over 64 KiB)";
+    } else {
+      try {
+        const event = record(decoder.decode(bytes.subarray(start, end)));
+        if (event === null) {
+          duplicateLines++;
+          label = "Invalid line (duplicate key)";
+        } else {
+          row = project(line, event);
+        }
+      } catch {
+        // Never echo a JSON diagnostic containing raw data.
+      }
+    }
+    if (!row) {
+      invalid++;
+      const cells = Array(EVE_COLUMNS.length).fill(null);
+      cells[0] = line;
+      cells[1] = label;
+      row = { cells, time: null, kind: "invalid" };
+    }
+    if (row.kind === "alert") alerts++;
+    rows.push(row);
+    start = stop + 1;
+  }
+  return { rows, alerts, invalid, oversized, duplicateLines };
+}
+
+export function selectEve(rows, { query, kind, column, direction }) {
+  const needle = query.toLowerCase();
+  const selected = rows.filter(row => (!kind || row.kind === kind) &&
+    (!needle || row.cells.some(cell => cell != null && String(cell).toLowerCase().includes(needle))));
+  const key = row => column === 2 ? row.time : row.cells[column];
+  return selected.sort((left, right) => {
+    const a = key(left), b = key(right);
+    if (a === b) return 0; // stable ties in source order
+    if (a === null || b === null) return a === null ? 1 : -1;
+    return (a < b ? -1 : 1) * direction;
+  });
+}

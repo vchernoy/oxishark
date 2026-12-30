@@ -27,12 +27,15 @@ import { checkTopicSearch } from "./docs-search.mjs";
 import { checkExports, checkScope, download } from "./export.mjs";
 import { checkCompletion } from "./completion.mjs";
 import { checkDetails } from "./details.mjs";
+import { checkReviewEvidence, checkReviewLimits, checkShareReview } from "./share-review.mjs";
 import { checkSave, checkSaveCancel, checkSaveStorage } from "./save.mjs";
 import { checkComposition, checkContrast, checkLegend, chipFiltersMatchColors } from "./legend.mjs";
 import { checkScheme } from "./scheme.mjs";
 import { checkExercises } from "./exercise-ui.mjs";
 import { checkColumns, checkSummary } from "./columns.mjs";
+import { checkRowLabels } from "./row-labels.mjs";
 import { checkRules, checkRulesBig } from "./rules.mjs";
+import { checkColumnProfile } from "./column-profile.mjs";
 import { checkWorkspace } from "./workspace.mjs";
 
 const root = resolve(fileURLToPath(import.meta.url), "../../..");
@@ -768,6 +771,7 @@ async function checkPrivateStats(page, file) {
 // Watch the whole context (including workers) and the local server. A blob:
 // worker is an in-memory object, not a network request.
 async function checkPrivacy(browser, server) {
+  await checkReviewLimits();
   const base = `http://127.0.0.1:${server.address().port}/`;
   const file = join(root, "web/examples/small.pcap");
   const allowed = new Set(["", "index.html", "style.css", "pkg/app.js", "manifest.webmanifest", "icon.svg", "sw.js"]
@@ -846,15 +850,17 @@ async function checkPrivacy(browser, server) {
         }
         console.log("[standalone] verified the DNS quick start and JSON exports for pcap and pcapng");
       }
+      await checkReviewEvidence(page, openFile, setFilter);
       await openFile(page, file);
       if ((await totalRows(page)) !== 5 || /error/.test(await page.textContent("#status"))) fail("cannot parse local file", mode);
       if (standalone && (await storageInfo(page)).mode !== "memory") fail("standalone used OPFS");
       await sameAsCli(page, mode, file, ["http.request.method == \"GET\"", "frame.number == 3"]);
       await checkExports(page, cli, file, tableTsv(file), setFilter);
       await checkPrivateStats(page, file);
+      await checkShareReview(page, setFilter);
       // Exercise both save paths under the same request and CSP monitors.
       // The picker stub collects bytes in memory without opening a system dialog.
-      await checkSave(page, { cli, file, tag: mode + "/download", total: 5, filters: ["", "frame.number >= 3"] });
+      await checkSave(page, { cli, file, tag: mode + "/download", total: 5, review: true, filters: ["", "frame.number >= 3"] });
       await checkSave(page, { cli, file, tag: mode + "/picker", total: 5, picker: "stub", filters: ["frame.number == 2"] });
       for (const codec of ["gzip", "zstd", "lz4"]) {
         await openFile(page, { ...compressed(file, codec), name: "no-extension" });
@@ -911,6 +917,7 @@ async function checkSaveFallbacks(browser, base) {
 const server = await serve(0);
 const browser = await chromium.launch();
 try {
+  if (examples) await checkColumnProfile(browser, root);
   if (examples) await checkWorkspace(browser, server, root, shotDir);
   for (const c of cases) {
     const page = await browser.newPage({ viewport: { width: 1280, height: 700 }, deviceScaleFactor: 1 });
@@ -1072,6 +1079,7 @@ try {
   if (!examples) checkLegendFilters();
   if (examples) await checkTaskGuides(browser, `http://127.0.0.1:${server.address().port}/`, root);
   if (examples) await checkSummary(browser, `http://127.0.0.1:${server.address().port}/`);
+  if (examples) await checkRowLabels(browser, `http://127.0.0.1:${server.address().port}/`, root);
   if (examples) await checkExercises(browser, `http://127.0.0.1:${server.address().port}/`, root);
   if (examples) await checkScope(browser, `http://127.0.0.1:${server.address().port}/`);
   if (examples) await checkMobile(browser, `http://127.0.0.1:${server.address().port}/`);

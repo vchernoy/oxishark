@@ -321,12 +321,56 @@ fn earlier_tcp_segments_show_the_frame_that_ends_their_message() {
 }
 
 #[test]
+fn a_display_filter_alone_can_require_tcp_reassembly() {
+    let file = corpus("http_reassembly.pcap");
+    let fields = ["frame.number"];
+    let filter = "tcp.reassembled_in == 7";
+    assert_eq!(rows(&file, &["-Y", filter], &fields), ["4", "5"]);
+    let reference = rows(&file, &["--reference", "-Y", filter], &fields);
+    assert_eq!(reference, ["4", "5"]);
+
+    // A time field also disables lazy dissection. Frames 4 and 5 are at 30 and 40 ms.
+    let timed = "tcp.reassembled_in == 7 && frame.time_relative > 0.035";
+    assert_eq!(rows(&file, &["-Y", timed], &fields), ["5"]);
+    let reference = rows(&file, &["--reference", "-Y", timed], &fields);
+    assert_eq!(reference, ["5"]);
+}
+
+#[test]
 fn a_read_filter_and_tcp_reassembled_in_are_refused_together() {
     let out = Command::new(env!("CARGO_BIN_EXE_oxishark"))
         .env("OXISHARK_COMPAT", "4.2")
         .args(["-n", "-2", "-R", "tcp", "-r"])
         .arg(corpus("http_reassembly.pcap"))
         .args(["-T", "fields", "-e", "tcp.reassembled_in"])
+        .output()
+        .expect("run");
+    assert_eq!(out.status.code(), Some(2));
+}
+
+#[test]
+fn echo_requests_show_their_reply_or_that_there_is_none() {
+    let file = corpus("icmp_types.pcap");
+    let fields = [
+        "frame.number",
+        "icmp.type",
+        "icmp.resp_in",
+        "icmp.no_resp",
+        "icmp.resp_to",
+    ];
+    let got = rows(&file, &[], &fields);
+    // Observed with tshark 4.2.2 -2: a request has the frame of its reply, or no_resp.
+    assert_eq!(
+        got[..6],
+        ["1 8 2", "2 0   1", "3 8  1", "4 8 5", "5 0   4", "6 0"]
+    );
+    let got = rows(&file, &["-Y", "icmp.no_resp"], &fields[..1]);
+    assert_eq!(got, ["3", "9", "10"]);
+    let out = Command::new(env!("CARGO_BIN_EXE_oxishark"))
+        .env("OXISHARK_COMPAT", "4.2")
+        .args(["-n", "-2", "-R", "icmp", "-r"])
+        .arg(&file)
+        .args(["-T", "fields", "-e", "icmp.resp_in"])
         .output()
         .expect("run");
     assert_eq!(out.status.code(), Some(2));

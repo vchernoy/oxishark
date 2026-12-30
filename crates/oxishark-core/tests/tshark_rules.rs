@@ -156,6 +156,109 @@ fn udp_length_below_eight_ends_the_dissection() {
 }
 
 #[test]
+fn udp_length_uses_the_reported_ip_payload_not_the_snapshot() {
+    // Both IP and UDP headers declare 40 UDP bytes. Compare identical captured
+    // bytes with different original lengths, as in the #726 edge cases.
+    let datagram = udp(40000, 40001, 40, &[0; 32]);
+    let packets = [
+        eth([8, 0], &ipv4(17, &[], &datagram)),
+        eth([0x86, 0xdd], &ipv6(17, &datagram)),
+    ];
+    for full in &packets {
+        let cut = &full[..full.len() - 8];
+        let frame = Frame {
+            number: 1,
+            ts_sec: 1,
+            ts_nsec: 0,
+            orig_len: full.len() as u32,
+            linktype: 1,
+            data: cut,
+        };
+        let snapshot = dissect_as(&frame, Compat::V46Early);
+        assert_eq!(snapshot.get("udp.length"), Some("40"));
+        assert!(!snapshot.fieldless_protocol("_ws.malformed"));
+
+        let wire_cut = run(cut, Compat::V46Early);
+        assert_eq!(wire_cut.get("udp.length"), Some("40"));
+        assert!(wire_cut.fieldless_protocol("_ws.malformed"));
+
+        let complete = run(full, Compat::V46Early);
+        assert!(!complete.fieldless_protocol("_ws.malformed"));
+    }
+}
+
+#[test]
+fn openvpn_session_id_boundary_distinguishes_wire_and_snapshot() {
+    for compat in [Compat::V46Early, Compat::V46] {
+        for first in [0x3f, 0x83] {
+            let mut payload = [0; 30];
+            payload[0] = first;
+            let packet = |size: usize| {
+                eth(
+                    [0x86, 0xdd],
+                    &ipv6(17, &udp(30000, 1194, (8 + size) as u16, &payload[..size])),
+                )
+            };
+            let full = packet(payload.len());
+            for cap in 0..9 {
+                let wire = packet(cap);
+                let fields = run(&wire, compat);
+                assert_eq!(fields.chain().contains(&"openvpn"), cap > 0);
+                assert_eq!(fields.fieldless_protocol("_ws.malformed"), cap > 0);
+                assert!(!fields.fieldless_protocol("_ws.short"));
+
+                let snapshot = Frame {
+                    number: 1,
+                    ts_sec: 1,
+                    ts_nsec: 0,
+                    orig_len: full.len() as u32,
+                    linktype: 1,
+                    data: &full[..62 + cap],
+                };
+                let fields = dissect_as(&snapshot, compat);
+                assert_eq!(fields.chain().contains(&"openvpn"), cap > 0);
+                assert_eq!(fields.chain().last(), Some(&"_ws.short"));
+                assert!(fields.fieldless_protocol("_ws.short"));
+                assert!(!fields.fieldless_protocol("_ws.malformed"));
+            }
+            // A snapshot of an already undersized wire payload is malformed:
+            // even the uncaptured bytes cannot complete the required header.
+            for reported in 2..9 {
+                let wire = packet(reported);
+                for cap in 1..reported {
+                    let snapshot = Frame {
+                        number: 1,
+                        ts_sec: 1,
+                        ts_nsec: 0,
+                        orig_len: wire.len() as u32,
+                        linktype: 1,
+                        data: &wire[..62 + cap],
+                    };
+                    let fields = dissect_as(&snapshot, compat);
+                    assert!(fields.chain().contains(&"openvpn"));
+                    assert_eq!(fields.chain().last(), Some(&"_ws.malformed"));
+                    assert!(fields.fieldless_protocol("_ws.malformed"));
+                    assert!(!fields.fieldless_protocol("_ws.short"));
+                }
+            }
+        }
+        // A complete unknown-opcode payload past the measured boundary is
+        // not rejected; other opcodes retain their existing recognition.
+        let unknown = [0x83, 0x71, 0x85, 0x83, 0, 1, 0, 0, 0, 0];
+        for payload in [&unknown[..], &[0x30][..]] {
+            let wire = eth(
+                [0x86, 0xdd],
+                &ipv6(17, &udp(30000, 1194, (8 + payload.len()) as u16, payload)),
+            );
+            let fields = run(&wire, compat);
+            assert_eq!(fields.chain().last(), Some(&"openvpn"));
+            assert!(!fields.fieldless_protocol("_ws.malformed"));
+            assert!(!fields.fieldless_protocol("_ws.short"));
+        }
+    }
+}
+
+#[test]
 fn udp_payload_is_limited_to_udp_length() {
     // The DNS message is cut by udp.length (8 + 12): no question is read from the rest.
     let mut dns = vec![0x12, 0x34, 0x01, 0, 0, 1, 0, 0, 0, 0, 0, 0];
@@ -195,6 +298,42 @@ fn short_tcp_headers_depend_on_the_tshark_release() {
 }
 
 #[test]
+fn tcp_header_longer_than_the_wire_is_a_malformed_expert_item() {
+    // Edge frame 120: data offset 28, 26 TCP bytes on the wire, MSS with a
+    // wrong length and a SACK length beyond the option area. The option walk
+    // stops without a hierarchy exception.
+    let mut segment = tcp(7, 20);
+    segment.extend([1, 2, 3, 4, 5, 6, 0, 0]);
+    let mut packet = ipv4(6, &[], &segment);
+    packet[2..4].copy_from_slice(&60u16.to_be_bytes());
+    let full = eth([8, 0], &packet);
+    let cut = &full[..full.len() - 2];
+    let wire = run(cut, Compat::V46Early);
+    assert_eq!(wire.get("tcp.hdr_len"), Some("28"));
+    assert!(wire.fieldless_protocol("_ws.malformed"));
+    assert!(wire.chain().contains(&"tcp"));
+    assert!(!wire.chain().contains(&"_ws.malformed"));
+
+    let frame = Frame {
+        number: 1,
+        ts_sec: 1,
+        ts_nsec: 0,
+        orig_len: full.len() as u32,
+        linktype: 1,
+        data: cut,
+    };
+    let snapshot = dissect_as(&frame, Compat::V46Early);
+    assert!(!snapshot.fieldless_protocol("_ws.malformed"));
+    assert!(!run(&full, Compat::V46Early).fieldless_protocol("_ws.malformed"));
+
+    // An incomplete first fragment is not the complete TCP segment.
+    packet[6] = 0x20;
+    let fragment = eth([8, 0], &packet);
+    let fragment = run(&fragment[..fragment.len() - 2], Compat::V46Early);
+    assert!(!fragment.fieldless_protocol("_ws.malformed"));
+}
+
+#[test]
 fn bogus_tcp_header_length_stops_after_the_field() {
     let d = eth([8, 0], &ipv4(6, &[], &tcp(4, 24)));
     let f = run(&d, Compat::V46);
@@ -218,6 +357,38 @@ fn an_error_quoted_inside_an_error_is_followed_only_by_older_releases() {
     assert_eq!(all(&run(&d, Compat::V44), "ip.proto").len(), 4);
     assert_eq!(all(&run(&d, Compat::V46Early), "ip.proto").len(), 4);
     assert_eq!(all(&run(&d, Compat::V46), "ip.proto").len(), 2);
+}
+
+/// 4.6.10 and later stop at an ICMP error inside an error, but not at an `ICMPv6` one, whichever
+/// of the two it is in (#1273).
+#[test]
+fn an_icmpv6_error_quoted_inside_an_error_is_always_followed() {
+    let error = |version: u8, quote: &[u8]| {
+        let message = |kind: u8| [&[kind, 0, 0, 0, 0, 0, 0, 0], quote].concat();
+        if version == 4 {
+            ipv4(1, &[], &message(3))
+        } else {
+            ipv6(58, &message(1))
+        }
+    };
+    let datagram = ipv6(17, &udp(1, 2, 8, &[]));
+    for (inner, outer, last) in [(6, 6, true), (6, 4, true), (4, 4, false)] {
+        let ethertype = if outer == 4 { [8, 0] } else { [0x86, 0xdd] };
+        let frame = eth(ethertype, &error(outer, &error(inner, &datagram)));
+        for (compat, follows) in [
+            (Compat::V42, true),
+            (Compat::V44, true),
+            (Compat::V46Early, true),
+            (Compat::V46, last),
+        ] {
+            let f = run(&frame, compat);
+            assert_eq!(
+                f.get("udp.dstport").is_some(),
+                follows,
+                "{inner} in {outer}"
+            );
+        }
+    }
 }
 
 fn dns_datagram(sport: u16, dport: u16, flags: u16, qd: u16, tail: &[u8]) -> Vec<u8> {
@@ -580,6 +751,107 @@ fn a_line_feed_in_front_of_a_message_is_not_http() {
     assert_eq!(fields.get("http.content_length"), None);
 }
 
+/// The headers whose value is shown as text, and their fields.
+const HEADER_FIELDS: [(&str, &str); 7] = [
+    ("User-Agent", "http.user_agent"),
+    ("Content-Type", "http.content_type"),
+    ("Server", "http.server"),
+    ("Referer", "http.referer"),
+    ("Cookie", "http.cookie"),
+    ("Set-Cookie", "http.set_cookie"),
+    ("Location", "http.location"),
+];
+
+/// Observed on 4.2.2, 4.4.19 and 4.6.10, in requests and in responses (#1241).
+#[test]
+fn header_fields_show_the_value_as_text() {
+    // (what is behind the name, the values)
+    let cases: &[(&[u8], &[&str])] = &[
+        (b": v\r\n", &["v"]),
+        (b":v\r\n", &["v"]),
+        // Blanks and tabs go in front of the value, not behind it.
+        (b":\t \tv \t \r\n", &["v \t "]),
+        // An empty value is there.
+        (b":\r\n", &[""]),
+        (b": \t \r\n", &[""]),
+        // Control characters stay, a NUL ends the value, a byte above 0x7f is one U+FFFD.
+        (b": a\tb\x01\x07\x1b\x7f\r\n", &["a\tb\x01\x07\x1b\x7f"]),
+        (b": ab\0cd\r\n", &["ab"]),
+        (b": \xc3\xa9\r\n", &["\u{fffd}\u{fffd}"]),
+        (b": a\"b\\t; c, d|e\r\n", &["a\"b\\t; c, d|e"]),
+        // A lone LF or CR ends the line.
+        (b": v\n", &["v"]),
+        (b": v\r", &["v"]),
+        // With a blank in front of the colon it is another header.
+        (b" : v\r\n", &[]),
+        (b"2: v\r\n", &[]),
+        // A continuation line is no part of the value.
+        (b": v\r\n\tw: x\r\n", &["v"]),
+    ];
+    for start in ["GET /a HTTP/1.1\r\n", "HTTP/1.1 200 OK\r\n"] {
+        for (header, field) in HEADER_FIELDS {
+            for (rest, want) in cases {
+                for name in [header.to_owned(), header.to_uppercase()] {
+                    let mut segment = tcp(5, 20);
+                    segment.extend(start.bytes().chain(name.bytes()));
+                    segment.extend(*rest);
+                    segment.extend(b"Host: h\r\n\r\n");
+                    let fields = run(&eth([8, 0], &ipv4(6, &[], &segment)), Compat::V46);
+                    let at = format!("{name}{}", rest.escape_ascii());
+                    assert_eq!(all(&fields, field), *want, "{at}");
+                    assert_eq!(all(&fields, "http.host"), ["h"], "{at}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn header_fields_are_in_the_order_of_the_headers() {
+    let mut segment = tcp(5, 20);
+    segment.extend(b"HTTP/1.1 200 OK\r\nSet-Cookie: a=1\r\nServer: s\r\nSet-Cookie: b=2; c\r\n");
+    segment.extend(b"Content-Length: 0\r\nContent-Type: t/p\r\n\r\n");
+    segment.extend(b"HTTP/1.1 302 Found\r\nLocation: /x\r\nServer: r\r\n\r\n");
+    let fields = run(&eth([8, 0], &ipv4(6, &[], &segment)), Compat::V42);
+    let names = HEADER_FIELDS.map(|(_, name)| name);
+    let found: Vec<_> = fields
+        .0
+        .iter()
+        .filter(|(name, _)| names.contains(name))
+        .map(|(name, value)| (*name, value.as_str()))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("http.set_cookie", "a=1"),
+            ("http.server", "s"),
+            ("http.set_cookie", "b=2; c"),
+            ("http.content_type", "t/p"),
+            ("http.location", "/x"),
+            ("http.server", "r"),
+        ]
+    );
+}
+
+#[test]
+fn a_header_cut_by_the_end_of_the_segment_shows_what_is_there() {
+    for (header, field) in HEADER_FIELDS {
+        for (rest, want) in [
+            ("", None),
+            (":", Some("")),
+            (": ", Some("")),
+            (": \r", Some("")),
+            (": ab", Some("ab")),
+            (": ab\r", Some("ab")),
+        ] {
+            let mut segment = tcp(5, 20);
+            segment.extend(format!("GET /a HTTP/1.1\r\n{header}{rest}").bytes());
+            let fields = run(&eth([8, 0], &ipv4(6, &[], &segment)), Compat::V42);
+            assert_eq!(fields.get(field), want, "{header}{rest:?}");
+        }
+    }
+}
+
 #[test]
 fn headers_after_a_continuation_line_are_read() {
     let post = "POST /b HTTP/1.1\r\n\r\n";
@@ -620,4 +892,128 @@ fn headers_after_a_continuation_line_are_read() {
         let methods = all(&fields, "http.request.method");
         assert_eq!(methods.contains(&"POST"), next, "{rest:?}");
     }
+}
+
+/// An ICMP error: the byte with the length of the original datagram, the third and fourth byte of
+/// the quoted packet, and the size of all that is behind the header.
+fn icmp_error(kind: u8, length: u8, quoted: u16, size: usize) -> Vec<u8> {
+    let mut quote = ipv4(17, &[], &udp(40000, 33434, 72, &[0; 64]));
+    quote.splice(2..4, quoted.to_be_bytes());
+    quote.resize(size, 0);
+    let mut message = vec![kind, 0, 0, 0, 0, length, 0, 0];
+    message.extend(quote);
+    eth([8, 0], &ipv4(1, &[], &message))
+}
+
+fn thrown(f: &oxishark_core::Fields) -> Option<&str> {
+    f.chain().last().copied().filter(|n| n.starts_with("_ws."))
+}
+
+#[test]
+fn an_icmp_length_past_the_end_of_the_message_is_malformed() {
+    let malformed = |d: &[u8]| thrown(&run(d, Compat::V46)) == Some("_ws.malformed");
+    for (kind, length, quoted, size, want) in [
+        (11, 35, 92, 140, false),
+        (11, 36, 92, 140, true),
+        (3, 36, 92, 140, true),
+        (4, 36, 92, 140, true),
+        (5, 36, 92, 140, true),
+        (12, 36, 92, 140, true),
+        // Any other message has no such length.
+        (8, 255, 92, 140, false),
+        (13, 255, 92, 140, false),
+        (11, 0, 92, 140, false),
+        // tshark looks at it from 129 bytes on, and for a quoted length of at most 128.
+        (11, 255, 92, 128, false),
+        (11, 33, 92, 129, true),
+        (11, 255, 128, 140, true),
+        (11, 255, 129, 140, false),
+    ] {
+        let d = icmp_error(kind, length, quoted, size);
+        assert_eq!(malformed(&d), want, "{kind} {length} {quoted} {size}");
+    }
+    let d = icmp_error(11, 36, 92, 140);
+    let f = run(&d, Compat::V46);
+    assert_eq!(f.get("icmp.length"), Some("36"));
+    assert_eq!(f.get("icmp.length.original_datagram"), Some("144"));
+    assert_eq!(all(&f, "udp.dstport"), ["33434"]);
+    assert_eq!(f.get("icmp.ext"), None);
+    // An error inside an error has no such exception.
+    let mut outer = vec![3, 1, 0, 0, 0, 0, 0, 0];
+    outer.extend(&d[14..]);
+    assert!(!malformed(&eth([8, 0], &ipv4(1, &[], &outer))));
+}
+
+#[test]
+fn an_icmp_length_is_read_in_a_cut_frame_too() {
+    let d = icmp_error(11, 36, 92, 140);
+    for cut in 0..d.len() {
+        let frame = Frame {
+            number: 1,
+            ts_sec: 1,
+            ts_nsec: 0,
+            orig_len: d.len() as u32,
+            linktype: 1,
+            data: &d[..cut],
+        };
+        let f = dissect_as(&frame, Compat::V46);
+        // From the end of the quoted datagram on.
+        let malformed = thrown(&f) == Some("_ws.malformed");
+        assert_eq!(malformed, cut >= 14 + 20 + 8 + 92, "{cut}");
+    }
+}
+
+#[test]
+fn an_icmp_extension_starts_at_128_bytes_or_later_from_4_4_on() {
+    let mut d = icmp_error(11, 5, 92, 140);
+    // Version 2 at 20 bytes, where the length points, and version 1 at 128.
+    d[14 + 20 + 8 + 20] = 0x20;
+    d[14 + 20 + 8 + 128] = 0x10;
+    for (compat, version) in [
+        (Compat::V42, "2"),
+        (Compat::V44, "1"),
+        (Compat::V46Early, "1"),
+        (Compat::V46, "1"),
+    ] {
+        assert_eq!(run(&d, compat).get("icmp.ext.version"), Some(version));
+    }
+    // Of an unknown version no object is read.
+    d[14 + 20 + 8 + 128..][..8].copy_from_slice(&[0x30, 0, 0, 0, 0, 8, 4, 1]);
+    let f = run(&d, Compat::V46);
+    assert_eq!(f.get("icmp.ext.version"), Some("3"));
+    assert_eq!(f.get("icmp.ext.length"), None);
+}
+
+#[test]
+fn an_icmpv6_length_counts_signed_units_of_eight_bytes() {
+    let error = |kind: u8, units: u8, size: usize| {
+        let mut message = vec![kind, 0, 0, 0, units, 1, 2, 3];
+        let mut quote = ipv6(17, &udp(40000, 33434, 12, &[0; 4]));
+        quote.resize(size, 0);
+        message.extend(quote);
+        eth([0x86, 0xdd], &ipv6(58, &message))
+    };
+    for (kind, units, size, want) in [
+        (1, 0, 100, false),
+        (1, 12, 100, false),
+        (1, 13, 100, true),
+        (3, 13, 100, true),
+        // The path MTU and the pointer have their own word there.
+        (2, 13, 100, false),
+        (4, 13, 100, false),
+        // -128 * 8 to -1 * 8: counted back from the end of the header.
+        (3, 127, 228, true),
+        (3, 128, 228, true),
+        (3, 225, 228, true),
+        (3, 226, 228, false),
+        (3, 255, 228, false),
+    ] {
+        let f = run(&error(kind, units, size), Compat::V46);
+        let got = thrown(&f) == Some("_ws.malformed");
+        assert_eq!(got, want, "{kind} {units} {size}");
+    }
+    let f = run(&error(1, 13, 100), Compat::V46);
+    assert_eq!(f.get("icmpv6.reserved"), Some("010203"));
+    let f = run(&error(1, 0, 100), Compat::V46);
+    assert_eq!(f.get("icmpv6.reserved"), Some("00010203"));
 }

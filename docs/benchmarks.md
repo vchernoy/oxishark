@@ -4,10 +4,22 @@ Reproduce the README speed claim: [Reproduce](#reproduce-same-output-tcp-session
 Results of every run over time: [speed history](speed-history.md).
 oxiwatch against Zeek (time and memory): [oxiwatch.md](oxiwatch.md#speed-and-memory-against-zeek).
 Older benchmarks: `make bench` (speed, generated files), `make bench-mem` (peak memory), `make bench-mawi` (real MAWI
-traffic, speed and memory). Not run in CI (noisy, slow); there is a manual `Benchmark (manual)` workflow, for the
+traffic, speed and memory). The large/manual comparisons are not run on every PR (noisy, slow); there is a manual `Benchmark (manual)` workflow, for the
 comparison below on Linux and macOS (`what: compare`) and for MAWI (`what: mawi`, with a cache of the downloaded file). The deterministic regression check (`make perf-check`, nightly `Performance
 check` workflow) is described in [Regular performance check](#regular-performance-check); profiles are in
 [profiling.md](profiling.md).
+
+The **Compressed capture benchmark** workflow also keeps a bounded weekly current-source
+baseline on Ubuntu 24.04 ([scale checkpoint](../tools/bench/large_gzip.md)). Its independent
+mixed-application job measures fixed raw `gen100` (seed 1; 128,799 frames; decoded SHA-256
+`ba825e29e3e6adf5c5cdc6290ed4d841301f77d4cadbb8fbc4476752709d6e0c`) with the same 38/29
+field selections and reference profile (4.2.2). Both weekly jobs run on standard Linux
+runners; only changes to their harness trigger the scoped PR checks. The mixed job uses one
+warm-up and three timed repetitions per tool and mode, separately verifies the fixture
+hash and independently known frame count, and keeps the aggregate Markdown report for 90 days
+rather than uploading PCAPs/TSV. It is not the 1 GB gzip scale run, a real capture, or a
+published-binary benchmark. Compare week-to-week reports only with matching workload,
+profile and build/machine facts; shared-runner variation is not a tight latency gate.
 
 **Every recorded result names what was measured**, or it cannot be compared or bisected later: the commit (short
 SHA, and whether the tree had local changes), the build (`cargo build --release` and `rustc --version`, or the
@@ -28,6 +40,16 @@ python3 tools/bench/repro.py --captures gen10,gen100,gen500,loop20,loop300,bigfl
 `OXISHARK_COMPAT` from `tshark -v`. Options: `--repeats N`, `--tshark PATH`,
 `--oxishark PATH`, and `--released PATH` to time a downloaded release binary next to this build. It runs on Linux
 and macOS; the manual `Benchmark (manual)` workflow runs it on a Linux x86-64 and a macOS arm64 machine.
+For automated source checks, `--require-comparable` rejects missing selected registry declarations,
+a nonzero or unavailable modern source lost-state count, inconsistent source summary counts,
+tool stderr, or any incomplete, unequal or unstable comparison. `--expected-frames N` optionally
+requires an independently known positive count for a single capture. It adds declaration counts
+from both actual binaries' `-G fields`: by reference protocol, unique names, ambiguous owners
+excluded, aliases counted as distinct published names; selected field observations remain separate.
+The summary is an independent scan; its bounded display omissions are reported, not confused with
+discarded state or missing timed TSV rows. A nonzero gate, failed setup or timeout makes the weekly
+job visibly incomplete. The manual (non-strict) benchmark still reports unequal output without
+failing solely on a mismatch.
 Without `--oxishark` the script builds the tree first, so the commit it prints is the one measured. Captures:
 
 | name | what | how it is made |
@@ -46,9 +68,31 @@ Method:
 - Programs: `tshark`, `tshark trimmed` (`--disable-protocol ALL --enable-protocol
   frame,eth,ethertype,ip,ipv6,arp,icmp,tcp,udp,dns,http`, which on 4.2.2 only gives the same output with
   fewer protocols) and `oxishark` (release build). `-n` for all; `LC_ALL=C`.
-- Input on stdin (`-r -`), output to `/dev/null` for timing. One untimed run per program writes the output to a
-  file (this warms the page cache); its SHA-256 is compared with tshark's. If it differs, the table says `NO`
-  and the differing fields and cell counts are listed.
+- Input on stdin (`-r -`). One untimed run per program writes the output to a temporary file
+  (this warms the page cache). The script compares each warm-up with full tshark by SHA-256.
+  The release also gets a separate comparison with the source build. Two builds can agree with each
+  other and both differ from tshark.
+- The historical timings below used `/dev/null`. Current timed repeats write to a local temporary
+  file, check its complete SHA-256 against that program's warm-up outside the timer, and remove it.
+  Allow space for the warm-up outputs plus one full fields output. Wall time includes writing to the
+  file, not fsync or hashing; do not compare these timings directly with the historical ones.
+- Current reports show `n/a` for speed and memory ratios unless both warm-ups match full tshark
+  byte for byte and all participating timed repeats match their warm-up. Raw times and RSS remain
+  visible. A complete but different warm-up gets `NO`; a changed timed result makes comparisons
+  involving that program `unstable` and the notes list the affected repeats.
+  An empty result, a row count different from the source build's `summary` frame count, or a
+  malformed row makes the comparison `incomplete`. The check expects one newline-terminated TSV
+  row per frame in order from 1, with the requested column count, numeric length and a timestamp.
+- For complete pairs, the notes use the [field comparison](testing.md) rules and count cells
+  populated on either side, excluding the frame number used to pair rows. Cells blank on both
+  sides are counted separately. Normalized values can agree even when the bytes differ.
+  The report also lists the exact query arguments, full input and executable SHA-256 identities,
+  and checks that input size and SHA-256 remain unchanged after timing. Separate counts of the
+  selected fields observed in the reference and candidate include the
+  frame number. Per-field populated-row counts distinguish reference-only, candidate-only and
+  unobserved fields; 0/0 means no observation, not a pass. These checks cover only the selected
+  fields on this input, not the registered-field coverage of either analyzer. The TCP eviction
+  count comes from the source build's separate summary run.
 - Median of 5 timed runs (3 for captures over 200 MB). Wall time and peak RSS come from `wait4()` of the
   child, started by a tiny fresh helper interpreter (so the script's own memory is not counted; the helper's
   ~10 MiB is the floor of every RSS figure).
@@ -457,10 +501,12 @@ tcp.desegment_tcp_streams:FALSE -T fields -e frame.number -e tcp.stream -e tcp.s
 | 600,000 | 42 | oxishark, no bound | 543.9 | 2.0 |
 | 600,000 | 42 | oxishark, default bound | 136.1 | 1.8 |
 
-- **Cost per conversation.** `Conv` is 288 bytes (both directions: sequence state, window, the list of segments not
-  yet acknowledged), its hash key 40, plus the table's control bytes and spare slots; each unacknowledged segment is
+- **Cost per conversation.** `Conv` is 416 bytes (288 when the table above was measured; both directions: sequence
+  state, window, the list of segments not yet acknowledged, and the times of the first and the last segment), its hash
+  key 42, plus the table's control bytes and spare slots; each unacknowledged segment is
   24 bytes in a list that doubles as it grows. Measured: about 540 bytes per conversation with three unacknowledged
-  segments (100,000 conversations: 69.9 - 12.6 MiB), about 620 bytes with none (200,000 conversations, handshake only, no bound). tshark needs
+  segments (100,000 conversations: 69.9 - 12.6 MiB), about 620 bytes with none (200,000 conversations, handshake only, no bound). With 416 bytes the
+  100,000 conversations take 75.7 - 14.5 MiB, about 640 bytes each. tshark needs
   about 1.9 KiB per conversation here (600,000: 1157 MiB).
 - **The bound.** With no bound memory grows with the number of conversations (544 MiB for 600,000, no file-size
   dependence otherwise: the 1,000-conversation file is 490 MB and runs in 12.6 MiB, the floor of this harness). With
@@ -472,7 +518,8 @@ tcp.desegment_tcp_streams:FALSE -T fields -e frame.number -e tcp.stream -e tcp.s
   (0 = no bound).
 - **Speed.** tshark with the analysis on is 6 to 86 times slower than oxishark here (172 s against 2 s on the 490 MB
   file; why tshark takes so long on that file was not investigated). A run that asks for no field
-  the table can change (no `tcp.stream`, `tcp.seq`, `tcp.ack`, `tcp.nxtseq`, `tcp.analysis.*`, `http.*`, `dns.*`, and no
+  the table can change (no `tcp.stream`, `tcp.seq`, `tcp.ack`, `tcp.nxtseq`, `tcp.window_size`, `tcp.time_relative`,
+  `tcp.time_delta`, `tcp.analysis.*`, `http.*`, `dns.*`, and no
   display filter) skips the table: the 13-field benchmark above on 1M generated frames (every TCP frame there a new
   random 5-tuple, the worst case for a table) takes 3.29 s against 3.16 s before this change (+4%, the segment
   record kept for each TCP frame). With a flow field requested on the same file it takes 4.67 s (+48%): all 600,000 TCP

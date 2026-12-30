@@ -78,6 +78,91 @@ async function checkReplacement(page, closeFirst) {
   }
 }
 
+// Enter the chooser from each menu with a packet selected. One Escape should
+// return to Open / Samples, even when another menu was previously open.
+async function checkChooserFocus(page, mobile) {
+  const chooser = page.locator("#open-more");
+  if (mobile) await page.locator("#tools-toggle").press("Enter");
+  for (const [toggle, panel] of [
+    ["#guide > summary", "#guide > div"],
+    ["#view > summary", "#settings"],
+    ["#downloads > summary", "#export-options"],
+    ["#help-toggle", "#filter-help"],
+  ]) {
+    if (!mobile && toggle === "#view > summary") {
+      await page.locator(toggle).hover();
+      assert.equal(await page.locator(toggle).evaluate(el => getComputedStyle(el).borderTopLeftRadius), "8px", "View keeps its corners on hover");
+    }
+    await page.locator(toggle).press("Enter");
+    assert.ok(await page.isVisible(panel), toggle);
+    if (panel === "#settings" || panel === "#export-options") {
+      const [button, field] = panel === "#settings" ? ["#layout-reset", "#layout-name"] : ["#export", "#export-format"];
+      for (const [selector, radius] of [[button, "6px"], [field, "4px"]]) {
+        const style = await page.locator(selector).evaluate(el => {
+          const css = getComputedStyle(el);
+          return [css.borderTopLeftRadius, css.fontFamily, css.minHeight];
+        });
+        assert.equal(style[0], radius, selector);
+        assert.match(style[1], /system-ui/, selector);
+        if (mobile) assert.ok(parseFloat(style[2]) >= 44, selector);
+      }
+    }
+    await chooser.press("Enter");
+    assert.equal(await chooser.getAttribute("aria-expanded"), "true");
+    assert.equal(await page.evaluate(() => document.activeElement.id), "pick");
+    assert.ok(await page.isHidden(panel), panel);
+    await page.keyboard.press("Escape");
+    assert.equal(await page.evaluate(() => document.activeElement.id), "open-more");
+    assert.equal(await chooser.getAttribute("aria-expanded"), "false");
+    assert.ok(await page.isHidden("#welcome"));
+    assert.ok(await page.isVisible("#details"));
+    assert.equal(await page.textContent("#details-title"), "Frame 1");
+  }
+  if (mobile) await page.locator("#tools-toggle").press("Enter");
+}
+
+// The chooser is shared by the empty and active workspace. All three actions
+// advertise the supported inputs, their limits and distinct controls.
+async function checkInputChoices(page) {
+  assert.match(await page.textContent("#welcome h2"), /packet capture or logs/);
+  assert.match(await page.textContent("#welcome .intro"), /Zeek\/OxiWatch logs and Suricata EVE events.*files stay on this device/);
+  assert.equal(await page.textContent("#capture-formats"), "PCAP or PCAPNG, optionally compressed with gzip, LZ4 or Zstandard.");
+  assert.equal(await page.textContent("#capture-limits"), "Up to 8,388,608 frames; 3 GiB uncompressed without browser storage.");
+  assert.equal(await page.locator("#pick").getAttribute("aria-describedby"), "capture-formats capture-limits");
+  assert.ok(await page.isVisible("#dropzone #pick"));
+  assert.ok(await page.$eval("#file", el => !el.multiple));
+  assert.match(await page.textContent(".keep"), /local copy of the capture/);
+  const openLogs = page.getByRole("button", { name: "Open Zeek / OxiWatch logs", exact: true });
+  const openEve = page.getByRole("button", { name: "Open Suricata alerts (eve.json)", exact: true });
+  assert.ok(await openLogs.isVisible());
+  assert.ok(await openEve.isVisible());
+  assert.equal(await openLogs.getAttribute("aria-describedby"), "log-formats log-limits");
+  assert.equal(await openEve.getAttribute("aria-describedby"), "eve-formats eve-limits");
+  assert.match(await page.textContent("#log-formats"), /Uncompressed UTF-8 TSV \(\.log\).*No capture required; logs stay in memory/);
+  assert.match(await page.textContent("#log-limits"), /1–16 files · 8 MiB each · 16 MiB and 50,000 rows total/);
+  assert.match(await page.textContent("#eve-formats"), /Uncompressed UTF-8 JSON Lines \(eve\.json\).*other events show common fields only.*No capture required; events stay in memory/);
+  assert.match(await page.textContent("#eve-limits"), /One file · 8 MiB · 20,000 lines · 64 KiB per line/);
+  assert.equal(await page.locator("#dropzone #open-logs, #dropzone #open-eve").count(), 0);
+  assert.equal(await page.$eval("#welcome", el => el.scrollWidth - el.clientWidth), 0);
+  await openLogs.press("Enter");
+  assert.ok(await page.isVisible("#logs"));
+  assert.ok(await page.isVisible("#logs-choose"));
+  assert.ok(await page.$eval("#logs-input", el => el.multiple));
+  assert.equal(await page.isVisible("#logs-choose-folder"), await page.$eval("#logs-folder", el => "webkitdirectory" in el));
+  assert.equal(await page.evaluate(() => document.activeElement.id), "logs-choose");
+  await page.keyboard.press("Escape");
+  await page.waitForSelector("#logs", { state: "hidden" });
+  assert.equal(await page.evaluate(() => document.activeElement.id), "open-logs");
+  await openEve.press("Enter");
+  assert.ok(await page.isVisible("#eve"));
+  assert.ok(await page.isVisible("#eve-choose"));
+  assert.ok(await page.$eval("#eve-file", el => !el.multiple));
+  assert.equal(await page.evaluate(() => document.activeElement.id), "eve-choose");
+  await page.keyboard.press("Escape");
+  await page.waitForSelector("#eve", { state: "hidden" });
+  assert.equal(await page.evaluate(() => document.activeElement.id), "open-eve");
+}
+
 export async function checkWorkspace(browser, server, root, shotDir) {
   const base = `http://127.0.0.1:${server.address().port}/`;
   const results = [];
@@ -106,6 +191,8 @@ export async function checkWorkspace(browser, server, root, shotDir) {
         page.context().on("request", request => {
           if (!request.url().startsWith("blob:")) requests.push(request.url());
         });
+        assert.ok(await page.isHidden("#grid"));
+        await checkInputChoices(page);
         assert.ok(await page.isHidden("#grid"));
         await page.locator('[data-example="varied.pcap"]').press("Enter");
         await page.waitForFunction(() => document.getElementById("displayed").textContent === "531 of 531 displayed"
@@ -141,11 +228,14 @@ export async function checkWorkspace(browser, server, root, shotDir) {
         assert.ok(await page.isVisible("#pick"));
         assert.equal(await page.evaluate(() => document.activeElement.id), "pick");
         assert.ok(await page.$eval("#welcome", el => el.clientHeight <= innerHeight / 2 && el.scrollHeight > el.clientHeight));
+        await checkInputChoices(page);
+        assert.equal(await page.locator("#open-more").getAttribute("aria-expanded"), "true");
         await page.keyboard.press("Escape");
         assert.equal(await page.evaluate(() => document.activeElement.id), "open-more");
         assert.ok(await page.isHidden("#welcome"));
         assert.ok(await page.isVisible("#details"));
         assert.equal(await page.textContent("#details-title"), "Frame 1");
+        await checkChooserFocus(page, mobile);
         await page.locator("#viewport").press("Escape");
         assert.ok(await page.isHidden("#details"));
 
@@ -174,7 +264,9 @@ export async function checkWorkspace(browser, server, root, shotDir) {
         await page.locator("#storage-info summary").press("Enter");
         assert.ok(await page.isVisible("#storage"));
         assert.equal((await page.evaluate(measure)).pageOverflow, 0, name);
-        await page.locator("#storage-info summary").press("Enter");
+        await page.keyboard.press("Escape");
+        assert.ok(await page.isHidden("#storage"));
+        assert.ok(await page.locator("#storage-info > summary:focus").count());
         if (!offline) {
           await page.waitForSelector("#stored-list .open-stored", { state: "attached" });
           assert.ok(await page.isHidden("#stored"));

@@ -1,0 +1,119 @@
+import assert from "node:assert/strict";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+
+export async function checkEve(browser, base, root) {
+  const signature = '<img src="https://example.invalid/"> DNS';
+  const alert = severity => JSON.stringify({
+    event_type: "alert", timestamp: "2026-01-01T00:00:00.000001+0000",
+    src_ip: "192.0.2.1", dest_ip: "192.0.2.2", proto: "UDP", dest_port: 53,
+    alert: { severity, signature, signature_id: 42, action: "allowed" },
+    pcap_cnt: 7, payload: "PRIVATE",
+  });
+  const lines = [...Array(25).fill(alert(10)), '{"event_type":"dns"}', alert(2), '{"broken":'];
+  for (const url of [base, pathToFileURL(join(root, "web/pkg/oxishark.html")).href]) {
+    const page = await browser.newPage({ serviceWorkers: "block", viewport: { width: 390, height: 844 } });
+    const requests = [], errors = [];
+    page.on("pageerror", error => errors.push(error.message));
+    try {
+      await page.goto(url);
+      await page.context().setOffline(true);
+      page.context().on("request", r => { if (/^https?:/.test(r.url())) requests.push(r.url()); });
+      await page.locator("#open-eve").press("Enter");
+      const input = data => page.setInputFiles("#eve-file", {
+        name: "renamed.jsonl", mimeType: "text/plain", buffer: Buffer.from(data),
+      });
+      const rows = page.locator("#eve-body tr");
+      const first = rows.first().locator("td").first();
+      const wait = text => page.waitForFunction(t => document.getElementById("eve-count").textContent === t, text);
+      await input(lines.join("\n"));
+      await wait("1–25 of 28");
+      assert.match(await page.textContent("#eve-status"), /renamed.jsonl · External alerts: 26 · Other events.*: 1 · Invalid lines: 1/);
+      assert.equal(await rows.count(), 25);
+      assert.equal(await rows.first().locator("td").nth(5).textContent(), signature);
+      assert.doesNotMatch(await page.textContent("#eve"), /PRIVATE/);
+      assert.equal(await page.locator("#eve img, #eve a").count(), 0);
+      assert.ok(await page.$eval("#eve", e => e.scrollWidth <= e.clientWidth && e.getBoundingClientRect().right <= innerWidth));
+      await page.click("#eve-next");
+      await wait("26–28 of 28");
+      assert.equal(await first.textContent(), "26");
+      assert.match(await rows.last().textContent(), /Invalid line/);
+      await page.getByRole("button", { name: "Severity", exact: true }).press("Enter");
+      await wait("1–25 of 28");
+      assert.equal(await first.textContent(), "27");
+      await page.selectOption("#eve-kind", "invalid");
+      await wait("1–1 of 1");
+      assert.equal(await first.textContent(), "28");
+      await page.selectOption("#eve-kind", "other");
+      await page.waitForFunction(() => document.querySelector("#eve-body td")?.textContent === "26");
+      await page.fill("#eve-query", "dns");
+      await page.selectOption("#eve-kind", "alert");
+      await wait("1–25 of 26");
+      await page.fill("#eve-query", "not a match");
+      await page.press("#eve-query", "Enter");
+      await wait("No matching lines");
+      await page.fill("#eve-query", "dns");
+      await page.press("#eve-query", "Enter");
+      await wait("1–25 of 26");
+      assert.equal(await first.textContent(), "27");
+      const large = alert(1).replace("DNS", "PRIVATE").padEnd(65537);
+      await input([alert(2), large, "{broken", alert(3), large].join("\n"));
+      await wait("1–5 of 5");
+      assert.match(await page.textContent("#eve-status"), /External alerts: 2 .*Invalid lines: 3 \(2 over 64 KiB\).*Incomplete results/);
+      assert.doesNotMatch(await page.textContent("#eve"), /PRIVATE/);
+      await page.selectOption("#eve-kind", "invalid");
+      await wait("1–3 of 3");
+      assert.deepEqual(await rows.locator("td:first-child").allTextContents(), ["2", "3", "5"]);
+      assert.match(await rows.first().textContent(), /over 64 KiB/);
+      await page.selectOption("#eve-kind", "alert");
+      await wait("1–2 of 2");
+      assert.deepEqual(await rows.locator("td:first-child").allTextContents(), ["1", "4"]);
+      const duplicate = '{"event_type":"alert","alert":{},"metadata":{"PRIVATE":1,"PRIVATE":2}}';
+      await input([alert(1), duplicate, "{broken", large, alert(2)].join("\n"));
+      await wait("1–5 of 5");
+      assert.match(await page.textContent("#eve-status"), /External alerts: 2 .*Invalid lines: 3 \(1 over 64 KiB, 1 with duplicate keys\)/);
+      await page.selectOption("#eve-kind", "invalid");
+      await wait("1–3 of 3");
+      await page.fill("#eve-query", "duplicate key");
+      await page.press("#eve-query", "Enter");
+      await wait("1–1 of 1");
+      assert.equal(await first.textContent(), "2");
+      assert.equal(await rows.first().locator("td").nth(1).textContent(), "Invalid line (duplicate key)");
+      assert.doesNotMatch(await page.textContent("#eve"), /PRIVATE/);
+
+      await input(large);
+      await page.waitForFunction(() => document.querySelector("#eve-body td")?.textContent === "1");
+      await wait("1–1 of 1");
+      assert.doesNotMatch(await page.textContent("#eve-status"), /duplicate keys/);
+      assert.match(await page.textContent("#eve-status"), /External alerts: 0 .*Invalid lines: 1 .*Incomplete results/);
+      assert.match(await rows.first().textContent(), /over 64 KiB/);
+      await input("x\n".repeat(20001));
+      await page.waitForFunction(() => document.getElementById("eve-status").textContent.includes("20,000 lines"));
+      assert.equal(await rows.count(), 0);
+      assert.ok(await page.isHidden("#eve-result"));
+      await input(alert(1));
+      await wait("1–1 of 1");
+      assert.equal(await page.inputValue("#eve-query"), "");
+      assert.doesNotMatch(await page.textContent("#eve-status"), /over 64 KiB|Incomplete/);
+      await page.keyboard.press("Escape");
+      await page.waitForSelector("#eve", { state: "hidden" });
+      await page.waitForSelector("#eve-body tr", { state: "detached" });
+
+      // Opening external alerts over a capture must not change the capture.
+      await page.click('[data-example="nxdomain.pcap"]');
+      await page.waitForSelector("#rows .r");
+      await page.click("#open-more");
+      await page.click("#open-eve");
+      await input(alert(1));
+      await wait("1–1 of 1");
+      await page.click("#eve-close");
+      await page.click("#open-more");
+      await page.waitForSelector("#rows .r");
+      assert.match(await page.textContent("#displayed"), /^16 of 16/);
+      assert.deepEqual(errors, []);
+      assert.deepEqual(requests, []);
+    } finally {
+      await page.close();
+    }
+  }
+}

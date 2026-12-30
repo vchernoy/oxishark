@@ -1,11 +1,16 @@
 # Export selected packet fields as JSON
 
 How can a script read just the frame number and queried name for the
-three [NXDOMAIN replies](guide-nxdomain.md)? Use the **DNS errors**
-example, [nxdomain.pcap](../web/examples/nxdomain.pcap).
+three [NXDOMAIN replies](guide-nxdomain.md)?
 
-From the repository root with oxishark on PATH, run the following
-command. For a downloaded file, replace the path after `-r`. Append
+[Preview the selection in the DNS errors exercise](https://oxishark.org/?exercise=nxdomain).
+Choose **Start DNS errors**, then **Apply · NXDOMAIN replies**.
+Select frame 4 and look for `dns.qry.name` in the packet details.
+The exercise command prints frame numbers.
+
+To export both fields as JSON, run the command below from the repository
+root with oxishark on PATH. If you download [nxdomain.pcap](../web/examples/nxdomain.pcap),
+substitute its local path after `-r`. Append
 `> replies.json` to save the output to a new file.
 
 ```sh

@@ -38,6 +38,14 @@ fn remember_all(
     Ok(())
 }
 
+/// The segments that the frame `done`, which ends a message, lists as its parts.
+fn segments_of(fields: &oxishark_core::Fields, done: u32) -> impl Iterator<Item = u32> + '_ {
+    fields
+        .get_all("tcp.segment")
+        .filter_map(|n| n.parse().ok())
+        .filter(move |n| *n != done)
+}
+
 /// The verdicts of the first pass.
 #[derive(Default)]
 pub(super) struct Selection {
@@ -47,6 +55,8 @@ pub(super) struct Selection {
     pub(super) kept: u64,
     /// The frame that completes the datagram of each earlier fragment (`ip.reassembled_in`).
     pub(super) reassembled: std::sync::Arc<std::collections::HashMap<u32, u32>>,
+    /// The frame of the reply to each earlier echo request (`icmp.resp_in`), when asked for.
+    pub(super) echoes: Option<std::sync::Arc<std::collections::HashMap<u32, u32>>>,
 }
 
 /// What the first pass found out about a record.
@@ -106,7 +116,14 @@ impl Selection {
 fn validate(o: &Options, read: Option<&Filter>, display: Option<&Filter>) -> Result<(), ExitCode> {
     // The conversation table may run in the second pass for `tcp.reassembled_in`, when no read
     // filter makes the numbers differ from a single pass (#89).
-    let tracked = read.is_none() && o.wants_tcp_reassembled_in();
+    if read.is_some() && (o.wants_tcp_reassembled_in() || o.wants_echo_answers()) {
+        eprintln!(
+            "oxishark: -2 cannot combine a read filter (-R) with tcp.reassembled_in, icmp.resp_in, \
+             icmp.no_resp or their icmpv6 forms; use -Y, or drop -R"
+        );
+        return Err(ExitCode::from(2));
+    }
+    let tracked = read.is_none() && (o.wants_tcp_reassembled_in() || o.wants_echo_answers());
     if !matches!(o.format.as_deref(), Some("fields" | "json" | "ek"))
         || o.destination.is_some()
         || o.hex.is_some()
@@ -131,6 +148,7 @@ fn validate(o: &Options, read: Option<&Filter>, display: Option<&Filter>) -> Res
     Ok(())
 }
 
+#[allow(clippy::too_many_lines)] // the first pass is one loop over the capture
 pub(super) fn scan(
     o: &Options,
     path: &str,
@@ -160,15 +178,18 @@ pub(super) fn scan(
     let plan = oxishark_core::dissect::FieldPlan::default();
     // The read filter sees reassembled IP datagrams, like the display filter of a single pass.
     let mut flows = crate::new_flows(o, crate::limits());
+    let compat = crate::compat();
     let mut times = crate::time_fields::Times::selected(
         &[],
-        crate::compat(),
+        compat,
         read.as_ref().is_some_and(crate::time_fields::needed),
     );
     // Without a read filter the numbers of this pass are those of the second.
     let wants_in = read.is_none() && (o.wants_reassembled_in() || o.wants_tcp_reassembled_in());
     let wants_tcp = read.is_none() && o.wants_tcp_reassembled_in();
+    let wants_echo = read.is_none() && o.wants_echo_answers();
     let mut reassembled = std::collections::HashMap::new();
+    let mut echoes = std::collections::HashMap::new();
     let mut enough = false;
     while !enough {
         let Some((mut fr, info)) = reader.next_record().map_err(failure)? else {
@@ -177,9 +198,9 @@ pub(super) fn scan(
         let physical = fr.number;
         let mut fragment = false;
         fr.number = keep.kept + 1;
-        if read.is_some() || wants_in {
-            plan.extract_record(&fr, crate::compat(), &mut fields, false, None, Some(&info));
-            let noted = if wants_tcp {
+        if read.is_some() || wants_in || wants_echo {
+            plan.extract_record(&fr, compat, &mut fields, false, None, Some(&info));
+            let noted = if wants_tcp || wants_echo {
                 flows.annotate(&fr, &fields)
             } else {
                 flows.defrag(&fr, &fields)
@@ -194,14 +215,12 @@ pub(super) fn scan(
                         .filter(|n| *n != done);
                     remember_all(&mut reassembled, earlier, done)?;
                 }
+                if wants_echo {
+                    remember_all(&mut echoes, note.answered_request().into_iter(), done)?;
+                }
                 note.apply(&mut fields);
                 if wants_tcp {
-                    // The frame that ends a message lists the segments it was put together from.
-                    let listed = fields
-                        .get_all("tcp.segment")
-                        .filter_map(|n| n.parse().ok())
-                        .filter(|n| *n != done);
-                    remember_all(&mut reassembled, listed, done)?;
+                    remember_all(&mut reassembled, segments_of(&fields, done), done)?;
                 }
             }
             info.add_fields(&mut fields);
@@ -236,6 +255,7 @@ pub(super) fn scan(
                 .is_some_and(|stop| at.is_some_and(|at| at >= stop));
     }
     keep.reassembled = std::sync::Arc::new(reassembled);
+    keep.echoes = wants_echo.then(|| std::sync::Arc::new(echoes));
     for record in flows.datagrams_shown_later() {
         keep.set(record, Verdict::PassedOn);
     }

@@ -27,6 +27,7 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(__file__))
+import openvpn_evidence
 from fields import TSHARK_OPTS_FLOWS, TSHARK_OPTS_STAGE0
 from tshark_table import our_env
 
@@ -85,6 +86,7 @@ TYPES = {
     "tcp.hdr_len": "u",
     "tcp.flags": "h",
     "tcp.window_size_value": "u",
+    "tcp.window_size": "u",
     "tcp.checksum": "h",
     "tcp.urgent_pointer": "u",
     "tcp.len": "u",
@@ -108,6 +110,13 @@ TYPES = {
     "http.response.code": "u",
     "http.host": "s",
     "http.content_length": "u",
+    "http.user_agent": "s",
+    "http.content_type": "s",
+    "http.server": "s",
+    "http.referer": "s",
+    "http.cookie": "s",
+    "http.set_cookie": "s",
+    "http.location": "s",
 }
 BOOLS = [
     "tcp.flags.syn",
@@ -347,6 +356,14 @@ FIXED = [
     "tcp.hdr_len == 20",
     "tcp.hdr_len > 20",
     "tcp.window_size_value > 1000",
+    "tcp.window_size > 65535",
+    "tcp.window_size == tcp.window_size_value",
+    "tcp.window_size in {0..1000, 501000..70000000}",
+    "tcp.time_relative == 0",
+    "tcp.time_relative > 0.001 and tcp.time_delta < 0.0001",
+    "tcp.time_delta >= 0.010000000",
+    "tcp.time_delta < 0",
+    "tcp.time_delta != tcp.time_relative",
     "tcp.checksum",
     "tcp.urgent_pointer == 0",
     "tcp.len == 0",
@@ -477,6 +494,20 @@ FIXED = [
     'http.host == "example.com"',
     "http.content_length > 10",
     "http.content_length == 0",
+    "http.user_agent",
+    'http.user_agent matches "^python|curl"',
+    'http.user_agent contains "/" and not http.referer',
+    'http.content_type == "text/html"',
+    'http.content_type contains "html"',
+    'http.content_type matches "^TEXT/.*;"',
+    'http.server contains "Python"',
+    'http.server != "x"',
+    "http.referer",
+    'http.referer contains "://"',
+    "http.cookie or http.set_cookie",
+    'http.cookie contains "="',
+    'http.set_cookie == "a=b"',
+    'http.location matches "^(http:/)?/"',
     "http.request",
     "http.response",
     "http.request or http.response",
@@ -839,6 +870,214 @@ def link_exceptions():
     print("SLL, SLL2 and Radiotap: exact malformed and short selections with both evaluators")
 
 
+# Missing from oxishark on edge_seed100.pcap, by TShark version (#726).
+# See docs/tshark-behaviour.md. A fix can remove a miss but cannot trade it for another.
+EDGE_MISSING = {
+    "4.6.4": {
+        "_ws.malformed": set(),
+        "_ws.short": set(),
+    },
+}
+
+
+# Bounded diagnostics from the public reference binary, on the committed synthetic edge PCAP
+# only. These are context for investigating a difference, not an additional agreement metric.
+EDGE_EXPERT_FIELDS = (
+    "frame.number",
+    "frame.protocols",
+    "_ws.expert.group",
+    "_ws.expert.severity",
+    "_ws.expert.message",
+)
+EDGE_EXPERT_LIMIT = 16
+
+
+def edge_expert_rows(raw, frames):
+    """Check original frame identities before reporting the independent field arrays."""
+    rows = {}
+    for packet in json.loads(raw):
+        layers = packet["_source"]["layers"]
+        numbers = layers["frame.number"]
+        if not isinstance(numbers, list) or len(numbers) != 1 or not isinstance(numbers[0], str):
+            raise ValueError("unexpected evidence frame format")
+        frame = int(numbers[0])
+        if frame not in frames or frame in rows:
+            raise ValueError("unexpected or duplicate evidence frame")
+        values = {name: layers.get(name, []) for name in EDGE_EXPERT_FIELDS[1:]}
+        if any(
+            not isinstance(value, list) or not all(isinstance(item, str) for item in value)
+            for value in values.values()
+        ):
+            raise ValueError("unexpected evidence field format")
+        rows[frame] = values
+    if set(rows) != set(frames):
+        raise ValueError("missing evidence frame")
+    return rows
+
+
+def edge_expert_evidence(data, expr, missing, extra, env):
+    """Print a bounded reference diagnostic, without changing the comparison verdict."""
+    differing = sorted(set(missing) | set(extra))
+    frames = differing[:EDGE_EXPERT_LIMIT]
+    if not frames:
+        return
+    label = f"#726 {expr} tshark {env['OXISHARK_COMPAT']} expert evidence"
+    # A display filter on the whole input preserves original frame IDs and dissection context.
+    # Do not cut out packets or reassemble a smaller capture: that can change the expert items.
+    selection = "frame.number in {" + ", ".join(map(str, frames)) + "}"
+    cmd = [
+        "tshark",
+        "-nr-",
+        "-Y",
+        selection,
+        "-T",
+        "json",
+        *[arg for field in EDGE_EXPERT_FIELDS for arg in ("-e", field)],
+    ]
+    try:
+        raw = subprocess.check_output(cmd, input=data, env=env, stderr=subprocess.PIPE, timeout=30)
+        rows = edge_expert_rows(raw, frames)
+    except (
+        OSError,
+        subprocess.SubprocessError,
+        ValueError,
+        TypeError,
+        KeyError,
+        AttributeError,
+    ) as exc:
+        # A reference may not provide these fields. Never hide the failed diagnostic as zero
+        # expert items, and never change the existing frame-set verdict because of it.
+        print(f"{label}: unavailable ({type(exc).__name__})")
+        return
+    print(f"{label}: {len(frames)} of {len(differing)} differing frames (ascending frame order)")
+    for frame in frames:
+        direction = "missing" if frame in missing else "extra"
+        # JSON-escape diagnostic text and keep each field's occurrences independent; they need
+        # not be aligned expert records. No raw packet bytes or payload are requested.
+        print(f"   frame {frame} {direction}: {json.dumps(rows[frame], sort_keys=True)}")
+
+
+def openvpn_session_boundary():
+    """Gate only the measured initial session-ID reads, not later OpenVPN fields."""
+    env = our_env()
+    if env["OXISHARK_COMPAT"] != "4.6.4":
+        return
+    data, rows = openvpn_evidence.boundary_capture()
+    boundary = {n for n, (_, cap, _) in enumerate(rows, 1) if cap < 9}
+    expectations = {
+        "_ws.malformed": {
+            n for n, (_, cap, wire) in enumerate(rows, 1) if 0 < cap < 9 and cap == wire
+        },
+        "_ws.short": {n for n, (_, cap, wire) in enumerate(rows, 1) if cap < 9 and cap < wire},
+    }
+    for expr, expected in expectations.items():
+        args = ["-nr-", "-Y", expr, "-Tfields", "-eframe.number"]
+        for cmd in (["tshark"], [OURS], [OURS, "--reference"]):
+            raw = subprocess.check_output([*cmd, *args], input=data, env=env)
+            actual = openvpn_evidence.selected_frames(raw, len(rows)) & boundary
+            if actual != expected:
+                FAILURES.append(
+                    f"#726 OpenVPN initial session ID: {cmd} {expr}: "
+                    f"missing {sorted(expected - actual)}, extra {sorted(actual - expected)}"
+                )
+    print("#726 OpenVPN: 36 initial session-ID boundary cases checked with both evaluators")
+
+
+def openvpn_array_overrun():
+    """Gate both measured complete array layouts, not later fields."""
+    env = our_env()
+    if env["OXISHARK_COMPAT"] != "4.6.4":
+        return
+    data, rows = openvpn_evidence.layout_holdout_capture()
+    # Exact 4.6.4 selections from the independent holdout run (288 cases).
+    # Exclude only the 32 shorter/snapshot controls. The four ranges below
+    # are the 64 measured plain-layout overruns, independent of the new code.
+    scope = {n for n, (name, _, _) in enumerate(rows, 1) if name.startswith("full-")}
+    plain_overruns = set(range(129, 153)) | set(range(161, 169))
+    plain_overruns |= set(range(193, 217)) | set(range(225, 233))
+    malformed = {
+        91,
+        95,
+        107,
+        111,
+        115,
+        119,
+        123,
+        127,
+        155,
+        159,
+        171,
+        175,
+        179,
+        183,
+        187,
+        191,
+        219,
+        223,
+        235,
+        239,
+        243,
+        247,
+        251,
+        255,
+    } | plain_overruns
+    for expr, expected in (("_ws.malformed", malformed), ("_ws.short", set())):
+        args = ["-nr-", "-Y", expr, "-Tfields", "-eframe.number"]
+        for cmd in (["tshark"], [OURS], [OURS, "--reference"]):
+            raw = subprocess.check_output([*cmd, *args], input=data, env=env)
+            actual = openvpn_evidence.selected_frames(raw, len(rows)) & scope
+            if actual != expected:
+                FAILURES.append(
+                    f"#726 OpenVPN complete array boundary: {cmd} {expr}: "
+                    f"missing {sorted(expected - actual)}, extra {sorted(actual - expected)}"
+                )
+    print("#726 OpenVPN: 256 complete array boundary cases checked with both evaluators")
+
+
+def openvpn_snapshot_boundary():
+    """Gate the observed snapshot exception read-order, not short-wire cases."""
+    env = our_env()
+    if env["OXISHARK_COMPAT"] != "4.6.4":
+        return
+    total = 0
+    for name, data, count, scope, malformed in openvpn_evidence.snapshot_cases():
+        total += len(scope)
+        for expr, expected in (("_ws.malformed", malformed), ("_ws.short", scope - malformed)):
+            args = ["-nr-", "-Y", expr, "-Tfields", "-eframe.number"]
+            for cmd in (["tshark"], [OURS], [OURS, "--reference"]):
+                raw = subprocess.check_output([*cmd, *args], input=data, env=env)
+                actual = openvpn_evidence.selected_frames(raw, count) & scope
+                if actual != expected:
+                    FAILURES.append(
+                        f"#726 OpenVPN snapshot {name}: {cmd} {expr}: "
+                        f"missing {sorted(expected - actual)}, extra {sorted(actual - expected)}"
+                    )
+    print(f"#726 OpenVPN: {total} measured snapshot boundary cases checked with both evaluators")
+
+
+def openvpn_short_complete_boundary():
+    """Gate the complete short-wire controls, independently of snapshot reads."""
+    env = our_env()
+    if env["OXISHARK_COMPAT"] != "4.6.4":
+        return
+    total = 0
+    for name, data, count, scope, malformed in openvpn_evidence.short_complete_cases():
+        total += len(scope)
+        for expr, expected in (("_ws.malformed", malformed), ("_ws.short", set())):
+            args = ["-nr-", "-Y", expr, "-Tfields", "-eframe.number"]
+            for cmd in (["tshark"], [OURS], [OURS, "--reference"]):
+                raw = subprocess.check_output([*cmd, *args], input=data, env=env)
+                actual = openvpn_evidence.selected_frames(raw, count) & scope
+                if actual != expected:
+                    FAILURES.append(
+                        f"#726 OpenVPN short complete {name}: {cmd} {expr}: "
+                        f"missing {sorted(expected - actual)}, extra {sorted(actual - expected)}"
+                    )
+    print(
+        f"#726 OpenVPN: {total} measured short complete boundary cases checked with both evaluators"
+    )
+
+
 def capture_exceptions():
     """Use the default reassembly settings and original frame numbers from #726."""
     env = our_env()
@@ -868,7 +1107,17 @@ def capture_exceptions():
             # The edge corpus still has open dissector gaps. Keep its frame lists visible
             # outside the fixed metric. DNS over TCP must agree exactly, including order.
             if name == "edge_seed100.pcap":
-                print(f"Open comparison {detail}")
+                version = env["OXISHARK_COMPAT"]
+                print(f"Open comparison {detail} (tshark {version})")
+                edge_expert_evidence(data, expr, missing, extra, env)
+                if version in EDGE_MISSING:
+                    new = sorted(set(missing) - EDGE_MISSING[version][expr])
+                    if new or extra:
+                        FAILURES.append(
+                            f"{label} (tshark {version}): new missing {new}, extra {extra}"
+                        )
+                    continue
+                # Keep the targeted checks on releases without a measured baseline.
                 controls = {79, 83, 85, 87, 89, 91, 99}
                 if any(676 <= frame <= 682 for frame in missing + extra):
                     FAILURES.append(f"{label}: TCP SACK truncation boundary differs")
@@ -1033,6 +1282,11 @@ def main():
         fieldless_headers()
         link_exceptions()
         capture_exceptions()
+        openvpn_session_boundary()
+        openvpn_array_overrun()
+        openvpn_snapshot_boundary()
+        openvpn_short_complete_boundary()
+        openvpn_evidence.observe(our_env())
         cmd_unsupported()
         for sub in ("synthetic", "loopback", "generated"):
             if sub == "generated" and not os.path.isdir(f"{ROOT}/corpus/generated"):

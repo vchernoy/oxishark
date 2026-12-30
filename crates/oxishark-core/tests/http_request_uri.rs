@@ -225,3 +225,72 @@ fn the_held_uri_counts_against_the_limit() {
     }
     assert_eq!(flows.reasm_bytes(), 0);
 }
+
+fn post(path_len: usize, body: usize) -> Vec<u8> {
+    let mut v = b"POST /".to_vec();
+    v.extend(std::iter::repeat_n(b'y', path_len));
+    v.extend(format!(" HTTP/1.1\r\nHost: h\r\nContent-Length: {body}\r\n\r\n").bytes());
+    v
+}
+
+/// Sends `data` in segments of at most one MSS, from `seq`; the frames are numbered from `n`.
+/// Returns the next frame number.
+fn send_pieces(flows: &mut Flows, mut n: u64, port: u16, seq: u32, data: &[u8]) -> u64 {
+    let mut at = seq;
+    for piece in data.chunks(1460) {
+        send(flows, n, port, at, CLIENT, piece);
+        at += u32::try_from(piece.len()).unwrap();
+        n += 1;
+    }
+    n
+}
+
+/// A request that waits for its body, sent in segments, holds its URI in two places: its field and
+/// the event of its message (which will show the URI on the response). Both count, the table stays within the limit, and the count returns to nothing
+/// when the messages end (#1066). On main (events not counted) the first check fails.
+#[test]
+fn the_events_of_a_waiting_message_count_too() {
+    let uri = 20_000;
+    let head = post(uri, 1000);
+    let mut flows = Flows::new(Prefs::default(), Limits::default());
+    send_pieces(&mut flows, 1, 40_000, 1, &head);
+    let one = flows.reasm_bytes();
+    // (the event and the field of the message hold the URI once each)
+    assert!(one >= 2 * uri, "{one} held for a {} byte head", head.len());
+
+    let limit = 200_000;
+    let limits = Limits {
+        max_reasm_bytes: limit,
+        ..Limits::default()
+    };
+    let mut flows = Flows::new(Prefs::default(), limits);
+    let mut n = 1;
+    for i in 0..30u16 {
+        n = send_pieces(&mut flows, n, 40_000 + i, 1, &head);
+        assert!(flows.reasm_bytes() <= limit, "{} held", flows.reasm_bytes());
+    }
+    assert!(flows.evicted() > 0);
+    assert!(flows.reasm_bytes() >= 2 * one);
+
+    // the bodies end the messages: the slots still hold the URIs, the responses take them
+    let mut flows = Flows::new(Prefs::default(), Limits::default());
+    let mut n = 1;
+    for i in 0..10u16 {
+        n = send_pieces(&mut flows, n, 40_000 + i, 1, &head);
+    }
+    let body = vec![b'b'; 1000];
+    let seq = 1 + u32::try_from(head.len()).unwrap();
+    for i in 0..10u16 {
+        n = send_pieces(&mut flows, n, 40_000 + i, seq, &body);
+    }
+    assert!(
+        flows.reasm_bytes() >= 10 * uri,
+        "the slots still hold the URIs: {}",
+        flows.reasm_bytes()
+    );
+    for i in 0..10u16 {
+        send(&mut flows, n, 40_000 + i, 1, SERVER, OK);
+        n += 1;
+    }
+    assert_eq!(flows.reasm_bytes(), 0);
+}

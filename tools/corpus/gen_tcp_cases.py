@@ -1251,6 +1251,204 @@ URI_CASES = [
 ]
 
 
+# The length and the coding in front of a later start line of one header section are the last
+# message's (#1035): a status line, a header, another status line, a blank line and the body; the
+# next response follows in a segment of its own.
+CARRY_NEXT = b"HTTP/1.1 201 C\r\nContent-Length: 0\r\n\r\n"
+CHUNKED = b"Transfer-Encoding: chunked\r\n"
+CARRY_SHAPES = [
+    (OK + b"Content-Length: 4\r\n" + OK + END, b"abcd"),
+    (OK + b"Content-Length: 4\r\n" + OK + b"Content-Length: 2\r\n" + END, b"ab"),
+    # (a bad value cancels a good one, as within one message)
+    (OK + b"Content-Length: 4\r\n" + OK + b"Content-Length: x\r\n" + END, b"abcd"),
+    (OK + b"Content-Length: 4\r\n" + b"HTTP/1.1 304 NM\r\n" + END, b"abcd"),
+    (OK + b"Content-Length: 4\r\n" + b"HTTP/1.1 100 C\r\n" + END, b"abcd"),
+    (b"HTTP/1.1 304 NM\r\n" + b"Content-Length: 4\r\n" + OK + END, b"abcd"),
+    (OK + CHUNKED + OK + END, b"2\r\nab\r\n0\r\n\r\n"),
+    (b"HTTP/1.1 304 NM\r\n" + CHUNKED + OK + END, b"3\r\nab"),
+    (b"HTTP/1.1 304 NM\r\n" + CHUNKED + OK + END, b"2\r\nab\r\n0\r\n\r\n"),
+    (OK + CHUNKED + b"HTTP/1.1 304 NM\r\n" + END, b""),
+    (OK + CHUNKED + OK + b"Content-Length: 2\r\n" + END, b"ab"),
+    (OK + b"Content-Length: 4\r\n" + OK + CHUNKED + END, b"2\r\nab\r\n0\r\n\r\n"),
+    (
+        b"HTTP/1.1 304 NM\r\n" + b"Content-Length: 4\r\n" + OK + CHUNKED + END,
+        b"2\r\nab\r\n0\r\n\r\n",
+    ),
+    (OK + b"Transfer-Encoding: gzip\r\n" + OK + END, b"abcd"),
+]
+
+
+def _carry_splits(first, body):
+    """The body in one segment with the headers, in one of its own, and in pieces (cut at the end
+    of the header section, inside the first chunk header, and in two or more later segments)."""
+    yield (first + body,)
+    if body:
+        yield (first,), (body,)
+        yield (first,), (body[:1],), (body[1:],)
+        yield (first,), (body[:3],), (body[3:],)
+        yield (first,), (body[:1],), (body[1:3],), (body[3:],)
+        # (the first segment ends in the first line of the body)
+        yield (first + body[:1],), (body[1:],)
+        yield (first + body[:2],), (body[2:],)
+
+
+CARRY_CASES = [
+    _sent(*pieces, (CARRY_NEXT,))
+    for first, body in CARRY_SHAPES
+    for pieces in _carry_splits(first, body)
+] + [
+    _sent((OK + CHUNKED + OK + END,), (CARRY_NEXT,)),
+    _sent(LINE_A + b"Content-Length: 4\r\n" + LINE_B + END + b"abcd", (OK + NO_BODY,)),
+    _sent(
+        b"POST /a HTTP/1.1\r\n" + CHUNKED + b"POST /b HTTP/1.1\r\n" + END + b"2\r\nab\r\n0\r\n\r\n"
+    ),
+]
+
+# A response that is whole, then one that the capture cut inside a header line, in one frame
+# (#1036):
+# the whole one has the request, the cut one takes nothing more (`export_objects.py` names).
+_WHOLE = OK + b"Content-Length: 2\r\n\r\nab"
+_NEXT = b"HTTP/1.1 202 C\r\nContent-Length: 0\r\n\r\n"
+
+
+def _cut_after(requests, whole, kept, later=False):
+    def case(c):
+        c.handshake()
+        for r in requests:
+            c.request(r)
+        data = whole + _NEXT
+        c.send(False, c.sseq, c.cseq, "PA", data, kept=len(whole) + kept)
+        if later:
+            c.send(False, c.sseq + len(whole) + kept, c.cseq, "PA", _NEXT[kept:])
+        c.sseq += len(data)
+
+    return case
+
+
+_CHUNKED_100 = b"HTTP/1.1 100 C\r\n" + CHUNKED + OK + END + b"2\r\nab\r\n0\r\n\r\n"
+CUT_LAST_CASES = [
+    _cut_after([LINE_A + HOST + END], _WHOLE, 20),
+    _cut_after([LINE_A + HOST + END], _WHOLE, 25),
+    _cut_after([LINE_A + HOST + END], _WHOLE, 20, later=True),
+    _cut_after([LINE_A + HOST + END, LINE_B + HOST + END], _WHOLE, 20),
+    _cut_after([LINE_A + HOST + END], _CHUNKED_100, 20),
+]
+
+# tcp.window_size, tcp.time_relative and tcp.time_delta (#1241): the scale of each direction and the
+# clock of the conversation. A segment is (from the client?, flags, options, milliseconds after the
+# segment before) and, for a header that is not whole, what to make of its bytes.
+
+
+def _shift(n):
+    return bytes([3, 3, n, 1])
+
+
+THROWS = bytes([30, 2])  # Multipath TCP without its subtype: an exception behind the times
+
+
+def _header_length(words):
+    return lambda ip: ip[:32] + bytes([words << 4]) + ip[33:]
+
+
+def _quoted(kept):
+    """An ICMP error from the receiver with the first bytes of the segment."""
+
+    def make(ip):
+        body = b"\x03\x01" + bytes(6) + ip[: 20 + kept]
+        head = struct.pack(">BBHIBBH", 0x45, 0, 20 + len(body), 0, 64, 1, 0)
+        return head + ip[16:20] + ip[12:16] + body
+
+    return make
+
+
+def _first_fragment(ip):
+    return ip[:6] + b"\x20\x00" + ip[8:]
+
+
+def _segments(*steps):
+    def case(c):
+        for from_client, flags, options, wait, *shape in steps:
+            syn = "S" in flags
+            c.t += (wait - 1) / 1000  # (`Conv.send` moves on by one)
+            a, b = (c.cp, c.sp) if from_client else (c.sp, c.cp)
+            seq = (c.cseq if from_client else c.sseq) + (0 if syn else 1)
+            ack = (c.sseq if from_client else c.cseq) + 1 if "A" in flags else 0
+            if "N" in flags:  # another sequence number
+                seq += 100_000
+            number = sum({"F": 1, "S": 2, "R": 4, "A": 16}.get(f, 0) for f in flags)
+            padded = options + b"\x01" * (-len(options) % 4)
+            size = 20 + len(padded)
+            tcp = struct.pack(">HHII", a, b, seq, ack)
+            tcp += struct.pack(">BBHHH", size // 4 << 4, number, 500 + len(steps), 0, 0) + padded
+            src, dst = (c.c, c.s) if from_client else (c.s, c.c)
+            packet = bytes(IP(src=src, dst=dst, id=0, proto=6, len=20 + size)) + tcp
+            for change in shape:
+                packet = change(packet)
+            c.out.write_packet(
+                bytes.fromhex("020000000002 020000000001 0800") + packet,
+                int(c.t),
+                round((c.t - int(c.t)) * 1_000_000),
+            )
+            c.t += 0.001
+
+    return case
+
+
+def _windows(
+    client, server, later=((True, "A", b"", 1), (False, "A", b"", 2), (True, "FA", b"", 3))
+):
+    """The scales the two sides offer (`None`: none; "lost": the segment is not in the capture)."""
+    steps = []
+    for from_client, flags, scale in ((True, "S", client), (False, "SA", server)):
+        if scale != "lost":
+            steps.append((from_client, flags, b"" if scale is None else _shift(scale), 1))
+    return _segments(*steps, *later)
+
+
+_BOTH = [(True, "A", b"", 1), (False, "A", b"", 1)]
+WINDOW_CASES = [
+    *(_windows(c, s) for c, s in [(3, 7), (7, None), (None, 7), (None, None), (0, 14), (15, 255)]),
+    *(_windows(c, s) for c, s in [("lost", 7), (3, "lost"), ("lost", "lost")]),
+    # the option in a segment that is not a SYN, seen before or not
+    _windows(3, 7, [(True, "A", _shift(5), 1), (False, "A", _shift(6), 1), *_BOTH]),
+    _windows("lost", "lost", [(True, "A", _shift(5), 1), (False, "R", _shift(6), 1), *_BOTH]),
+    _windows(None, None, [(True, "A", _shift(5), 1), *_BOTH]),
+    # a SYN and a SYN-ACK again, a new conversation on the same ports
+    _windows(3, 7, [(True, "S", _shift(1), 1), (False, "SA", _shift(2), 1), *_BOTH]),
+    _windows(3, 7, [(True, "S", b"", 1), (False, "SA", b"", 1), *_BOTH]),
+    _windows(3, 7, [*_BOTH, (True, "SN", _shift(1), 9), (False, "SA", _shift(2), 1), *_BOTH]),
+    _windows(3, 7, [*_BOTH, (False, "SAN", _shift(2), 1), *_BOTH]),
+    _windows(3, 7, [*_BOTH, (True, "FA", b"", 1), (True, "S", b"", 9), *_BOTH]),
+    _windows(3, 7, [(True, "RA", b"", 1), (True, "", b"", 1), (True, "SF", b"", 1), *_BOTH]),
+    # times that go back and that repeat
+    _windows(3, 7, [(True, "A", b"", -5), (False, "A", b"", 0), (True, "A", b"", 20), *_BOTH]),
+    # an option that throws before or behind the scale, header lengths that are wrong
+    _segments((True, "S", _shift(3) + THROWS, 1), (False, "SA", THROWS + _shift(7), 1), *_BOTH),
+    *(_windows(3, 7, [(True, "A", b"", 1, _header_length(n)), *_BOTH]) for n in (0, 4, 6, 15)),
+    _segments(
+        (True, "A", b"", 1, _header_length(4)), (True, "A", b"", 5, _header_length(9)), *_BOTH
+    ),
+    # quoted in an ICMP error: after the segments and before any
+    *(_windows(3, 7, [*_BOTH, (True, "A", b"", 1, _quoted(n)), *_BOTH]) for n in (8, 14, 16, 20)),
+    *(
+        _segments((True, "S", _shift(3), 1, _quoted(n)), (True, "A", b"", 1), *_BOTH)
+        for n in (16, 24)
+    ),
+    # options that throw, but not in a quoted header, and header lengths beyond the segment
+    *(
+        _segments((True, "SA", throws + _shift(3), 1, *shape), *_BOTH)
+        for throws in (THROWS, bytes([5, 3, 0]), bytes([21, 6, 0, 0, 0, 0]))
+        for shape in ([], [_quoted(40)])
+    ),
+    *(
+        _segments((True, "S", _shift(3), 1), (False, "SA", options, 1, _header_length(15)), *_BOTH)
+        for options in (b"\x47\x45", b"\x00\x01", b"\x01\x01", _shift(7) + b"\x47\x45")
+    ),
+    # the first fragment of a datagram that ends in another one
+    _windows(3, 7, [(True, "A", b"", 1, _first_fragment), *_BOTH]),
+    _segments((True, "S", _shift(3), 1, _first_fragment), (True, "A", b"", 1), *_BOTH),
+]
+
 CASES = [
     spurious_one_segment,
     retransmitted_then_spurious,
@@ -1313,6 +1511,9 @@ CASES = [
     *GAP_CASES,
     *BODY_CASES,
     *URI_CASES,
+    *CARRY_CASES,
+    *CUT_LAST_CASES,
+    *WINDOW_CASES,
 ]
 
 

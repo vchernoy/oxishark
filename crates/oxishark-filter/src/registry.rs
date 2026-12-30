@@ -3312,6 +3312,16 @@ static FIELDS: &[FieldDef] = &[
         source: Source::Direct("ah.length"),
     },
     FieldDef {
+        name: "ah.reserved",
+        ty: FieldType::Str,
+        source: Source::Direct("ah.reserved"),
+    },
+    FieldDef {
+        name: "ah.icv",
+        ty: FieldType::Str,
+        source: Source::Direct("ah.icv"),
+    },
+    FieldDef {
         name: "ah.spi",
         ty: FieldType::Uint(32),
         source: Source::Direct("ah.spi"),
@@ -3877,6 +3887,11 @@ static FIELDS: &[FieldDef] = &[
         source: Source::Direct("icmp.resp_in"),
     },
     FieldDef {
+        name: "icmp.no_resp",
+        ty: FieldType::Bool,
+        source: Source::Present("icmp.no_resp"),
+    },
+    FieldDef {
         name: "icmp.resp_to",
         ty: FieldType::Uint(32),
         source: Source::Direct("icmp.resp_to"),
@@ -4132,6 +4147,11 @@ static FIELDS: &[FieldDef] = &[
         source: Source::Direct("icmpv6.resp_in"),
     },
     FieldDef {
+        name: "icmpv6.no_resp",
+        ty: FieldType::Bool,
+        source: Source::Present("icmpv6.no_resp"),
+    },
+    FieldDef {
         name: "icmpv6.resp_to",
         ty: FieldType::Uint(32),
         source: Source::Direct("icmpv6.resp_to"),
@@ -4362,6 +4382,16 @@ static FIELDS: &[FieldDef] = &[
         source: Source::Direct("icmpv6.opt.rdnss"),
     },
     FieldDef {
+        name: "icmpv6.opt.dnssl.lifetime",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("icmpv6.opt.dnssl.lifetime"),
+    },
+    FieldDef {
+        name: "icmpv6.opt.dnssl",
+        ty: FieldType::Str,
+        source: Source::Direct("icmpv6.opt.dnssl"),
+    },
+    FieldDef {
         name: "icmpv6.opt.captive_portal",
         ty: FieldType::Str,
         source: Source::Direct("icmpv6.opt.captive_portal"),
@@ -4525,6 +4555,21 @@ static FIELDS: &[FieldDef] = &[
         name: "tcp.nxtseq",
         ty: FieldType::Uint(32),
         source: Source::Direct("tcp.nxtseq"),
+    },
+    FieldDef {
+        name: "tcp.window_size",
+        ty: FieldType::Uint(32),
+        source: Source::Direct("tcp.window_size"),
+    },
+    FieldDef {
+        name: "tcp.time_relative",
+        ty: FieldType::Time,
+        source: Source::Direct("tcp.time_relative"),
+    },
+    FieldDef {
+        name: "tcp.time_delta",
+        ty: FieldType::Time,
+        source: Source::Direct("tcp.time_delta"),
     },
     FieldDef {
         name: "tcp.analysis.acks_frame",
@@ -5562,6 +5607,41 @@ static FIELDS: &[FieldDef] = &[
         source: Source::Direct("http.content_length"),
     },
     FieldDef {
+        name: "http.user_agent",
+        ty: FieldType::Str,
+        source: Source::Direct("http.user_agent"),
+    },
+    FieldDef {
+        name: "http.content_type",
+        ty: FieldType::Str,
+        source: Source::Direct("http.content_type"),
+    },
+    FieldDef {
+        name: "http.server",
+        ty: FieldType::Str,
+        source: Source::Direct("http.server"),
+    },
+    FieldDef {
+        name: "http.referer",
+        ty: FieldType::Str,
+        source: Source::Direct("http.referer"),
+    },
+    FieldDef {
+        name: "http.cookie",
+        ty: FieldType::Str,
+        source: Source::Direct("http.cookie"),
+    },
+    FieldDef {
+        name: "http.set_cookie",
+        ty: FieldType::Str,
+        source: Source::Direct("http.set_cookie"),
+    },
+    FieldDef {
+        name: "http.location",
+        ty: FieldType::Str,
+        source: Source::Direct("http.location"),
+    },
+    FieldDef {
         name: "http.request",
         ty: FieldType::Bool,
         source: Source::Direct("http.request"),
@@ -6028,7 +6108,8 @@ mod presence_tests {
             (17, 36, 36, 0, true),
             (16, 30, 36, 0, false),
             // The IP and UDP lengths agree even on a short wire frame.
-            (16, 34, 34, 0, false),
+            // A reported wire payload shorter than the declared IP/UDP payload is malformed.
+            (16, 34, 34, 0, true),
             (24, 36, 36, 0x20, false), // More fragments.
         ] {
             data[6] = flags;

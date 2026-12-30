@@ -1868,6 +1868,8 @@
 *|V|icmpv6.opt.route_lifetime|4294967295|Infinity
 *|V|icmpv6.opt.rdnss.lifetime|0|RDNSS address MUST no longer be used
 *|V|icmpv6.opt.rdnss.lifetime|4294967295|Infinity
+*|V|icmpv6.opt.dnssl.lifetime|0|DNSSL domain name MUST no longer be used
+*|V|icmpv6.opt.dnssl.lifetime|4294967295|Infinity
 *|V|icmpv6.opt.pref64.plc|0x0|96 bits prefix length
 *|V|icmpv6.opt.pref64.plc|0x1|64 bits prefix length
 *|V|icmpv6.opt.pref64.plc|0x2|56 bits prefix length

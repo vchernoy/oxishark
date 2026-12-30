@@ -34,7 +34,7 @@ bad option. In those cases the message is still printed when something was forgo
 failure, and the failure status is returned, never 20. A reader that closes the pipe early (`| head`)
 is not a failure of the run: the status stays what it is without the option (0), also never 20. A run
 that stops with one of its own fatal errors before the end of the capture (too many address
-mappings, an unsupported text summary) may omit the message. `-2` (two passes) refuses the fields
+mappings) may omit the message. `-2` (two passes) refuses the fields
 that need conversation tracking, so it cannot lose history; there is nothing to report for it. The same works for a capture read from a
 pipe (`-r -`), where a second run is not possible. To see the counts without the rows, ask
 `oxishark summary` with the same limits:
@@ -92,6 +92,8 @@ packet 8 on.
 |---|---|
 | `tcp.stream` | One conversation gets a second number. Numbers stay unique. |
 | `tcp.seq`, `tcp.ack`, `tcp.nxtseq` | Counted from the first packet after the eviction. |
+| `tcp.time_relative`, `tcp.time_delta` | Counted from the first packet after the eviction, which shows 0. |
+| `tcp.window_size` | As sent: the window scale of the handshake is forgotten. |
 | `tcp.analysis.*` | Missing or different: a retransmission or a lost segment is judged only against what came after. |
 | `tcp.segment*`, `tcp.reassembled.*` | Missing for a message that began before. |
 | `http.*`, `dns.*` over TCP, `tls.*` | Missing for a message that began before. |

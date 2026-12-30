@@ -3,9 +3,13 @@
 
 all: ci
 
-.PHONY: migration-check
+.PHONY: migration-check migration-check-built
 migration-check:
 	cargo build --release
+	$(MAKE) migration-check-built
+
+# Validate the exact documented commands with an already-built release binary.
+migration-check-built:
 	@awk '/^```bash$$/ { block++; next } /^```$$/ && block { exit } block { print } END { if (!block) exit 1 }' docs/migration.md > target/migration.sh
 	bash target/migration.sh
 
@@ -40,11 +44,13 @@ corpus:
 # Compare against tshark. Thresholds only ratchet up: raise them when agreement improves.
 oracle:
 	cargo build --release
+	$(MAKE) migration-check-built
 	python3 tools/oracle/run_all.py selftest
 	python3 tools/oracle/decode_as.py
 	python3 tools/oracle/udp_fragments.py
 	python3 tools/oracle/ip_defrag.py
 	python3 tools/oracle/ah.py
+	python3 tools/oracle/ah_chain.py
 	python3 tools/oracle/ipv6_extensions.py
 	python3 tools/oracle/esp.py
 	python3 tools/oracle/igmp.py
@@ -75,11 +81,13 @@ oracle:
 	python3 tools/oracle/preferences.py
 	python3 tools/oracle/log_level.py
 	python3 -m unittest discover -s tools/oracle -p 'test_metrics.py'
+	python3 -m unittest discover -s tools/oracle -p 'test_matrix.py'
 	python3 -m unittest discover -s tools/oracle -p 'test_reports.py'
 	python3 -m unittest discover -s tools/oracle -p 'test_protocol_coverage.py'
 	python3 -m unittest discover -s tools/oracle -p 'test_heldout.py'
 	python3 -m unittest discover -s tools/oracle -p 'test_private_holdout.py'
 	python3 -m unittest discover -s tools -p 'test_compare_capture.py'
+	python3 -m unittest discover -s tools/bench -p 'test_repro.py'
 	python3 tools/oracle/versions.py --check-metrics
 	python3 tools/oracle/run_all.py compare synthetic --min 100
 	python3 tools/oracle/run_all.py compare loopback --min 100
@@ -97,11 +105,14 @@ oracle:
 	python3 tools/oracle/lz4_input.py
 	python3 tools/oracle/first_dns.py
 	python3 tools/oracle/readme_examples.py
+	python3 tools/oracle/packet_command.py
 	python3 tools/agents/check.py
 	python3 tools/agents/packets.py
 	python3 tools/oracle/dns_hierarchy.py
 	python3 tools/oracle/hex_dump.py
 	python3 tools/oracle/text_summary.py
+	@# The packet list: every line without the mark [oxishark] equals tshark's (#61).
+	python3 tools/oracle/packet_list.py
 	python3 tools/oracle/packet_blocks.py
 	python3 tools/oracle/snoop.py
 	python3 tools/oracle/read_format.py
@@ -128,6 +139,7 @@ oracle:
 	@# Lost, late, repeated and tiny segments inside TLS records (#819, #820, #823), generated.
 	python3 tools/oracle/tls_segments.py
 	@# tcp.reassembled_in on earlier segments with -2 (#89).
+	python3 -m unittest discover -s tools/oracle -p 'test_tcp_reassembled_in.py'
 	python3 tools/oracle/tcp_reassembled_in.py
 	@# Protocol detection (#32): HTTP and DNS where tshark picks them by heuristics and conversation, on
 	@# ports of other dissectors and free ones, with and without reassembly (the two seeds of the corpus).
@@ -154,6 +166,8 @@ oracle:
 	@# IP defragmentation is off on both sides (not implemented, see docs/tshark-behaviour.md).
 	python3 tools/oracle/quoted.py
 	python3 tools/oracle/hierarchy.py
+	@# Control characters, quotes and backslashes in text fields: fields, JSON, EK and filters (#1262).
+	python3 tools/oracle/text_values.py
 	python3 tools/oracle/icmp_srt.py
 	python3 tools/oracle/icmp_pairs.py
 	python3 tools/oracle/run_all.py stats synthetic --min 100
@@ -164,6 +178,7 @@ oracle:
 	@# Display filters (-Y): the set of frames that pass, tshark -Y vs oxishark -Y (see tools/oracle/filters.py).
 	@# ~230 fixed expressions per corpus, then seeded random ones; cases the dissector gets wrong are
 	@# listed as known gaps with their issue number and kept out of the count, never skipped silently.
+	python3 -m unittest discover -s tools/oracle -p 'test_filters.py'
 	python3 tools/oracle/filters.py all
 	python3 tools/oracle/json_output.py
 	python3 tools/oracle/pdml.py
@@ -246,7 +261,11 @@ wasm-check: wasm
 	node tools/wasm/check.mjs
 	node tools/wasm/hostile.mjs
 
-ci: markers fmt-check lint test doc deny oracle
+.PHONY: ci-checks
+ci-checks:
+	python3 -m unittest discover -s tools/ci
+
+ci: ci-checks markers fmt-check lint test doc deny oracle
 
 clean:
 	cargo clean

@@ -10,6 +10,8 @@
 //! Nothing here parses packets; it only renders the core's result.
 
 mod bytes;
+mod logs;
+pub use logs::inspect_logs;
 mod lz4;
 mod session;
 pub use session::Session;

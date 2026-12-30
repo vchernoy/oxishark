@@ -1,12 +1,17 @@
 name: Compressed capture benchmark
 
-# Weekly current-main regular-sequence 1 GB baseline; pathological 1/5 GB stays manual.
+# Weekly current-main regular-sequence 1 GB and mixed application baselines; pathological 1/5 GB stays manual.
 on:
   pull_request:
     paths:
       - 'tools/bench/large_gzip.py'
       - 'tools/bench/large_gzip.md'
       - 'tools/bench/test_large_gzip.py'
+      - 'tools/bench/repro.py'
+      - 'tools/bench/test_repro.py'
+      - 'tools/bench/gen_proto.py'
+      - 'tools/bench/bigflows.py'
+      - 'tools/compare_capture.py'
       - '.github/workflows/large-gzip.yml'
   schedule:
     - cron: '43 5 * * 0'
@@ -29,6 +34,11 @@ permissions:
 jobs:
   compressed:
     runs-on: ubuntu-24.04
+    concurrency:
+      group: >-
+        ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' &&
+        'dependabot-runner-3' || format('unlimited-large-gzip-compressed-{0}-{1}', github.run_id, github.run_attempt) }}
+      queue: max
     timeout-minutes: 210
     steps:
       - uses: actions/checkout@v4
@@ -99,3 +109,86 @@ jobs:
           path: ${{ runner.temp }}/large-gzip/report.json
           retention-days: 90
           if-no-files-found: warn
+
+  mixed:
+    # Complement the compressed scale gate with three repeated 38/29-field
+    # HTTP/DNS/ICMP/ARP queries. No extra workflow or raw-capture artifacts.
+    if: github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    concurrency:
+      group: >-
+        ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' &&
+        'dependabot-runner-3' || format('unlimited-large-gzip-mixed-{0}-{1}', github.run_id, github.run_attempt) }}
+      queue: max
+    env:
+      LC_ALL: C
+      TSHARK_VERSION: '4.2.2'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Initialize aggregate report
+        run: |
+          mkdir -p "$RUNNER_TEMP/mixed-benchmark"
+          {
+            echo '# Mixed application benchmark (source build)'
+            echo
+            echo "- UTC: $(date -u +%FT%TZ)"
+            echo "- Checkout: $(git rev-parse HEAD)"
+            echo "- Event: $GITHUB_EVENT_NAME; run $GITHUB_RUN_ID attempt $GITHUB_RUN_ATTEMPT"
+            echo '- Fixed gen100 input, seed 1, raw PCAP on stdin; the separate compressed job measures gzip.'
+          } > "$RUNNER_TEMP/mixed-benchmark/report.md"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install and verify the reference
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -y tshark
+          got=$(tshark --version | sed -n '1p')
+          echo "$got"
+          echo "- Reference package: $(dpkg-query -W -f='${Version}' tshark)" >> "$RUNNER_TEMP/mixed-benchmark/report.md"
+          case "$got" in
+            *" $TSHARK_VERSION "*) ;;
+            *) echo "::error::expected tshark $TSHARK_VERSION, got: $got"; exit 1 ;;
+          esac
+      - name: Verify harness and build source
+        run: |
+          python3 -m unittest discover -s tools/bench -p test_repro.py
+          cargo build --release --locked -p oxishark
+          {
+            echo "- Source build: cargo build --release --locked -p oxishark"
+            echo "- $(rustc --version)"
+            echo "- $(rustc -vV | grep '^host:')"
+          } >> "$RUNNER_TEMP/mixed-benchmark/report.md"
+      - name: Measure fixed mixed workload with exact output gates
+        run: |
+          set -euo pipefail
+          capture="$RUNNER_TEMP/mixed-benchmark/gen100.pcap"
+          report="$RUNNER_TEMP/mixed-benchmark/report.md"
+          python3 tools/bench/gen_proto.py "$capture" 100 1
+          echo "ba825e29e3e6adf5c5cdc6290ed4d841301f77d4cadbb8fbc4476752709d6e0c  $capture" | sha256sum --check -
+          set +e
+          timeout --kill-after=15s 8m python3 -u tools/bench/repro.py \
+            --captures "file:$capture" --oxishark target/release/oxishark --tshark tshark \
+            --no-trimmed --repeats 3 --require-comparable --expected-frames 128799 >> "$report"
+          code=$?
+          set -e
+          printf '\nBenchmark exit status: %s (124/137 means timed out or killed; nonzero is incomplete).\n' "$code" >> "$report"
+          exit "$code"
+      - name: Publish aggregate benchmark status
+        if: always()
+        env:
+          RESULT: ${{ job.status }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/mixed-benchmark"
+          report="$RUNNER_TEMP/mixed-benchmark/report.md"
+          printf '\nJob status: %s. Treat a failed/cancelled or missing comparison as incomplete.\n' "$RESULT" >> "$report"
+          cat "$report" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: mixed-application-benchmark-report
+          path: ${{ runner.temp }}/mixed-benchmark/report.md
+          retention-days: 90
+          if-no-files-found: error

@@ -205,7 +205,7 @@ fn opened(path: &str, input: Result<Reader, (String, OpenFailure)>) -> Result<Re
 /// follow, which do their own.
 fn new_flows(o: &Options, limits: oxishark_core::Limits) -> oxishark_core::Flows {
     let mut flows = oxishark_core::Flows::new(o.prefs, limits);
-    let run_own = !o.stats.is_empty() || o.follow.is_some();
+    let run_own = (!o.stats.is_empty() && !o.phs_only()) || o.follow.is_some();
     // Statistics runs do not defragment here, but the hierarchy hides what defragmentation hides
     // (`first_fragments`) by the same preference, so a quoted whole first fragment agrees.
     flows.set_ip_defrag(o.defrag.v4 != Some(false) && !run_own);
@@ -286,10 +286,13 @@ impl<'f> Dissection<'f> {
                 && !packet
                 && !time_fields::needed(f)
         });
-        let use_flows = if o.two_pass || lazy_filter.is_some() {
+        let use_flows = if lazy_filter.is_some() {
             output_flows
+        } else if o.two_pass {
+            // Without Lazy, a filter alone can need the first pass's TCP or echo answers.
+            output_flows || filter.is_some_and(|f| f.needs().flows)
         } else {
-            filter.is_some() || needs_flows(o)
+            filter.is_some() || needs_flows(o) || o.text_summary()
         };
         let plan = if track_ssdp
             || o.capture_dns
@@ -310,17 +313,33 @@ impl<'f> Dissection<'f> {
                 format.is_some() && o.hex.is_none(),
             )
         });
-        // The taps read fields that no list has, but none of TLS.
-        let tapped = taps.then(|| {
-            let shown = (format.is_some() && !o.text_summary() || !selectors.is_empty())
-                .then(|| field_plan(format, selectors));
-            FieldPlan::all_but_unread(filters.map(filter::plan).chain(shown))
-        });
+        let (phs_plan, read) = read_plan(o, format, selectors, filters);
+        let tapped = taps.then(|| read.clone());
         let flow_plan = tapped.clone().unwrap_or_else(|| {
             lazy.as_ref()
                 .map_or_else(|| plan.clone(), filter::Lazy::flow_plan)
         });
-        let plan = tapped.filter(|_| plan.keeps_everything()).unwrap_or(plan);
+        let plan = tapped
+            .filter(|_| plan.keeps_everything() || phs_plan)
+            .unwrap_or(plan);
+        let (plan, flow_plan) = if o.text_summary() {
+            // Without anything else that reads the packets, only what the lines need is kept.
+            let alone = tables.is_empty()
+                && filter.is_none()
+                && !track_ssdp
+                && !o.capture_dns
+                && !o.write_names
+                && !o.udp_fragments()
+                && !o.ox_log.on();
+            let plan = if alone {
+                oxishark_core::info::plan()
+            } else {
+                read.with_lines()
+            };
+            (plan.clone(), plan)
+        } else {
+            (plan, flow_plan)
+        };
         Self {
             plan,
             lazy,
@@ -362,6 +381,38 @@ impl<'f> Dissection<'f> {
         }
         true
     }
+}
+
+/// The plan for what a frame is dissected for besides the output (statistics, filters), and whether
+/// it is the one of `io,phs` alone.
+fn read_plan<'f>(
+    o: &Options,
+    format: Option<&str>,
+    selectors: &[output::Selector<'_>],
+    filters: impl Iterator<Item = &'f oxishark_filter::Filter>,
+) -> (bool, FieldPlan) {
+    // io,phs reads only protocol chains, taps and SSDP's two HTTP fields (included in every
+    // selective FieldPlan); other taps read fields that no list has, except TLS and the scaled
+    // window and the times of TCP (the packet list asks for its own).
+    let phs_plan = o.phs_only()
+        && !o.reference
+        && format.is_none()
+        && selectors.is_empty()
+        && !o.capture_dns
+        && !o.write_names
+        && !o.text_summary()
+        && !o.ox_log.on();
+    let filters = filters.map(filter::plan);
+    let plan = if phs_plan {
+        filters
+            .fold(FieldPlan::new(std::iter::empty()), |acc, f| acc.union(&f))
+            .with_narrow_stats()
+    } else {
+        let shown = (format.is_some() && !o.text_summary() || !selectors.is_empty())
+            .then(|| field_plan(format, selectors));
+        FieldPlan::all_but_unread(filters.chain(shown))
+    };
+    (phs_plan, plan)
 }
 
 fn field_plan(format: Option<&str>, selectors: &[output::Selector<'_>]) -> FieldPlan {
@@ -595,6 +646,8 @@ fn select_io_columns(
     }
 }
 
+const IO_STAT_LIMIT: &str = "io,stat interval-column limit (20000000 displayed or 1000000 occupied cells) exceeded; choose a larger interval or fewer columns";
+
 /// Hands one frame to every statistic.
 fn feed(
     tables: &mut [StatTable],
@@ -603,13 +656,13 @@ fn feed(
     o: &Options,
     matched: &mut Vec<bool>,
     max_flows: usize,
-) -> bool {
+) -> Result<(), &'static str> {
     for (stat, fs) in tables {
         let passes = || filter::passes(fr, fs.first().and_then(Option::as_ref), dissected, o);
         match stat {
             Stat::Icmp(s) => {
                 if !s.add_filtered(fr, dissected, max_flows, passes()) {
-                    return false;
+                    return Err("ICMP response statistics limit exceeded");
                 }
             }
             Stat::HostList => {}
@@ -624,7 +677,7 @@ fn feed(
             }
             Stat::Phs(h) => {
                 if passes() {
-                    h.add_frame(dissected, fr.orig_len, compat());
+                    h.add_frame(dissected, fr.orig_len, dissected.compat());
                 }
             }
             Stat::Io(io, active) => {
@@ -635,10 +688,13 @@ fn feed(
                     }),
                 );
                 io.add_fields(fr, dissected, matched, !dissected.io_tap_skipped());
+                if io.text_limit_exceeded() {
+                    return Err(IO_STAT_LIMIT);
+                }
             }
         }
     }
-    true
+    Ok(())
 }
 
 /// Whether any filter or output field of the command line names a `frame` field: 4.2 and 4.4 then
@@ -842,13 +898,13 @@ fn state_message(lost: &oxishark_core::LostState) -> String {
     add(
         lost.tcp_conversations,
         ("TCP conversation", "TCP conversations"),
-        "tcp.stream, tcp.seq, tcp.analysis.*, tcp.reassembled.* and the HTTP, DNS and TLS fields read from reassembled TCP data",
+        "tcp.stream, tcp.seq, tcp.window_size, tcp.time_relative, tcp.time_delta, tcp.analysis.*, tcp.reassembled.* and the HTTP, DNS and TLS fields read from reassembled TCP data",
         "OXISHARK_MAX_FLOWS, OXISHARK_MAX_SEGMENTS or OXISHARK_MAX_REASM_BYTES",
     );
     add(
         lost.pending_pings,
         ("ping waiting for a reply", "pings waiting for a reply"),
-        "icmp.resp_to and icmp.resptime",
+        "icmp.resp_to, icmp.resptime, icmp.resp_in and icmp.no_resp",
         "OXISHARK_MAX_FLOWS",
     );
     add(
@@ -948,6 +1004,9 @@ fn stream_run(
     let mut flows = new_flows(o, limits);
     if let Some(keep) = selection {
         flows.set_reassembled_in(std::sync::Arc::clone(&keep.reassembled));
+        if let Some(echoes) = &keep.echoes {
+            flows.set_echo_answers(std::sync::Arc::clone(echoes));
+        }
     }
     let (selectors, record_fields) = output::resolve(o, compat);
     let mut rows = output::Rows::new(&selectors);
@@ -974,6 +1033,12 @@ fn stream_run(
     let services = o.services.then(|| reports::Services::for_profile(compat));
     let summary = o.text_summary();
     let mut echoes = summary.then(oxishark_core::stats::EchoHistory::default);
+    let tree = display_filter.is_some()
+        || tables.iter().any(|(stat, filters)| {
+            matches!(stat, Stat::Phs(_) | Stat::Io(..) | Stat::HostList)
+                || filters.iter().any(Option::is_some)
+        });
+    let mut claims = summary.then(oxishark_core::info::Claims::default);
     let mut arp = summary.then(text::ArpHistory::default);
     let mut history = json::History::default();
     // A live capture counts the frames that pass the filter, whatever else is done with them.
@@ -982,6 +1047,9 @@ fn stream_run(
     flows.set_plan(dissection.flow_plan.clone());
     let track_udp = o.udp_fragments();
     let mut fragments = oxishark_core::stats::UdpFragments::default();
+    let mut v6_fragments = o
+        .v6_fragments()
+        .then(oxishark_core::StatsFragments::default);
     let limit = o.count.map_or(u64::MAX, u64::from);
     // The second pass ends with the last packet that the first one kept.
     let limit = selection.map_or(limit, |keep| keep.kept);
@@ -1001,6 +1069,9 @@ fn stream_run(
     }
     let mut resolved = (o.capture_dns || o.capture_names).then(|| o.clone());
     let mut seen = 0u64;
+    // Lines of the packet list that tshark may word differently.
+    let mut forgotten = false;
+    let (mut listed, mut marked) = (0u64, 0u64);
     // Frames of a live capture that passed the display filter: what tshark reports as captured.
     let mut accepted = 0u64;
     let live = o.live.is_some();
@@ -1098,32 +1169,36 @@ fn stream_run(
                         .map(|digits| o.time_precision.unwrap_or(digits));
                     clock.observe(&fr, precision, o.time_format.unwrap_or_default());
                 }
-                let Ok(conflict) = arp
-                    .as_mut()
-                    .map_or(Ok(None), |history| history.observe(&fr, limits.max_flows))
-                else {
-                    eprintln!("oxishark: too many ARP addresses for packet summaries");
-                    return ExitCode::from(2);
-                };
+                // (a full history starts again, and the lines say that they are not certain)
+                let conflict = arp.as_mut().and_then(|history| {
+                    history.observe(&fr, limits.max_flows).unwrap_or_else(|()| {
+                        forgotten = true;
+                        *history = text::ArpHistory::default();
+                        None
+                    })
+                });
                 // Every frame goes through the conversation table, shown or not, unless nothing
                 // asked for can depend on it.
                 if !dissection.frame(&fr, &info, o, compat, &mut dissected, &mut flows) {
                     continue;
                 }
-                let request = match echoes.as_mut().map_or(Ok(None), |h| {
-                    h.observe(fr.number, &dissected, limits.max_flows)
-                }) {
-                    Ok(n) => n,
-                    Err(reason) => {
-                        eprintln!("oxishark: {reason}");
-                        return ExitCode::from(2);
-                    }
-                };
+                let request = echoes.as_mut().and_then(|history| {
+                    let found = history.observe(fr.number, &dissected, limits.max_flows);
+                    found.unwrap_or_else(|_| {
+                        forgotten = true;
+                        *history = oxishark_core::stats::EchoHistory::default();
+                        None
+                    })
+                });
+                let claimed = claims.as_mut().is_some_and(|c| c.observe(&fr, &dissected));
                 if let Some(names) = &mut names {
                     if !names.observe(o, &dissected, limits.max_flows) {
                         eprintln!("oxishark: too many addresses for pcapng name resolution");
                         return ExitCode::from(2);
                     }
+                }
+                if let Some(v6) = &mut v6_fragments {
+                    v6.observe(&fr, &mut dissected);
                 }
                 if track_udp && !fragments.observe(&mut dissected) {
                     eprintln!("oxishark: too many pending IPv4 UDP datagrams");
@@ -1143,7 +1218,7 @@ fn stream_run(
                 if dissection.metadata.packet {
                     info.add_packet_fields(&mut dissected);
                 }
-                if !feed(
+                if let Err(message) = feed(
                     &mut tables,
                     &fr,
                     &dissected,
@@ -1151,7 +1226,7 @@ fn stream_run(
                     &mut matched,
                     limits.max_flows,
                 ) {
-                    eprintln!("oxishark: ICMP response statistics limit exceeded");
+                    eprintln!("oxishark: {message}");
                     return ExitCode::from(2);
                 }
                 if let Some(clock) = times.as_ref().filter(|_| filter_times) {
@@ -1206,23 +1281,24 @@ fn stream_run(
                     row.clear();
                     if summary {
                         let stamp = clock.summary_time(o, compat);
-                        if text::packet(
+                        let context = oxishark_core::info::Context {
+                            conflict,
+                            request,
+                            claimed,
+                            tree,
+                            services: o.services,
+                            forgotten,
+                        };
+                        let exact = text::packet(
                             &mut row,
                             &fr,
                             &dissected,
                             &stamp,
                             format.unwrap_or_default(),
-                            text::PacketOptions {
-                                conflict,
-                                request,
-                                mac_names: o.mac_names,
-                            },
-                        )
-                        .is_none()
-                        {
-                            eprintln!("oxishark: unsupported text summary for frame {}", fr.number);
-                            return ExitCode::from(2);
-                        }
+                            (context, o.mac_names),
+                        );
+                        listed += 1;
+                        marked += u64::from(!exact);
                         if let Some(mode) = o.hex {
                             row.push(b'\n');
                             clock.packet(&mut row, fr.data, mode, o);
@@ -1233,13 +1309,10 @@ fn stream_run(
                         pdml::packet(&mut row, &fr, &dissected, o, &selectors);
                     } else if format == Some("fields") {
                         rows.push(&mut row, &fr, &dissected, o, compat);
-                    } else {
-                        dissected = dissected.into_structured();
-                        if let Err(code) =
-                            json::packet(&mut row, &fr, &dissected, o, compat, &selectors, pos)
-                        {
-                            return code;
-                        }
+                    } else if let Err(code) =
+                        json::packet(&mut row, &fr, &dissected, o, compat, &selectors, pos)
+                    {
+                        return code;
                     }
                     history.displayed = Some(history.captured);
                     result = write_packet(&mut out, &row, o.line_buffered);
@@ -1258,6 +1331,9 @@ fn stream_run(
                 let _ = out.flush();
                 eprintln!("oxishark: {}", read_error(path, &e));
                 lost.add(&flows.lost());
+                if let Some(v6) = &v6_fragments {
+                    lost.ip_datagrams += v6.dropped();
+                }
                 // As tshark does, keep what was read so far as a complete file.
                 if let Some(mut writer) = capture {
                     writer.end_early(&reader);
@@ -1270,6 +1346,9 @@ fn stream_run(
         }
     }
     lost.add(&flows.lost());
+    if let Some(v6) = &v6_fragments {
+        lost.ip_datagrams += v6.dropped();
+    }
     stats.finish();
     if let Some(export) = &mut export {
         export.finish();
@@ -1315,6 +1394,9 @@ fn stream_run(
         (compat, mentions_frame),
         reader.report(),
     );
+    if marked > 0 && !o.silent {
+        eprintln!("{}", text::note(marked, listed));
+    }
     match logs.map_or(Ok(()), ox_log::Run::finish) {
         Ok(()) => failure.unwrap_or(code),
         Err(failed) => failed.apply(failure.unwrap_or(code)),
@@ -1376,7 +1458,16 @@ fn finish(
                     services?.get(transport, port)
                 },
             ),
-            Stat::Io(t, _) => t.render(compat),
+            Stat::Io(t, _) => {
+                if t.text_limit_exceeded() {
+                    eprintln!("oxishark: {IO_STAT_LIMIT}");
+                    return ExitCode::from(2);
+                }
+                if let Sink::Failed(code) = sink(t.render_to(compat, out)) {
+                    return code;
+                }
+                continue;
+            }
             Stat::Phs(t) => t.render(
                 compat,
                 oxishark_core::hierarchy::shows_frame(compat, mentions_frame),

@@ -203,7 +203,8 @@ impl StatRun {
         let mut fields = if matches!(self.stat, Stat::Problems(_)) {
             session.store.fields_with(&self.plan, i, fr)
         } else {
-            session.store.dissect_record(&self.plan, i, fr, true)
+            let phs = matches!(self.stat, Stat::Phs(_));
+            session.store.dissect_taps(&self.plan, i, fr, true, phs)
         };
         if let Some(frag) = self.fragments.as_mut() {
             if !frag.observe(&mut fields) {
@@ -757,6 +758,25 @@ mod tests {
             }
             assert_eq!(spooled.stats_result(), want, "{spec} spooled");
         }
+    }
+
+    /// The hierarchy shows the datagram under the frame that completes it, as `-z io,phs` does
+    /// (#659): the fragments are `data`, and the UDP header and payload are the datagram's.
+    #[test]
+    fn hierarchy_follows_the_defragmentation() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus/synthetic/ipv4_fragments.pcap");
+        let Ok(bytes) = std::fs::read(path) else {
+            return;
+        };
+        let mut s = Session::from_bytes(&bytes).unwrap_or_else(|_| unreachable!());
+        assert!(s.stats_begin("io,phs", "").starts_with("{\"ok\":true"));
+        while state(&s) == 0 {
+            assert!(s.stats_step(5) > 0);
+        }
+        let got = s.stats_result();
+        assert!(got.contains("3102"), "{got}");
+        assert!(!got.contains("1034"), "{got}");
     }
 
     #[test]

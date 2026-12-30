@@ -5,7 +5,7 @@
 //
 // Messages in:  {type:"follow", id, spec, frames?} | {type:"follow-text", id, mode, peer, max} |
 //               {type:"follow-download", id, mode} | {type:"follow-cancel"}
-// Messages out: {type:"follow-progress", id, done, total} | {type:"follow-ready", id} |
+// Messages out: {type:"follow-progress", id, done, total} | {type:"follow-ready", id, sequence} |
 //               {type:"follow-text", id, mode, peer, json} | {type:"follow-download", id, mode, text} |
 //               {type:"follow-error", id, message}
 
@@ -36,7 +36,7 @@ export function createFollow(host) {
       }
       if (state === 1) {
         host.post({ type: "follow-progress", id, done: total, total });
-        host.post({ type: "follow-ready", id });
+        host.post({ type: "follow-ready", id, sequence: JSON.parse(s.follow_sequence()) });
         return;
       }
       const t = performance.now();

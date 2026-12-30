@@ -37,7 +37,7 @@ pub enum Compat {
     #[default]
     V46,
     /// tshark 4.6.0 to 4.6.9 (what Ubuntu 26.04 ships, and so what CI installs): as `V46`, except
-    /// that two 4.2 behaviours survive until 4.6.10 (see `docs/tshark-behaviour.md`).
+    /// that three 4.2 behaviours survive until 4.6.10 (see `docs/tshark-behaviour.md`).
     V46Early,
 }
 
@@ -125,7 +125,8 @@ impl Compat {
         !self.is_40_or_42()
     }
 
-    /// Releases before 4.6.10 unpack an ICMP error quoted inside an ICMP error, to any depth.
+    /// Releases before 4.6.10 unpack an ICMP error quoted inside an error, to any depth. (All do
+    /// so for `ICMPv6`.)
     pub(crate) fn follows_nested_errors(self) -> bool {
         self != Self::V46
     }
@@ -134,7 +135,20 @@ impl Compat {
 /// The fields to keep of each frame: a value no one reads is not rendered. The default keeps
 /// everything. Cheap to clone.
 #[derive(Clone, Debug, Default)]
-pub struct FieldPlan(Option<Arc<Selection>>, Unread);
+pub struct FieldPlan(
+    Option<Arc<Selection>>,
+    Unread,
+    /// Keep the texts of the packet list too (see [`Fields::note_line`]).
+    bool,
+    /// Keep taps enabled without promoting a narrow statistics plan to all fields.
+    bool,
+    /// The fields of [`ON_REQUEST`] are left out: nothing reads them.
+    bool,
+);
+
+/// What a conversation adds to nearly every TCP segment and neither a statistic nor the summary of a
+/// frame reads: their texts are only made for an output or a filter that has one of them.
+const ON_REQUEST: [&str; 3] = ["tcp.window_size", "tcp.time_relative", "tcp.time_delta"];
 
 /// What a [`FieldPlan`] leaves out although it keeps everything else.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -225,7 +239,16 @@ impl FieldPlan {
             NameTable::new(names.chain(internal)),
             NameTable::new(protocols),
         );
-        Self(Some(Arc::new(selection)), Unread::Nothing)
+        let asked = ON_REQUEST
+            .iter()
+            .any(|name| selection.keeps(name_hash(name), name));
+        Self(
+            Some(Arc::new(selection)),
+            Unread::Nothing,
+            false,
+            false,
+            !asked,
+        )
     }
 
     /// Keeps what either plan keeps.
@@ -292,7 +315,7 @@ impl FieldPlan {
     /// same result.
     #[must_use]
     pub fn certificates_later() -> Self {
-        Self(None, Unread::Later)
+        Self(None, Unread::Later, false, false, false)
     }
 
     /// Whether a field of TLS is kept.
@@ -300,27 +323,62 @@ impl FieldPlan {
         self.unread() != Unread::Tls
     }
 
-    /// The plan that keeps every field but those of certificates (see
-    /// [`depends_on_certificates`]), which take longer to read than all the rest of a handshake.
+    /// Whether the plan keeps a field of [`ON_REQUEST`].
+    pub(crate) fn wants_on_request(&self) -> bool {
+        !self.4
+    }
+
+    /// The plan for the summary of a frame. It keeps every field but those of certificates (see
+    /// [`depends_on_certificates`]), which take longer to read than all the rest of a handshake, and
+    /// the scaled window and the times of a TCP segment.
     #[must_use]
-    pub fn without_certificates() -> Self {
-        Self(None, Unread::Certificates)
+    pub fn for_summary() -> Self {
+        Self(None, Unread::Certificates, false, false, true)
     }
 
     /// The plan that keeps every field, those of TLS only when one of `readers` keeps any, and those
-    /// of certificates only when one of them does. For what reads other fields than the plans say,
-    /// but none of TLS (statistics do).
+    /// of certificates only when one of them does; the scaled window and the times of a TCP segment
+    /// likewise. For what reads other fields than the plans say, but none of these (statistics do).
     #[must_use]
     pub fn all_but_unread(readers: impl IntoIterator<Item = Self>) -> Self {
-        let unread = readers.into_iter().map(|plan| plan.unread()).min();
-        Self(None, unread.unwrap_or(Unread::Tls))
+        let (unread, asked) =
+            readers
+                .into_iter()
+                .fold((Unread::Tls, false), |(unread, asked), plan| {
+                    let asked = asked || plan.wants_on_request();
+                    (unread.min(plan.unread()), asked)
+                });
+        Self(None, unread, false, false, !asked)
+    }
+
+    /// The same plan for a run that prints the packet list ([`crate::info`]).
+    #[must_use]
+    pub fn with_lines(mut self) -> Self {
+        self.2 = true;
+        // The list shows what the records of TLS are, and whether a certificate is broken.
+        self.1 = Unread::Nothing;
+        self
+    }
+
+    /// See [`FieldPlan::with_lines`].
+    pub(crate) fn has_lines(&self) -> bool {
+        self.2
+    }
+
+    /// Mark the narrow io,phs plan: taps remain enabled, but unused fields are not rendered.
+    #[must_use]
+    pub fn with_narrow_stats(mut self) -> Self {
+        self.3 = true;
+        self
     }
 
     /// Whether both are the same plan object (or keep everything).
     fn same(&self, other: &Self) -> bool {
         match (&self.0, &other.0) {
-            (None, None) => self.1 == other.1,
-            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (None, None) => {
+                (self.1, self.2, self.3, self.4) == (other.1, other.2, other.3, other.4)
+            }
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b) && (self.2, self.3) == (other.2, other.3),
             _ => false,
         }
     }
@@ -418,8 +476,8 @@ impl FieldPlan {
             matched: None,
         });
         // The plan stays in the buffer from frame to frame.
-        if collect_stats {
-            fields.8 = Self::default();
+        if collect_stats && !self.2 && !self.3 {
+            fields.8 = Self(None, Unread::Nothing, false, false, self.4);
         } else if !fields.8.same(self) {
             fields.8 = self.clone();
         }
@@ -440,8 +498,8 @@ pub struct Fields(
     pub(crate) Option<(u16, u16)>,
     /// What tshark's statistics taps would see in this frame.
     pub(crate) Taps,
-    /// Original control characters for structured output, only when TSV escapes them.
-    pub(crate) Vec<(&'static str, usize, String)>,
+    /// What the packet list shows of the conversation besides fields.
+    pub(crate) ListHint,
     /// Whether the HTTP in this payload hands the conversation to another protocol.
     pub(crate) crate::http::Switch,
     FieldPlan,
@@ -459,7 +517,35 @@ pub struct Fields(
     usize,
     /// A message that continues in later segments: how many of its bytes this one carries.
     pub(crate) Option<usize>,
+    /// The TCP segment's allocation of the frame before, to be filled again.
+    Option<Box<TcpSeg>>,
 );
+
+/// What the packet list (see [`crate::info`]) needs from the conversation that no field holds.
+#[derive(Debug, Clone, Copy, Default)]
+#[allow(clippy::struct_excessive_bools)]
+pub(crate) struct ListHint {
+    /// The shift that turns the window field into the window, 0 for a SYN.
+    pub(crate) scale: u8,
+    /// The flags AE, CWR and ECE are a counter (accurate ECN).
+    pub(crate) counts_ce: bool,
+    /// The segment belongs to a message that later segments complete.
+    pub(crate) waits: bool,
+    /// Its data belongs to a message of several segments, or the segment is in a CONNECT tunnel.
+    pub(crate) joined: bool,
+    pub(crate) tunnel: bool,
+    /// The conversation is one of TLS.
+    pub(crate) tls: bool,
+    /// The conversation may be known in part only.
+    pub(crate) unsure: bool,
+    /// The message has segments that were lost, repeated or out of order.
+    pub(crate) messy: bool,
+    /// So had an earlier message of the conversation.
+    pub(crate) was_messy: bool,
+    /// The address of the TCP options, or of what is behind the header of an ICMP echo, and their
+    /// length, while the frame is there.
+    pub(crate) options: (usize, usize),
+}
 
 /// Operation shown for a complete ARP packet, including RFC 5227 cases.
 #[derive(Clone, Copy, Debug)]
@@ -780,6 +866,9 @@ pub(crate) struct Taps {
     /// The frame is an ICMP error whose quoted packet the capture cut short: tshark's `io,stat` tap
     /// does not see such a frame (see `docs/tshark-behaviour.md`).
     pub(crate) io_skipped: bool,
+    /// The frame is an ICMP error whose length of the quote points past its end (#1242): malformed
+    /// behind all that is quoted, whatever becomes of that.
+    pub(crate) past_end: bool,
     /// The SCTP port type is known before the common header fields.
     pub(crate) sctp_destination: Option<u16>,
 }
@@ -870,23 +959,6 @@ impl Fields {
     #[must_use]
     pub fn fieldless_protocol(&self, name: &str) -> bool {
         self.9.contains(name)
-    }
-
-    /// Restore HTTP control characters before JSON serialization. Call after filtering.
-    /// A literal backslash followed by a letter must stay distinct from a control character.
-    #[must_use]
-    pub fn into_structured(mut self) -> Self {
-        for (name, occurrence, value) in self.6.drain(..) {
-            if let Some((_, text)) = self
-                .0
-                .iter_mut()
-                .filter(|(n, _)| *n == name)
-                .nth(occurrence)
-            {
-                *text = value;
-            }
-        }
-        self
     }
 
     /// The protocols of the frame, outermost first, as tshark's protocol hierarchy statistics see
@@ -1019,6 +1091,34 @@ impl Fields {
         self.8.wants_tls()
     }
 
+    /// See [`FieldPlan::wants_on_request`].
+    pub(crate) fn wants_on_request(&self) -> bool {
+        self.8.wants_on_request()
+    }
+
+    /// Notes a text for the packet list among the fields, when the plan is for one. No field has a
+    /// name like that, and it is no item of the tree.
+    pub(crate) fn note_line(&mut self, name: &'static str, render: impl FnOnce() -> String) {
+        if self.8.2 {
+            self.0.push((name, render()));
+        }
+    }
+
+    /// Whether the plan is for the packet list (see [`Self::note_line`]).
+    pub(crate) fn has_lines(&self) -> bool {
+        self.8.2
+    }
+
+    /// Notes where the data of an ICMP echo is.
+    fn note_echo(&mut self, data: &[u8]) {
+        self.6.options = (data.as_ptr() as usize, data.len());
+    }
+
+    /// See [`ListHint`].
+    pub(crate) fn list_hint(&self) -> ListHint {
+        self.6
+    }
+
     /// Counts an item of the tree whose field is not kept.
     pub(crate) fn skip_item(&mut self) {
         self.15 += 1;
@@ -1082,6 +1182,7 @@ impl Fields {
         self.5.udp.clear();
         self.5.echo = None;
         self.5.pending_extension = None;
+        self.5.io_skipped = false;
         self.5.fragment = None;
     }
     /// The release whose quirks this dissection follows.
@@ -1106,7 +1207,7 @@ impl Fields {
             None,
             None,
             Taps::default(),
-            Vec::new(),
+            ListHint::default(),
             crate::http::Switch::default(),
             FieldPlan::default(),
             HeaderPresence::default(),
@@ -1117,7 +1218,18 @@ impl Fields {
             None,
             0,
             None,
+            None,
         )
+    }
+    /// Records the TCP segment of this frame, in the allocation of the one before when there is one.
+    pub(crate) fn put_segment(&mut self, seg: TcpSeg) {
+        self.2 = Some(match self.17.take() {
+            Some(mut spare) => {
+                *spare = seg;
+                spare
+            }
+            None => Box::new(seg),
+        });
     }
     pub(crate) fn segment(&self) -> Option<&TcpSeg> {
         self.2.as_deref()
@@ -1210,7 +1322,7 @@ pub(crate) fn mac(bytes: &[u8]) -> String {
             b'a' + (nibble - 10)
         })
     }
-    let mut out = String::with_capacity(17);
+    let mut out = crate::text::take_string(17);
     for &byte in bytes {
         if !out.is_empty() {
             out.push(':');
@@ -1222,7 +1334,7 @@ pub(crate) fn mac(bytes: &[u8]) -> String {
 }
 
 pub(crate) fn ipv4_addr(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(15);
+    let mut out = crate::text::take_string(15);
     for &byte in bytes {
         if !out.is_empty() {
             out.push('.');
@@ -1309,34 +1421,85 @@ pub fn dissect_into(frame: &Frame<'_>, compat: Compat, fields: &mut Fields, coll
 }
 
 fn prepare(fields: &mut Fields, compat: Compat, collect_stats: bool) {
-    let mut next = Fields::scratch(compat);
-    std::mem::swap(&mut next.0, &mut fields.0);
-    std::mem::swap(&mut next.5, &mut fields.5);
-    std::mem::swap(&mut next.8, &mut fields.8);
-    next.0.clear();
-    next.5.ip.clear();
-    next.5.udp.clear();
-    next.5.echo = None;
-    next.5.quoted_fragment = None;
-    next.5.quoted_start = None;
-    next.5.dns.clear();
-    next.5.http.clear();
-    next.5.fragment = None;
-    next.5.defrag = [None, None];
-    next.5.vlan_id = 0;
-    next.5.udp_hdr = None;
-    next.5.pending_extension = None;
-    next.5.eth.clear();
-    next.5.io_skipped = false;
-    next.5.sctp_destination = None;
-    std::mem::swap(&mut next.11, &mut fields.11);
-    next.11.clear();
-    next.13 = fields.13.take();
-    if let Some(labels) = &mut next.13 {
+    // Reset in place so the whole Fields struct is not copied on every frame.
+    let Fields(
+        pairs,
+        cur_compat,
+        tcp_seg,
+        addrs,
+        ssdp,
+        Taps {
+            disabled,
+            ip,
+            udp,
+            echo,
+            quoted_fragment,
+            quoted_start,
+            dns,
+            http,
+            fragment,
+            defrag,
+            vlan_id,
+            udp_hdr,
+            pending_extension,
+            unlisted,
+            eth,
+            io_skipped,
+            past_end,
+            sctp_destination,
+        },
+        list_hint,
+        http_switch,
+        _plan,
+        headers,
+        udp_override,
+        chain,
+        payload_len,
+        labels,
+        arp_op,
+        skipped,
+        continues,
+        spare_seg,
+    ) = fields;
+    for (_, value) in pairs.drain(..) {
+        crate::text::recycle(value);
+    }
+    *cur_compat = compat;
+    if let Some(seg) = tcp_seg.take() {
+        *spare_seg = Some(seg);
+    }
+    *addrs = None;
+    *ssdp = None;
+    *disabled = !collect_stats;
+    ip.clear();
+    udp.clear();
+    *echo = None;
+    *quoted_fragment = None;
+    *quoted_start = None;
+    dns.clear();
+    http.clear();
+    *fragment = None;
+    *defrag = [None, None];
+    *vlan_id = 0;
+    *udp_hdr = None;
+    *pending_extension = None;
+    *unlisted = 0;
+    eth.clear();
+    *io_skipped = false;
+    *past_end = false;
+    *sctp_destination = None;
+    *http_switch = crate::http::Switch::default();
+    *headers = HeaderPresence::default();
+    *udp_override = None;
+    chain.clear();
+    *payload_len = 0;
+    if let Some(labels) = labels {
         labels.0.clear();
     }
-    next.5.disabled = !collect_stats;
-    *fields = next;
+    *arp_op = None;
+    *skipped = 0;
+    *continues = None;
+    *list_hint = ListHint::default();
 }
 
 fn fill(frame: &Frame<'_>, f: &mut Fields, fcs: usize) {
@@ -2241,13 +2404,13 @@ enum OptionWalk {
 /// last address as another `ip.dst`.
 /// A read past the captured bytes (or an option dissector given too few bytes) throws: what was added
 /// so far stays, nothing above IP is dissected (the second value gives the outcome).
-fn ipv4_dst(d: &[u8], hl: usize, compat: Compat) -> (Vec<&[u8]>, OptionWalk, usize) {
+fn ipv4_dst(d: &[u8], hl: usize, compat: Compat) -> (Dsts<'_>, OptionWalk, usize) {
     // First pass: find the first loose/strict source route and check its pointer.
     let mut route = None;
     let mut pos = 20usize;
     while pos < hl {
         let Some(kind) = byte(d, pos) else {
-            return (Vec::new(), OptionWalk::Cut, 16);
+            return (Dsts::default(), OptionWalk::Cut, 16);
         };
         match kind {
             0 => break,
@@ -2261,14 +2424,14 @@ fn ipv4_dst(d: &[u8], hl: usize, compat: Compat) -> (Vec<&[u8]>, OptionWalk, usi
             break;
         }
         let Some(len) = byte(d, pos + 1).map(usize::from) else {
-            return (Vec::new(), OptionWalk::Cut, 16);
+            return (Dsts::default(), OptionWalk::Cut, 16);
         };
         if len < 2 || pos + len > hl {
             break;
         }
         if kind == 131 || kind == 137 {
             let Some(ptr) = byte(d, pos + 2).map(usize::from) else {
-                return (Vec::new(), OptionWalk::Cut, 16);
+                return (Dsts::default(), OptionWalk::Cut, 16);
             };
             if ptr >= 4 && ptr % 4 == 0 && ptr <= len {
                 route = Some(pos + len - 4);
@@ -2279,9 +2442,9 @@ fn ipv4_dst(d: &[u8], hl: usize, compat: Compat) -> (Vec<&[u8]>, OptionWalk, usi
     }
     let at = route.unwrap_or(16);
     let Some(addr) = slice(d, at, 4) else {
-        return (Vec::new(), OptionWalk::Cut, at);
+        return (Dsts::default(), OptionWalk::Cut, at);
     };
-    let mut out = Vec::new();
+    let mut out = Dsts::default();
     if route.is_none() {
         out.push(addr);
     }
@@ -2293,6 +2456,36 @@ fn ipv4_dst(d: &[u8], hl: usize, compat: Compat) -> (Vec<&[u8]>, OptionWalk, usi
     }
     let status = route_options(d, hl, &mut out);
     (out, status, at)
+}
+
+/// The `ip.dst` values of one header, in order. The usual one value needs no allocation.
+#[derive(Default)]
+struct Dsts<'a> {
+    first: Option<&'a [u8]>,
+    more: Vec<&'a [u8]>,
+}
+
+impl<'a> Dsts<'a> {
+    fn push(&mut self, addr: &'a [u8]) {
+        if self.first.is_none() {
+            self.first = Some(addr);
+        } else {
+            self.more.push(addr);
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.first.is_none()
+    }
+}
+
+impl<'a> IntoIterator for Dsts<'a> {
+    type Item = &'a [u8];
+    type IntoIter = std::iter::Chain<std::option::IntoIter<&'a [u8]>, std::vec::IntoIter<&'a [u8]>>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.first.into_iter().chain(self.more)
+    }
 }
 
 /// Whether tshark skips the IP statistics tap for an IPv4 header cut short inside its options.
@@ -2362,7 +2555,7 @@ fn ip_option_min_len(kind: u8, first: Option<u8>, compat: Compat) -> Option<usiz
 
 /// Second walk over the options: each route option with a valid pointer adds its last address.
 /// A complete but undersized option can fail before a later snapshot cut.
-fn route_options<'a>(d: &'a [u8], hl: usize, out: &mut Vec<&'a [u8]>) -> OptionWalk {
+fn route_options<'a>(d: &'a [u8], hl: usize, out: &mut Dsts<'a>) -> OptionWalk {
     let (mut pos, mut length) = (20usize, hl - 20);
     while length > 0 {
         let Some(opt) = byte(d, pos) else {
@@ -2645,20 +2838,77 @@ fn esp_header(data: &[u8], f: &mut Fields) {
     }
 }
 
-// RFC 4302 section 2. The first two fields appear together. Report
-// only the fixed numeric header, without processing any protected data.
-fn authentication_header(data: &[u8], f: &mut Fields) {
+/// The authentication headers in front of the protocol they protect: what follows them, or `None`
+/// when one is cut short. A quoted packet shows only the fields of the first.
+fn ah_chain<'a>(
+    mut proto: u8,
+    mut payload: &'a [u8],
+    mut reported: Option<usize>,
+    quoted: bool,
+    v6: bool,
+    f: &mut Fields,
+) -> Option<(u8, &'a [u8], Option<usize>)> {
+    // An empty payload behind an IPv4 header selects nothing; behind IPv6 it is malformed.
+    let mut inside = v6;
+    while proto == 51 && !quoted {
+        f.proto("ah");
+        if inside && !f.check((payload.len(), reported.unwrap_or(payload.len())), 2) {
+            return None;
+        }
+        inside = true;
+        let (next, size) = authentication_header(payload, reported, true, f)?;
+        proto = next;
+        payload = payload.get(size..).unwrap_or_default();
+        reported = reported.map(|r| r.saturating_sub(size));
+    }
+    Some((proto, payload, reported))
+}
+
+// RFC 4302 section 2. The first two fields appear together. The header is
+// `(length + 2) * 4` bytes: the fixed twelve and the integrity check value, and the
+// protocol it names follows. Returns that protocol and the size of the header when the
+// payload is to be dissected next (not in a quote); a header cut short throws.
+fn authentication_header(
+    data: &[u8],
+    reported: Option<usize>,
+    chain: bool,
+    f: &mut Fields,
+) -> Option<(u8, usize)> {
+    let sizes = (data.len(), reported.unwrap_or(data.len()));
+    if chain && sizes.1 > 0 && !f.check(sizes, 2) {
+        return None;
+    }
     let (Some(next), Some(length)) = (byte(data, 0), byte(data, 1)) else {
-        return;
+        return None;
     };
     f.set("ah.next_header", next);
     f.set("ah.length", length);
+    if let Some(reserved) = slice(data, 2, 2) {
+        f.set_text("ah.reserved", || hex_text(reserved));
+    }
     if let Some(spi) = be32(data, 4) {
         f.set_text("ah.spi", || hex_number(spi, 8));
     }
     if let Some(seq) = be32(data, 8) {
         f.set("ah.sequence", seq);
     }
+    if !chain {
+        return None;
+    }
+    // The fixed twelve bytes are read whatever the length says; a header announced as shorter
+    // overlaps the start of the payload (length 0) and has an empty check value.
+    let size = (usize::from(length) + 2) * 4;
+    if let Some(icv) = slice(data, 12, size.saturating_sub(12)) {
+        // An empty byte string reads <MISSING> in `-T fields`.
+        f.set_text("ah.icv", || {
+            if icv.is_empty() {
+                "<MISSING>".to_string()
+            } else {
+                hex_text(icv)
+            }
+        });
+    }
+    f.check(sizes, size.max(12)).then_some((next, size))
 }
 
 fn ipv4_taps(d: &[u8], rem: usize, hl: usize, quoted: bool, total: Option<u16>, f: &mut Fields) {
@@ -2848,7 +3098,10 @@ fn ipv4_layer<'a>(
             let end = total.map_or(d.len(), |t| (t as usize).min(rem).min(d.len()));
             let cap = end.saturating_sub(hl);
             let rep = total.map_or(0, |t| (t as usize).min(rem).saturating_sub(hl));
-            f.unclaimed(cap, rep);
+            // Nothing captured after the header shows nothing, not even a short frame (4.2.2).
+            if cap > 0 {
+                f.unclaimed(cap, rep);
+            }
         }
         return None;
     }
@@ -2878,10 +3131,10 @@ fn ipv4_layer<'a>(
     }
     let raw_total = usize::from(raw_total?);
     // A bad UDP length is a Malformed expert item, not a hierarchy exception (#726).
-    // Compare the two declared lengths before any wire or snapshot limit. A fragment
-    // or an ICMP quote need not contain the original datagram.
-    if proto == 17 && !quoted && !more_fragments {
-        check_udp_length(payload, raw_total.checked_sub(hl), false, f);
+    // Use the reported wire payload, not the snapshot. A fragment or an ICMP
+    // quote need not contain the original datagram; keep the TSO special case.
+    if proto == 17 && !quoted && !more_fragments && !tso {
+        check_udp_length(payload, reported, false, f);
     }
     let whole = d.len() >= raw_total;
     let depth = f.11.len();
@@ -2893,13 +3146,20 @@ fn ipv4_layer<'a>(
         quoted,
         f,
     );
-    // What a first fragment lacks is in the other fragments, unless the capture lost it.
-    if more_fragments && f.11.len() > depth {
+    if more_fragments {
+        first_fragment_lacks(depth, f);
+    }
+    next
+}
+
+/// What a first fragment lacks is in the other fragments, unless the capture lost it: an exception
+/// above IP, behind the first `depth` layers, is no malformed packet.
+fn first_fragment_lacks(depth: usize, f: &mut Fields) {
+    if f.11.len() > depth {
         if let Some(last) = f.11.last_mut().filter(|last| **last == "_ws.malformed") {
             *last = "_ws.unreassembled";
         }
     }
-    next
 }
 
 /// What the payload of a reassembled datagram holds.
@@ -3021,6 +3281,11 @@ fn ipv4_upper<'a>(
     quoted: bool,
     f: &mut Fields,
 ) -> Option<(&'a [u8], usize, bool)> {
+    let outer = proto;
+    let (proto, payload, reported) = ah_chain(proto, payload, reported, quoted, false, f)?;
+    if outer == 51 && proto == 17 && !more_fragments && !quoted {
+        check_udp_length(payload, reported, false, f);
+    }
     match proto {
         0 | 43 | 44 | 60 if !quoted && reported.is_some_and(|n| n > 0) => {
             if more_fragments && whole {
@@ -3055,7 +3320,7 @@ fn ipv4_upper<'a>(
             if !quoted {
                 f.proto("ah");
             }
-            authentication_header(payload, f);
+            authentication_header(payload, reported, false, f);
         }
         50 if header && reported.is_some_and(|n| n > 0) => {
             if !quoted {
@@ -3080,7 +3345,15 @@ fn ipv4_upper<'a>(
         89 => ospf_header(payload, quoted, f),
         112 => vrrp_header(payload, quoted, f),
         132 => sctp_header(payload, quoted, f),
-        _ if !quoted => ip_other(proto, payload.len(), reported.unwrap_or(0), f),
+        // Behind an authentication header a cut payload of such a protocol is not a short frame.
+        _ if !quoted => {
+            let rep = if outer == 51 {
+                payload.len()
+            } else {
+                reported.unwrap_or(0)
+            };
+            ip_other(proto, payload.len(), rep, f);
+        }
         _ => {}
     }
     None
@@ -3537,8 +3810,8 @@ fn ipv6_layer<'a>(
     let payload = d.get(off..end).unwrap_or(&[]);
     let reported = claimed.checked_sub(40 + ext);
     if nh == 17 && !quoted && !first_fragment {
-        // IPv6 payload length includes extension headers (RFC 8200 section 3).
-        check_udp_length(payload, usize::from(plen).checked_sub(ext), true, f);
+        // The reported size excludes extension headers and is bounded by the wire.
+        check_udp_length(payload, reported, true, f);
     }
     // A complete header can select ICMPv6 before even the type byte arrives. Limit extension
     // handling to the observed case of one destination header filled with a single PadN option.
@@ -3549,14 +3822,19 @@ fn ipv6_layer<'a>(
                 && byte(d, 40) == Some(58)
                 && byte(d, 42) == Some(1)
                 && byte(d, 43).is_some_and(|n| usize::from(n) + 4 == ext)));
-    ipv6_upper(
+    let depth = f.11.len();
+    let inner = ipv6_upper(
         nh,
         payload,
         reported,
         (quoted, off > end, first_fragment),
         icmp_presence,
         f,
-    )
+    );
+    if first_fragment {
+        first_fragment_lacks(depth, f);
+    }
+    inner
 }
 
 /// The protocol after the IPv6 headers: `payload` is what the capture holds of it.
@@ -3568,6 +3846,11 @@ fn ipv6_upper<'a>(
     icmp_presence: bool,
     f: &mut Fields,
 ) -> Option<(&'a [u8], usize, bool)> {
+    let outer = nh;
+    let (nh, payload, reported) = ah_chain(nh, payload, reported, quoted, true, f)?;
+    if outer == 51 && nh == 17 && !quoted {
+        check_udp_length(payload, reported, true, f);
+    }
     match nh {
         4 | 41 => return Some((payload, reported?, nh == 41)),
         47 => {
@@ -3580,7 +3863,7 @@ fn ipv6_upper<'a>(
             if !quoted {
                 f.proto("ah");
             }
-            authentication_header(payload, f);
+            authentication_header(payload, reported, false, f);
         }
         50 if !past_end => {
             if !quoted {
@@ -3597,7 +3880,7 @@ fn ipv6_upper<'a>(
         ),
         17 => udp(payload, reported, (true, quoted), f),
         58 => {
-            if icmp_presence {
+            if icmp_presence || (outer == 51 && payload.is_empty()) {
                 f.9.mark(HeaderPresence::ICMPV6);
             }
             icmp(payload, reported, (quoted, fragmented), f, true);
@@ -3606,7 +3889,14 @@ fn ipv6_upper<'a>(
         89 => ospf_header(payload, quoted, f),
         112 => vrrp_header(payload, quoted, f),
         132 => sctp_header(payload, quoted, f),
-        _ if !quoted => ip_other(nh, payload.len(), reported.unwrap_or(0), f),
+        _ if !quoted => {
+            let rep = if outer == 51 {
+                payload.len()
+            } else {
+                reported.unwrap_or(0)
+            };
+            ip_other(nh, payload.len(), rep, f);
+        }
         _ => {}
     }
     None
@@ -3687,16 +3977,27 @@ fn icmp(d: &[u8], reported: Option<usize>, context: (bool, bool), f: &mut Fields
             matches!(t, 3 | 4 | 5 | 11 | 12)
         }
     });
-    // tshark before 4.6.10 also unpacks an error quoted inside an error (`4|4|3`, to any depth); later
-    // releases stop after one level and shows the rest as data.
+    let quote = d.get(8..).unwrap_or_default();
+    // The length of the quote (RFC 4884) is used once the quote is dissected, so a capture that cuts
+    // the quote is short. Which cuts of it tshark notices is not known for every protocol: only a
+    // whole quote is decided here.
+    let past_end = !quoted
+        && d.len() >= 8
+        && reported.is_some_and(|n| {
+            icmp::length_past_end(d, n, v6, f.compat())
+                && (d.len() >= n || icmp::quote_is_whole(quote, v6))
+        });
+    // An error quoted inside an error is unpacked too, to any depth. From 4.6.10 on that is so for
+    // ICMPv6 only: in ICMP the rest is data.
     if carries_packet && !quoted && d.len() >= 8 {
-        let misses_tap = quote_cut_short(
-            d.get(8..).unwrap_or_default(),
-            reported.map(|r| r.saturating_sub(8)),
-            v6,
-            kind,
-            f.compat(),
-        );
+        let misses_tap = (!past_end || quote.is_empty())
+            && quote_cut_short(
+                quote,
+                reported.map(|r| r.saturating_sub(8)),
+                v6,
+                kind,
+                f.compat(),
+            );
         if !f.5.disabled {
             f.5.io_skipped = misses_tap;
         }
@@ -3706,7 +4007,7 @@ fn icmp(d: &[u8], reported: Option<usize>, context: (bool, bool), f: &mut Fields
             f.9.mark(HeaderPresence::SHORT);
         }
     }
-    if carries_packet && (!quoted || f.compat().follows_nested_errors()) {
+    if carries_packet && (!quoted || v6 || f.compat().follows_nested_errors()) {
         if let Some(inner) = d.get(8..).filter(|i| !i.is_empty()) {
             let mut rem = reported.map_or(0, |r| r.saturating_sub(8));
             let mut inner = inner;
@@ -3719,6 +4020,22 @@ fn icmp(d: &[u8], reported: Option<usize>, context: (bool, bool), f: &mut Fields
             }
             quoted_packet(inner, rem, v6, f);
         }
+    }
+    if past_end {
+        // (quoted DNS over TCP leaves an exception for each of its messages)
+        while matches!(f.11.last(), Some(&("_ws.malformed" | "_ws.unreassembled"))) {
+            f.11.pop();
+        }
+        // This one is behind a quoted fragment, no part of it.
+        if let Some((_, end)) = &mut f.5.quoted_fragment {
+            end.1 = end.1.min(f.11.len());
+        }
+        f.exception(false);
+        f.5.past_end = true;
+    } else if v6 && !quoted && matches!(kind, Some(1 | 3)) && d.get(4).is_some_and(|&n| n > 127) {
+        // tshark takes such a length for a negative one and goes on in the wrong place: the line of
+        // the packet list then names no message.
+        f.note_line("(odd)", String::new);
     }
 }
 
@@ -3917,12 +4234,13 @@ pub(crate) fn hex_text(bytes: &[u8]) -> String {
     String::from_utf8(out).unwrap_or_default()
 }
 
-// Compare declared lengths, independent of wire and snapshot cuts. IPv6 UDP
-// length zero takes its size from the enclosing packet (RFC 2675 section 4).
-fn check_udp_length(payload: &[u8], declared: Option<usize>, v6: bool, f: &mut Fields) {
+// Compare the UDP length with the enclosing reported payload size, not the
+// captured size. IPv6 UDP length zero takes its size from the enclosing packet
+// (RFC 2675 section 4).
+fn check_udp_length(payload: &[u8], reported: Option<usize>, v6: bool, f: &mut Fields) {
     if be16(payload, 4)
         .filter(|&len| !v6 || len != 0)
-        .zip(declared)
+        .zip(reported)
         .is_some_and(|(len, limit)| len < 8 || usize::from(len) > limit)
     {
         f.9.mark(HeaderPresence::MALFORMED);
@@ -4108,7 +4426,7 @@ fn dhcp_header(data: &[u8], reported: usize, f: &mut Fields) {
         }
     }
     if data.get(236..240) == Some(&[99, 130, 83, 99]) {
-        crate::dhcp::options(data, f);
+        crate::dhcp::options(data, reported, f);
     }
 }
 
@@ -4293,7 +4611,12 @@ fn udp_app(payload: &[u8], reported: usize, cut: bool, (src, dst): (u16, u16), f
                     is_dst,
                     f.compat(),
                 ) {
-                    Some(name) => f.proto(name),
+                    Some("openvpn") => openvpn_udp(payload, reported, f),
+                    Some(name) => {
+                        let all = crate::protoports::reads_all(name, false, f.compat());
+                        let need = if all { reported } else { 1 };
+                        f.layer(name, (payload.len(), reported), 1, need);
+                    }
                     None => f.udp_data(payload.len(), reported),
                 };
             }
@@ -4310,6 +4633,100 @@ fn udp_app(payload: &[u8], reported: usize, cut: bool, (src, dst): (u16, u16), f
     } else {
         f.udp_data(payload.len(), reported);
     }
+}
+
+/// The initial opcode/key and session-ID boundary, plus the measured complete
+/// control-reset V2 (7) complete-wire and snapshot read-order boundaries (#726).
+/// Other opcodes and later reads remain unmodelled; no authentication is verified.
+fn openvpn_udp(payload: &[u8], reported: usize, f: &mut Fields) {
+    if f.thrown() {
+        return;
+    }
+    let sizes = (payload.len(), reported);
+    let needs = match payload.first() {
+        None => 1,
+        Some(first) if matches!(first >> 3, 7 | 16) => 9,
+        Some(_) => {
+            f.proto("openvpn");
+            return;
+        }
+    };
+    if f.layer("openvpn", sizes, 1, needs)
+        && f.compat().is_46()
+        && f.16.is_none()
+        && byte(payload, 0).is_some_and(|first| first >> 3 == 7)
+    {
+        if let Some(short) = openvpn_ack_exception(payload, reported) {
+            f.exception(short);
+        }
+    }
+    // The shared initial boundary check gives reported length precedence over
+    // captured length and can also select an unreassembled fragment.
+    match f.11.last() {
+        Some(&"_ws.malformed") => f.9.mark(HeaderPresence::MALFORMED),
+        Some(&"_ws.short") => f.9.mark(HeaderPresence::SHORT),
+        _ => {}
+    }
+}
+
+/// Measured alternate prefix, not an authentication or format detector.
+fn openvpn_alternate_prefix(payload: &[u8]) -> bool {
+    byte(payload, 9).is_some_and(|count| count != 0)
+        && payload
+            .get(10..13)
+            .is_some_and(|id| id.iter().filter(|&&b| b != 0).count() >= 2)
+}
+
+/// 4.6.4 observations: the measured alternate prefix selects count offset 37;
+/// otherwise offset 9. The second value is the end of the declared ACK array.
+fn openvpn_ack_bounds(payload: &[u8]) -> Option<(usize, usize)> {
+    if payload.len() < 38 {
+        return None;
+    }
+    let alternate = openvpn_alternate_prefix(payload);
+    let offset = if alternate { 37 } else { 9 };
+    let count = byte(payload, offset)?;
+    let start = offset + 1;
+    Some((start, start + 4 * usize::from(count)))
+}
+
+/// Bounded exception model: complete array overrun or measured snapshot
+/// read-order, not authentication or full dissection. See tshark-behaviour.md.
+fn openvpn_ack_exception(payload: &[u8], reported: usize) -> Option<bool> {
+    let captured = payload.len();
+    if captured == reported {
+        // Complete short-wire controls in the 4.6.4 matrices: a missing
+        // count after the session ID, an overlong plain ACK array, or
+        // the measured alternate-prefix cuts through 32 payload bytes except the complete 29-byte HMAC.
+        // Do not infer the unmeasured alternate tail at lengths 33–36;
+        // the measured complete 37-byte controls select neither exception.
+        if (9..37).contains(&captured) {
+            let malformed = match byte(payload, 9) {
+                None => true,
+                Some(_) if openvpn_alternate_prefix(payload) => captured != 29 && captured <= 32,
+                Some(count) => 10 + 4 * usize::from(count) > reported,
+            };
+            return malformed.then_some(false);
+        }
+        return openvpn_ack_bounds(payload)
+            .filter(|&(_, end)| end > reported)
+            .map(|_| false);
+    }
+    if captured >= reported || captured < 9 || reported < 38 {
+        return None;
+    }
+    // For a snapshot, an earlier uncaptured ACK element wins over a later
+    // wire overrun. Only test its endpoint when the array extends past cap;
+    // the declared array end is bounded by the single-byte count.
+    if let Some((start, _)) = openvpn_ack_bounds(payload).filter(|&(_, end)| end > captured) {
+        let next_end = start + 4 * ((captured - start) / 4 + 1);
+        if next_end > reported {
+            return Some(false);
+        }
+    }
+    // Later field layout is not inferred. All remaining measured snapshots
+    // in this scope stopped with a capture truncation.
+    Some(true)
 }
 
 /// The DNS dissector, under the name of the protocol that owns the port.
@@ -4472,6 +4889,9 @@ fn tcp_options(d: &[u8], hl: usize, f: &mut Fields) -> OptionWalk {
     let mut sack = Sack::default();
     let declared = hl - 20;
     let mut eol = false;
+    // A note over bytes that are not there throws before 4.6.10.
+    let notes_throw = f.compat() != Compat::V46;
+    let quoted = f.2.as_deref().is_some_and(|sg| sg.in_error);
     // Reading a byte that the header declares but the capture does not hold throws.
     while pos < declared {
         let Some(&kind) = opts.get(pos) else {
@@ -4480,7 +4900,7 @@ fn tcp_options(d: &[u8], hl: usize, f: &mut Fields) -> OptionWalk {
         if eol && kind != 0 {
             // "Non-zero header padding" is noted over the whole rest of the options: a capture
             // that ends before them throws.
-            if opts.len() < declared {
+            if notes_throw && opts.len() < declared {
                 return OptionWalk::Cut;
             }
             break;
@@ -4507,7 +4927,7 @@ fn tcp_options(d: &[u8], hl: usize, f: &mut Fields) -> OptionWalk {
                 if pos + olen > declared {
                     // Noted over the rest of the options except the two bytes read: a capture
                     // that ends before that throws.
-                    if opts.len() + 2 < declared {
+                    if notes_throw && opts.len() + 2 < declared {
                         return OptionWalk::Cut;
                     }
                     break;
@@ -4531,7 +4951,8 @@ fn tcp_options(d: &[u8], hl: usize, f: &mut Fields) -> OptionWalk {
                 } else {
                     option_throws(kind, olen, opt, f.compat())
                 };
-                if threw {
+                // (in a header quoted in an ICMP error only the end of the capture stops it)
+                if threw && (cut || !quoted) {
                     return if cut {
                         OptionWalk::Cut
                     } else {
@@ -4645,7 +5066,7 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
         seg.compat = f.compat();
         seg.has_window = d.len() >= 16;
         seg.in_error = quote != Quote::No;
-        f.2 = Some(Box::new(seg));
+        f.put_segment(seg);
     }
     // tshark leaves the raw sequence number out of a TCP segment quoted inside an IPv4 packet.
     if let Some(v) = be32(d, 4).filter(|_| quote != Quote::InV4) {
@@ -4691,6 +5112,9 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
     }
     if let Some(v) = be16(d, 18) {
         f.set("tcp.urgent_pointer", v);
+        if let Some(sg) = f.2.as_deref_mut() {
+            sg.timed = true;
+        }
     }
     let Some(hl) = hl else {
         mark_end(f);
@@ -4705,6 +5129,8 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
         mark_end(f);
         return;
     }
+    let area = d.get(20..hl).unwrap_or_default();
+    f.6.options = (area.as_ptr() as usize, area.len());
     let options = tcp_options(d, hl, f);
     if options != OptionWalk::Done {
         if quote == Quote::No {
@@ -4713,6 +5139,13 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
         }
         mark_end(f);
         return;
+    }
+    // A short TCP header on the wire can be a Malformed-group expert item
+    // even when the option walk ends without an exception (#726). Do not
+    // change the hierarchy, and do not confuse snapshot cuts, fragments or
+    // quoted segments with a complete but invalid wire header.
+    if quote == Quote::No && !fragmented && reported == Some(d.len()) && hl > d.len() {
+        f.9.mark(HeaderPresence::MALFORMED);
     }
     if let Some(sg) = f.2.as_deref_mut() {
         sg.options_ok = true;
@@ -4853,6 +5286,10 @@ fn tcp_app(
                     // Observed: the SSH dissector wants more than four bytes.
                     if name == "ssh" && rep <= 4 {
                         f.exception(false);
+                    } else if payload.len() < rep
+                        && crate::protoports::reads_all(name, true, f.compat())
+                    {
+                        f.exception(true);
                     }
                 }
                 // (one byte of two or three is `data` all the same)
@@ -4887,11 +5324,38 @@ mod ah_tests {
     use super::{Fields, authentication_header};
 
     #[test]
+    fn the_headers_are_walked_to_the_protocol_behind_them() {
+        // Two headers (12 and 16 bytes), then a UDP header.
+        let mut data = vec![51, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 2];
+        data.extend_from_slice(&[17, 2, 0, 0, 0, 0, 0, 1, 0, 0, 0, 2, 9, 9, 9, 9]);
+        data.extend_from_slice(&[0, 53, 0, 53, 0, 8, 0, 0]);
+        let mut fields = Fields::default();
+        let rest = super::ah_chain(51, &data, Some(data.len()), false, false, &mut fields);
+        let (proto, payload, reported) = rest.expect("complete headers");
+        assert_eq!((proto, payload.len(), reported), (17, 8, Some(8)));
+        assert_eq!(fields.get_all("ah.next_header").count(), 2);
+        assert_eq!(fields.get("ah.icv"), Some("<MISSING>"));
+        // A header cut inside its check value stops the walk.
+        let mut fields = Fields::default();
+        let cut = data.get(..20).unwrap_or_default();
+        assert!(super::ah_chain(51, cut, Some(data.len()), false, false, &mut fields).is_none());
+        // A quote is not walked.
+        let mut fields = Fields::default();
+        let kept = super::ah_chain(51, &data, Some(data.len()), true, false, &mut fields);
+        assert_eq!(kept.map(|r| r.0), Some(51));
+    }
+
+    #[test]
     fn fixed_fields_appear_only_at_complete_boundaries() {
         let header = [59, 4, 0, 0, 0, 0, 0, 1, 255, 255, 255, 255];
         for end in 0..=header.len() {
             let mut fields = Fields::default();
-            authentication_header(header.get(..end).unwrap_or_default(), &mut fields);
+            authentication_header(
+                header.get(..end).unwrap_or_default(),
+                None,
+                false,
+                &mut fields,
+            );
             assert_eq!(fields.get("ah.next_header"), (end >= 2).then_some("59"));
             assert_eq!(fields.get("ah.length"), (end >= 2).then_some("4"));
             assert_eq!(fields.get("ah.spi"), (end >= 8).then_some("0x00000001"));
@@ -4956,6 +5420,51 @@ mod reuse_tests {
         assert_eq!(fields.0, dissect_as(&empty, Compat::V42).0);
         assert_eq!(fields.0.capacity(), capacity);
         assert!(fields.5.ip.is_empty() && fields.5.udp.is_empty());
+    }
+
+    /// The TCP segment's allocation of the frame before is filled again, not left as it was (#767).
+    #[test]
+    fn a_reused_fields_has_the_segment_of_its_frame() {
+        let tcp = |seq: u8, sport: u8, flags: u8| -> Vec<u8> {
+            let mut d = vec![
+                0x45, 0, 0, 40, 0, 0, 0, 0, 64, 6, 0, 0, 192, 0, 2, 1, 192, 0, 2, 2, 0, sport, 0,
+                80, 0, 0, 0, seq, 0, 0, 0, 0, 0x50, flags, 0x20, 0, 0, 0, 0, 0,
+            ];
+            d.truncate(40);
+            d
+        };
+        let udp = [
+            0x45, 0, 0, 28, 0, 0, 0, 0, 64, 17, 0, 0, 192, 0, 2, 1, 192, 0, 2, 2, 0, 1, 0, 2, 0, 8,
+            0, 0,
+        ];
+        let packets = [
+            tcp(1, 10, 2),
+            udp.to_vec(),
+            tcp(9, 11, 16),
+            tcp(5, 12, 24),
+            udp.to_vec(),
+        ];
+        let mut reused = Fields::default();
+        for (number, data) in packets.iter().cycle().take(20).enumerate() {
+            let frame = Frame {
+                number: number as u64 + 1,
+                ts_sec: 0,
+                ts_nsec: 0,
+                linktype: 101,
+                orig_len: data.len() as u32,
+                data,
+            };
+            let mut fresh = Fields::default();
+            dissect_into(&frame, Compat::V46, &mut fresh, true);
+            dissect_into(&frame, Compat::V46, &mut reused, true);
+            assert_eq!(reused.0, fresh.0, "frame {number}");
+            assert_eq!(
+                format!("{:?}", reused.segment()),
+                format!("{:?}", fresh.segment()),
+                "frame {number}"
+            );
+        }
+        assert!(reused.segment().is_none(), "the last frame is UDP");
     }
 
     #[test]
@@ -5035,6 +5544,36 @@ mod reuse_tests {
             dissect_into(&frame, Compat::V46, &mut fields, enabled);
             assert_eq!(fields.5.eth.len(), usize::from(enabled));
         }
+    }
+
+    #[test]
+    fn narrow_stats_plan_keeps_taps_without_rendering_all_fields() {
+        let data = [
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 0x08, 0x00, 0x45, 0, 0, 28, 0, 0, 0, 0, 64, 17,
+            0, 0, 192, 0, 2, 1, 192, 0, 2, 2, 0, 1, 0, 2, 0, 8, 0, 0,
+        ];
+        let frame = Frame {
+            number: 1,
+            ts_sec: 1,
+            ts_nsec: 0,
+            linktype: 1,
+            orig_len: data.len() as u32,
+            data: &data,
+        };
+
+        let narrow = super::FieldPlan::new(std::iter::empty()).with_narrow_stats();
+        let mut fields = Fields::default();
+        narrow.extract_with_flags(&frame, Compat::V46, &mut fields, true, None, 0);
+        assert_eq!(fields.0, []);
+        assert_eq!(fields.chain(), &["eth", "ip", "udp"]);
+        assert_eq!(fields.5.eth.len(), 1);
+        assert_eq!(fields.5.ip.len(), 1);
+        assert_eq!(fields.5.udp.len(), 1);
+
+        let ordinary = super::FieldPlan::new(std::iter::empty());
+        let mut fields = Fields::default();
+        ordinary.extract_with_flags(&frame, Compat::V46, &mut fields, true, None, 0);
+        assert!(fields.0.iter().any(|(name, _)| *name == "udp.srcport"));
     }
 }
 
@@ -5151,5 +5690,205 @@ mod reassembled_extensions_tests {
         let mut f = fields();
         let (nh, rest) = reassembled_extensions(58, &[1, 2, 3], &mut f).expect("no headers");
         assert_eq!((nh, rest), (58, &[1, 2, 3][..]));
+    }
+}
+
+#[cfg(test)]
+mod openvpn_tests {
+    use super::{Compat, Fields, openvpn_udp};
+
+    fn control() -> [u8; 83] {
+        let mut payload = [0; 83];
+        payload[0] = 0x3d;
+        payload[9] = 3;
+        payload[10] = 0x23;
+        payload[12] = 0x49;
+        payload[13] = 0x5a;
+        payload[37] = 7;
+        payload
+    }
+
+    #[test]
+    fn measured_complete_alternate_layout_array_overrun() {
+        let mut payload = control();
+        for compat in [Compat::V46Early, Compat::V46] {
+            let mut f = Fields::scratch(compat);
+            openvpn_udp(&payload[..43], 43, &mut f);
+            assert_eq!(f.chain(), &["openvpn", "_ws.malformed"]);
+            assert!(f.fieldless_protocol("_ws.malformed"));
+            assert!(!f.fieldless_protocol("_ws.short"));
+
+            let mut f = Fields::scratch(compat);
+            openvpn_udp(&payload, 83, &mut f);
+            assert_eq!(f.chain(), &["openvpn"]);
+            assert!(!f.fieldless_protocol("_ws.malformed"));
+        }
+        payload[37] = 0;
+        let mut f = Fields::default();
+        openvpn_udp(&payload[..43], 43, &mut f);
+        assert_eq!(f.chain(), &["openvpn"]);
+    }
+
+    #[test]
+    fn measured_complete_plain_layout_array_overrun() {
+        let mut payload = control();
+        // One of the first three ID bytes, plus the fourth: plain layout.
+        payload[12] = 0;
+        payload[9] = 128;
+        for compat in [Compat::V46Early, Compat::V46] {
+            for length in [43, 83] {
+                let mut f = Fields::scratch(compat);
+                let datagram = payload.get(..length).unwrap_or_default();
+                openvpn_udp(datagram, length, &mut f);
+                assert_eq!(f.chain(), &["openvpn", "_ws.malformed"]);
+                assert!(f.fieldless_protocol("_ws.malformed"));
+                assert!(!f.fieldless_protocol("_ws.short"));
+            }
+        }
+        for (captured, reported) in [(37, 37), (14, 37)] {
+            let mut f = Fields::default();
+            openvpn_udp(
+                payload.get(..captured).unwrap_or_default(),
+                reported,
+                &mut f,
+            );
+            assert_eq!(f.chain(), &["openvpn"]);
+        }
+        // The alternate count overflows 43 bytes, but is not selected here.
+        for count in [0, 3] {
+            payload[9] = count;
+            let mut f = Fields::default();
+            openvpn_udp(&payload[..43], 43, &mut f);
+            assert_eq!(f.chain(), &["openvpn"]);
+            assert!(!f.fieldless_protocol("_ws.malformed"));
+        }
+    }
+
+    #[test]
+    fn measured_short_complete_boundaries() {
+        let mut payload = control();
+        for compat in [Compat::V46Early, Compat::V46] {
+            for length in [9, 10, 11, 12, 14, 16, 20, 24, 26, 28, 30, 32] {
+                let mut f = Fields::scratch(compat);
+                openvpn_udp(&payload[..length], length, &mut f);
+                assert_eq!(f.chain(), &["openvpn", "_ws.malformed"]);
+                assert!(f.fieldless_protocol("_ws.malformed"));
+                assert!(!f.fieldless_protocol("_ws.short"));
+            }
+            // A complete alternate-prefix HMAC ends at 29 bytes and is not malformed.
+            let complete_hmac = payload;
+            let mut f = Fields::scratch(compat);
+            openvpn_udp(&complete_hmac[..29], 29, &mut f);
+            assert_eq!(f.chain(), &["openvpn"]);
+
+            let mut plain = payload;
+            plain[12] = 0;
+            let mut f = Fields::scratch(compat);
+            openvpn_udp(&plain[..14], 14, &mut f);
+            assert_eq!(f.chain(), &["openvpn", "_ws.malformed"]);
+
+            plain[9] = 1;
+            for (bytes, length) in [
+                (&plain[..14], 14),
+                (&payload[..33], 33),
+                (&payload[..36], 36),
+                (&payload[..37], 37),
+            ] {
+                let mut f = Fields::scratch(compat);
+                openvpn_udp(bytes, length, &mut f);
+                assert_eq!(f.chain(), &["openvpn"]);
+            }
+
+            let mut f = Fields::scratch(compat);
+            openvpn_udp(&payload[..14], 37, &mut f);
+            assert_eq!(f.chain(), &["openvpn"]);
+        }
+
+        let mut f = Fields::scratch(Compat::V42);
+        openvpn_udp(&payload[..14], 14, &mut f);
+        assert_eq!(f.chain(), &["openvpn"]);
+
+        let mut f = Fields::scratch(Compat::V46);
+        f.16 = Some(14);
+        openvpn_udp(&payload[..14], 14, &mut f);
+        assert_eq!(f.chain(), &["openvpn"]);
+
+        payload[0] = 0x83;
+        let mut f = Fields::scratch(Compat::V46);
+        openvpn_udp(&payload[..14], 14, &mut f);
+        assert_eq!(f.chain(), &["openvpn"]);
+    }
+
+    #[test]
+    fn measured_snapshot_read_order() {
+        let mut payload = control();
+        for compat in [Compat::V46Early, Compat::V46] {
+            for count in [10, 60, 255] {
+                payload[37] = count;
+                for (captured, reported, exception) in [
+                    (14, 76, "_ws.short"),
+                    (38, 76, "_ws.short"),
+                    (46, 76, "_ws.short"),
+                    (74, 76, "_ws.malformed"),
+                    (74, 78, "_ws.short"),
+                ] {
+                    let mut f = Fields::scratch(compat);
+                    openvpn_udp(&payload[..captured], reported, &mut f);
+                    assert_eq!(f.chain(), &["openvpn", exception]);
+                    assert!(f.fieldless_protocol(exception));
+                }
+            }
+            payload[37] = 7;
+            let mut f = Fields::scratch(compat);
+            openvpn_udp(&payload[..74], 76, &mut f);
+            assert_eq!(f.chain(), &["openvpn", "_ws.short"]);
+
+            // The same capture cut in the complementary plain layout.
+            let mut plain = payload;
+            plain[12] = 0;
+            plain[9] = 128;
+            let mut f = Fields::scratch(compat);
+            openvpn_udp(&plain[..43], 83, &mut f);
+            assert_eq!(f.chain(), &["openvpn", "_ws.short"]);
+        }
+
+        let mut f = Fields::scratch(Compat::V42);
+        openvpn_udp(&payload[..43], 83, &mut f);
+        assert_eq!(f.chain(), &["openvpn"]);
+
+        let mut f = Fields::scratch(Compat::V46);
+        f.16 = Some(83);
+        openvpn_udp(&payload[..43], 83, &mut f);
+        assert_eq!(f.chain(), &["openvpn"]);
+
+        payload[0] = 0x83;
+        let mut f = Fields::scratch(Compat::V46);
+        openvpn_udp(&payload[..43], 83, &mut f);
+        assert_eq!(f.chain(), &["openvpn"]);
+    }
+
+    #[test]
+    fn unmeasured_layouts_keep_the_previous_boundary() {
+        let payload = control();
+        for (offset, value) in [(0, 0x83), (9, 0), (10, 0), (12, 0)] {
+            let mut changed = payload;
+            changed[offset] = value;
+            let mut f = Fields::default();
+            openvpn_udp(&changed[..43], 43, &mut f);
+            assert_eq!(f.chain(), &["openvpn"]);
+        }
+        for (captured, reported) in [(37, 37), (14, 37)] {
+            let mut f = Fields::default();
+            openvpn_udp(&payload[..captured], reported, &mut f);
+            assert_eq!(f.chain(), &["openvpn"]);
+        }
+        let mut f = Fields::scratch(Compat::V46);
+        f.16 = Some(43);
+        openvpn_udp(&payload[..43], 43, &mut f);
+        assert_eq!(f.chain(), &["openvpn"]);
+
+        let mut f = Fields::scratch(Compat::V42);
+        openvpn_udp(&payload[..43], 43, &mut f);
+        assert_eq!(f.chain(), &["openvpn"]);
     }
 }

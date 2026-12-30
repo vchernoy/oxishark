@@ -1,11 +1,11 @@
 #!/bin/sh
-# Install the oxishark and oxiwatch command-line programs from a GitHub release.
+# Install the oxishark, oxiwatch and oxishark-mcp command-line programs from a GitHub release.
 #
 #   curl -fsSL https://github.com/vchernoy/oxishark/releases/latest/download/install.sh | sh
 #
 # Detects the OS (Linux or macOS) and CPU (x86_64 or arm64), downloads the matching archive and
-# SHA256SUMS from the release, checks the SHA-256 and installs `oxishark` and `oxiwatch` into
-# ~/.local/bin. Releases up to 0.0.2 hold only `oxishark`; then only that one is installed.
+# SHA256SUMS from the release, checks the SHA-256 and installs the programs it holds into
+# ~/.local/bin (older releases lack oxiwatch and/or oxishark-mcp).
 # No root access is needed. Settings, all optional:
 #
 #   OXISHARK_VERSION        release to install, for example 0.1.0 (default: the latest release)
@@ -80,9 +80,18 @@ actual=$(sha256 "$tmp/$archive")
 mkdir -p "$tmp/unpacked"
 tar -xzf "$tmp/$archive" -C "$tmp/unpacked"
 [ -f "$tmp/unpacked/oxishark" ] || die "$archive holds no oxishark executable"
-# Releases up to 0.0.2 were published without oxiwatch.
+# Older releases omit oxiwatch (<= 0.0.2) and/or oxishark-mcp (<= 0.2.0).
 programs=oxishark
-[ ! -f "$tmp/unpacked/oxiwatch" ] || programs="oxishark oxiwatch"
+has_watch=0
+has_mcp=0
+if [ -f "$tmp/unpacked/oxiwatch" ]; then
+  programs="$programs oxiwatch"
+  has_watch=1
+fi
+if [ -f "$tmp/unpacked/oxishark-mcp" ]; then
+  programs="$programs oxishark-mcp"
+  has_mcp=1
+fi
 mkdir -p "$dir"
 # Write next to the target, then rename, so a running copy is never half-overwritten.
 for program in $programs; do
@@ -94,9 +103,13 @@ for program in $programs; do
   version=$("$dir/$program" --version) || die "$dir/$program does not run"
   say "installed $version to $dir/$program"
 done
-if [ "$programs" = oxishark ]; then
+if [ "$has_watch" = 0 ]; then
   say "this release has no oxiwatch (releases after 0.0.2 do)"
   [ ! -e "$dir/oxiwatch" ] || say "the oxiwatch already in $dir was left unchanged"
+fi
+if [ "$has_mcp" = 0 ]; then
+  say "this release has no oxishark-mcp"
+  [ ! -e "$dir/oxishark-mcp" ] || say "the oxishark-mcp already in $dir was left unchanged"
 fi
 case ":$PATH:" in
   *":$dir:"*) ;;

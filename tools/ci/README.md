@@ -1,0 +1,110 @@
+# CI runner lanes for Dependabot pull requests
+
+All runner jobs reachable in a Dependabot pull request share four repository-wide
+job concurrency groups, `dependabot-runner-0` through `dependabot-runner-3`.
+At most one runner job can execute in each lane. The workflows currently covered
+are CI, Zeek comparison, CLI packages, Release dry-run and Compressed capture
+benchmark. Matrices assign lanes explicitly without changing their targets,
+runner platforms or check names. The PR author, not the user who reruns its
+checks, determines whether to use a lane.
+
+Each lane uses GitHub's documented `queue: max`: a new job does not replace an
+older waiting job, and up to 100 pending jobs can wait in each lane. Jobs beyond
+this limit are canceled by GitHub. GitHub's ordering is by time waiting, not a
+guarantee of exact dispatch order or security-fix priority. Inspect any canceled
+or stalled check and rerun only as appropriate. The existing workflow-level
+concurrency groups still supersede obsolete commits of the *same* PR. These
+groups never use the runner lane names.
+
+For jobs using these lane declarations, other PRs, main pushes, schedules,
+manual and official release runs have unique job concurrency keys (workflow, job ID, run ID, attempt, and matrix index when
+applicable). No check is skipped just because Dependabot authored the PR.
+Release PRs run the same dry-run jobs as before and cannot publish. Official
+release exact-commit CI requirements are unchanged.
+
+The cap is for jobs from the five repository workflows, not for GitHub's
+internally managed Dependabot update jobs, other repositories, or previously
+started workflows using an older configuration. It does not reserve account-wide
+runner capacity. Security-related PRs remain subject to all checks and the same
+four lanes; review security updates promptly rather than bypass the lanes.
+
+Run the inventory regression test locally:
+
+```sh
+python3 -m pip install -r tools/ci/requirements.txt
+python3 -m unittest discover -s tools/ci -p test_dependabot_lanes.py
+```
+
+The normal developer dependency setup (`pip install -r tools/requirements.txt`)
+includes this requirement, and `make ci` runs the check via `make ci-checks`.
+The check also runs in the existing CI change-detection job and inventories all
+PR-triggered workflows. Whenever a runner job or matrix variant is added,
+assign it to a lane and update the expected inventory deliberately. If the
+Release planner changes, reassess the release-only exclusions. The current
+38 possible jobs per PR map to lanes as 10, 9, 10, and 9; six PRs touching all five
+workflows yield at most 60 jobs in any lane even before accounting for dependencies.
+
+After rollout, use the Actions job list to verify that multiple Dependabot PRs
+run at most four covered jobs concurrently, queued checks eventually finish on
+their current commits, and normal PR checks stay parallel. Check overflow and
+security update waiting times before increasing concurrency.
+
+References:
+- [GitHub workflow/job concurrency](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency)
+- [GitHub Actions limits](https://docs.github.com/en/actions/reference/limits)
+- [GitHub Actions strategy context](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#strategy-context)
+
+## Automatic main CI supersession
+
+The CI workflow groups first-attempt pushes to main by its branch ref,
+`ci-refs/heads/main`. A later admitted run replaces a pending older run and
+cancels a running one. Every main push is still configured to run every test
+group; a canceled commit is not green. GitHub does not guarantee dispatch order, so verify that the
+current main SHA's CI is green, rather than assuming the last surviving run is
+for the latest commit.
+
+PR runs still share their own PR-ref group, including PR reruns. A deliberate
+rerun of a push to main instead uses `ci-<commit SHA>`, as main CI did before:
+it may run alongside automatic main CI and does not cancel it. Rerun all jobs
+on the exact original push run only when needed (for example, to recover
+an official release's standalone artifact). See [Releasing](../../docs/releasing.md).
+Pages, Release and Zeek comparison use separate, unchanged workflow groups.
+Non-main branch pushes do not trigger CI; a pull request does.
+
+
+## Browser CI lanes (#1201)
+
+The `wasm` job builds the site once and, for browser-enabled runs, the native
+release binaries once. It records the exact merge checkout, tree, run ID,
+producer attempt, Cargo.lock hash, Rust and wasm-bindgen versions, Node version,
+platform/libc and build flags. A compressed artifact preserves executable modes
+and carries the individual file manifest. Download only its upload ID from this
+workflow, verify the archive digest and manifest, and restore only the expected
+web tree and binaries. A failed-only rerun may reuse a successful producer from
+the same workflow run with its original attempt recorded in the job outputs;
+missing, expired, wrong-SHA or incompatible artifacts fail the check. Rerun all
+jobs if the intermediate artifact has expired. No cross-run cache supplies the
+executables. The exact local checkout and all per-file hashes must match before
+tests run. The browser lanes use the same Playwright version resolved once in
+preparation.
+
+Node, Chromium and WebKit run the original 26 Node commands, each once.
+The WebKit lane installs both engines because its existing `bytes.mjs` invocation
+and imported `checkLayouts()` helper each launch both browsers. Chromium installs
+only Chromium; Node requires neither engine. The original serial job already
+had both engines available when it reached the cross-browser checks. The
+`wasm-check` job retains the original required check name and explicitly
+requires each expected child to succeed; disabled lanes must be skipped and a
+failed detector or missing result fails. Site-only changes build and verify the
+standalone, while browser-disabled changes do not build native release binaries.
+The final original `oxishark-standalone` (checksum included) and `web` artifacts
+keep their names/layout: the latter joins the verified built tree with Chromium's
+screenshots. Stable artifact names are replaced only within the same exact-run
+rerun. Intermediate artifacts expire after three days. Release continues to
+locate the standalone in a successful push-to-main CI for its exact commit.
+
+The TShark oracle is unchanged. This is a coverage-preserving structural Phase 1
+change, not a measured performance result. Compare actual successful hosted
+runs, including setup, downloads, queue time and total runner minutes, before
+claiming a speedup or starting Phase 2. The four Dependabot concurrency groups
+remain repository-wide, including the new jobs; no new runner class or quota.

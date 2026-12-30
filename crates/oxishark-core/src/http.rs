@@ -2,6 +2,7 @@
 //! `tcp.desegment_tcp_streams` off): request line, status code, `Host` and `Content-Length`.
 
 use crate::dissect::{Compat, Fields, bool_text};
+use crate::info::body::{Kind, Packed, Start};
 use std::num::NonZeroU32;
 
 /// The start of every HTTP/2 connection, sent in the clear (RFC 9113, section 3.4).
@@ -103,6 +104,12 @@ pub(crate) struct Switch {
     /// `Content-Encoding` keeps the dissector of the body from seeing the bytes as they are.
     media: (u32, u32),
     coded: bool,
+    /// It is packed with gzip.
+    gzip: bool,
+    /// For the packet list: where the body starts of a message that goes on behind the data (0: none
+    /// does), and whether it is in chunks.
+    open_body: u32,
+    chunked: bool,
     /// The conversation goes to the protocol of a `101`: what is behind it in the data is not read.
     pub(crate) left: bool,
     /// Whether the body of the message read last, at this offset, starts an HTTP/2 connection
@@ -125,6 +132,8 @@ pub(crate) struct Switch {
     pub(crate) lost: bool,
     /// The messages read.
     pub(crate) read: Read,
+    /// The start line to come is one among the headers of the message, not its first.
+    pub(crate) within: bool,
     /// Only when reassembling a chunked body: what is shown ends at a line with no colon, so
     /// nothing after the body is read.
     pub(crate) last: bool,
@@ -145,12 +154,17 @@ enum Media {
 /// preface as a body of each type tshark lists (`-G decodes`), on 4.2.2, 4.4.7 and 4.6.4.
 const TAKEN: &[u8] = include_bytes!("media_types.txt");
 
+/// The type in a `Content-Type` header, without what follows it.
+fn media_name(value: &[u8]) -> &[u8] {
+    let value = value.trim_ascii();
+    let end = value.iter().position(|b| matches!(b, b';' | b' ' | b'\t'));
+    value.get(..end.unwrap_or(value.len())).unwrap_or(value)
+}
+
 impl Media {
     /// (observed: the type ends at a semicolon or a space, not at a comma)
     fn of(value: &[u8], compat: Compat) -> Self {
-        let value = value.trim_ascii();
-        let end = value.iter().position(|b| matches!(b, b';' | b' ' | b'\t'));
-        let name = value.get(..end.unwrap_or(value.len())).unwrap_or(value);
+        let name = media_name(value);
         let is = |names: &[&str]| {
             names
                 .iter()
@@ -373,12 +387,44 @@ impl Switch {
         (preface, at)
     }
 
+    /// What the headers of the message read last, whose data was `d`, say of its body.
+    fn body_kind(&self, d: &[u8]) -> Kind {
+        let (at, len) = self.media;
+        let value = d.get(at as usize..).and_then(|v| v.get(..len as usize));
+        let name = value.map(|v| String::from_utf8_lossy(media_name(v)).to_ascii_lowercase());
+        Kind {
+            name: name.filter(|_| at > 0),
+            chunked: self.chunked,
+            packed: match (self.coded, self.gzip) {
+                (false, _) => Packed::No,
+                (_, true) => Packed::Gzip,
+                (_, false) => Packed::Other,
+            },
+        }
+    }
+
+    /// The start of a body that goes on behind the data `d`; the message starts at `start` in it.
+    pub(crate) fn body_start(&self, d: &[u8], start: usize) -> Option<Box<Start>> {
+        let at = self.open_body as usize;
+        let bytes = d.get(at..).unwrap_or_default();
+        (at > 0).then(|| {
+            Box::new(Start::new(
+                self.body_kind(d),
+                at.saturating_sub(start),
+                bytes,
+            ))
+        })
+    }
+
     /// A message begins: forgets what the headers of the last one said.
     fn no_headers_yet(&mut self) {
         self.upgrade = false;
         self.ctype = 0;
         self.media = (0, 0);
         self.coded = false;
+        self.gzip = false;
+        self.open_body = 0;
+        self.chunked = false;
         self.preface = (Preface::No, 0);
     }
 }
@@ -531,53 +577,29 @@ const METHODS: &[&str] = &[
     "CCM_POST",
 ];
 
-/// A value as tshark shows an ASCII string: cut at a NUL, the C escapes for `\a \b \t \n \v \f \r`
-/// (other control characters stay as they are), bytes above 0x7f become U+FFFD.
+/// Sets a field to the text of an ASCII string.
 pub(crate) fn ascii(f: &mut Fields, name: &'static str, b: &[u8]) {
     f.7.found = true;
-    if !f.wants(name) {
-        return;
-    }
-    let (out, raw) = shown(b);
-    if let Some(raw) = raw {
-        f.6.push((name, f.get_all(name).count(), raw));
-    }
-    f.set(name, out);
+    f.set_text(name, || plain(b));
 }
 
-/// The text of a field value as it is shown, and the characters as they were when a control
-/// character was written as an escape.
-fn shown(b: &[u8]) -> (String, Option<String>) {
-    let mut escaped = false;
-    let mut out = String::new();
-    for &c in b.iter().take_while(|&&c| c != 0) {
-        escaped |= (7..=13).contains(&c);
-        match c {
-            0x07 => out.push_str("\\a"),
-            0x08 => out.push_str("\\b"),
-            b'\t' => out.push_str("\\t"),
-            b'\n' => out.push_str("\\n"),
-            0x0b => out.push_str("\\v"),
-            0x0c => out.push_str("\\f"),
-            b'\r' => out.push_str("\\r"),
-            0x80.. => out.push('\u{fffd}'),
-            _ => out.push(char::from(c)),
-        }
-    }
-    let raw = escaped.then(|| {
-        b.iter()
-            .copied()
-            .take_while(|&c| c != 0)
-            .map(|c| {
+/// The text of an ASCII string: up to a NUL, with U+FFFD for each byte above 0x7f. Control
+/// characters stay as they are: what writes the value escapes them, as each release does.
+fn plain(b: &[u8]) -> String {
+    let b = b.split(|&c| c == 0).next().unwrap_or_default();
+    match std::str::from_utf8(b) {
+        Ok(text) if text.is_ascii() => text.to_owned(),
+        _ => b
+            .iter()
+            .map(|&c| {
                 if c.is_ascii() {
                     char::from(c)
                 } else {
                     char::REPLACEMENT_CHARACTER
                 }
             })
-            .collect()
-    });
-    (out, raw)
+            .collect(),
+    }
 }
 
 /// A message the dissector read in a frame, in the order of the frame, for the conversation's
@@ -585,13 +607,9 @@ fn shown(b: &[u8]) -> (String, Option<String>) {
 /// response (observed on 4.4.19, 4.6.4 and 4.6.10; 4.0 and 4.2 do not).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Msg {
-    /// A request line, with the URI as the field shows it (and the characters of an escape).
+    /// A request line, with the URI as the field has it.
     /// `tracked`: a response can answer it (`NOTIFY` and its kin are not).
-    Request {
-        uri: String,
-        raw: Option<String>,
-        tracked: bool,
-    },
+    Request { uri: String, tracked: bool },
     /// A status line. `shown`: its header section was read to the end, the only response that
     /// takes a request. `interim`: a 1xx code, which leaves the request for the next response.
     /// `at`: where the URI goes among the fields (the end of the message's).
@@ -600,6 +618,22 @@ pub(crate) enum Msg {
         shown: bool,
         at: usize,
     },
+}
+
+impl Msg {
+    /// Heap bytes the strings of the message own (their capacities).
+    fn owned(&self) -> usize {
+        match self {
+            Self::Request { uri, .. } => uri.capacity(),
+            Self::Response { .. } => 0,
+        }
+    }
+}
+
+/// Memory a list of messages takes, for the table's accounting: the vector's capacity and what
+/// the messages own (a `Response` owns nothing on the heap, by design).
+pub(crate) fn msgs_size(msgs: &Vec<Msg>) -> usize {
+    msgs.capacity() * size_of::<Msg>() + msgs.iter().map(Msg::owned).sum::<usize>()
 }
 
 /// Sets `http.request` or `http.response` once the headers are whole, and notes a status line.
@@ -680,10 +714,8 @@ fn request_line(l: &[u8], truncated: bool, f: &mut Fields) -> bool {
     let uri = parts.next().unwrap_or(&[]);
     ascii(f, "http.request.uri", uri);
     if f.tracks_uris() {
-        let (uri, raw) = shown(uri);
         f.5.http.push(Msg::Request {
-            uri,
-            raw,
+            uri: plain(uri),
             tracked: !untracked(l),
         });
     }
@@ -946,6 +978,14 @@ impl OpenLine {
     }
 }
 
+/// Whether `d` starts with a status line that carries no body (1xx, 204, 304, or a reply to HEAD
+/// or CONNECT), so reassembly does not wait for a body even if a later start line asks for chunks.
+pub(crate) fn starts_no_body(d: &[u8], reply: Reply) -> bool {
+    line(d, 0)
+        .and_then(|(first, _)| status_code(first))
+        .is_some_and(|code| reply.no_body(code) || code.is_some_and(no_body))
+}
+
 /// What the reassembly waits for in the message whose first line is at `start`, and where its
 /// body starts. Observed on 4.2.2 (#853, #88): only the first line says what kind of message it
 /// is; every line up to the blank one is a header line, so a line with no colon or a second start
@@ -989,9 +1029,10 @@ fn headers(
     mut pos: usize,
     mut first: Option<&[u8]>,
     desegment: bool,
+    carry: Carry,
     f: &mut Fields,
 ) -> (Option<u64>, Coding, End) {
-    let (mut length, mut coding) = (None, Coding::Unsaid);
+    let (mut length, mut coding) = carry;
     let mut awaited = Awaited::default();
     loop {
         let start = pos;
@@ -1039,6 +1080,10 @@ fn headers(
             .take_while(|&&c| c == b' ' || c == b'\t')
             .count();
         let value = value.get(lead..).unwrap_or(&[]);
+        if let Some(field) = text_field(name) {
+            f.7.found = true;
+            f.set_text(field, || plain(value));
+        }
         if name.eq_ignore_ascii_case(b"host") {
             ascii(f, "http.host", value);
         } else if name.eq_ignore_ascii_case(b"content-length") {
@@ -1053,6 +1098,7 @@ fn headers(
             length = parsed; // a bad value cancels an earlier good one
         } else if name.eq_ignore_ascii_case(b"content-encoding") {
             f.7.coded = !value.trim_ascii().eq_ignore_ascii_case(b"identity");
+            f.7.gzip = value.trim_ascii().eq_ignore_ascii_case(b"gzip");
         } else if name.eq_ignore_ascii_case(b"content-type") {
             let at = (value.as_ptr() as usize).wrapping_sub(d.as_ptr() as usize);
             f.7.media = (at as u32, value.len() as u32);
@@ -1064,6 +1110,9 @@ fn headers(
             } else {
                 2
             };
+        } else if is_sign_in(name, value) {
+            // Not followed: the token has a dissector that adds to the line.
+            f.note_line("(http.odd)", String::new);
         } else if name.eq_ignore_ascii_case(b"upgrade") {
             f.7.upgrade = !value.is_empty();
         } else if name.eq_ignore_ascii_case(b"transfer-encoding") {
@@ -1076,6 +1125,38 @@ fn headers(
             }
         }
     }
+}
+
+/// The field that shows the value of a header as [`plain`] text.
+fn text_field(name: &[u8]) -> Option<&'static str> {
+    const FIELDS: [(&[u8], &str); 7] = [
+        (b"user-agent", "http.user_agent"),
+        (b"content-type", "http.content_type"),
+        (b"server", "http.server"),
+        (b"referer", "http.referer"),
+        (b"cookie", "http.cookie"),
+        (b"set-cookie", "http.set_cookie"),
+        (b"location", "http.location"),
+    ];
+    let field = FIELDS.iter().find(|(n, _)| name.eq_ignore_ascii_case(n));
+    field.map(|&(_, field)| field)
+}
+
+/// Whether the header carries a token of NTLM or Kerberos.
+fn is_sign_in(name: &[u8], value: &[u8]) -> bool {
+    let starts = |word: &[u8]| {
+        value
+            .get(..word.len())
+            .is_some_and(|v| v.eq_ignore_ascii_case(word))
+    };
+    let names: [&[u8]; 4] = [
+        b"authorization",
+        b"proxy-authorization",
+        b"www-authenticate",
+        b"proxy-authenticate",
+    ];
+    names.iter().any(|n| name.eq_ignore_ascii_case(n))
+        && (starts(b"NTLM") || starts(b"Negotiate") || starts(b"Kerberos"))
 }
 
 /// What the reassembly makes of the chunks that are there.
@@ -1310,12 +1391,23 @@ pub(crate) fn dechunk(d: &[u8]) -> Vec<u8> {
     out
 }
 
+/// Whether the chunks end at the first one, if its line is there.
+pub(crate) fn first_chunk_is_empty(d: &[u8]) -> Option<bool> {
+    let (text, _) = line(d, 0).filter(|(text, _)| !text.is_empty())?;
+    Some(size_line(text).size == Some(0))
+}
+
+/// The content length and the transfer coding read so far in a header section.
+type Carry = (Option<u64>, Coding);
+
 /// What one step over a message found.
 enum Step {
     /// Not an HTTP message: the rest is payload.
     NotMessage,
-    /// A message start was found at the offset (a request or status line cut the headers short).
-    Next(usize),
+    /// A message start was found at the offset (a request or status line cut the headers short),
+    /// with the length and the coding the headers in front of it said: the last message of the
+    /// header section has them (observed, #1035).
+    Next(usize, Carry),
     /// Only when reassembling: see [`End::Odd`].
     Odd,
     /// The data ends before the message does and the rest is not a known length.
@@ -1342,10 +1434,12 @@ pub(crate) enum Need {
 }
 
 /// One message starting at `pos`: its fields go to `f`.
+#[allow(clippy::too_many_lines)]
 fn message(
     d: &[u8],
     pos: usize,
     (cut, desegment, reply): (bool, bool, Reply),
+    carry: Carry,
     f: &mut Fields,
 ) -> Step {
     let Some((first, after_first)) = line(d, pos) else {
@@ -1403,13 +1497,18 @@ fn message(
         return Step::NotMessage;
     }
     f.proto("http");
+    if (kind_request || kind_response) && !std::mem::take(&mut f.7.within) {
+        f.note_line("(http.line)", || {
+            String::from_utf8_lossy(first).into_owned()
+        });
+    }
     let (length, coding, end) = if kind_request || kind_response {
-        headers(d, after_first, None, desegment, f)
+        headers(d, after_first, None, desegment, carry, f)
     } else if desegment {
         // Header lines with no request or status line before them are not waited for.
         return Step::Odd;
     } else {
-        headers(d, after_first, Some(first), desegment, f)
+        headers(d, after_first, Some(first), desegment, carry, f)
     };
     if matches!(end, End::Odd) {
         return Step::Odd;
@@ -1435,10 +1534,12 @@ fn message(
         }
         End::Next(at) => {
             // One header section is one layer, however many start lines it has.
+            f.7.within = true;
+            f.note_line("(http.odd)", String::new);
             if f.11.last() == Some(&"http") {
                 f.11.pop();
             }
-            return Step::Next(at);
+            return Step::Next(at, (length, coding));
         }
         End::Odd => return Step::Odd,
         End::Blank(body) => body,
@@ -1460,7 +1561,48 @@ fn message(
     };
     let step = body_step(d, body, (cut, desegment), (kind, length, coding), f);
     look_into(d, body, (coding, desegment), &step, f);
+    note_body(
+        d,
+        body,
+        (coding, desegment, head_reply || no_body),
+        &step,
+        f,
+    );
     step
+}
+
+/// Notes for the packet list what the body adds, or that it is still to come.
+fn note_body(
+    d: &[u8],
+    body: usize,
+    (coding, desegment, ignored): (Coding, bool, bool),
+    step: &Step,
+    f: &mut Fields,
+) {
+    if !f.has_lines() {
+        return;
+    }
+    let chunked = coding == Coding::Chunked && !ignored;
+    let (end, whole) = match *step {
+        Step::Incomplete(Need::Chunks) => (None, false),
+        Step::Rest { response: true, .. } if desegment => (None, false),
+        Step::Done(end) if desegment && end > d.len() => (None, false),
+        Step::Done(end) => (Some(end.min(d.len())), end <= d.len()),
+        Step::Rest { .. } => (Some(d.len()), true),
+        _ => return,
+    };
+    let Some(end) = end else {
+        f.7.open_body = u32::try_from(body).unwrap_or(0);
+        f.7.chunked = chunked;
+        return;
+    };
+    let raw = d.get(body..end).unwrap_or_default();
+    f.7.chunked = chunked;
+    let kind = f.7.body_kind(d);
+    crate::info::body::add(kind.notes(raw, whole), f);
+    if ignored && !raw.is_empty() {
+        f.note_line("(http.odd)", String::new);
+    }
 }
 
 /// Looks at the body between `body` and the end of the message as the dissector that gets it does:
@@ -1515,6 +1657,9 @@ fn look_into(
         }
         Coding::Other => return,
     };
+    if picture || preface == Preface::Yes {
+        f.note_line("(http.media)", String::new);
+    }
     // (rarely, and with the PNG or the XML all there)
     let throws = throws && matches!(*step, Step::Done(end) if end <= d.len());
     if preface == Preface::No && !throws {
@@ -1647,6 +1792,7 @@ fn skip_blank(d: &[u8], pos: usize) -> usize {
 /// `cut`: the capture ends before the end of the payload (snaplen).
 pub(crate) fn dissect(d: &[u8], single: bool, cut: bool, f: &mut Fields) {
     let mut pos = 0usize;
+    let mut carry: Carry = (None, Coding::Unsaid);
     while pos < d.len() {
         pos = skip_blank(d, pos);
         if d.get(pos..).is_some_and(|r| h2_start(r, f.compat())) {
@@ -1654,15 +1800,19 @@ pub(crate) fn dissect(d: &[u8], single: bool, cut: bool, f: &mut Fields) {
             f.7.read.rest |= pos <= 2; // (as behind a blank line)
             return;
         }
-        match message(d, pos, (cut, false, Reply::Plain), f) {
+        match message(d, pos, (cut, false, Reply::Plain), carry, f) {
             Step::NotMessage => {
                 // (a single captured byte is not looked at)
                 f.7.read.rest = !cut || d.len() > 1;
                 return;
             }
             Step::Rest { .. } | Step::Incomplete(_) | Step::Odd => return,
-            Step::Next(at) => pos = at,
+            Step::Next(at, said) => {
+                pos = at;
+                carry = said;
+            }
             Step::Done(end) => {
+                carry = (None, Coding::Unsaid);
                 if single {
                     return;
                 }
@@ -1705,10 +1855,11 @@ pub(crate) fn extent(d: &[u8], reply: Reply, f: &mut Fields) -> (Extent, usize, 
         f.7.switched = true;
         return (Extent::NotMessage, start, start);
     }
-    let (fields, layers, raw, before) = (f.0.len(), f.11.len(), f.6.len(), f.7);
+    let (fields, layers, before) = (f.0.len(), f.11.len(), f.7);
     let msgs = f.5.http.len();
-    let extent = match message(d, start, (false, true, reply), f) {
-        Step::NotMessage | Step::Next(_) => Extent::NotMessage,
+    let none: Carry = (None, Coding::Unsaid);
+    let extent = match message(d, start, (false, true, reply), none, f) {
+        Step::NotMessage | Step::Next(..) => Extent::NotMessage,
         Step::Incomplete(need) => Extent::More(need),
         Step::Done(end) if end > d.len() => Extent::More(Need::Bytes(end - start)),
         Step::Done(end) => Extent::Complete(end),
@@ -1723,19 +1874,24 @@ pub(crate) fn extent(d: &[u8], reply: Reply, f: &mut Fields) -> (Extent, usize, 
             // Rare: what is waited for and what is shown differ. Read the lines again, for each.
             f.0.truncate(fields);
             f.11.truncate(layers);
-            f.6.truncate(raw);
             f.5.http.truncate(msgs);
             f.7 = before;
             let need = awaited(d, start, reply);
             if let Some((need @ (Need::OneMore | Need::Nothing), body)) = need {
                 f.7.broken = body > 0;
+                f.note_line("(http.odd)", String::new);
                 return (Extent::More(need), start, start);
             }
+            f.note_line("(http.odd)", String::new);
             f.7.differs = true;
             let mut pos = start;
+            let mut said = none;
             let end = loop {
-                match message(d, pos, (false, false, reply), f) {
-                    Step::Next(at) => pos = at,
+                match message(d, pos, (false, false, reply), said, f) {
+                    Step::Next(at, now) => {
+                        pos = at;
+                        said = now;
+                    }
                     Step::Done(end) => break end.min(d.len()),
                     _ => break d.len(),
                 }

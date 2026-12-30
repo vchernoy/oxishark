@@ -3,15 +3,20 @@
 // `Session.streaming()` (the page's path: chunks in, rows out) with several chunk sizes, including
 // 1 byte, and on every truncation of the small files. Usage: node tools/wasm/check.mjs [dir-or-file ...]
 // Needs: tools/wasm/build.sh and `cargo build --release` (target/release/oxishark).
+import { checkProfileCodec, checkProfileSessions } from "./profile.mjs";
 import { lz4 } from "./lz4.mjs";
 import { gzipSync } from "node:zlib";
 import assert from "node:assert/strict";
 import { inflate, compression } from "../../web/compression.mjs";
 import { spawnSync } from "node:child_process";
+import { checkFieldCatalog } from "./field-catalog.mjs";
 import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import "./log-views.test.mjs";
+// Only deterministic synthetic scoring/CLI tests, never run an actual model.
+import "../agents/evidence.test.mjs";
 
 const root = resolve(fileURLToPath(import.meta.url), "../../..");
 const { initSync, parse_capture, Session, Lz4Stream, filter_fields } = await import(join(root, "web/pkg/oxishark_wasm.js"));
@@ -83,6 +88,8 @@ function checkProblems() {
   console.log(`Problems: ${comparisons} actual WASM/native CLI group comparisons; exact selector frames match`);
 }
 checkProblems();
+checkProfileCodec();
+checkProfileSessions(Session, readFileSync(join(root, "web/examples/nxdomain.pcap")));
 
 // Mixed pcapng precision, including an untimed Simple Packet Block. A restored
 // capture should reproduce the time column without the manifest's digit count.
@@ -200,6 +207,8 @@ for cases in (r.flag_columns(), r.packet_columns()):
 }
 checkPacketMetadata();
 
+if (!args.length) checkFieldCatalog(root, cli, Session, JSON.parse(filter_fields()));
+
 
 // What the page does: chunks in, then the rows back. Returns { tsv, error, warning, frames }.
 function stream(bytes, chunk) {
@@ -268,6 +277,98 @@ function allHits(s, stored) {
   }
   return Array.from(s.scan_take());
 }
+// The reference oracle gates all 256 full holdout rows. Reuse its exact
+// fixture and check the browser's scan path against the native 4.6.4 profile;
+// the default Wasm 4.6 profile shares the measured array boundary.
+function checkOpenVpnCompleteArrays() {
+  const fixture = spawnSync("python3", ["-c",
+    "import sys, openvpn_evidence as o; sys.stdout.buffer.write(o.layout_holdout_capture()[0])"],
+    { cwd: join(root, "tools/oracle") });
+  assert.equal(fixture.status, 0, String(fixture.stderr));
+  const mem = Session.streaming();
+  const sp = Session.spooled();
+  try {
+    for (const session of [mem, sp]) {
+      session.push(fixture.stdout); session.finish();
+      assert.equal(session.frames(), 288);
+    }
+    const stored = Buffer.from(sp.take_spool());
+    // Keep the original frame IDs; later short-wire/snapshot cases are not
+    // part of the measured full-layout production scope.
+    const complete = frames => frames.filter(frame => frame <= 256);
+    for (const [expr, count] of [["_ws.malformed", 88], ["_ws.short", 0]]) {
+      const r = spawnSync(cli, ["-nr-", "-Y", expr, "-Tfields", "-eframe.number"],
+        { input: fixture.stdout, encoding: "utf8", env: { ...process.env, OXISHARK_COMPAT: "4.6.4" } });
+      assert.equal(r.status, 0, `${expr}: ${r.error || r.stderr}`);
+      const expected = complete(r.stdout.split("\n").filter(Boolean).map(Number));
+      assert.equal(expected.length, count, `OpenVPN complete cases: ${expr}`);
+      for (const [session, data, mode] of [[mem, null, "memory"], [sp, stored, "spooled"]]) {
+        assert.ok(JSON.parse(session.set_filter(expr)).ok, `${expr}: ${mode} rejected filter`);
+        for (const indexed of [true, false]) {
+          session.set_summary(indexed);
+          assert.deepEqual(complete(allHits(session, data).map(i => i + 1)), expected,
+            `OpenVPN complete cases: ${expr}, ${mode}, summary=${indexed}`);
+        }
+      }
+    }
+  } finally {
+    mem.free(); sp.free();
+  }
+  console.log("#726 OpenVPN: 256 full holdout rows match the native reference profile in all four Wasm scans");
+}
+checkOpenVpnCompleteArrays();
+
+// Reuse the oracle's independently measured boundary frame IDs, rather than
+// treating native/Wasm agreement alone as sufficient.
+function checkOpenVpnMeasuredBoundaries(snapshot) {
+  const label = snapshot ? "snapshots" : "short complete";
+  const fixture = snapshot ? "snapshot_cases" : "short_complete_cases";
+  const shortFrames = snapshot ? "sorted(scope - mal)" : "[]";
+  const fixtures = spawnSync("python3", ["-c", [
+    "import base64, json, openvpn_evidence as o",
+    `print(json.dumps([(name, base64.b64encode(data).decode(), count, sorted(scope), sorted(mal), ${shortFrames})`,
+    `                  for name, data, count, scope, mal in o.${fixture}()]))`,
+  ].join("\n")], { cwd: join(root, "tools/oracle"), encoding: "utf8" });
+  assert.equal(fixtures.status, 0, String(fixtures.stderr));
+  let total = 0;
+  for (const [name, encoded, count, scope, malformed, short] of JSON.parse(fixtures.stdout)) {
+    const bytes = Buffer.from(encoded, "base64");
+    const selected = new Set(scope);
+    const scoped = frames => frames.filter(frame => selected.has(frame));
+    total += scope.length;
+    const mem = Session.streaming();
+    const sp = Session.spooled();
+    try {
+      for (const session of [mem, sp]) {
+        session.push(bytes); session.finish();
+        assert.equal(session.frames(), count);
+      }
+      const stored = Buffer.from(sp.take_spool());
+      for (const [expr, expected] of [["_ws.malformed", malformed], ["_ws.short", short]]) {
+        const r = spawnSync(cli, ["-nr-", "-Y", expr, "-Tfields", "-eframe.number"],
+          { input: bytes, encoding: "utf8", env: { ...process.env, OXISHARK_COMPAT: "4.6.4" } });
+        assert.equal(r.status, 0, `${expr}: ${r.error || r.stderr}`);
+        assert.deepEqual(scoped(r.stdout.split("\n").filter(Boolean).map(Number)), expected,
+          `OpenVPN ${label}: ${name}, ${expr}, native`);
+        for (const [session, data, mode] of [[mem, null, "memory"], [sp, stored, "spooled"]]) {
+          assert.ok(JSON.parse(session.set_filter(expr)).ok, `${expr}: ${mode} rejected filter`);
+          for (const indexed of [true, false]) {
+            session.set_summary(indexed);
+            assert.deepEqual(scoped(allHits(session, data).map(i => i + 1)), expected,
+              `OpenVPN ${label}: ${name}, ${expr}, ${mode}, summary=${indexed}`);
+          }
+        }
+      }
+    } finally {
+      mem.free(); sp.free();
+    }
+  }
+  assert.equal(total, snapshot ? 92 : 48);
+  console.log(`#726 OpenVPN: ${total} measured ${label} rows match the reference in native and all four Wasm scans`);
+}
+checkOpenVpnMeasuredBoundaries(true);
+checkOpenVpnMeasuredBoundaries(false);
+
 // #726: compare complete capture-local selections, including the spooled scan used by
 // the browser. An unsupported filter or a failed CLI run must not count as agreement.
 const exceptionFiles = new Set([

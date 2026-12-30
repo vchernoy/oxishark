@@ -60,6 +60,11 @@ jobs:
   version:
     name: Read the version
     runs-on: ubuntu-24.04
+    concurrency:
+      group: >-
+        ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' &&
+        'dependabot-runner-3' || format('unlimited-release-version-{0}-{1}', github.run_id, github.run_attempt) }}
+      queue: max
     outputs:
       version: ${{ steps.version.outputs.version }}
       tag: ${{ steps.version.outputs.tag }}
@@ -86,6 +91,11 @@ jobs:
     needs: version
     if: needs.version.outputs.build == 'true'
     runs-on: ${{ matrix.os }}
+    concurrency:
+      group: >-
+        ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' &&
+        format('dependabot-runner-{0}', matrix.dependabot_lane) || format('unlimited-release-build-{0}-{1}-{2}', github.run_id, github.run_attempt, strategy.job-index) }}
+      queue: max
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -93,12 +103,12 @@ jobs:
         include:
           # Each target builds on a runner of its own CPU, so the packaged binary is smoke-tested
           # natively. macOS Intel is cross-built on Apple Silicon and runs there under Rosetta 2.
-          - { target: x86_64-unknown-linux-musl, os: ubuntu-24.04 }
-          - { target: aarch64-unknown-linux-musl, os: ubuntu-24.04-arm }
-          - { target: aarch64-apple-darwin, os: macos-15 }
-          - { target: x86_64-apple-darwin, os: macos-15 }
-          - { target: x86_64-pc-windows-msvc, os: windows-2022 }
-          - { target: aarch64-pc-windows-msvc, os: windows-11-arm }
+          - { target: x86_64-unknown-linux-musl, os: ubuntu-24.04, dependabot_lane: 0 }
+          - { target: aarch64-unknown-linux-musl, os: ubuntu-24.04-arm, dependabot_lane: 1 }
+          - { target: aarch64-apple-darwin, os: macos-15, dependabot_lane: 2 }
+          - { target: x86_64-apple-darwin, os: macos-15, dependabot_lane: 3 }
+          - { target: x86_64-pc-windows-msvc, os: windows-2022, dependabot_lane: 0 }
+          - { target: aarch64-pc-windows-msvc, os: windows-11-arm, dependabot_lane: 1 }
     steps:
       - uses: actions/checkout@v4
         with:
@@ -106,7 +116,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - name: Install the musl C toolchain (bundled libzstd is C)
@@ -124,7 +134,7 @@ jobs:
           if [ "$RUNNER_OS" = Linux ]; then
             export "CC_$(echo "$TARGET" | tr '-' '_')=musl-gcc"
           fi
-          cargo build --locked --release -p oxishark -p oxiwatch --target "$TARGET"
+          cargo build --locked --release -p oxishark -p oxiwatch -p oxishark-mcp --target "$TARGET"
       - name: Package and smoke-test
         shell: bash
         env:
@@ -144,6 +154,11 @@ jobs:
     name: Assemble release assets
     needs: [version, build]
     runs-on: ubuntu-24.04
+    concurrency:
+      group: >-
+        ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' &&
+        'dependabot-runner-2' || format('unlimited-release-assemble-{0}-{1}', github.run_id, github.run_attempt) }}
+      queue: max
     steps:
       - uses: actions/checkout@v4
         with:
@@ -153,6 +168,18 @@ jobs:
           pattern: dist-*
           path: dist
           merge-multiple: true
+      - name: Test the offline HTML checksum guard without publishing
+        run: |
+          mkdir sample
+          printf '<html>sample</html>' > sample/oxishark.html
+          (cd sample && sha256sum oxishark.html > oxishark.html.sha256)
+          bash tools/release/check-standalone.sh sample
+          cp sample/oxishark.html sample/other
+          (cd sample && sha256sum other > oxishark.html.sha256)
+          if bash tools/release/check-standalone.sh sample; then echo "Accepted wrong filename"; exit 1; fi
+          (cd sample && sha256sum oxishark.html > oxishark.html.sha256)
+          echo changed >> sample/oxishark.html
+          if bash tools/release/check-standalone.sh sample; then echo "Accepted changed HTML"; exit 1; fi
       - name: SHA256SUMS, install scripts and the Homebrew formula
         env:
           TAG: ${{ needs.version.outputs.tag }}
@@ -179,13 +206,23 @@ jobs:
     name: Installer test (${{ matrix.os }})
     needs: [version, assemble]
     runs-on: ${{ matrix.os }}
+    concurrency:
+      group: >-
+        ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' &&
+        format('dependabot-runner-{0}', matrix.dependabot_lane) || format('unlimited-release-installers-{0}-{1}-{2}', github.run_id, github.run_attempt, strategy.job-index) }}
+      queue: max
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, windows-2022, windows-11-arm]
+        include:
+          - { os: ubuntu-24.04, dependabot_lane: 2 }
+          - { os: ubuntu-24.04-arm, dependabot_lane: 3 }
+          - { os: macos-15, dependabot_lane: 0 }
+          - { os: windows-2022, dependabot_lane: 1 }
+          - { os: windows-11-arm, dependabot_lane: 2 }
     steps:
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - uses: actions/download-artifact@v8
@@ -207,6 +244,7 @@ jobs:
           OXISHARK_INSTALL_DIR="$RUNNER_TEMP/bin" sh assets/install.sh
           test "$("$RUNNER_TEMP/bin/oxishark" --version)" = "oxishark $VERSION (${SHA:0:12})"
           test "$("$RUNNER_TEMP/bin/oxiwatch" --version)" = "oxiwatch $VERSION (${SHA:0:12})"
+          test "$("$RUNNER_TEMP/bin/oxishark-mcp" --version)" = "oxishark-mcp $VERSION (${SHA:0:12})"
           # A corrupted SHA256SUMS must stop the installer before anything is written.
           mkdir bad
           # (Replace each whole hash: changing one digit can leave it unchanged.)
@@ -219,11 +257,13 @@ jobs:
           fi
           test ! -e "$RUNNER_TEMP/bad-bin/oxishark"
           test ! -e "$RUNNER_TEMP/bad-bin/oxiwatch"
+          test ! -e "$RUNNER_TEMP/bad-bin/oxishark-mcp"
           # Release 0.0.2 was published without oxiwatch and must still install.
           env -u OXISHARK_DOWNLOAD_BASE OXISHARK_VERSION=0.0.2 \
             OXISHARK_INSTALL_DIR="$RUNNER_TEMP/old-bin" sh assets/install.sh
           test "$("$RUNNER_TEMP/old-bin/oxishark" --version)" = "oxishark 0.0.2"
           test ! -e "$RUNNER_TEMP/old-bin/oxiwatch"
+          test ! -e "$RUNNER_TEMP/old-bin/oxishark-mcp"
       - name: install.ps1 (Windows PowerShell 5.1, as with irm | iex)
         if: runner.os == 'Windows'
         shell: powershell
@@ -234,7 +274,7 @@ jobs:
         run: |
           Get-Content -Raw assets\install.ps1 | Invoke-Expression
           $bin = Join-Path $env:LOCALAPPDATA 'oxishark\bin'
-          foreach ($program in 'oxishark', 'oxiwatch') {
+          foreach ($program in 'oxishark', 'oxiwatch', 'oxishark-mcp') {
             $reported = & (Join-Path $bin "$program.exe") --version
             if ($reported -ne "$program $env:VERSION ($($env:SHA.Substring(0, 12)))") { throw "$program --version printed '$reported'" }
           }
@@ -251,7 +291,7 @@ jobs:
         run: |
           $env:OXISHARK_INSTALL_DIR = Join-Path $env:RUNNER_TEMP 'bin'
           Get-Content -Raw assets\install.ps1 | Invoke-Expression
-          foreach ($program in 'oxishark', 'oxiwatch') {
+          foreach ($program in 'oxishark', 'oxiwatch', 'oxishark-mcp') {
             $reported = & (Join-Path $env:OXISHARK_INSTALL_DIR "$program.exe") --version
             if ($reported -ne "$program $env:VERSION ($($env:SHA.Substring(0, 12)))") { throw "$program --version printed '$reported'" }
           }
@@ -263,6 +303,7 @@ jobs:
           $reported = & (Join-Path $env:OXISHARK_INSTALL_DIR 'oxishark.exe') --version
           if ($reported -ne 'oxishark 0.0.2') { throw "oxishark --version printed '$reported'" }
           if (Test-Path (Join-Path $env:OXISHARK_INSTALL_DIR 'oxiwatch.exe')) { throw 'unexpected oxiwatch.exe' }
+          if (Test-Path (Join-Path $env:OXISHARK_INSTALL_DIR 'oxishark-mcp.exe')) { throw 'unexpected oxishark-mcp.exe' }
       - name: Homebrew formula (audit, then install from the local archives)
         if: runner.os == 'macOS' || matrix.os == 'ubuntu-24.04'
         env:
@@ -290,6 +331,7 @@ jobs:
           brew test local/oxishark-check/oxishark
           "$(brew --prefix)/bin/oxishark" --version
           "$(brew --prefix)/bin/oxiwatch" --version
+          "$(brew --prefix)/bin/oxishark-mcp" --version
 
   # ---- Extra checks for an official release only (pre-releases stay fast) ------------------------
 
@@ -304,6 +346,7 @@ jobs:
       contents: read
     steps:
       - name: Wait for the CI workflow on this commit
+        id: ci
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -311,16 +354,35 @@ jobs:
         run: |
           for attempt in $(seq 1 70); do
             state=$(gh api "repos/$GH_REPO/actions/workflows/ci.yml/runs?head_sha=$SHA&per_page=20" \
-              --jq '[.workflow_runs[] | select(.event == "push")] | first | if . == null then "missing" else "\(.status) \(.conclusion)" end')
+              --jq '[.workflow_runs[] | select(.event == "push" and .head_branch == "main")] | first | if . == null then "missing" else "\(.status) \(.conclusion) \(.id)" end')
             echo "CI on $SHA: $state"
             case "$state" in
-              "completed success") exit 0 ;;
+              "completed success "*) echo "run_id=${state##* }" >> "$GITHUB_OUTPUT"; exit 0 ;;
               completed*) echo "::error::CI did not pass on $SHA ($state); fix main before an official release."; exit 1 ;;
             esac
             sleep 60
           done
           echo "::error::CI on $SHA did not finish in time."
           exit 1
+      # Keep cross-run downloads in this read-only job. Forward just the verified pair.
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.ci.outputs.run_id }}
+          name: oxishark-standalone
+          path: standalone
+      - run: bash tools/release/check-standalone.sh standalone
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-standalone
+          path: |
+            standalone/oxishark.html
+            standalone/oxishark.html.sha256
+          if-no-files-found: error
+          overwrite: true
 
   tests:
     name: Full test suite on ${{ matrix.target }}
@@ -331,17 +393,22 @@ jobs:
       needs.version.outputs.official == 'true' ||
       (needs.version.outputs.build == 'true' && needs.version.outputs.publish != 'true')
     runs-on: ${{ matrix.os }}
+    concurrency:
+      group: >-
+        ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' &&
+        format('dependabot-runner-{0}', matrix.dependabot_lane) || format('unlimited-release-tests-{0}-{1}-{2}', github.run_id, github.run_attempt, strategy.job-index) }}
+      queue: max
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { target: x86_64-unknown-linux-musl, os: ubuntu-24.04 }
-          - { target: aarch64-unknown-linux-musl, os: ubuntu-24.04-arm }
-          - { target: aarch64-apple-darwin, os: macos-15 }
-          - { target: x86_64-apple-darwin, os: macos-15 }
-          - { target: x86_64-pc-windows-msvc, os: windows-2022 }
-          - { target: aarch64-pc-windows-msvc, os: windows-11-arm }
+          - { target: x86_64-unknown-linux-musl, os: ubuntu-24.04, dependabot_lane: 3 }
+          - { target: aarch64-unknown-linux-musl, os: ubuntu-24.04-arm, dependabot_lane: 0 }
+          - { target: aarch64-apple-darwin, os: macos-15, dependabot_lane: 1 }
+          - { target: x86_64-apple-darwin, os: macos-15, dependabot_lane: 2 }
+          - { target: x86_64-pc-windows-msvc, os: windows-2022, dependabot_lane: 3 }
+          - { target: aarch64-pc-windows-msvc, os: windows-11-arm, dependabot_lane: 0 }
     steps:
       - uses: actions/checkout@v4
         with:
@@ -393,6 +460,11 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: release-assets
+          path: assets
+      - uses: actions/download-artifact@v8
+        if: needs.version.outputs.official == 'true'
+        with:
+          name: release-standalone
           path: assets
       - name: Create or update the release
         env:
@@ -507,6 +579,7 @@ jobs:
             | OXISHARK_VERSION="$TAG" OXISHARK_INSTALL_DIR="$RUNNER_TEMP/bin" sh
           "$RUNNER_TEMP/bin/oxishark" --version
           "$RUNNER_TEMP/bin/oxiwatch" --version
+          "$RUNNER_TEMP/bin/oxishark-mcp" --version
       - name: install.ps1 from the release
         if: runner.os == 'Windows'
         shell: powershell
@@ -515,7 +588,7 @@ jobs:
         run: |
           $env:OXISHARK_VERSION = $env:TAG
           irm "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$env:TAG/install.ps1" | iex
-          foreach ($program in 'oxishark', 'oxiwatch') {
+          foreach ($program in 'oxishark', 'oxiwatch', 'oxishark-mcp') {
             & (Join-Path $env:LOCALAPPDATA "oxishark\bin\$program.exe") --version
             if ($LASTEXITCODE -ne 0) { exit 1 }
           }

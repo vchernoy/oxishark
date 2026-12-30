@@ -28,6 +28,136 @@ fn sample_pcap() -> Vec<u8> {
     p
 }
 
+/// The second record in `sample_pcap`, with its timestamp replaced and no added frames.
+fn wide_pcap(second: u32) -> Vec<u8> {
+    let mut cap = sample_pcap();
+    let start = 24 + 16 + 42;
+    cap.get_mut(start..start + 4)
+        .expect("second record timestamp")
+        .copy_from_slice(&second.to_le_bytes());
+    cap
+}
+
+#[test]
+fn io_stat_whole_capture_works_with_sparse_extreme() {
+    for compat in ["4.2", "4.6"] {
+        let (code, out, err) = run_as(
+            compat,
+            &["-nq", "-r", "-", "-z", "io,stat,0"],
+            &wide_pcap(1_000_000_001),
+        );
+        assert_eq!(code, Some(0), "{err}");
+        assert!(
+            out.lines().any(|line| {
+                let cells: Vec<_> = line.split('|').map(str::trim).collect();
+                cells.windows(2).any(|pair| pair == ["2", "84"])
+            }),
+            "{out}"
+        );
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn bounded_io_stat(
+    compat: &str,
+    spec: &str,
+    capture: &[u8],
+    memory_kib: &str,
+    stdout: Stdio,
+    timeout_seconds: u64,
+) -> std::process::Output {
+    use std::time::{Duration, Instant};
+    let mut child = Command::new("sh")
+        .args([
+            "-c",
+            "ulimit -v \"$1\" || exit 125; shift; exec \"$@\"",
+            "sh",
+            memory_kib,
+            env!("CARGO_BIN_EXE_oxishark"),
+            "-nq",
+            "-r",
+            "-",
+            "-z",
+            spec,
+        ])
+        .env("OXISHARK_COMPAT", compat)
+        .stdin(Stdio::piped())
+        .stdout(stdout)
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(capture).unwrap();
+    let start = Instant::now();
+    while child.try_wait().unwrap().is_none() {
+        if start.elapsed() >= Duration::from_secs(timeout_seconds) {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("io,stat deadline exceeded: {spec}");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    child.wait_with_output().unwrap()
+}
+
+// Reject oversized reports before output: a regression cannot exhaust the test runner
+// or collect the enormous table because the child has an address-space limit and deadline.
+#[cfg(target_os = "linux")]
+#[test]
+fn io_stat_sparse_extreme_is_rejected_under_memory_limit() {
+    for compat in ["4.2", "4.6"] {
+        for (second, spec) in [
+            (20_000_002, "io,stat,1"),
+            (10_000_002, "io,stat,1,udp,udp"),
+            (1_000_000_001, "io,stat,1"),
+        ] {
+            let out = bounded_io_stat(
+                compat,
+                spec,
+                &wide_pcap(second),
+                "524288",
+                Stdio::piped(),
+                10,
+            );
+            assert_eq!(out.status.code(), Some(2), "{:?}", out.stderr);
+            assert!(out.stdout.is_empty(), "unexpected partial statistic");
+            assert!(
+                String::from_utf8_lossy(&out.stderr)
+                    .contains("choose a larger interval or fewer columns")
+            );
+        }
+    }
+}
+
+// The header alone would exceed 1 GiB without the preflight. No giant output
+// is collected even if the regression returns: the child's pipe and deadline bound it.
+#[cfg(target_os = "linux")]
+#[test]
+fn io_stat_wide_header_is_rejected_before_output() {
+    let spec = format!("io,stat,0{}", ",udp".repeat(10_000));
+    for compat in ["4.2", "4.6"] {
+        let out = bounded_io_stat(compat, &spec, &sample_pcap(), "524288", Stdio::piped(), 10);
+        assert_eq!(out.status.code(), Some(2), "{:?}", out.stderr);
+        assert_eq!(out.stdout, [] as [u8; 0]);
+        assert!(String::from_utf8_lossy(&out.stderr).contains("text size limit"));
+    }
+}
+
+// The existing oracle requires 3,300,945 rows for this 11-frame DHCP capture.
+// Its text is larger than the child limit, so it must be streamed instead of buffered.
+#[cfg(target_os = "linux")]
+#[test]
+fn io_stat_streams_existing_multi_million_row_capture_under_memory_limit() {
+    let out = bounded_io_stat(
+        "4.6",
+        "io,stat,0.001",
+        include_bytes!("../../../corpus/synthetic/dhcp_lease.pcap"),
+        "131072",
+        Stdio::null(),
+        120,
+    );
+    assert_eq!(out.status.code(), Some(0), "{:?}", out.stderr);
+}
+
 #[test]
 fn tree_filters_keep_the_capture_origin_and_separate_the_tables() {
     let (code, out, err) = run(
@@ -132,9 +262,15 @@ fn run_as(compat: &str, args: &[&str], stdin: &[u8]) -> (Option<i32>, String, St
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    // The child may exit before reading everything (bad arguments): ignore a broken pipe.
-    let _ = child.stdin.take().unwrap().write_all(stdin);
-    let out = child.wait_with_output().unwrap();
+    let mut pipe = child.stdin.take().unwrap();
+    let out = std::thread::scope(|scope| {
+        // (beside the reading: a long input can have a long output before its end)
+        scope.spawn(move || {
+            // The child may exit before reading everything (bad arguments): ignore a broken pipe.
+            let _ = pipe.write_all(stdin);
+        });
+        child.wait_with_output().unwrap()
+    });
     (
         out.status.code(),
         String::from_utf8_lossy(&out.stdout).into_owned(),
@@ -1888,6 +2024,44 @@ fn udp_conversation_fields_survive_a_display_filter() {
     assert_eq!(out, "2\t0\t0.010000000\n");
 }
 
+/// The scaled window and the times of a TCP conversation count the frames the filter rejects, and a
+/// statistic next to them does not take them away (it leaves them out when nothing asks for them).
+#[test]
+fn tcp_windows_and_times_survive_a_display_filter() {
+    let small = include_bytes!("../../../corpus/loopback/http_small.pcapng");
+    let back = include_bytes!("../../../corpus/synthetic/tcp_back_ooo.pcap");
+    let fields = ["frame.number", "tcp.window_size", "tcp.time_relative"];
+    let cases: [(&[u8], &str, &str); 2] = [
+        (
+            small,
+            "tcp.window_size > 65535 && tcp.time_delta > 0.0001",
+            "6\t65536\t0.002638929\t0.002558739\n",
+        ),
+        (
+            back,
+            "tcp.time_delta < 0",
+            "5\t65535\t0.090000000\t-0.010000000\n",
+        ),
+    ];
+    for (data, filter, want) in cases {
+        let mut args = vec!["-r", "-", "-T", "fields", "-Y", filter];
+        for name in fields.iter().chain(&["tcp.time_delta"]) {
+            args.extend(["-e", name]);
+        }
+        let (code, out, err) = run(&args, data);
+        assert_eq!(code, Some(0), "{err}");
+        assert_eq!(out, want);
+        args.extend(["-z", "io,phs"]);
+        let (code, out, err) = run(&args, data);
+        assert_eq!(code, Some(0), "{err}");
+        assert!(out.starts_with(want), "{out}");
+        let count = format!("io,stat,0,{filter}");
+        let (code, table, err) = run(&["-r", "-", "-q", "-z", &count], data);
+        assert_eq!(code, Some(0), "{err}");
+        assert!(table.contains("|      1 |"), "{table}");
+    }
+}
+
 #[test]
 fn red_hat_records_are_recognised_in_a_file_and_not_on_a_pipe() {
     // Two records with eight extra bytes after each header; the magic is that of plain pcap.
@@ -2235,10 +2409,184 @@ fn help_goes_to_stdout_and_a_bare_call_fails_with_examples() {
         assert_eq!((code, err.as_str()), (Some(0), ""), "{args:?}");
         assert!(out.contains("\n  -z conv,<type> "), "{out}");
     }
-    // Only a call without any argument gets the examples.
-    let (code, _, err) = run(&["-r", "-"], &sample_pcap());
-    assert_eq!(code, Some(2));
-    assert_eq!(err.lines().count(), 1, "{err}");
+}
+
+/// The lines of `sample_pcap()`.
+const LIST: &str = concat!(
+    "    1   0.000000     10.0.0.1 → 10.0.0.2     UDP 42 1234 → 53 Len=0\n",
+    "    2   1.000000     10.0.0.1 → 10.0.0.2     UDP 42 1234 → 53 Len=0\n",
+);
+
+#[test]
+fn without_output_options_the_packets_are_listed() {
+    let second = LIST.split_inclusive('\n').nth(1).unwrap();
+    let first = LIST.split_inclusive('\n').next().unwrap();
+    for (args, want) in [
+        (&["-r", "-"][..], LIST),
+        (&["-r", "-", "-T", "text"], LIST),
+        (&["-r", "-", "-Y", "frame.number == 2"], second),
+        (&["-r", "-", "-c", "1"], first),
+        (&["-r", "-", "-Y", "tcp"], ""),
+        (&["-r", "-", "-q"], ""),
+    ] {
+        let (code, out, err) = run(args, &sample_pcap());
+        assert_eq!(
+            (code, out.as_str(), err.as_str()),
+            (Some(0), want, ""),
+            "{args:?}"
+        );
+    }
+    // The list comes before the tables, and -q leaves it out.
+    let (_, table, _) = run(&["-r", "-", "-q", "-z", "io,phs"], &sample_pcap());
+    let (code, both, _) = run(&["-r", "-", "-z", "io,phs"], &sample_pcap());
+    assert_eq!((code, both), (Some(0), format!("{LIST}{table}")));
+    // A copy of the packets has it only with -P.
+    let copy = std::env::temp_dir().join(format!("oxishark-list-{}.pcap", std::process::id()));
+    let name = copy.to_str().unwrap();
+    for (more, want) in [(&[][..], ""), (&["-P"], LIST)] {
+        let args = [&["-r", "-", "-w", name], more].concat();
+        let (code, out, err) = run(&args, &sample_pcap());
+        std::fs::remove_file(&copy).unwrap();
+        assert_eq!((code, out.as_str()), (Some(0), want), "{err}");
+    }
+}
+
+#[test]
+fn a_line_that_tshark_may_word_differently_is_marked() {
+    // The second packet gets data and the port of a protocol that is not dissected (SNMP).
+    let mut cap = sample_pcap();
+    let at = cap.len() - 42;
+    cap[at + 17] = 30;
+    cap[at + 36..at + 40].copy_from_slice(&[0, 161, 0, 10]);
+    let length = cap.len() - 42 - 8;
+    cap[length] = 44;
+    cap[length + 4] = 44;
+    cap.extend([0x30, 0x82]);
+    let first = LIST.split_inclusive('\n').next().unwrap();
+    let marked =
+        "    2   1.000000     10.0.0.1 → 10.0.0.2     UDP 44 [oxishark] 1234 → 161 Len=2\n";
+    let note =
+        "oxishark: 1 of 2 packets has [oxishark] in the list: tshark may describe it differently\n";
+    let (code, out, err) = run(&["-r", "-"], &cap);
+    assert_eq!((code, out), (Some(0), format!("{first}{marked}")));
+    assert_eq!(err, note);
+    let (code, _, err) = run(&["-r", "-", "-Q", "-T", "text"], &cap);
+    assert_eq!((code, err.as_str()), (Some(0), ""));
+    for (format, info) in [
+        ("tabs", "\t[oxishark] 1234 → 161 Len=2\n"),
+        ("psml", "<section>[oxishark] 1234 → 161 Len=2</section>"),
+    ] {
+        let (code, out, err) = run(&["-r", "-", "-T", format], &cap);
+        assert_eq!((code, err.as_str()), (Some(0), note));
+        assert!(out.contains(info), "{out}");
+        assert_eq!(out.matches("[oxishark]").count(), 1, "{out}");
+    }
+}
+
+#[test]
+fn the_list_takes_the_same_packets_as_other_outputs() {
+    // (notes for the list are kept among the fields, and must not count as fields of HTTP)
+    let cap = include_bytes!("../../../docs/samples/tcp_eviction.pcap");
+    for filter in ["http", "!http", "tcp.analysis.flags", "tls"] {
+        let (_, list, _) = run(&["-nr", "-", "-Y", filter], cap);
+        let fields = [
+            "-nr",
+            "-",
+            "-Y",
+            filter,
+            "-T",
+            "fields",
+            "-e",
+            "frame.number",
+        ];
+        let (_, rows, _) = run(&fields, cap);
+        let listed: Vec<_> = list
+            .lines()
+            .filter_map(|l| l.split_whitespace().next())
+            .collect();
+        assert_eq!(listed, rows.lines().collect::<Vec<_>>(), "{filter}");
+    }
+}
+
+#[test]
+fn lines_of_a_forgotten_conversation_are_marked() {
+    let cap = include_bytes!("../../../web/examples/varied.pcap");
+    let count = |limit: Option<&str>| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_oxishark"));
+        cmd.args(["-nr", "-", "-Y", "tcp"]);
+        if let Some(limit) = limit {
+            cmd.env("OXISHARK_MAX_FLOWS", limit);
+        }
+        cmd.stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        let mut child = cmd.spawn().unwrap();
+        child.stdin.take().unwrap().write_all(cap).unwrap();
+        let out = child.wait_with_output().unwrap();
+        String::from_utf8(out.stdout)
+            .unwrap()
+            .matches("[oxishark]")
+            .count()
+    };
+    assert!(count(Some("1")) > count(None));
+}
+
+#[test]
+fn a_message_with_very_many_questions_is_listed_in_time() {
+    // 10,900 questions in each of 20 messages: this took seconds when each looked for its name anew.
+    let mut dns = vec![0, 1, 1, 0, 0x2a, 0x94, 0, 0, 0, 0, 0, 0];
+    dns.extend([0, 0, 1, 0, 1].repeat(10_900));
+    let len = |n: usize| u16::try_from(n).unwrap().to_be_bytes();
+    let mut frame = vec![2, 0, 0, 0, 0, 2, 2, 0, 0, 0, 0, 1, 8, 0, 0x45, 0];
+    frame.extend(len(28 + dns.len()));
+    frame.extend([
+        0, 1, 0, 0, 64, 17, 0, 0, 10, 0, 0, 1, 10, 0, 0, 2, 0x9c, 0x40, 0, 53,
+    ]);
+    frame.extend(len(8 + dns.len()));
+    frame.extend([0, 0]);
+    frame.extend(dns);
+    let mut cap = sample_pcap();
+    cap.truncate(24);
+    for _ in 0..20 {
+        let n = u32::try_from(frame.len()).unwrap().to_le_bytes();
+        cap.extend([0; 8]);
+        cap.extend(n);
+        cap.extend(n);
+        cap.extend(&frame);
+    }
+    let start = std::time::Instant::now();
+    let (code, out, _) = run(&["-nr", "-"], &cap);
+    assert_eq!((code, out.lines().count()), (Some(0), 20));
+    // (seconds even in a debug build of the quadratic version: over a minute)
+    assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
+}
+
+#[test]
+fn the_list_shows_tcp_http_and_tls() {
+    // As printed by tshark 4.6.10 (`tools/oracle/packet_list.py` compares all captures).
+    for (cap, number, want) in [
+        (
+            &include_bytes!("../../../web/examples/retransmission.pcap")[..],
+            "13",
+            "TCP 54 [TCP Dup ACK 10#3] 41300 → 80 [ACK] Seq=55 Ack=1001 Win=8192 Len=0",
+        ),
+        (
+            &include_bytes!("../../../web/examples/reassembly.pcap")[..],
+            "7",
+            "HTTP 95 GET /reports/summary.html HTTP/1.1 ",
+        ),
+        (
+            &include_bytes!("../../../web/examples/tls.pcap")[..],
+            "4",
+            "TLSv1 283 Client Hello (SNI=example.com)",
+        ),
+    ] {
+        let filter = format!("frame.number == {number}");
+        let (code, out, err) = run(&["-r", "-", "-Y", &filter], cap);
+        assert_eq!(code, Some(0), "{err}");
+        assert_eq!(out.lines().count(), 1, "{out}");
+        assert!(out.trim_end_matches('\n').ends_with(want), "{out}");
+    }
 }
 
 #[test]

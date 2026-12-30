@@ -17,6 +17,15 @@ test("retains actual heading IDs and includes flags, fields, and keywords", () =
   assert.ok(!html.includes("<tag>"));
 });
 
+test("indexes the two-pass flag without indexing negative decimals or ranges", () => {
+  const html = topicIndex([["cli.html", "CLI",
+    '<h2 id="numbers">Numbers</h2><p>-20, -2.5, 1-2, --2</p>' +
+    '<h2 id="passes">Passes</h2><p>oxishark -2 -R tcp -T fields</p>']]);
+  const rows = html.split("</li>");
+  assert.ok(!rows[0].includes("<code>-2</code>"));
+  assert.ok(rows[1].includes("<code>-2</code>"));
+});
+
 test("deduplicates keywords, caps per-section terms, and rejects excessive index size", () => {
   const text = Array.from({ length: 200 }, (_, i) => `tcp.f${i} tcp.f${i}`).join(" ");
   const html = topicIndex([["example.html", "Example", `<h1 id="main">Main</h1><p>${text}</p>`]]);
@@ -60,12 +69,15 @@ test("local search keeps matching sections, reports misses and resets on Escape"
   };
   const group = (title, alias, ...rows) => ({
     querySelector: tag => tag === "h2" ? { textContent: title } : alias && { textContent: alias },
-    items: rows.map(textContent => ({ textContent })),
+    items: rows.map(textContent => ({
+      textContent,
+      querySelectorAll: () => textContent.split(" — ")[1]?.split(", ").map(term => ({ textContent: term })) ?? [],
+    })),
     querySelectorAll() { return this.items; },
   });
   const guides = [
-    group("CLI", null, "Display — -Y, tcp.stream", "DNS — NXDOMAIN"),
-    group("TCP history", "Incomplete analysis", "Limits"),
+    group("CLI", null, "Display — -Y, tcp.stream, -T", "DNS — NXDOMAIN, -t"),
+    group("TCP history", "Incomplete analysis", "Limits — --time, -2"),
     group("Privacy", null, "Local files"),
   ];
   const document = {
@@ -82,6 +94,15 @@ test("local search keeps matching sections, reports misses and resets on Escape"
     assert.equal(controls["topic-status"].textContent, "1 matching guide");
     if (index === 0) assert.deepEqual(guides[0].items.map(i => i.hidden), [query === "nxdomain", query !== "nxdomain"]);
   }
+  for (const [query, expected] of [[" -t ", [true, false]], ["-T", [false, true]]]) {
+    controls["topic-query"].value = query;
+    handlers.input();
+    assert.deepEqual(guides[0].items.map(i => i.hidden), expected);
+    assert.equal(guides[1].hidden, true);
+  }
+  controls["topic-query"].value = "-2";
+  handlers.input();
+  assert.deepEqual(guides.map(g => g.hidden), [true, false, true]);
   controls["topic-query"].value = ".*";
   handlers.input();
   assert.match(controls["topic-status"].textContent, /No matches/);

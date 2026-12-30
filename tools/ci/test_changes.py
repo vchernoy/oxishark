@@ -65,6 +65,8 @@ EXAMPLES = {
     "tools/oracle/dhcp.py": WEB | {"python", "oracle"},
     "tools/oracle/live.py": WEB | {"python", "oracle"},
     "tools/agents/questions.json": {"python", "oracle"},
+    "tools/agents/evidence-cases.json": WEB | {"python", "oracle"},
+    "tools/agents/evidence.test.mjs": ALL,
     "tools/corpus/gen_random.py": {"python", "oracle"},
     "corpus/synthetic/dns_basic.pcap": ALL,
     "docs/samples/dns_basic.pcap": ALL,
@@ -169,8 +171,10 @@ class SkippedCode(unittest.TestCase):
         # `tools/list` and `tools/call` are methods of the Model Context Protocol.
         self.assert_only(r'(?:"|\.\./)tools/[\w./-]*', r'^"tools/(list|call)$', rust)
         self.assert_only(
-            r"[\w./-]+\.md\b", r"^(//github\.com/.*/)?docs/(oxiwatch|summary)\.md$", rust
-        )  # named in --help
+            r"[\w./-]+\.md\b",
+            r"^(?:(//github\.com/.*/)?docs/(oxiwatch|summary)\.md|//github\.com/vchernoy/oxishark/blob/main/docs/cli-reference\.md)$",
+            rust,
+        )  # static --help URLs; not filesystem reads
 
     def test_oracle(self):
         oracle = [*self.strings("tools/oracle/*.py"), *self.strings("tools/*.py")]

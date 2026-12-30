@@ -252,9 +252,19 @@ fn option_body(code: u8, body: &[u8], f: &mut Fields) -> bool {
     true
 }
 
-/// Walks the options after the magic cookie. An option counts once its whole body is captured; the
-/// end option stops the walk, and bytes after it show as padding only.
-pub(crate) fn options(data: &[u8], f: &mut Fields) {
+// A complete datagram that ends inside the option is malformed (#1145). Keep the existing
+// snapshot-cut behavior: an unseen byte might be present on the wire. Use the shared bounds
+// check so an incomplete IP fragment is not mislabeled as a malformed DHCP datagram.
+fn incomplete_option(data: &[u8], reported: usize, need: usize, f: &mut Fields) {
+    f.note_line("(odd)", String::new);
+    if data.len() == reported {
+        f.check((data.len(), reported), need);
+    }
+}
+
+/// Walks the options after the magic cookie. An option counts once its whole body is captured;
+/// the end option stops the walk, and bytes after it show as padding only.
+pub(crate) fn options(data: &[u8], reported: usize, f: &mut Fields) {
     let joined = if matches!(f.compat(), Compat::V46 | Compat::V46Early) {
         joined_repeats(data)
     } else {
@@ -277,11 +287,13 @@ pub(crate) fn options(data: &[u8], f: &mut Fields) {
             }
             _ => {
                 let Some(len) = byte(data, pos + 1).map(usize::from) else {
+                    incomplete_option(data, reported, pos + 2, f);
                     return;
                 };
                 f.set("dhcp.option.type", code);
                 f.set("dhcp.option.length", len);
                 let Some(body) = slice(data, pos + 2, len) else {
+                    incomplete_option(data, reported, pos + 2 + len, f);
                     return;
                 };
                 let whole = match joined.iter().find(|(c, _)| *c == code) {
@@ -365,6 +377,36 @@ fn decode(kind: Kind, body: &[u8], f: &mut Fields) {
                     f.set_text(second, || ipv4_addr(b));
                 }
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_incomplete_options_on_the_wire_throw() {
+        for (tail, unsnapped, malformed) in [
+            (&[12, 20, b'a', b'b', b'c'][..], 0, true),
+            (&[12][..], 0, true),
+            (&[12, 3, b'a', b'b', b'c', 255][..], 0, false),
+            (&[12, 3, b'a', b'b', b'c'][..], 0, false),
+            (&[0, 0, 255, 12][..], 0, false),
+            (&[12, 20, b'a', b'b', b'c'][..], 18, false),
+            (&[12][..], 5, false),
+        ] {
+            let mut data = vec![0; 240];
+            data.extend_from_slice(tail);
+            let mut f = Fields::default();
+            f.proto("dhcp");
+            options(&data, data.len() + unsnapped, &mut f);
+            let expected = if malformed {
+                &["dhcp", "_ws.malformed"][..]
+            } else {
+                &["dhcp"][..]
+            };
+            assert_eq!(f.chain(), expected, "{tail:?} + {unsnapped}");
         }
     }
 }

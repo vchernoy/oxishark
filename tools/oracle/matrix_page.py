@@ -183,6 +183,52 @@ def protocol_table(data):
     return table(["Protocol", *releases], rows)
 
 
+def warning_values(counts):
+    return [f"{counts.get(k, 0):,}" for k in ("both", "missed", "extra")]
+
+
+def warning_section(releases):
+    """Older --from-json inputs only have the symmetric difference."""
+    if not any("warnings" in r["protocols"] for r in releases.values()):
+        return ""
+    rows, notes = [], []
+    for version, release in releases.items():
+        p = release["protocols"]
+        if "warnings" not in p:
+            notes.append(f"{version}: no breakdown in this snapshot.")
+            continue
+        for name in EXCEPTIONS:
+            if name not in p["warnings"]:
+                reason = "refused" if p["refused"].get(name) else "not measured"
+                notes.append(f"{version}: `{name}` {reason}.")
+                continue
+            layers = p["warnings"][name]
+            if not layers:
+                notes.append(f"{version}: `{name}` had no examples.")
+                continue
+            total = Counter()
+            for counts in layers.values():
+                total.update(counts)
+            rows.append([version, f"`{name}`", "All", *warning_values(total)])
+            for layer, counts in sorted(layers.items()):
+                if counts.get("missed") or counts.get("extra"):
+                    rows.append([version, f"`{name}`", f"`{layer}`", *warning_values(counts)])
+
+    text = """### Malformed and short frames
+
+The table shows totals and groups with differences. **Both** counts frames marked by both programs,
+**Missed** by tshark alone and **Extra** by oxishark alone. Count each filter separately.
+The group is the last protocol in tshark's `frame.protocols` after ignoring `_ws.*`,
+`frame`, `data`, `ethertype` and `raw`. This context alone cannot establish the cause.
+"""
+    if rows:
+        header = ["tshark", "Filter", "Last protocol", "Both", "Missed", "Extra"]
+        text += "\n" + table(header, rows) + "\n"
+    if notes:
+        text += "\n" + "\n".join(f"- {note}" for note in notes) + "\n"
+    return text + "\n"
+
+
 def group_table(title, releases, get):
     groups = {}
     for v, r in releases.items():
@@ -330,7 +376,7 @@ differing.
 
 {protocol_table(data)}
 
-## Filters
+{warning_section(releases)}## Filters
 
 {data["filter_expressions"]} fixed display filters on three sets of captures. Some are invalid on
 purpose, and both programs must refuse those. The filters name {count - unused} of the {count}

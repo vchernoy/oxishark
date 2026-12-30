@@ -1,6 +1,7 @@
 // The columns menu (issue #225; the model is in columns.mjs): search the supported fields, add, remove and
 // reorder columns, pick the time format. The worker applies the choice to the rows (`layout` message) and
 // answers with the names of a row's cells; the preference is saved only after it accepted it.
+import { setupColumnProfile } from "./column-profile.mjs";
 import { COMPACT, MAX_COLUMNS, TIME_FORMATS, load, save, sanitize, search } from "./columns.mjs";
 
 /**
@@ -22,8 +23,10 @@ export function setupColumns(host) {
   let available = [];
   let connected = false;
   let seq = 0;
+  let generation = 0;
   let pending = null; // {id, prefs}: the layout sent and not yet answered
   let queue = Promise.resolve();
+  const profile = setupColumnProfile($, next => set(next, "Column profile applied"));
   const status = (text, err = false) => {
     $("columns-status").textContent = text;
     $("columns-status").className = err ? "err" : "";
@@ -36,8 +39,11 @@ export function setupColumns(host) {
   /** Sends `next` ({columns, time}) to the worker; resolves with null once applied, else the message. */
   function apply(next) {
     if (!connected) return Promise.resolve("open a capture first");
+    const source = generation;
     const run = () => new Promise((resolve) => {
+      if (source !== generation) return resolve("the capture was closed");
       const id = ++seq;
+      profile.reset();
       pending = { id, next, resolve };
       host.send({ type: "layout", id, columns: (next.columns ?? []).join("\n"), time: next.time });
     });
@@ -47,6 +53,7 @@ export function setupColumns(host) {
   }
 
   function render() {
+    profile.reset(connected && !pending ? { ...prefs, summary: preset === "summary" } : null, available);
     const custom = prefs.columns !== null;
     $("columns-count").textContent = custom ? String(prefs.columns.length) : preset;
     $("preset").value = preset;
@@ -160,7 +167,9 @@ export function setupColumns(host) {
       available = names;
       render();
       if (prefs.columns === null && prefs.time === "raw") return Promise.resolve(); // a new session starts so
+      const source = generation;
       return apply(prefs).then((err) => {
+        if (source !== generation) return;
         if (err) { // a saved column this build cannot show: start again from the default
           prefs = { columns: null, time: prefs.time };
           save(host.storage, prefs);
@@ -172,6 +181,7 @@ export function setupColumns(host) {
     },
     /** The capture was closed. */
     detach() {
+      generation++;
       connected = false;
       pending?.resolve("the capture was closed");
       pending = null;

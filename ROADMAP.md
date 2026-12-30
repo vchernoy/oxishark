@@ -1,32 +1,32 @@
 # Roadmap
 
 Start with [#961](../../issues/961) for current priorities, linked tasks and acceptance checks.
-[Milestones 1–3](../../issues/339) are complete. The release baseline is
-[0.1.0](https://github.com/vchernoy/oxishark/releases/tag/v0.1.0).
+[Milestones 1–3](../../issues/339) are complete. The release baseline is the
+[latest official release](https://github.com/vchernoy/oxishark/releases/latest).
 The repository describes `main`. Check the release and hosted build separately before
 relying on a feature. The order below reflects dependencies, with no release dates implied.
 
-## After 0.1.0
+## Current priorities
 
 A useful first investigation starts with a question, identifies the packets behind the answer
 and gives another analyst a way to reproduce it without receiving the original capture.
 
-1. **Make results trustworthy (P1).** Keep stale logs distinguishable from new output
-   ([#963](../../issues/963)). Show which frames and rules contributed to an alert
-   ([#964](../../issues/964), [#932](../../issues/932)). Emit completed live HTTP
-   transactions promptly ([#941](../../issues/941)). Keep malformed and truncated
-   input visible across clients ([#726](../../issues/726)).
-2. **Reproduce one investigation (P2).** Open the DNS errors exercise
-   ([#970](../../issues/970)), find NXDOMAIN replies 4, 8 and 16, and reproduce the
-   packet selection from the terminal ([#969](../../issues/969)). Explain how the
-   [OxiWatch](docs/oxiwatch.md) rule and its input scope affect the alert
-   ([#1028](../../issues/1028)). Publish tested DNS, TLS and JSON guides through the
-   [task index](../../issues/974) using the same examples ([#1045](../../issues/1045)).
+1. **Make results trustworthy (P1).** Keep malformed and truncated input visible
+   across clients ([#726](../../issues/726)). Done: stale logs are distinguishable from
+   new output ([#963](../../issues/963)), an alert shows the frames and rules behind it
+   ([#964](../../issues/964), [#932](../../issues/932)), and live HTTP transactions are
+   written with the reply ([#941](../../issues/941)).
+2. **Reproduce one investigation (P2).** Copy the packet view as a command that
+   selects the same packets in the terminal ([#969](../../issues/969)). Done: the DNS
+   errors exercise with its NXDOMAIN replies 4, 8 and 16 ([#970](../../issues/970)), the
+   [OxiWatch](docs/oxiwatch.md) rule profile next to its alerts ([#1028](../../issues/1028)),
+   and tested DNS, TLS and JSON guides ([#1045](../../issues/1045)) in the
+   [task index](../../issues/974).
 3. **Verify privacy and sharing (P2).** Check the [standalone analyzer](docs/wasm.md#verify-local-processing)
    against a published checksum for the same build and test it offline ([#62](../../issues/62)).
-   Review sensitive data in the exact packet selection before saving original bytes
-   ([#1044](../../issues/1044)). For a report, agree on [metadata redaction](../../issues/989)
-   before shipping browser and CLI exports ([#882](../../issues/882), [#983](../../issues/983)).
+   For a report, agree on [metadata redaction](../../issues/989) before shipping browser
+   and CLI exports ([#882](../../issues/882), [#983](../../issues/983)). Done: a review of
+   sensitive data in the selected packets before saving them ([#1044](../../issues/1044)).
 4. **Measure the same workflow (P2).** Compare shipped binaries with matching source
    ([#975](../../issues/975)), exercise large captures ([#976](../../issues/976))
    and repeat the investigation on independent inputs ([#1029](../../issues/1029)).
@@ -50,13 +50,13 @@ offline use and incomplete input.
   Since release 0.0.3: record contents including DNSSEC and SVCB/HTTPS ([#674](../../issues/674)), EDNS
   options ([#675](../../issues/675)) and request/response matching ([#677](../../issues/677)).
 - **HTTP/1.x** within a single segment (`http.request`, `http.response`, `http.request.method/uri/version`, `http.response.code`, `http.host`,
-  `http.content_length`): several messages in a segment, chunked, guessing on any port. 100% on the HTTP segments of
+  `http.content_length`, and `http.user_agent/content_type/server/referer/cookie/set_cookie/location`): several messages in a segment, chunked, guessing on any port. 100% on the HTTP segments of
   `corpus/generated` (on 4.2.2 and 4.6.10).
 - **Protocol detection** ([#32](../../issues/32)): which application protocol takes a TCP or UDP payload (port ownership,
   heuristics, bound conversations), including HART-IP on 5094, AllJoyn on 9955 and the payload-dependent ports 500 and 199.
 
-- **TCP conversations** ([#31](../../issues/31)): `tcp.stream` numbering, relative `tcp.seq`/`tcp.ack`/`tcp.nxtseq`
-  and the `tcp.analysis.*` fields (retransmission, fast and spurious retransmission, out-of-order, lost segment,
+- **TCP conversations** ([#31](../../issues/31)): `tcp.stream` numbering, relative `tcp.seq`/`tcp.ack`/`tcp.nxtseq`,
+  the scaled `tcp.window_size`, `tcp.time_relative`/`tcp.time_delta` and the `tcp.analysis.*` fields (retransmission, fast and spurious retransmission, out-of-order, lost segment,
   duplicate ACK, zero window, window update/full, keep-alive, reused ports, RTT, bytes in flight, partial and
   ambiguous ACK on 4.6). 100% on the generated conversation corpus (`flows_seed*.pcap`, an option scan) against tshark
   4.2.2 and 4.6.10 (`compare --mode flows`); `-o tcp.analyze_sequence_numbers` and `-o tcp.relative_sequence_numbers`
@@ -67,7 +67,7 @@ offline use and incomplete input.
   heuristic binding), `-o tcp.desegment_tcp_streams` TRUE/FALSE. 100% on the generated conversations of `corpus/reasm`
   (tshark 4.2.2 and 4.6.10) and on `corpus/reasm_edge` (4.2.2 and 4.6.4; pipelining, loss, reordering: [#86](../../issues/86),
   [#87](../../issues/87), [#88](../../issues/88)); held bytes bounded (64 MiB), see `docs/benchmarks.md`. Not done:
-  `tcp.reassembled_in` ([#89](../../issues/89)), port 443 ([#90](../../issues/90)).
+  `tcp.reassembled_in` other than with `-2` and without `-R` ([#89](../../issues/89)), port 443 ([#90](../../issues/90)).
 
 - **Flag steps 1-4 and part of steps 5-11.** `oxishark -r file|- -T fields -e field... -E header|separator|occurrence|aggregator|quote|bom -c N -n -q`
   produce the same stdout as `tshark 4.2.2`, byte for byte: 100% on `synthetic`, `loopback` and `generated`. Exit codes on garbage
@@ -86,7 +86,7 @@ offline use and incomplete input.
 
 ## Next: parsing coverage
 
-1. **Stage 1: HTTP/1.1**, the rest of reassembly (`tcp.reassembled_in`, #89, and port 443, #90). The conversation table, TCP reassembly of HTTP and `-z conv,tcp` exist now (#31, #27).
+1. **Stage 1: HTTP/1.1**, the rest of reassembly (`tcp.reassembled_in` without `-2`, #89, and port 443, #90). The conversation table, TCP reassembly of HTTP and `-z conv,tcp` exist now (#31, #27).
 2. DTLS ([#902](../../issues/902)), cleartext HTTP/2 ([#985](../../issues/985)) and observable QUIC headers ([#986](../../issues/986)) can progress independently. Track the separate key log work in [#49](../../issues/49).
 
 ## tshark-compatible flags and output formats
@@ -105,9 +105,9 @@ to complex. For every step the check is a comparison with `tshark` on the whole 
 | 6 (reference and optimized evaluator done) | `-Y expr` (display filter), `--reference` | the set of frame numbers that pass (`tools/oracle/filters.py`) | own engine, crate `oxishark-filter` ([#35](../../issues/35)): the reference evaluator first, then the optimized one (closures, benchmarked against an `enum`, `docs/benchmarks.md`); lazy dissection done (`docs/benchmarks.md`), adaptive ordering measured and not needed |
 | 7 (selected fields done; full trees open, [#77](../../issues/77)) | `-T json` | comparison after normalization (see below) | values as strings; **duplicate keys** (`ip.addr`, `tcp.port`); keys with free text (`"Queries"`, `"GET / HTTP/1.1\r\n"`) |
 | 8 (selected fields and a `jsonraw` subset done, [#77](../../issues/77)) | `-T ek` (and `-T jsonraw`) | same | fields renamed (`dns_dns_qry_name`), real boolean values, an extra `text` field |
-| 9 (not done) | default output (a summary line per frame) | text comparison | the Info column is built per protocol, which is separate work for every protocol |
-| 10 (`-x` done, `-V` not) | `-V` (verbose tree), `-x` (hex dump) | text comparison | the heaviest step: a tree with human-readable labels |
-| 11 (in progress) | `-z` (statistics): `conv,eth\|ip\|ipv6\|tcp\|udp`, `endpoints,*`, `io,stat` (frames, bytes, `COUNT` and numeric aggregates), `plen,tree`, `ptype,tree` and `ip_hosts,tree` done ([#27](../../issues/27)); `io,phs` done except the mismatches filed under [#199](../../issues/199); `follow,udp` and `follow,tcp` done; `expert` next | text comparison (`tools/oracle/stats.py`) | after the stream table |
+| 9 (done, with marked lines) | default output (a summary line per frame), also `-T text`, `tabs` and `psml` | text comparison (`tools/oracle/packet_list.py`) | the Info column is built per protocol; a line that tshark may word differently has the mark `[oxishark]` ([#1140](../../issues/1140), [#61](../../issues/61)) |
+| 10 (`-x` done, `-V` only with selected PDML fields, [#61](../../issues/61)) | `-V` (verbose tree), `-x` (hex dump) | text comparison | the heaviest step: a tree with human-readable labels |
+| 11 (in progress) | `-z` (statistics): `conv,eth\|ip\|ipv6\|tcp\|udp`, `endpoints,*`, `io,stat` (frames, bytes, `COUNT` and numeric aggregates), `plen,tree`, `ptype,tree`, the address trees, `hosts` and `icmp,srt` done ([#27](../../issues/27)); `io,phs` done except the mismatches filed under [#199](../../issues/199); `follow,udp` and `follow,tcp` done; `expert` next | text comparison (`tools/oracle/stats.py`) | after the stream table |
 
 **Normalization for JSON/EK.** Read with a hook that preserves duplicate keys (the standard parser
 silently drops all but the last); bring numeric strings to one form; skip keys with free

@@ -87,6 +87,14 @@ PHS_MIN = {
     "generated": 51.0,
     "detect": 24.0,
 }
+# The same with the default `ip.defragment` (floors set when it was added, #659; only raised). This
+# comparison is stricter than the one above, which always passed `-o ip.defragment:FALSE` and so
+# hid the fragment classes (the 4.6 floors there are 51.0 and 89.0). Measured on the CI build of
+# 4.6.4: generated 55.64%, synthetic 90.62% (4.6.10 reaches 65.73 and 92.66, 4.0.17 71.47 and
+# 93.85, 4.2.2 77.64 and 94.88). What is left is not about
+# fragments: sabp/nsrp heuristics, geneve and TLS/NTP malformed counts, `_ws.short` frames.
+PHS_DEFAULT_MIN = {"generated": 55.4, "synthetic": 90.3}
+PHS_DEFAULT_MIN_42 = {"generated": 77.0, "synthetic": 94.5}
 # What 4.2 reaches (#650, #658, #659).
 PHS_MIN_42 = {
     "synthetic": 93.0,
@@ -193,6 +201,28 @@ def transport_types():
             sys.exit(f"{name} differs for SCTP and DCCP capture cuts")
 
 
+def io_time_order():
+    """`io,stat` on frames that are not in time order, also before the first one (#1282)."""
+    filters = [f"udp.srcport == {port}" for port in (1000, 2000)]
+    for frames in (
+        [(0, 1000), (30, 2000), (10, 1000)],
+        [(0, 1000), (35, 2000), (15, 2000), (-10, 1000)],
+        [(0, 1000), (35, 2000), (15, 3000), (-10, 1000)],
+        [(0, 1000), (15, 2000), (35, 3000), (-10, 1000), (22, 1000), (-20, 2000), (12, 2000)],
+        [(0, 1000), (-10, 1000), (25, 2000), (-10, 1000), (15, 1000)],
+    ):
+        data = bytearray(struct.pack("<IHH4I", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
+        for tenths, port in frames:
+            record = ah.record(False, 17, struct.pack(">4H", port, 9, 8, 0), 8)
+            data += struct.pack("<II", 100 + tenths // 10, tenths % 10 * 100_000) + record[8:]
+        count = "COUNT(udp.srcport)" + filters[0]
+        for columns in ([], filters[:1], filters, ["", filters[0]], [count]):
+            args = ["-nr", "-", "-q", "-z", ",".join(["io,stat,1", *columns])]
+            want, got = [run([exe, *args], data) for exe in ("tshark", OURS)]
+            if want[0] or want != got:
+                sys.exit(f"{frames} {args[-1]}: {first_diff(want[1], got[1])}")
+
+
 def dns_tree():
     """Check question types, label depths, empty selections and tap-local filters."""
     data = bytearray(struct.pack("<IHH4I", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
@@ -227,6 +257,7 @@ def main(subdir, minimum):
     ver = tshark_table.version()
     if subdir == "synthetic":
         dns_tree()
+        io_time_order()
         ipv4_versions()
         ipv6_versions()
     files = sorted(
@@ -272,6 +303,8 @@ def main(subdir, minimum):
             for f in files
         )
 
+    DEFAULT_PHS = []
+
     def work(ix_job):
         ix, (path, args) = ix_job
         data = Path(path).read_bytes()
@@ -280,6 +313,12 @@ def main(subdir, minimum):
         base = ["-q", "-n", "-o", "ip.defragment:FALSE", *args]
         exp = run(["tshark", "-r", "-", *base], data)
         got = run([OURS, "-r", "-", *base], data) if ix % 2 else run([OURS, "-r", path, *base], b"")
+        if args in PHS_CASES:
+            # The hierarchy also with the default defragmentation (#659).
+            more = ["-q", "-n", *args]
+            expd = run(["tshark", "-r", "-", *more], data)
+            gotd = run([OURS, "-r", "-", *more], data)
+            DEFAULT_PHS.append((os.path.basename(path), args, expd, gotd))
         return os.path.basename(path), args, exp, got
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=os.cpu_count() or 4) as ex:
@@ -312,6 +351,16 @@ def main(subdir, minimum):
     print(f"io,phs: identical tables {phs_same}/{len(phs)}, matching lines {phs_pct:.2f}%")
     for name, args, e, g in [r for r in phs if r[2] != r[3]][:5]:
         print(f"   {name}: {' '.join(args)[:90]}\n    {first_diff(e[1], g[1])}")
+    dsame = sum(1 for _, _, e, g in DEFAULT_PHS if e == g)
+    dl = [line_score(e[1], g[1]) for _, _, e, g in DEFAULT_PHS]
+    dpct = 100 * sum(x for x, _ in dl) / max(sum(y for _, y in dl), 1)
+    print(
+        f"io,phs with default defragmentation: identical tables {dsame}/{len(DEFAULT_PHS)}, "
+        f"matching lines {dpct:.2f}%"
+    )
+    dmin = (PHS_DEFAULT_MIN_42 if ver.startswith("4.2.") else PHS_DEFAULT_MIN).get(subdir, 0.0)
+    if dpct < dmin:
+        sys.exit(f"FAIL: stats/{subdir} io,phs (default defragmentation) {dpct:.2f}% < {dmin}%")
     if pct < minimum:
         sys.exit(f"FAIL: stats/{subdir} {pct:.2f}% < threshold {minimum}%")
     floors = PHS_MIN_42 if ver.startswith("4.2.") else PHS_MIN

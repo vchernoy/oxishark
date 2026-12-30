@@ -26,7 +26,7 @@ function firstTerms(text, pattern, limit) {
 
 function keywords(text) {
   return [
-    ...firstTerms(text, /(?<![\w-])(?:--[a-z][\w-]*|-[A-Za-z])(?=$|[^\w-])/g, 12),
+    ...firstTerms(text, /(?<![\w-])(?:--[a-z][\w-]*|-[A-Za-z]|-2(?!\.\d))(?=$|[^\w-])/g, 12),
     ...firstTerms(text, /(?<![\w.])(?:[a-z][a-z0-9_]*\.)+[a-z][a-z0-9_]*(?![\w.])/g, 24),
     ...firstTerms(text, /\b[A-Z][A-Z0-9_]{2,}\b/g, 12),
   ];
