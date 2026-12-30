@@ -80,3 +80,29 @@ fn a_body_whose_first_size_line_is_empty_is_no_object() {
     // (the last chunk makes an empty object)
     check(&[&[HEAD, b"0\r\n\r\n"].concat(), NEXT], &[b""]);
 }
+
+/// Form feed (`\x0c`) before `chunked` is not optional HTTP whitespace: the body is not read as
+/// chunked and exports no object (#1110, observed on 4.2.2, 4.4.19, 4.6.4 and 4.6.10).
+#[test]
+fn form_feed_before_chunked_is_not_chunked() {
+    let ff = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: \x0cchunked\r\n\r\n2\r\nab\r\n0\r\n\r\n";
+    let ff_list =
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: identity, \x0cchunked\r\n\r\n2\r\nab\r\n0\r\n\r\n";
+    let tab = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: \tchunked\r\n\r\n2\r\nab\r\n0\r\n\r\n";
+    let sp = b"HTTP/1.1 200 OK\r\nTransfer-Encoding:  chunked\r\n\r\n2\r\nab\r\n0\r\n\r\n";
+    for compat in [Compat::V42, Compat::V44, Compat::V46Early, Compat::V46] {
+        assert_eq!(bodies(compat, &[ff]), Vec::<Vec<u8>>::new(), "{compat:?}");
+        assert_eq!(
+            bodies(compat, &[ff, NEXT]),
+            Vec::<Vec<u8>>::new(),
+            "{compat:?}"
+        );
+        assert_eq!(
+            bodies(compat, &[ff_list]),
+            Vec::<Vec<u8>>::new(),
+            "{compat:?}"
+        );
+        assert_eq!(bodies(compat, &[tab, NEXT]), [b"ab".to_vec()], "{compat:?}");
+        assert_eq!(bodies(compat, &[sp, NEXT]), [b"ab".to_vec()], "{compat:?}");
+    }
+}

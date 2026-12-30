@@ -535,7 +535,7 @@ fn packed(value: &[u8]) -> bool {
     ];
     value
         .split(|&c| c == b',')
-        .map(<[u8]>::trim_ascii_start)
+        .map(http::trim_ows_start)
         .find_map(|item| codings.iter().find(|(name, _)| item.starts_with(name)))
         .is_some_and(|&(_, packed)| packed)
 }
@@ -577,7 +577,7 @@ impl Parsed {
             let name = text.get(..colon).unwrap_or_default();
             let value = text.get(colon + 1..).unwrap_or_default();
             if name.eq_ignore_ascii_case(b"transfer-encoding") {
-                let value = value.trim_ascii_start();
+                let value = http::trim_ows_start(value);
                 chunked |= http::Coding::of(value) == http::Coding::Chunked;
                 packs |= packed(value);
             }
