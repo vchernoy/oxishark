@@ -31,8 +31,9 @@ Without --oxishark the script builds this tree first, so the commit it prints is
 --no-trimmed leaves out the trimmed tshark (a third less time).
 --released PATH also times a second oxishark binary (a downloaded release) on the same input.
 --require-comparable fails after reporting if any pair is incomplete, unequal or unstable,
-if the source summary reports lost state or selected declarations are missing. Nonzero tool
-stderr or an execution failure stops the run immediately.
+if either OxiShark candidate lacks valid zero-loss summary counters or selected declarations.
+Each candidate is gated separately. Nonzero tool stderr or an execution failure in a timed
+query stops the run immediately.
 --expected-frames N independently checks the summary count for a single capture.
 Prints markdown, with the commit and the build of what was measured. Runs on Linux and macOS.
 No network access except the bigFlows download on demand.
@@ -196,7 +197,7 @@ def capture_summary(binary, path, env):
     return frames, data["flow_evictions"], data, len(r.stderr)
 
 
-def summary_gate(data, diagnostics, expected, notes):
+def summary_gate(data, diagnostics, expected, notes, *, label="Source"):
     """Check loss counters, separate from bounded summary presentation and timed row checks."""
     failures = []
     capture = data.get("capture", {})
@@ -228,7 +229,7 @@ def summary_gate(data, diagnostics, expected, notes):
     elif data.get("truncated") is not bool(any([*omissions, clipped])):
         failures.append("inconsistent summary presentation truncation flag")
     notes.append(
-        f"- Source summary (separate untimed scan): {capture.get('frames')} frames, "
+        f"- {label} summary (separate untimed scan): {capture.get('frames')} frames, "
         f"expected {expected if expected is not None else 'not independently supplied'}, "
         f"lost_state={json.dumps(lost, sort_keys=True)}, flow_evictions={evicted}; "
         f"bounded summary list omissions (not timed output): TCP frames {omissions[0]}, "
@@ -238,30 +239,58 @@ def summary_gate(data, diagnostics, expected, notes):
 
 
 def registry_report(tools, env, notes):
-    """Compare declarations from the actual matched-profile binaries, not a stale table."""
+    """Check the actual matched-profile declarations of each OxiShark candidate."""
     reference, ambiguous_ref = large_gzip.registry(tools["tshark"], env)
-    candidate, ambiguous_oxi = large_gzip.registry(tools["oxishark"], env)
-    notes.append(
-        "- Registry: distinct declared field names from actual binaries' -G fields; "
-        "reference protocol ownership, aliases counted as distinct registered names, "
-        f"ambiguous ownership excluded (reference {len(ambiguous_ref)}, candidate "
-        f"{len(ambiguous_oxi)}); declaration counts are not correctness."
-    )
-    failures = []
-    for mode, (_, fields) in cc.MODES.items():
-        missing = sorted(set(fields) - (reference.keys() & candidate.keys()))
-        if missing:
-            failures.append(f"{mode}: selected declarations missing: {', '.join(missing)}")
-        coverage = large_gzip.coverage(candidate, reference, fields)
-        notes.extend(
-            f"- {mode} {owner}: {row['declared_supported']}/{row['registered']} "
-            f"declared supported/registered; {row['registered_unsupported']} unsupported, "
-            f"{row['selected_count']} selected, {row['supported_not_selected']} "
-            f"supported not selected."
-            for owner, row in coverage.items()
-            if row["selected_count"]
+    failures = {}
+    for prog in ("oxishark", "released"):
+        if prog not in tools:
+            continue
+        failures[prog] = []
+        try:
+            candidate, ambiguous_oxi = large_gzip.registry(tools[prog], env)
+        except (OSError, subprocess.SubprocessError, RuntimeError) as exc:
+            failures[prog].append(f"registry unavailable ({type(exc).__name__})")
+            continue
+        notes.append(
+            f"- Registry ({prog}): distinct declared field names from actual binaries' "
+            "-G fields; reference protocol ownership, aliases counted as distinct registered "
+            "names, ambiguous ownership excluded "
+            f"(reference {len(ambiguous_ref)}, candidate {len(ambiguous_oxi)}); "
+            "declaration counts are not correctness."
         )
+        for mode, (_, fields) in cc.MODES.items():
+            missing = sorted(set(fields) - (reference.keys() & candidate.keys()))
+            if missing:
+                failures[prog].append(
+                    f"{mode}: selected declarations missing: {', '.join(missing)}"
+                )
+            coverage = large_gzip.coverage(candidate, reference, fields)
+            prefix = f"{prog} " if prog == "released" else ""
+            notes.extend(
+                f"- {prefix}{mode} {owner}: {row['declared_supported']}/{row['registered']} "
+                f"declared supported/registered; {row['registered_unsupported']} unsupported, "
+                f"{row['selected_count']} selected, {row['supported_not_selected']} "
+                f"supported not selected."
+                for owner, row in coverage.items()
+                if row["selected_count"]
+            )
     return failures
+
+
+def released_summary_gate(binary, path, env, expected, notes):
+    """Old or damaged packages without modern summary evidence cannot certify a ratio."""
+    try:
+        _, _, summary, diagnostics = capture_summary(binary, path, env)
+    except (
+        OSError,
+        subprocess.SubprocessError,
+        ValueError,
+        KeyError,
+        TypeError,
+        SystemExit,
+    ) as exc:
+        return [f"summary unavailable ({type(exc).__name__})"]
+    return summary_gate(summary, diagnostics, expected, notes, label="Released")
 
 
 def machine(tools, label):
@@ -448,8 +477,10 @@ def main():
     print()
     time_rows, mem_rows, notes, spread = [], [], [], 0.0
     released_rows, failures = [], []
-    registry_failures = registry_report(tools, env, notes) if a.require_comparable else []
-    failures.extend(registry_failures)
+    registry_failures = registry_report(tools, env, notes) if a.require_comparable else {}
+    failures.extend(
+        f"{prog}: {failure}" for prog, errors in registry_failures.items() for failure in errors
+    )
     with tempfile.TemporaryDirectory() as tmp:
         for name in a.captures.split(","):
             path = make_capture(name)
@@ -458,10 +489,31 @@ def main():
             capture_digest = sha(path)
             notes.append(f"- {name}: {size} input bytes, SHA-256 {capture_digest}.")
             frames, evicted, summary, diagnostics = capture_summary(binary, path, env)
-            input_failures = []
+            expected = a.expected_frames if a.expected_frames is not None else frames
+            input_failures = {}
             if a.require_comparable:
-                input_failures = summary_gate(summary, diagnostics, a.expected_frames, notes)
-                failures.extend(f"{name}: {failure}" for failure in input_failures)
+                input_failures["oxishark"] = summary_gate(
+                    summary, diagnostics, a.expected_frames, notes
+                )
+                if a.released:
+                    if a.expected_frames is None:
+                        notes.append(
+                            f"- {name}: released row count checked against source summary."
+                        )
+                    input_failures["released"] = released_summary_gate(
+                        tools["released"], path, env, expected, notes
+                    )
+                failures.extend(
+                    f"{name} {prog}: {failure}"
+                    for prog, errors in input_failures.items()
+                    for failure in errors
+                )
+            # A released package must pass its own registry/summary checks even if the
+            # source binary's rows match. Keep otherwise valid comparisons independent.
+            comparable = {
+                prog: not input_failures.get(prog) and not registry_failures.get(prog)
+                for prog in ("oxishark", "released")
+            }
             reps = a.repeats if mb <= 200 else min(a.repeats, 3)
             notes.append(f"- {name}: one warm-up and {reps} timed repetitions per program/mode.")
             for mode in cc.MODES:
@@ -486,7 +538,7 @@ def main():
                     res[prog] = (med, min(ws), max(ws), statistics.median(r[1] for r in runs))
                     print(f"# {name} {mode} {prog}: {med:.3f} s", file=sys.stderr, flush=True)
                 status, same_build = compare_warmups(
-                    outs, cc.MODES[mode][1], frames, f"{name} {mode}", notes
+                    outs, cc.MODES[mode][1], expected, f"{name} {mode}", notes
                 )
                 status, same_build = gate_timed(
                     status, same_build, changed, f"{name} {mode}", notes
@@ -497,10 +549,8 @@ def main():
                         for prog, value in status.items()
                         if value != "yes"
                     )
-                    # Preserve the measured output status, but no performance ratio
-                    # from an input whose independently checked summary was incomplete.
-                comparable_input = not input_failures and not registry_failures
-                eq = status["oxishark"] == "yes" and comparable_input
+                # Preserve measured row identity; separately gate the performance ratios.
+                eq = status["oxishark"] == "yes" and comparable["oxishark"]
                 trimmed = "tshark-trimmed" in programs
                 eqt = status.get("tshark-trimmed") == "yes"
                 t, o = res["tshark"][0], res["oxishark"][0]
@@ -509,7 +559,7 @@ def main():
                 if eq and eqt:
                     vs_trimmed = f"{res['tshark-trimmed'][0] / o:.1f}x"
                 time_rows.append(
-                    f"| {name} | {mb:.0f} | {frames} | {mode} | "
+                    f"| {name} | {mb:.0f} | {expected} | {mode} | "
                     + " | ".join(
                         f"{res[p][0]:.2f} ({res[p][1]:.2f}-{res[p][2]:.2f})" if p in res else "-"
                         for p in PROGRAMS
@@ -529,7 +579,9 @@ def main():
                 if a.released:
                     w = res["released"]
                     same = status["released"]
-                    speed = f"{t / w[0]:.1f}x" if same == "yes" and comparable_input else "n/a"
+                    speed = (
+                        f"{t / w[0]:.1f}x" if same == "yes" and comparable["released"] else "n/a"
+                    )
                     released_rows.append(
                         f"| {name} | {mode} | {w[0]:.2f} ({w[1]:.2f}-{w[2]:.2f}) | {o:.2f} "
                         f"| {speed} | {w[3]:.1f} | {same} | {same_build} |"

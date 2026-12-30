@@ -128,8 +128,13 @@ class ReproTests(unittest.TestCase):
         summary=None,
         expected=1,
         registry_failures=(),
+        release_summary=None,
+        release_diagnostics=0,
+        release_error=None,
+        with_release=True,
     ):
         calls = {}
+        self.summary_calls = []
 
         def run(command, path, out, env, **kwargs):
             name = Path(command[0]).name
@@ -146,8 +151,23 @@ class ReproTests(unittest.TestCase):
             seconds = {"tshark": 6, "trimmed": 4, "build": 2, "release": 1}[name]
             return seconds, seconds * 10
 
+        def capture_summary(binary, path, env):
+            name = Path(binary).name
+            self.summary_calls.append(name)
+            if name == "release":
+                if release_error is not None:
+                    raise release_error
+                data = release_summary if release_summary is not None else self.good_summary()
+                diagnostics = release_diagnostics
+            else:
+                data = summary if summary is not None else self.good_summary()
+                diagnostics = 0
+            return data["capture"]["frames"], data.get("flow_evictions"), data, diagnostics
+
         repeats = "2" if timed else "1"
-        argv = ["repro", "--captures", "sample", "--released", "release", "--repeats", repeats]
+        argv = ["repro", "--captures", "sample", "--repeats", repeats]
+        if with_release:
+            argv.extend(["--released", "release"])
         if trimmed is None:
             argv.append("--no-trimmed")
         if strict:
@@ -162,9 +182,17 @@ class ReproTests(unittest.TestCase):
             patch.object(
                 repro,
                 "capture_summary",
-                return_value=(1, 0, summary if summary is not None else self.good_summary(), 0),
+                side_effect=capture_summary,
             ),
-            patch.object(repro, "registry_report", return_value=list(registry_failures)),
+            patch.object(
+                repro,
+                "registry_report",
+                return_value=(
+                    registry_failures
+                    if isinstance(registry_failures, dict)
+                    else {"oxishark": list(registry_failures)}
+                ),
+            ),
             patch.object(repro, "run", run),
             redirect_stdout(output),
             redirect_stderr(io.StringIO()),
@@ -230,8 +258,8 @@ class ReproTests(unittest.TestCase):
             failures = repro.registry_report({"tshark": "ref", "oxishark": "build"}, env, notes)
         self.assertEqual(registry.call_args_list[0].args, ("ref", env))
         self.assertEqual(registry.call_args_list[1].args, ("build", env))
-        self.assertEqual(len(failures), 2)
-        self.assertIn("dns.a", failures[0])
+        self.assertEqual(len(failures["oxishark"]), 2)
+        self.assertIn("dns.a", failures["oxishark"][0])
         self.assertIn("ambiguous ownership excluded (reference 1, candidate 0)", notes[0])
         self.assertTrue(
             any("1 unsupported" in note and "sessions-on tcp:" in note for note in notes)
@@ -257,8 +285,105 @@ class ReproTests(unittest.TestCase):
                 )
                 self.assertEqual(self.strict_code, 1)
                 self.assertIn("Strict comparison status: INCOMPLETE", report)
-                if set(kwargs) & {"summary", "expected", "registry_failures"}:
+                if set(kwargs) & {"summary", "registry_failures"}:
+                    self.assertNotIn("| 3.0x |", report)
+                    self.assertIn("| 6.0x |", report)
+                if "expected" in kwargs:
                     self.assertNotRegex(report, r"\d+x\b")
+
+    def test_strict_registry_checks_released_candidate_separately(self):
+        fields = repro.cc.BASE_FIELDS + repro.cc.FLOW_FIELDS
+        declarations = {f: f.partition(".")[0] for f in fields}
+        release = {f: owner for f, owner in declarations.items() if f != "dns.a"}
+        tools = {"tshark": "ref", "oxishark": "build", "released": "release"}
+        env = {"OXISHARK_COMPAT": "4.2.2"}
+        notes = []
+        with patch.object(
+            repro.large_gzip,
+            "registry",
+            side_effect=[(declarations, []), (declarations, []), (release, [])],
+        ) as registry:
+            failures = repro.registry_report(tools, env, notes)
+        self.assertEqual(
+            [c.args for c in registry.call_args_list],
+            [("ref", env), ("build", env), ("release", env)],
+        )
+        self.assertEqual(failures["oxishark"], [])
+        self.assertEqual(len(failures["released"]), 2)
+        self.assertTrue(all("dns.a" in failure for failure in failures["released"]))
+        self.assertTrue(any("released sessions-on dns:" in note for note in notes))
+        with patch.object(
+            repro.large_gzip,
+            "registry",
+            side_effect=[(declarations, []), (declarations, []), RuntimeError("empty")],
+        ):
+            failures = repro.registry_report(tools, env, [])
+        self.assertEqual(
+            failures, {"oxishark": [], "released": ["registry unavailable (RuntimeError)"]}
+        )
+
+    def test_strict_release_evidence_cannot_be_hidden_by_equal_rows(self):
+        good = self.good_summary()
+        cases = (
+            ({"release_summary": {**good, "lost_state": {}}}, "modern lost-state counters missing"),
+            ({"release_summary": {**good, "flow_evictions": 1}}, "nonzero TCP eviction count"),
+            ({"release_summary": {**good, "capture": {"frames": 2}}}, "summary input count"),
+            (
+                {
+                    "release_summary": {
+                        **good,
+                        "lost_state": {**good["lost_state"], "pending_dns": 1},
+                    }
+                },
+                "invalid or nonzero lost-state counter",
+            ),
+            ({"release_diagnostics": 9}, "summary reported 9 stderr bytes"),
+            ({"release_error": ValueError("bad JSON")}, "summary unavailable (ValueError)"),
+            (
+                {"release_error": SystemExit("invalid summary frame count")},
+                "summary unavailable (SystemExit)",
+            ),
+            (
+                {"registry_failures": {"oxishark": [], "released": ["missing dns.a"]}},
+                "missing dns.a",
+            ),
+        )
+        for kwargs, message in cases:
+            with self.subTest(kwargs=kwargs):
+                report = self.report("80", "80", "80", strict=True, **kwargs)
+                self.assertEqual(self.strict_code, 1)
+                self.assertIn("Strict comparison status: INCOMPLETE", report)
+                self.assertIn(message, report)
+                self.assertIn("| 3.0x | 2.0x |", report)
+                self.assertIn("| n/a | 10.0 | yes | yes |", report)
+                self.assertNotIn("| 6.0x |", report)
+                self.assertEqual(self.summary_calls, ["build", "release"])
+
+    def test_strict_release_validates_independently_and_source_only_stays_unchanged(self):
+        report = self.report("80", "80", strict=True)
+        self.assertEqual(self.strict_code, 0)
+        self.assertIn("Released summary (separate untimed scan): 1 frames", report)
+        self.assertIn("| 6.0x |", report)
+        self.assertEqual(self.summary_calls, ["build", "release"])
+        # A supplied expected count is authoritative even when the source summary differs.
+        report = self.report(
+            "80", "80", strict=True, summary={**self.good_summary(), "capture": {"frames": 2}}
+        )
+        self.assertEqual(self.strict_code, 1)
+        self.assertNotIn("| 3.0x |", report)
+        self.assertIn("| 6.0x |", report)
+        self.assertIn("sample oxishark: summary input count 2 does not match 1", report)
+        for strict, with_release in ((False, True), (True, False)):
+            report = self.report(
+                "80",
+                "80",
+                strict=strict,
+                with_release=with_release,
+                release_error=ValueError("not called"),
+            )
+            self.assertEqual(self.summary_calls, ["build"])
+            self.assertNotIn("Released summary", report)
+            self.assertEqual(self.strict_code, 0)
 
     @unittest.skipUnless(sys.platform in ("linux", "darwin"), "needs POSIX child RSS")
     def test_strict_runner_rejects_diagnostics(self):
