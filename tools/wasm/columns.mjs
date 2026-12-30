@@ -481,6 +481,32 @@ async function checkTimeReference(browser, base) {
   }
 }
 
+/** The times count from the first frame that has one: a pcapng Simple Packet Block has none (#1300). */
+async function checkUntimed(browser, base) {
+  const block = (type, ...words) => {
+    const size = 4 * words.length + 12;
+    const out = Buffer.alloc(size);
+    [type, size, ...words, size].forEach((word, i) => out.writeUInt32LE(word, 4 * i));
+    return out;
+  };
+  const simple = block(3, 1, 0);
+  const at = us => block(6, 0, Math.floor(us / 2 ** 32), us % 2 ** 32, 1, 1, 0);
+  const buffer = Buffer.concat([block(0x0a0d0d0a, 0x1a2b3c4d, 1, 0xffffffff, 0xffffffff), block(1, 1, 0),
+    simple, at(1700000000250000), at(1700000001500000), simple]);
+  const page = await browser.newPage();
+  try {
+    await page.goto(base);
+    await page.setInputFiles("#file", { name: "untimed.pcapng", mimeType: "application/octet-stream", buffer });
+    const time = "#grid.summary #rows .r .c:nth-child(2)";
+    await page.waitForFunction(selector => document.querySelectorAll(selector).length === 4, time);
+    assert.deepEqual(await page.$$eval(time, cells => cells.map(c => c.textContent)), ["—", "0.000000", "1.250000", "—"]);
+    await page.fill("#filter", "frame.time_epoch");
+    await page.waitForFunction(() => document.querySelector("#displayed").textContent === "2 of 4 displayed");
+  } finally {
+    await page.close();
+  }
+}
+
 /** Fresh profile: the summary is a projection of the table, not a new export schema. */
 export async function checkSummary(browser, base) {
   const origin = epochNs("1700000000.000000001");
@@ -501,6 +527,7 @@ export async function checkSummary(browser, base) {
   assert.equal(referenceTime("", origin, 0n), "—");
   assert.equal(referenceTime(zero, 0n, -1n), "1969-12-31T23:59:59.999999999Z");
   await checkClockAlignment(browser, base);
+  await checkUntimed(browser, base);
   await checkTimeReference(browser, base);
   await checkLayoutReference(browser, base);
   const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });

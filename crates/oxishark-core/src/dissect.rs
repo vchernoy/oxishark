@@ -471,6 +471,9 @@ impl FieldPlan {
             udp_ports,
             info.map_or(0, crate::capture::RecordInfo::packet_flags),
         );
+        if info.is_some_and(|info| info.precision.is_none()) {
+            fields.remove_time();
+        }
     }
 
     /// Dissect with a decoded pcapng packet flags word (zero when absent).
@@ -896,6 +899,11 @@ const MAX_TREE_ITEMS: usize = 1_000_000;
 const ITEM_SLACK: usize = 127;
 
 impl Fields {
+    /// A frame without a time (a pcapng Simple Packet Block) has no `frame.time_epoch`.
+    pub fn remove_time(&mut self) {
+        self.0.retain(|(name, _)| *name != "frame.time_epoch");
+    }
+
     /// The ARP operation label is absent until all addresses are captured.
     #[must_use]
     pub fn arp_operation(&self) -> Option<ArpOperation> {
