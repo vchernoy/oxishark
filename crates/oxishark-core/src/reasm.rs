@@ -524,6 +524,9 @@ impl Pending {
         self.chain = tmp.11;
         if tmp.7.read.rest && heads.seen {
             self.chain.push("http");
+            if tmp.7.read.blank {
+                self.fields.push((http::MALFORMED, String::new()));
+            }
             if mode.1.has_lines() {
                 self.fields.push(("(http.rest)", String::new()));
             }
@@ -996,6 +999,14 @@ fn scan(
                     lost: tmp.7.lost,
                 });
             }
+        }
+        let shown = match ext {
+            Extent::NotMessage => heads.seen,
+            Extent::Complete(_) => true,
+            Extent::More(need) => fin && matches!(need, Need::Fin(_)),
+        };
+        if tmp.7.read.blank && shown {
+            out.http.push((http::MALFORMED, String::new()));
         }
         // (the type of the body that such a reply does not have)
         out.touched |= mode.1.has_lines() && response && !matches!(reply, Reply::Plain);

@@ -961,6 +961,7 @@ impl Fields {
     #[must_use]
     pub fn fieldless_protocol(&self, name: &str) -> bool {
         self.9.contains(name)
+            || name == "_ws.malformed" && self.get(crate::http::MALFORMED).is_some()
     }
 
     /// The protocols of the frame, outermost first, as tshark's protocol hierarchy statistics see
@@ -1001,6 +1002,11 @@ impl Fields {
     /// Forgets the items of [`Fields::tls_malformed`].
     pub(crate) fn forget_tls_malformed(&mut self) {
         self.9.0 &= !HeaderPresence::TLS_MALFORMED;
+    }
+
+    /// Notes an expert item of HTTP in the group "malformed" (see [`crate::http::MALFORMED`]).
+    pub(crate) fn http_malformed(&mut self) {
+        self.0.push((crate::http::MALFORMED, String::new()));
     }
 
     /// Like [`Fields::exception`], for data that ends because the rest is in another segment or IP
@@ -2703,7 +2709,7 @@ fn gre<'a>(d: &'a [u8], rem: usize, f: &mut Fields) -> Option<(&'a [u8], usize, 
     }
     let offset = 4 + 4 * (flags & 0xb000).count_ones() as usize;
     let payload = d.get(offset..)?;
-    let remaining = rem.checked_sub(offset)?;
+    let remaining = rem.checked_sub(offset).filter(|&n| n > 0)?;
     match be16(d, 2)? {
         0x0800 => Some((payload, remaining, false)),
         0x86dd => Some((payload, remaining, true)),
@@ -3336,9 +3342,9 @@ fn ipv4_upper<'a>(
             }
             igmp_membership(payload, reported.unwrap_or(0), f);
         }
-        4 | 41 => return Some((payload, reported?, proto == 41)),
+        4 | 41 => return Some((payload, reported.filter(|&n| n > 0)?, proto == 41)),
         47 => {
-            if !quoted {
+            if !quoted && reported != Some(0) {
                 f.proto("gre");
             }
             return gre(payload, reported?, f);
@@ -3701,19 +3707,21 @@ fn ipv6_headers<'a>(
     }
     // A directly selected IPv6 dissector can reject the version after
     // one byte. Only the older bare LINKTYPE_IPV6 path stops without data.
-    if !quoted {
-        if d.first().is_some_and(|b| b >> 4 != 6) && matches!(f.chain(), [] | ["raw" | "eth"]) {
-            // Bogus IPv6 version is a Malformed expert item, not a thrown exception.
-            // It matches the display filter without changing the io,phs chain (#726).
-            f.9.mark(HeaderPresence::MALFORMED);
-            let bare = f.chain().is_empty();
-            f.proto("ipv6");
-            if !bare {
-                f.proto("data");
-            }
-        } else {
-            f.layer("ipv6", (d.len(), rem), 0, 40);
+    if quoted {
+        if rem < 40 && !d.is_empty() {
+            f.9.mark(HeaderPresence::MALFORMED); // (an expert item; the quote ends there)
         }
+    } else if d.first().is_some_and(|b| b >> 4 != 6) && matches!(f.chain(), [] | ["raw" | "eth"]) {
+        // Bogus IPv6 version is a Malformed expert item, not a thrown exception.
+        // It matches the display filter without changing the io,phs chain (#726).
+        f.9.mark(HeaderPresence::MALFORMED);
+        let bare = f.chain().is_empty();
+        f.proto("ipv6");
+        if !bare {
+            f.proto("data");
+        }
+    } else {
+        f.layer("ipv6", (d.len(), rem), 0, 40);
     }
     let b0 = byte(d, 0)?;
     f.set("ipv6.version", b0 >> 4);
@@ -3986,6 +3994,21 @@ fn quoted_packet(d: &[u8], rem: usize, v6_error: bool, f: &mut Fields) {
     }
 }
 
+/// How many bytes tshark reads of an ICMP or `ICMPv6` message before it looks at the rest: messages
+/// with a fixed body are read to its end.
+fn icmp_reads(d: &[u8], v6: bool) -> usize {
+    match (v6, byte(d, 0)) {
+        // (three times of four bytes, one after the other)
+        (false, Some(13 | 14)) => (d.len() / 4 * 4 + 4).clamp(12, 20),
+        (false, Some(17 | 18)) => 12,
+        (true, Some(130..=132)) => 24,
+        // (what tshark has no dissector for needs one byte)
+        (true, Some(0 | 5..=127 | 162..=255)) => 5,
+        (true, Some(152 | 153)) => 4,
+        _ => 8,
+    }
+}
+
 /// `context`: the message is quoted in an error, and it is the first piece of a fragmented packet.
 fn icmp(d: &[u8], reported: Option<usize>, context: (bool, bool), f: &mut Fields, v6: bool) {
     let (quoted, fragmented) = context;
@@ -3993,16 +4016,9 @@ fn icmp(d: &[u8], reported: Option<usize>, context: (bool, bool), f: &mut Fields
     // yielding the type with the first byte (verified by truncating every length).
     if !quoted {
         let name = if v6 { "icmpv6" } else { "icmp" };
-        // Messages with a fixed body are read to its end.
-        let need = match (v6, byte(d, 0)) {
-            // (three times of four bytes, one after the other)
-            (false, Some(13 | 14)) => (d.len() / 4 * 4 + 4).clamp(12, 20),
-            (false, Some(17 | 18)) => 12,
-            (true, Some(130..=132)) => 24,
-            _ => 8,
-        };
+        let need = icmp_reads(d, v6);
         let sizes = (d.len(), reported.unwrap_or(d.len()));
-        if f.layer(name, sizes, if v6 { 0 } else { 6 }, 8) {
+        if f.layer(name, sizes, if v6 { 0 } else { 6 }, need.min(8)) {
             f.check(sizes, need);
         }
     }
@@ -4073,6 +4089,13 @@ fn icmp(d: &[u8], reported: Option<usize>, context: (bool, bool), f: &mut Fields
         if misses_tap && reported.is_some_and(|n| n > d.len()) {
             f.9.mark(HeaderPresence::SHORT);
         }
+    }
+    if v6 && carries_packet && !quoted && reported == Some(8) {
+        f.exception(false); // (an error without a quote)
+    }
+    if quoted && carries_packet && !v6 && d.len() >= 8 && !f.compat().follows_nested_errors() {
+        // "ICMP error message nested inside an ICMP error message": an expert item.
+        f.9.mark(HeaderPresence::MALFORMED);
     }
     if carries_packet && (!quoted || v6 || f.compat().follows_nested_errors()) {
         if let Some(inner) = d.get(8..).filter(|i| !i.is_empty()) {
@@ -4306,8 +4329,8 @@ pub(crate) fn hex_text(bytes: &[u8]) -> String {
 // (RFC 2675 section 4).
 fn check_udp_length(payload: &[u8], reported: Option<usize>, v6: bool, f: &mut Fields) {
     if be16(payload, 4)
-        .filter(|&len| !v6 || len != 0)
         .zip(reported)
+        .filter(|&(len, limit)| !v6 || len != 0 || limit < 8)
         .is_some_and(|(len, limit)| len < 8 || usize::from(len) > limit)
     {
         f.9.mark(HeaderPresence::MALFORMED);
@@ -4595,17 +4618,28 @@ fn ssdp_udp(payload: &[u8], cut: bool, ports: (u16, u16), f: &mut Fields) {
     f.7.udp = !cut;
     let at = f.11.len();
     crate::http::dissect(payload, true, cut, f);
+    let message = payload.strip_prefix(b"\r\n").unwrap_or(payload);
     // The port alone does not add SSDP. A recognized request,
     // status line or header contributes the HTTP layer here.
     let recognized = f.11.get(at) == Some(&"http");
     f.11.truncate(at);
     if recognized {
         f.proto("ssdp");
-        if incomplete_ssdp_header(payload) {
+        if f.7.broken || incomplete_ssdp_header(message) {
             f.exception(cut);
         }
-    } else if cut && payload.len() < 2 {
-        f.exception(true);
+    } else if cut {
+        // (how long the datagram has to be: swept for a few of the shortest messages)
+        let (blank, reported) = (message.len() < payload.len(), f.12);
+        let throws = match message {
+            [] => !blank || reported >= 4,
+            [_] => reported >= if blank { 22 } else { 4 },
+            [0x20..0x7f, ..] => crate::http::ends_in_first_line(message),
+            _ => false,
+        };
+        if throws {
+            f.exception(true);
+        }
     }
 }
 
@@ -4934,6 +4968,31 @@ fn option_throws(kind: u8, len: usize, opt: &[u8], compat: Compat) -> bool {
     }
 }
 
+/// The length of TCP options that have only one: their body is read when it is the right one.
+fn fixed_option(kind: u8) -> Option<usize> {
+    match kind {
+        2 | 28 => Some(4),
+        3 => Some(3),
+        4 => Some(2),
+        8 => Some(10),
+        19 => Some(18),
+        78 => Some(16),
+        _ => None,
+    }
+}
+
+/// Whether tshark notes that a SACK option of `olen` bytes ends inside a block ("suboption would go
+/// past end of option", which `_ws.malformed` matches), and whether it leaves the option there, so
+/// that a capture which ends behind that is not short (all lengths and four places to cut each).
+fn sack_remainder(opt: &[u8], olen: usize) -> (bool, bool) {
+    let blocks = olen.saturating_sub(2);
+    let (rest, at) = (blocks % 8, 2 + blocks / 8 * 8);
+    let have = opt.len().min(olen).saturating_sub(at);
+    // The left edge of the block is read when it is there, and then the right one is missing.
+    let edge = rest >= 4 && have >= 4;
+    (edge || (1..4).contains(&rest) && have > 0, edge)
+}
+
 /// Keep the SACK blocks read before an exception for the bytes-in-flight calculation.
 fn sack_option(opt: &[u8], olen: usize, ack: u32, sack: &mut Sack, f: &mut Fields) -> bool {
     let first = sack.0.len();
@@ -4955,7 +5014,7 @@ fn sack_option(opt: &[u8], olen: usize, ack: u32, sack: &mut Sack, f: &mut Field
 }
 
 /// A malformed option can end dissection even when the snapshot cuts a later option.
-fn tcp_options(d: &[u8], hl: usize, f: &mut Fields) -> OptionWalk {
+fn tcp_options(d: &[u8], hl: usize, reported: usize, f: &mut Fields) -> OptionWalk {
     let opts = d.get(20..hl.min(d.len())).unwrap_or(&[]);
     let mut pos = 0usize;
     let mut sack = Sack::default();
@@ -4967,7 +5026,12 @@ fn tcp_options(d: &[u8], hl: usize, f: &mut Fields) -> OptionWalk {
     // Reading a byte that the header declares but the capture does not hold throws.
     while pos < declared {
         let Some(&kind) = opts.get(pos) else {
-            return OptionWalk::Cut;
+            // (an option that ends behind the segment is no fault of the capture)
+            return if 20 + pos <= reported {
+                OptionWalk::Cut
+            } else {
+                OptionWalk::Malformed
+            };
         };
         if eol && kind != 0 {
             // "Non-zero header padding" is noted over the whole rest of the options: a capture
@@ -5006,18 +5070,16 @@ fn tcp_options(d: &[u8], hl: usize, f: &mut Fields) -> OptionWalk {
                 }
                 // The option's own bytes are cut off: its fields are read as far as they go, then
                 // the dissector throws.
-                // Options with a fixed length only read their body when the length is the right one.
-                let fixed = match kind {
-                    2 | 28 => Some(4),
-                    3 => Some(3),
-                    4 => Some(2),
-                    8 => Some(10),
-                    19 => Some(18),
-                    78 => Some(16),
-                    _ => None,
-                };
-                let cut = pos + olen > opts.len() && fixed.is_none_or(|n| n == olen);
+                let mut cut =
+                    pos + olen > opts.len() && fixed_option(kind).is_none_or(|n| n == olen);
                 let opt = opts.get(pos..).unwrap_or(&[]);
+                if kind == 5 {
+                    let (noted, left) = sack_remainder(opt, olen);
+                    cut &= !left;
+                    if noted {
+                        f.9.mark(HeaderPresence::MALFORMED);
+                    }
+                }
                 let threw = if kind == 5 {
                     sack_option(opt, olen, be32(d, 8).unwrap_or(0), &mut sack, f)
                 } else {
@@ -5025,7 +5087,7 @@ fn tcp_options(d: &[u8], hl: usize, f: &mut Fields) -> OptionWalk {
                 };
                 // (in a header quoted in an ICMP error only the end of the capture stops it)
                 if threw && (cut || !quoted) {
-                    return if cut {
+                    return if cut && 20 + pos + olen <= reported {
                         OptionWalk::Cut
                     } else {
                         OptionWalk::Malformed
@@ -5096,7 +5158,7 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
         let need = if d.len() >= 20 {
             end
         } else {
-            [8, 12, 13, 14, 16, 18]
+            [2, 4, 8, 12, 13, 14, 16, 18]
                 .into_iter()
                 .find(|&at| at > d.len())
                 .map_or(end, |at| at.min(end))
@@ -5145,6 +5207,11 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
         f.set("tcp.seq_raw", v);
     }
     let hl = byte(d, 12).map(|b| ((b >> 4) as usize) * 4);
+    // "Short segment": the header is longer than the segment, whatever part of it is captured. An
+    // expert item, which leaves the hierarchy as it is (#726). Not for a fragment.
+    if quote == Quote::No && !fragmented && reported.zip(hl).is_some_and(|(r, h)| h > r) {
+        f.9.mark(HeaderPresence::MALFORMED);
+    }
     let tcp_len = |hl: usize| {
         reported
             .and_then(|r| r.checked_sub(hl))
@@ -5203,7 +5270,7 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
     }
     let area = d.get(20..hl).unwrap_or_default();
     f.6.options = (area.as_ptr() as usize, area.len());
-    let options = tcp_options(d, hl, f);
+    let options = tcp_options(d, hl, reported.unwrap_or(d.len()), f);
     if options != OptionWalk::Done {
         if quote == Quote::No {
             let rep = reported.unwrap_or(d.len());
@@ -5211,13 +5278,6 @@ fn tcp(d: &[u8], reported: Option<usize>, fragmented: bool, quote: Quote, f: &mu
         }
         mark_end(f);
         return;
-    }
-    // A short TCP header on the wire can be a Malformed-group expert item
-    // even when the option walk ends without an exception (#726). Do not
-    // change the hierarchy, and do not confuse snapshot cuts, fragments or
-    // quoted segments with a complete but invalid wire header.
-    if quote == Quote::No && !fragmented && reported == Some(d.len()) && hl > d.len() {
-        f.9.mark(HeaderPresence::MALFORMED);
     }
     if let Some(sg) = f.2.as_deref_mut() {
         sg.options_ok = true;
