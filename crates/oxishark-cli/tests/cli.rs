@@ -697,7 +697,8 @@ fn shell_completion() {
             "dhcp",
             "dhcpv6",
             "_ws.malformed",
-            "_ws.short"
+            "_ws.short",
+            "_ws.unreassembled"
         ]
     );
     let (code, _, err) = run(&args, &sample_pcap());
@@ -1959,6 +1960,23 @@ fn follow_tcp_standalone() {
         "follow,udp,utf8,0",
     ] {
         assert_eq!(run(&["-nqr", "-", "-z", spec], &data).0, Some(1), "{spec}");
+    }
+}
+
+/// Data whose rest is in another segment (#1281): nothing when the segments are put together.
+#[test]
+fn the_filter_for_unreassembled_data_finds_the_messages_that_a_segment_cuts() {
+    let data = include_bytes!("../../../web/examples/reassembly.pcap");
+    let args = ["-r", "-", "-Y", "_ws.unreassembled", "-T", "fields", "-e"];
+    let off = ["-o", "tcp.desegment_tcp_streams:FALSE"];
+    for compat in ["4.2", "4.4", "4.6"] {
+        let whole = [&args[..], &["frame.number"]].concat();
+        assert_eq!(run_as(compat, &whole, data).1, "");
+        let (code, out, _) = run_as(compat, &[&off[..], &whole].concat(), data);
+        assert_eq!((code, out.as_str()), (Some(0), "4\n5\n9\n18\n"));
+        // A test for filters only, like `_ws.short`.
+        let (code, _, err) = run_as(compat, &[&args[..], &["_ws.unreassembled"]].concat(), data);
+        assert_eq!(code, Some(1), "{err}");
     }
 }
 

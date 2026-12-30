@@ -870,6 +870,33 @@ def link_exceptions():
     print("SLL, SLL2 and Radiotap: exact malformed and short selections with both evaluators")
 
 
+def unreassembled():
+    """Check the exact selection of data whose rest is in another packet (#1281)."""
+    env = our_env()
+    off = ["-o", "ip.defragment:FALSE", "-o", "tcp.desegment_tcp_streams:FALSE"]
+    found = 0
+    for name in (
+        "corpus/synthetic/rawip_228.pcap",
+        "corpus/synthetic/dns_match.pcap",
+        "corpus/synthetic/dns_tcp_retrans.pcap",
+        "corpus/synthetic/http_pipelining_chunked.pcap",
+        "corpus/synthetic/http_reassembly.pcap",
+        "web/examples/reassembly.pcap",
+    ):
+        data = (Path(ROOT) / name).read_bytes()
+        for options in (off, []):
+            args = ["-nr-", *options, "-Y_ws.unreassembled", "-Tfields", "-eframe.number"]
+            want, *got = (
+                subprocess.check_output([*cmd, *args], input=data, env=env)
+                for cmd in (["tshark"], [OURS], [OURS, "--reference"])
+            )
+            # Nothing is missing when the parts are put together.
+            if bool(want) != bool(options) or got != [want, want]:
+                sys.exit(f"unreassembled: {name} {options}: {want!r}, ours {got!r}")
+            found += len(want.split())
+    print(f"_ws.unreassembled: {found} exact selections with both evaluators")
+
+
 # Missing from oxishark on edge_seed100.pcap, by TShark version (#726).
 # See docs/tshark-behaviour.md. A fix can remove a miss but cannot trade it for another.
 EDGE_MISSING = {
@@ -1281,6 +1308,7 @@ def main():
     elif cmd == "all":  # everything, threshold 100: what `make oracle` calls
         fieldless_headers()
         link_exceptions()
+        unreassembled()
         capture_exceptions()
         openvpn_session_boundary()
         openvpn_array_overrun()
