@@ -89,9 +89,21 @@ Rules found by cross-checking (all in `crates/oxishark-core/src/dissect.rs` with
 - **TCP options** (`tcp_options`): an option shorter than 2 or extending past the header's options area (`pos + len > hl - 20`) stops
   options parsing without an exception. An exception (parsing ends above TCP, HTTP is not reached) is thrown by options whose dissector reads past
   its own length: SACK (5) shorter than 10 bytes, if the D-SACK check fired (the first right edge not greater than ACK or inside the second
-  block; `sack_throws`), MPTCP (30) of length 2 (subtypes 6 and 7: lengths 2-11; subtypes 0, 2, 3, 8: lengths 2-3; MP_JOIN, subtype 2, at
-  other lengths depends on the data: not modeled), 78 (Riverbed) of length 16 (parsing goes into Data), **[4.2, 4.6.0-4.6.9]** 21 of length 6 (4.6.10 no longer throws). The other
-  types with a wrong length only produce a note. All of these were found by a kind × len scan on both versions.
+  block; `sack_throws`), 78 (Riverbed) of length 16 (parsing goes into Data), **[4.2, 4.6.0-4.6.9]** 21 of length 6 (4.6.10 no longer throws),
+  and MPTCP (30) and Riverbed's probe (76), see the next list. The other types with a wrong length only produce a note. All of these were
+  found by a kind × len scan on both versions.
+- **What is read of a TCP option** (`option_fields`, #1289; every kind and length, cut at every byte, by the end of the segment and by the
+  capture; 4.2.2, 4.4.19, 4.6.4 and 4.6.10). It decides whether missing bytes matter, and so whether the segment is read to its end:
+  - A kind with a length of its own reads the option only when it has that length, and otherwise nothing behind the length byte: 3 bytes for
+    kind 3; 4 for 2, 20 and 28; 6 for 6, 7, 11, 12, 13 and 21; 10 for 8; 16 for 78; 18 for 19; 5, 8 or 11 for 172 and 174. Kinds 4, 22 and 23
+    have no content. Quick-Start (27) of length 8 is read up to the fourth byte. Experiments (29, 253, 254) need four bytes.
+  - MPTCP (30), by subtype: 0 has the lengths 4, 12, 20, 22, 24, and otherwise is read up to the fourth byte; 1 has 12, 16, 24, otherwise three
+    bytes; 3 has 8, 10, 16, 18, 20, 22, 28, 30, otherwise four; 4 is read whole; 5 has 4, otherwise three; 6 and 7 are read up to byte 12; 8 up to
+    byte 4; the others up to byte 3. The numbers of subtype 2 (DSS) follow its flags, and the checksum is read when four bytes are left for it.
+  - 76 by its third byte: `0c`, `0e` and `14` up to byte 4; `10` and `12` up to byte 8; an odd one by its high half: 0, 3, 4 up to byte 10, 1 up to
+    14, 5 up to 18, 6 to 10 up to 8. The others up to byte 3.
+  - The first field that does not fit decides: `_ws.malformed` when it ends behind the option, `_ws.short` when the capture ends before it.
+  - Every other kind is read whole.
 - **DNS** (`crates/oxishark-core/src/dns.rs`):
   - Names: a label 0x40..0x7f other than 0x41 gives `<Unknown extended label>` and returns
     the length up to the label byte (as the first label this is an exception; reached through a compression pointer it is an exception too:
@@ -394,12 +406,11 @@ error with its options cut off by the end of the quote can leave another scale f
 
 **When the analysis is shown.** The analysis runs before the options are read but is shown after them, so a TCP option
 that throws hides it, and the payload dissectors (HTTP, DNS) as well. What throws is described under the TCP options in
-the rules above: options cut by the end of the capture throw only with the right length for fixed-length kinds (MSS 4,
-window scale 3, SACK permitted 2, timestamps 10, MPTCP 18...), non-zero padding after the end-of-options byte and an option
+the rules above: options cut by the end of the capture throw only where tshark reads the missing bytes, non-zero padding after the end-of-options byte and an option
 that reaches past the declared header throw when the capture or the segment ends before that header (**[4.2, 4.4, 4.6.0-4.6.9]**,
-probed on 4.2.2, 4.4.19 and 4.6.4 with 17,490 option areas; 4.6.10 goes on with the analysis), kinds 21 and 30 always throw, and Riverbed's kind 78 with length 16 throws
+probed on 4.2.2, 4.4.19 and 4.6.4 with 17,490 option areas; 4.6.10 goes on with the analysis), some lengths of kinds 21, 30 and 76 always throw, and Riverbed's kind 78 with length 16 throws
 only after the analysis (the analysis is shown, the payload is not dissected). In a header quoted in an ICMP error an option
-of kind 5, 21 or 30 with a length that would throw does not: the options and the payload behind it are read. `tcp.analysis.*` fields exist only if the
+of kind 5, 21, 30 or 76 with a length that would throw does not: the options and the payload behind it are read. `tcp.analysis.*` fields exist only if the
 analysis created a result for the segment; `initial_rtt` only then.
 **[4.6]** the analysis runs only if the window field is captured (16 bytes of TCP).
 
