@@ -374,6 +374,24 @@ jobs:
           BUILD_ATTEMPT: ${{ needs.wasm.outputs.attempt }}
           BROWSER: ${{ needs.changes.outputs.browser }}
         run: python3 tools/ci/browser_artifacts.py unpack "$RUNNER_TEMP/wasm-input/build.tar.gz"
+      # The Ubuntu mirror is slow at times: the packages of WebKit took 14 to 40 minutes instead of
+      # less than one.
+      - name: Prepare the kept system packages of the browsers
+        id: packages
+        run: |
+          echo "image=$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
+          sudo chown "$USER" /var/cache/apt/archives
+      - name: Restore the system packages of the browsers
+        id: kept
+        uses: actions/cache/restore@v6
+        with:
+          path: /var/cache/apt/archives/*.deb
+          key: browser-packages-${{ steps.packages.outputs.image }}-${{ needs.wasm.outputs.playwright_version }}
+          restore-keys: browser-packages-
+      # apt takes a file in archives/ for whole when it has the right size, and one in partial/ only
+      # when it has the right hash.
+      - name: Let apt check the hashes of the kept packages
+        run: find /var/cache/apt/archives -maxdepth 1 -name '*.deb' -exec sudo mv -t /var/cache/apt/archives/partial {} +
       - name: Install the same Playwright release and chromium
         env:
           PLAYWRIGHT_VERSION: ${{ needs.wasm.outputs.playwright_version }}
@@ -469,6 +487,20 @@ jobs:
           BUILD_ATTEMPT: ${{ needs.wasm.outputs.attempt }}
           BROWSER: ${{ needs.changes.outputs.browser }}
         run: python3 tools/ci/browser_artifacts.py unpack "$RUNNER_TEMP/wasm-input/build.tar.gz"
+      - name: Prepare the kept system packages of the browsers
+        id: packages
+        run: |
+          echo "image=$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
+          sudo chown "$USER" /var/cache/apt/archives
+      - name: Restore the system packages of the browsers
+        id: kept
+        uses: actions/cache/restore@v6
+        with:
+          path: /var/cache/apt/archives/*.deb
+          key: browser-packages-${{ steps.packages.outputs.image }}-${{ needs.wasm.outputs.playwright_version }}
+          restore-keys: browser-packages-
+      - name: Let apt check the hashes of the kept packages
+        run: find /var/cache/apt/archives -maxdepth 1 -name '*.deb' -exec sudo mv -t /var/cache/apt/archives/partial {} +
       - name: Install the same Playwright release and both engines for cross-browser checks
         env:
           PLAYWRIGHT_VERSION: ${{ needs.wasm.outputs.playwright_version }}
@@ -480,6 +512,13 @@ jobs:
           # bytes.mjs and its checkLayouts() helper each launch Chromium and WebKit.
           # Keep their original single invocation; both engines must exist on this runner.
           npx playwright install --with-deps chromium webkit
+      # At once, not after the checks: the next merge stops most of the runs of main.
+      - name: Keep the system packages of both browsers
+        if: steps.kept.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: /var/cache/apt/archives/*.deb
+          key: ${{ steps.kept.outputs.cache-primary-key }}
       - name: Keep for next visit in headless WebKit vs `oxishark table`
         run: |
           export NODE_PATH=/tmp/pw/node_modules

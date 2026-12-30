@@ -273,6 +273,29 @@ class WorkflowContract(unittest.TestCase):
                 with self.assertRaises(AssertionError):
                     self.check_engine_dependencies(bad)
 
+    def test_kept_system_packages(self):
+        """Both lanes restore, before they install, what WebKit saves after its installation."""
+
+        def index(steps, text):
+            return next(i for i, s in enumerate(steps) if text in s.get("run", s.get("uses", "")))
+
+        restored = []
+        for job in ("wasm-chromium", "wasm-webkit"):
+            steps = self.workflow["jobs"][job]["steps"]
+            at = index(steps, "actions/cache/restore@")
+            install = index(steps, "npx playwright install ")
+            # (in archives/ apt compares only the size)
+            self.assertIn("/var/cache/apt/archives/partial", steps[at + 1]["run"], job)
+            self.assertEqual(at + 2, install, job)
+            restored.append(steps[at]["with"])
+        self.assertEqual(*restored)
+        saved = index(steps, "actions/cache/save@")
+        self.assertEqual(saved, install + 1)
+        self.assertEqual(steps[saved]["with"]["path"], restored[1]["path"])
+        self.assertNotIn(
+            "actions/cache/save@", str(self.workflow["jobs"]["wasm-chromium"]["steps"])
+        )
+
     def test_artifact_identity_and_original_outputs(self):
         jobs = self.workflow["jobs"]
         prep = jobs["wasm"]

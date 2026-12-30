@@ -33,6 +33,9 @@ import { checkSave, checkSaveCancel, checkSaveStorage } from "./save.mjs";
 import { checkComposition, checkContrast, checkLegend, chipFiltersMatchColors } from "./legend.mjs";
 import { checkScheme } from "./scheme.mjs";
 import { checkExercises } from "./exercise-ui.mjs";
+import "./overview-check.mjs";
+import "./overview-wasm-check.mjs";
+import { checkOverview } from "./overview-ui.mjs";
 import { checkColumns, checkSummary } from "./columns.mjs";
 import { checkRowLabels } from "./row-labels.mjs";
 import { checkRules, checkRulesBig } from "./rules.mjs";
@@ -1102,6 +1105,7 @@ try {
     () => checkPrivacy(browser, quiet),
     () => checkSaveFallbacks(browser, base),
   ]);
+  if (examples) await checkOverview(browser, base, root);
   if (!examples) checkLegendFilters();
 } finally {
   await browser.close();

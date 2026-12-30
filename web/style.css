@@ -173,6 +173,13 @@ main [hidden] { display: none !important; }
 #stats .metric legend { float: left; padding: 0; margin-right: 8px; }
 #stats-note { font-size: 13px; }
 #stats-body { min-width: 0; }
+#stats .overview-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(175px, 100%), 1fr)); gap: 8px; }
+#stats .overview-card { display: flex; flex-direction: column; gap: 5px; align-items: start; min-width: 0;
+  overflow-wrap: anywhere; border: 1px solid #c8cdd5; border-radius: 5px; padding: 9px; }
+#stats .overview-card .overview-value { font-size: 22px; font-weight: 600; }
+#stats .overview-card button { margin-top: auto; }
+#stats h3 { font-size: 15px; margin: 10px 0 6px; }
+:where(.dark) #stats .overview-card { border-color: #343945; }
 #stats .scroll { max-width: 100%; overflow: auto; max-height: 60vh; border: 1px solid #ddd; }
 #stats table { border-collapse: collapse; font: 12px ui-monospace, monospace; white-space: nowrap; }
 #stats caption { text-align: left; font: 600 13px system-ui, sans-serif; padding: 4px 0; }
@@ -611,7 +618,7 @@ main { flex-direction:column; }
 #view > summary:hover { background:var(--wash); }
 }
 #view[open] > summary { background:var(--wash); }
-#recover[hidden], #close[hidden], #forget[hidden], #reset-range[hidden] { display:none; }
+#recover[hidden], #close[hidden], #forget[hidden], #reset-range[hidden], #overview-return[hidden] { display:none; }
 #highlight:disabled { opacity:.55; cursor:default; }
 #pick { margin-top:18px; }
 #downloads > summary::-webkit-details-marker, #view > summary::-webkit-details-marker { display:none; }
@@ -699,7 +706,7 @@ main { flex-direction:column; }
   #help-toggle, #tools-toggle { order:0; flex:none; }
   #tools-toggle { display:inline-flex; }
   #current-filter, #filter-msg, #rules-msg { order:1; margin:0; }
-  #reset-range { order:2; flex:none; }
+  #reset-range, #overview-return { order:2; flex:none; }
   .tools-open #analysis::before { content:""; order:3; flex:0 0 100%; margin-top:-6px; }
   #clear-filter, #apply-filter { order:4; flex:none; }
   #view, #downloads { order:5; flex:none; float:none; margin:0; }
