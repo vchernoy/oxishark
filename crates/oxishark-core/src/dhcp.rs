@@ -89,7 +89,7 @@ fn kind(code: u8) -> Option<Kind> {
         50 => Ip("dhcp.option.requested_ip_address"),
         51 => Long("dhcp.option.ip_address_lease_time"),
         52 => First("dhcp.option.option_overload"),
-        53 => Byte("dhcp.option.dhcp"),
+        53 => First("dhcp.option.dhcp"),
         54 => Ip("dhcp.option.dhcp_server_id"),
         55 => Bytes("dhcp.option.request_list_item"),
         56 => Text("dhcp.option.message"),
@@ -151,9 +151,9 @@ fn text(bool_value: bool, compat: Compat) -> &'static str {
 
 /// From 4.6 on, the bodies of an option that appears several times are joined (RFC 3396) and
 /// decoded once. Returns the joined body of each repeated code, in order of first appearance.
-fn joined_repeats(data: &[u8]) -> Vec<(u8, Vec<u8>)> {
+fn joined_repeats(data: &[u8], start: usize) -> Vec<(u8, Vec<u8>)> {
     let mut seen: Vec<(u8, Vec<u8>, usize)> = Vec::new();
-    let mut pos = 240;
+    let mut pos = start;
     while let Some(code) = byte(data, pos) {
         match code {
             0 => pos += 1,
@@ -241,7 +241,13 @@ fn fqdn(body: &[u8], f: &mut Fields) -> bool {
     true
 }
 
+/// Returns whether tshark goes on behind the option.
 fn option_body(code: u8, body: &[u8], f: &mut Fields) -> bool {
+    // These read a byte without asking for the length (all codes swept with lengths 0 to 24).
+    if body.is_empty() && (matches!(code, 53 | 79) || code == 120 && f.compat().is_46()) {
+        f.exception(false);
+        return false;
+    }
     if code == 61 {
         client_identifier(body, f);
     } else if code == 81 {
@@ -252,26 +258,23 @@ fn option_body(code: u8, body: &[u8], f: &mut Fields) -> bool {
     true
 }
 
-// A complete datagram that ends inside the option is malformed (#1145). Keep the existing
-// snapshot-cut behavior: an unseen byte might be present on the wire. Use the shared bounds
-// check so an incomplete IP fragment is not mislabeled as a malformed DHCP datagram.
+/// Something of an option is missing: up to `need`. Malformed when the datagram ends before that,
+/// short when the capture does (#1145, #1349).
 fn incomplete_option(data: &[u8], reported: usize, need: usize, f: &mut Fields) {
     f.note_line("(odd)", String::new);
-    if data.len() == reported {
-        f.check((data.len(), reported), need);
-    }
+    f.check((data.len(), reported), need);
 }
 
-/// Walks the options after the magic cookie. An option counts once its whole body is captured;
+/// Walks the options from `start` on. An option counts once its whole body is captured;
 /// the end option stops the walk, and bytes after it show as padding only.
-pub(crate) fn options(data: &[u8], reported: usize, f: &mut Fields) {
+pub(crate) fn options(data: &[u8], start: usize, reported: usize, f: &mut Fields) {
     let joined = if matches!(f.compat(), Compat::V46 | Compat::V46Early) {
-        joined_repeats(data)
+        joined_repeats(data, start)
     } else {
         Vec::new()
     };
     let mut done: Vec<u8> = Vec::new();
-    let mut pos = 240;
+    let mut pos = start;
     while let Some(code) = byte(data, pos) {
         match code {
             0 => {
@@ -386,26 +389,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_incomplete_options_on_the_wire_throw() {
-        for (tail, unsnapped, malformed) in [
-            (&[12, 20, b'a', b'b', b'c'][..], 0, true),
-            (&[12][..], 0, true),
-            (&[12, 3, b'a', b'b', b'c', 255][..], 0, false),
-            (&[12, 3, b'a', b'b', b'c'][..], 0, false),
-            (&[0, 0, 255, 12][..], 0, false),
-            (&[12, 20, b'a', b'b', b'c'][..], 18, false),
-            (&[12][..], 5, false),
+    fn an_incomplete_option_throws() {
+        let malformed = Some("_ws.malformed");
+        for (tail, unsnapped, thrown) in [
+            (&[12, 20, b'a', b'b', b'c'][..], 0, malformed),
+            (&[12][..], 0, malformed),
+            (&[12, 3, b'a', b'b', b'c', 255][..], 0, None),
+            (&[12, 3, b'a', b'b', b'c'][..], 0, None),
+            (&[0, 0, 255, 12][..], 0, None),
+            // The capture ends in the option; the datagram behind it, or in it as well.
+            (&[12, 20, b'a', b'b', b'c'][..], 18, Some("_ws.short")),
+            (&[12, 20, b'a', b'b', b'c'][..], 16, malformed),
+            (&[12][..], 5, Some("_ws.short")),
+            // A message type without a value.
+            (&[53, 0, 255][..], 0, malformed),
         ] {
             let mut data = vec![0; 240];
             data.extend_from_slice(tail);
             let mut f = Fields::default();
             f.proto("dhcp");
-            options(&data, data.len() + unsnapped, &mut f);
-            let expected = if malformed {
-                &["dhcp", "_ws.malformed"][..]
-            } else {
-                &["dhcp"][..]
-            };
+            options(&data, 240, data.len() + unsnapped, &mut f);
+            let expected: Vec<_> = std::iter::once("dhcp").chain(thrown).collect();
             assert_eq!(f.chain(), expected, "{tail:?} + {unsnapped}");
         }
     }

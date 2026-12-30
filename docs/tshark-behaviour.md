@@ -4483,6 +4483,24 @@ snapshots of 240 through 243 bytes still match `-Y dhcp` but have
 empty fixed fields. A datagram ending at the same offset exposes
 the fixed fields. The tests cover both UDP port directions.
 
+### Cut DHCPv4 messages (#1349)
+
+Every pair of captured and wire length of small messages, and 40,000 random ones, on 4.2.2, 4.4.19, 4.6.4 and 4.6.10. The
+first read that needs more than the captured bytes decides: `_ws.malformed` when it ends behind the datagram, else `_ws.short`.
+
+- The reads end at 1, 2 and 3 bytes, for a request with a hardware address then at 28 and behind that address, where the
+  protocol gets its name (a reply has it from three bytes on); then at 4, 8, 10, 12, 16, 20, 24 and 28, behind an address of
+  up to 16 bytes, and at 44, 109 and 236. Before 4.6 the server name is read first: 45, 108, 109.
+- The magic cookie (99.130.83.99) needs no read of its own. Where it is not captured, 64 bytes of vendor data are read: a
+  message of 265 bytes cut behind 236 to 239 is malformed, one of 300 bytes and more short.
+- The options start behind the cookie, and without it at byte 300. So a BOOTP message of 301 bytes and more has values of
+  `dhcp.option.type`, too.
+- tshark looks through all options before it shows a field. When that runs into the end of the capture, the message has the
+  protocol, but no field at all: with 301 bytes and more on the wire this is so for every cut before the end option.
+- Option 53 gives its first byte whatever its length is. Without a byte it is malformed and the last one that is read, as are
+  options 79 and, from 4.6 on, 120.
+- Not covered: options with an inner structure that does not fit their length (63, 77, 81, 94, 119, 121, 123 to 125, 146, 158, 249).
+
 ### DHCPv4 client identifier and hardware address (#554)
 
 On 4.2.2 an option 61 (client identifier) with a seven-byte body repeats
@@ -4519,7 +4537,7 @@ Observed on all of them unless noted:
   `-Y _ws.malformed -T fields -e frame.number`; the hierarchy includes the
   malformed exception. The focused `tools/oracle/dhcp.py` comparison uses
   those exact option tails, valid controls and both filter evaluators.
-  Capture-cut behavior is not changed by this fix.
+  A message cut by the capture: see "Cut DHCPv4 messages" below.
 - Addresses in list options (router, name servers and others) give one value
   per whole four bytes, so length 9 gives two values. Single address options
   (subnet mask, swap server, broadcast address, router solicitation, requested
