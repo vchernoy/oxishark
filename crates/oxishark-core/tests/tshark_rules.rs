@@ -364,11 +364,12 @@ fn an_error_quoted_inside_an_error_is_followed_only_by_older_releases() {
 #[test]
 fn an_icmpv6_error_quoted_inside_an_error_is_always_followed() {
     let error = |version: u8, quote: &[u8]| {
-        let (kind, wrap): (u8, fn(&[u8]) -> Vec<u8>) = match version {
-            4 => (3, |m| ipv4(1, &[], m)),
-            _ => (1, |m| ipv6(58, m)),
-        };
-        wrap(&[&[kind, 0, 0, 0, 0, 0, 0, 0], quote].concat())
+        let message = |kind: u8| [&[kind, 0, 0, 0, 0, 0, 0, 0], quote].concat();
+        if version == 4 {
+            ipv4(1, &[], &message(3))
+        } else {
+            ipv6(58, &message(1))
+        }
     };
     let datagram = ipv6(17, &udp(1, 2, 8, &[]));
     for (inner, outer, last) in [(6, 6, true), (6, 4, true), (4, 4, false)] {
