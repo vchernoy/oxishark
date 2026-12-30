@@ -1980,6 +1980,31 @@ fn the_filter_for_unreassembled_data_finds_the_messages_that_a_segment_cuts() {
     }
 }
 
+/// `http` selects what `-z io,phs` counts (#43): a segment that only goes on with a body has no
+/// `http.*` field. The frames are tshark's, on 4.2.2, 4.4.19, 4.6.4 and 4.6.10.
+#[test]
+fn the_filter_for_http_finds_segments_without_a_field() {
+    let data = include_bytes!("../../../web/examples/reassembly.pcap");
+    let frames = |desegment: &str, filter: &str| {
+        let args = ["-r", "-", "-o", desegment, "-Y", filter, "-T", "fields"];
+        let reference = ["-e", "frame.number", "--reference"];
+        let (code, out, err) = run(&[&args[..], &reference[..2]].concat(), data);
+        assert_eq!(code, Some(0), "{err}");
+        assert_eq!(run(&[&args[..], &reference].concat(), data).1, out);
+        out.lines().collect::<Vec<_>>().join(" ")
+    };
+    let off = "tcp.desegment_tcp_streams:FALSE";
+    assert_eq!(frames(off, "http"), "4 5 7 9 10 12 13 15 16 18 19 21 23 24");
+    assert_eq!(
+        frames(off, "http and !http.request.method and !http.response.code"),
+        "5 7 10 12 13 15 16 19 21 24"
+    );
+    assert_eq!(
+        frames("tcp.desegment_tcp_streams:TRUE", "http"),
+        "7 16 21 24"
+    );
+}
+
 #[test]
 fn follow_tcp_retransmissions_print_once() {
     let data = include_bytes!("../../../web/examples/retransmission.pcap");

@@ -348,7 +348,8 @@ pub fn protocol_present(name: &str, fields: &Fields) -> bool {
                 || (has_prefix(fields, "http") && udp_port_is(fields, "1900"))
         }
         "http" => {
-            has_prefix(fields, "http")
+            // (a message can be a body alone, without a field)
+            (has_prefix(fields, "http") || fields.chain().contains(&"http"))
                 && !udp_port_is(fields, "1900")
                 && !fields.chain().contains(&"ssdp")
         }

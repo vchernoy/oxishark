@@ -148,14 +148,8 @@ GENERATED_UNITS = [
 # Differences caused by field dissection in oxishark-core, not by the filter language.
 # (unit, frame number) -> issue. An expression whose differing frames are ALL such frames counts as
 # "known": it does not fail the threshold but is printed with its issue number. Anything else fails.
-#   #43: a protocol was dissected but yielded no fields (e.g. bare http)
-# Empty for now: #44 (dns.a) and #45 (dns.qry.name) no longer reproduce after #36.
+# Empty: no difference is left.
 KNOWN_GAPS = {}
-# #43 is found by definition: tshark says the protocol is there, we have no fields for it. These are
-# the frames where the bare protocol name is true for tshark and false for us (for protocols whose
-# presence we infer only from their fields). A wrong presence rule for dns/mdns/llmnr/ip is not
-# covered by this.
-PRESENCE_GAP_PROTOCOLS = ["eth", "icmp", "icmpv6", "tcp", "udp", "http", "ssdp"]
 
 FIXED = [
     # protocols
@@ -739,14 +733,9 @@ def compare_one(path, data, expr, known):
     return "badrc", (trc, orc)
 
 
-def known_frames(name, path, data):
-    """Frames of known differences of a unit: the table above and the #43 presence gaps."""
-    known = {f: n for (u, f), n in KNOWN_GAPS.items() if u == name}
-    for proto in PRESENCE_GAP_PROTOCOLS:
-        _, theirs = tshark(data, proto)
-        _, mine = ours(path, proto)
-        known.update({int(f): 43 for f in set(theirs) - set(mine)})
-    return known
+def known_frames(name):
+    """Frames of known differences of a unit: the table above."""
+    return {f: n for (u, f), n in KNOWN_GAPS.items() if u == name}
 
 
 def merge(name, files, tmp):
@@ -767,7 +756,7 @@ def corpus_files(sub):
 
 def run_cases(name, path, exprs):
     data = Path(path).read_bytes()
-    known = known_frames(name, path, data)
+    known = known_frames(name)
 
     def one(e):
         return (e, *compare_one(path, data, e, known))

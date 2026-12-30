@@ -22,6 +22,7 @@ import tshark_table
 ROOT = Path(__file__).resolve().parents[2]
 CLI = os.getenv("OXISHARK", ROOT / "target/release/oxishark")
 DIRS = ["synthetic", "generated", "loopback", "tls_reasm"]
+REFUSED = 4  # exit status of oxishark for a filter it does not accept
 
 # (file, protocol) -> (issue, {release: (frames only we select, frames only tshark selects)}).
 # The release is the full version when listed, else its first two numbers.
@@ -50,168 +51,12 @@ EXPECTED = {
             "4.6": ([886, 887], []),
         },
     ),
-    ("flows_seed2.pcap", "http"): (
-        264,
-        {
-            "4.2": ([], [1015, 1209, 1520]),
-            "4.4": ([], [1015, 1209, 1520]),
-            "4.6": ([], [1015, 1209, 1520]),
-        },
-    ),
     ("flows_seed2.pcap", "tls"): (
         796,
         {
             "4.2": ([150, 213, 1949, 1950, 1952, 1956, 1988], []),
             "4.4": ([150, 213, 1949, 1950, 1952, 1956, 1988], []),
             "4.6": ([150, 213, 1949, 1950, 1952, 1956, 1988], []),
-        },
-    ),
-    ("http_seed1.pcap", "http"): (
-        264,
-        {
-            "4.2": (
-                [],
-                [
-                    136,
-                    249,
-                    265,
-                    305,
-                    371,
-                    469,
-                    632,
-                    738,
-                    799,
-                    899,
-                    938,
-                    1367,
-                ],
-            ),
-            "4.4": (
-                [],
-                [
-                    136,
-                    249,
-                    265,
-                    305,
-                    371,
-                    469,
-                    632,
-                    738,
-                    799,
-                    899,
-                    938,
-                    1367,
-                ],
-            ),
-            "4.6": (
-                [],
-                [
-                    136,
-                    249,
-                    265,
-                    305,
-                    371,
-                    469,
-                    632,
-                    738,
-                    799,
-                    899,
-                    938,
-                    1367,
-                ],
-            ),
-        },
-    ),
-    ("http_seed2.pcap", "http"): (
-        264,
-        {
-            "4.2": (
-                [],
-                [
-                    42,
-                    79,
-                    214,
-                    355,
-                    500,
-                    519,
-                    523,
-                    657,
-                    692,
-                    731,
-                    848,
-                    969,
-                    984,
-                    997,
-                    1059,
-                    1066,
-                    1089,
-                    1198,
-                    1201,
-                    1243,
-                    1291,
-                    1356,
-                    1365,
-                    1452,
-                ],
-            ),
-            "4.4": (
-                [],
-                [
-                    42,
-                    79,
-                    214,
-                    355,
-                    500,
-                    519,
-                    523,
-                    657,
-                    692,
-                    731,
-                    848,
-                    969,
-                    984,
-                    997,
-                    1059,
-                    1066,
-                    1089,
-                    1198,
-                    1201,
-                    1243,
-                    1291,
-                    1356,
-                    1365,
-                    1452,
-                ],
-            ),
-            "4.6": (
-                [],
-                [
-                    42,
-                    79,
-                    214,
-                    355,
-                    500,
-                    519,
-                    523,
-                    657,
-                    692,
-                    731,
-                    848,
-                    969,
-                    984,
-                    997,
-                    1059,
-                    1066,
-                    1089,
-                    1198,
-                    1201,
-                    1243,
-                    1291,
-                    1356,
-                    1365,
-                    1452,
-                ],
-            ),
         },
     ),
     ("icmp_types.pcap", "udp"): (
@@ -244,12 +89,17 @@ def fail(what, r):
 
 
 def frames(exe, path, name, env):
-    """The frames `-Y name` selects; None when the filter is not accepted (a tshark that cannot
-    run at all is an error)."""
+    """The frames `-Y name` selects; None when the filter is not accepted (any other failure of
+    either program is an error)."""
     r = run(exe, path, ["-Y", name, "-Tfields", "-e", "frame.number"], env)
     if r.returncode:
-        if exe == "tshark" and "isn't a valid display filter" not in r.stderr:
-            fail(f"tshark -Y {name} on {path}", r)
+        refused = (
+            "isn't a valid display filter" in r.stderr
+            if exe == "tshark"
+            else r.returncode == REFUSED
+        )
+        if not refused:
+            fail(f"{Path(exe).name} -Y {name} on {path}", r)
         return None
     return set(map(int, r.stdout.split()))
 
@@ -265,10 +115,10 @@ def compare(args):
     path, name, env = args
     ours = frames(CLI, path, name, env)
     if ours is None:
-        return path, name, None
+        sys.exit(f"oxishark accepts -Y {name} for one capture and refuses it for {path}")
     theirs = frames("tshark", path, name, os.environ)
     if theirs is None:
-        return path, name, False
+        return path, name, None
     return path, name, (sorted(ours - theirs), sorted(theirs - ours))
 
 
@@ -308,7 +158,7 @@ def main():
     if not results:
         sys.exit("no protocol to compare: the corpus or tshark is missing")
     for path, name, result in results:
-        if result is None or result is False:
+        if result is None:
             continue
         compared += 1
         if result != ([], []):

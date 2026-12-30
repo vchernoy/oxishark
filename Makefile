@@ -84,6 +84,7 @@ oracle:
 	python3 tools/oracle/log_level.py
 	python3 -m unittest discover -s tools/oracle -p 'test_metrics.py'
 	python3 -m unittest discover -s tools/oracle -p 'test_matrix.py'
+	python3 -m unittest discover -s tools/oracle -p 'test_presence.py'
 	python3 -m unittest discover -s tools/oracle -p 'test_reports.py'
 	python3 -m unittest discover -s tools/oracle -p 'test_protocol_coverage.py'
 	python3 -m unittest discover -s tools/oracle -p 'test_heldout.py'

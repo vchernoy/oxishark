@@ -22,9 +22,9 @@ KNOWN = [
     (
         "**Filters by protocol name.** Field values agree far better than the names `http`, `tls`, "
         "`_ws.malformed` and `_ws.short` do, so filter on a field where you can, for example "
-        "`tls.record.content_type`. `http`: a segment that only continues a body, or holds bytes "
-        "that are hardly HTTP",
-        [43, 264, 88],
+        "`tls.record.content_type`. `http`: a few cut segments, and segments quoted in an ICMP "
+        "error",
+        [264],
     ),
     (
         "`tls`: an SSL 2 header at the start of a conversation, and rare cases after repeated or "

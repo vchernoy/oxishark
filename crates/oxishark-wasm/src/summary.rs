@@ -185,15 +185,15 @@ fn protocol_bits(fields: &Fields) -> u64 {
             "ssdp" => "http",
             other => other,
         };
-        // A recognized SSDP header can leave only a layer in the chain.
+        // HTTP that only continues a body, and a recognized SSDP header, can leave only a layer in
+        // the chain.
         // An extension header (`ipv6.fraghdr`) is a protocol whose name has a dot: the registry
         // looks for its fields.
         let dotted = p.contains('.') && !p.starts_with("_ws.");
         let any = dotted
             || fields.fieldless_protocol(gate)
             || bit(gate).is_some_and(|g| seen & (1 << g) != 0)
-            || (*p == "ssdp" && fields.chain().contains(&"ssdp"))
-            || (*p == "tls" && fields.chain().contains(&"tls"))
+            || (matches!(*p, "http" | "ssdp" | "tls") && fields.chain().contains(p))
             // Thrown exceptions are in the chain. Expert items use fieldless_protocol above.
             || (p.starts_with("_ws.") && fields.chain().contains(p));
         let on = any
