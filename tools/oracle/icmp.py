@@ -173,6 +173,17 @@ V6 = [
     "icmpv6.opt.pref64.prefix",
 ]
 
+NESTED = [
+    "ip.src",
+    "ip.proto",
+    "ipv6.src",
+    "ipv6.nxt",
+    "icmp.type",
+    "icmpv6.type",
+    "udp.srcport",
+    "dns.id",
+    "dns.qry.name",
+]
 FILTERS = ["icmp", "icmpv6", "icmp.type == 8", "icmp.ext", "icmp.checksum_bad"]
 
 
@@ -335,6 +346,8 @@ if __name__ == "__main__":
     for v6 in (False, True):
         check_lengths(v6)
         check_first_fragments(v6)
+        label = "ICMPv6 errors in errors" if v6 else "ICMP errors in errors"
+        check(label, gen_icmp.nested_errors(v6), v6, NESTED, filters=["udp", "dns", "icmpv6"])
     check("ICMP", gen_icmp.v4(), False, V4)
     # A quoted whole first fragment is dissected like any other quote without defragmentation.
     check("ICMP, no defragmentation", gen_icmp.v4(), False, V4, ["-o", "ip.defragment:FALSE"])

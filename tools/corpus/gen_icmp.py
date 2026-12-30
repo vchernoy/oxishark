@@ -6,6 +6,7 @@ identifiers, payloads and timestamps. A few frames carry a deliberately wrong ch
 """
 
 import ipaddress
+import itertools
 import os
 import struct
 import sys
@@ -120,6 +121,30 @@ def length_errors(v6=False):
                     body = bytes([kind, 0, 0, 0, 0, n, 0, 0]) + quote.ljust(size, b"\x5a")
                     message = Raw(body[:2] + struct.pack(">H", csum(body)) + body[4:])
                     yield frame(M2, M1, message), 14 + 20 + 8 + len(quote)
+
+
+def nested_errors(v6=False):
+    """Errors that quote errors, two and three deep, ICMP and ICMPv6 mixed (#1273). The outermost
+    is ICMPv6 with `v6`, the innermost quotes a DNS query."""
+    query = struct.pack(">HHHHHH", 1, 256, 1, 0, 0, 0) + b"\1a\0\0\1\0\1"
+    udp = struct.pack(">HHHH", 1000, 53, 8 + len(query), 0) + query
+
+    def packet(version, protocol, body):
+        if version == 6:
+            ends = bytes(15) + b"\1" + bytes(15) + b"\2"
+            return struct.pack(">IHBB", 6 << 28, len(body), protocol, 64) + ends + body
+        header = struct.pack(">BBHHHBBH", 0x45, 0, 20 + len(body), 1, 0, 64, protocol, 0)
+        return header + bytes([192, 0, 2, 1, 192, 0, 2, 2]) + body
+
+    out = []
+    for depth in (2, 3):
+        for versions in itertools.product((4, 6), repeat=depth - 1):
+            data = packet(versions[-1], 17, udp)
+            for version in (*reversed(versions), 6 if v6 else 4):
+                kind, protocol = (1, 58) if version == 6 else (3, 1)
+                data = packet(version, protocol, bytes([kind]) + bytes(7) + data)
+            out.append(bytes(12) + (b"\x86\xdd" if v6 else b"\x08\0") + data)
+    return out
 
 
 def frame(src, dst, icmp, ttl=64, ip_id=1):

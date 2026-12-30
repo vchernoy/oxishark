@@ -359,6 +359,38 @@ fn an_error_quoted_inside_an_error_is_followed_only_by_older_releases() {
     assert_eq!(all(&run(&d, Compat::V46), "ip.proto").len(), 2);
 }
 
+/// 4.6.10 and later stop at an ICMP error inside an error, but not at an `ICMPv6` one, whichever
+/// of the two it is in (#1273).
+#[test]
+fn an_icmpv6_error_quoted_inside_an_error_is_always_followed() {
+    let error = |version: u8, quote: &[u8]| {
+        let message = |kind: u8| [&[kind, 0, 0, 0, 0, 0, 0, 0], quote].concat();
+        if version == 4 {
+            ipv4(1, &[], &message(3))
+        } else {
+            ipv6(58, &message(1))
+        }
+    };
+    let datagram = ipv6(17, &udp(1, 2, 8, &[]));
+    for (inner, outer, last) in [(6, 6, true), (6, 4, true), (4, 4, false)] {
+        let ethertype = if outer == 4 { [8, 0] } else { [0x86, 0xdd] };
+        let frame = eth(ethertype, &error(outer, &error(inner, &datagram)));
+        for (compat, follows) in [
+            (Compat::V42, true),
+            (Compat::V44, true),
+            (Compat::V46Early, true),
+            (Compat::V46, last),
+        ] {
+            let f = run(&frame, compat);
+            assert_eq!(
+                f.get("udp.dstport").is_some(),
+                follows,
+                "{inner} in {outer}"
+            );
+        }
+    }
+}
+
 fn dns_datagram(sport: u16, dport: u16, flags: u16, qd: u16, tail: &[u8]) -> Vec<u8> {
     let mut m = vec![0x12, 0x34];
     for v in [flags, qd, 0, 0, 0] {
