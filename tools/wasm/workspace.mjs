@@ -95,6 +95,18 @@ async function checkChooserFocus(page, mobile) {
     }
     await page.locator(toggle).press("Enter");
     assert.ok(await page.isVisible(panel), toggle);
+    if (panel === "#settings" || panel === "#export-options") {
+      const [button, field] = panel === "#settings" ? ["#layout-reset", "#layout-name"] : ["#export", "#export-format"];
+      for (const [selector, radius] of [[button, "6px"], [field, "4px"]]) {
+        const style = await page.locator(selector).evaluate(el => {
+          const css = getComputedStyle(el);
+          return [css.borderTopLeftRadius, css.fontFamily, css.minHeight];
+        });
+        assert.equal(style[0], radius, selector);
+        assert.match(style[1], /system-ui/, selector);
+        if (mobile) assert.ok(parseFloat(style[2]) >= 44, selector);
+      }
+    }
     await chooser.press("Enter");
     assert.equal(await chooser.getAttribute("aria-expanded"), "true");
     assert.equal(await page.evaluate(() => document.activeElement.id), "pick");
