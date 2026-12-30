@@ -303,8 +303,7 @@ Rules found by cross-checking (all in `crates/oxishark-core/src/dissect.rs` with
     free one; the issue saw it on 4.4.19 and 4.6.10 too). A line ends at the first CR or LF.
   - Data that starts no message is still `http` in `-z io,phs` and for `-Y http`, without fields, when the payload goes to HTTP:
     from the first segment of the conversation that held a request or a response on (a `NOTIFY` does not count), also behind a
-    message in the same segment (`http:http`), with reassembly on and off (#264; `corpus/http_cuts`). `-Y http` is not there yet
-    in oxishark for such a segment (#43).
+    message in the same segment (`http:http`), with reassembly on and off (#264, #43; `corpus/http_cuts`).
   - A segment the analysis calls a retransmission, out of order or a keep-alive is not dissected, with reassembly off too (a
     spurious retransmission is, up to 4.4), and leaves no trace: `abcdefgh` at 28, `GET /a HTTP/1.1` at 1, `ijklmnop` at 36 with
     `-o tcp.desegment_tcp_streams:FALSE` shows `tcp` on all three frames (port 80), and on port 5001 the heuristic does not take the
@@ -2164,9 +2163,8 @@ dissected frame; `-Y` runs an optimized evaluator that must give the same answer
   `-Y icmpv6` matches a complete 40-byte IPv6 header without any ICMPv6 bytes. This also
   holds after a complete destination options header containing a single PadN option
   (8 and 16 bytes tested), but not after the same length of Pad1 bytes. Other extension
-  chains remain outside this rule, and so do an HTTP segment that starts no message and a segment inside a CONNECT tunnel
-  that shows no `http.*` field (TLS, or data nobody reads): `-Y http` matches them in tshark and not in
-  oxishark, though `-z io,phs` counts them as `http` in both (#43, #264, #304).
+  chains remain outside this rule. `-Y http` also matches an HTTP segment that starts no message and a segment inside a
+  CONNECT tunnel that shows no `http.*` field (TLS, or data nobody reads): the frames that `-z io,phs` counts as `http`.
 - **DNS-like protocol names:** the fields are always `dns.*`, but the bare name depends on the UDP ports: 53 is `dns`,
   5353 `mdns`, 5355 `llmnr`; when a datagram has two known ports the lower one wins. `llmnr` has no
   `dns.flags.recdesired/authoritative/recavail`; `rcode`, `authoritative`, `recavail` exist only in responses
@@ -5619,4 +5617,4 @@ either, as before.
 
 ### Bare protocol filters over the whole corpus (#43)
 
-Observation (`tools/oracle/presence.py`: every protocol that `frame.protocols` lists, compared with `-Y <protocol>` frame by frame on `corpus/synthetic`, `generated`, `loopback` and `tls_reasm`): on 4.2.2, 4.2.6, 4.4.19, 4.6.4 and 4.6.10 oxishark and tshark select the same frames for every protocol that oxishark knows, apart from three known gaps: `http` on TCP continuation segments (#264), `tls` on data that is not TLS on a TLS port (#796), and `udp` on the ICMP error that completes a fragmented datagram (#934). The differences are pinned per release with their exact frames in `tools/oracle/presence.py`, and an entry that no longer differs fails the script. tshark 4.0.17 is not part of this oracle: its DNS heuristic additionally claims some cut datagrams (#1030).
+Observation (`tools/oracle/presence.py`: every protocol that `frame.protocols` lists, compared with `-Y <protocol>` frame by frame on `corpus/synthetic`, `generated`, `loopback` and `tls_reasm`): on 4.2.2, 4.2.6, 4.4.19, 4.6.4 and 4.6.10 oxishark and tshark select the same frames for every protocol that oxishark knows, apart from three known gaps: `http` in seven or eleven cut or quoted segments of `edge_seed*` (#264), `tls` on data that is not TLS on a TLS port (#796), and `udp` on the ICMP error that completes a fragmented datagram (#934). The differences are pinned per release with their exact frames in `tools/oracle/presence.py`, and an entry that no longer differs fails the script. tshark 4.0.17 is not part of this oracle: its DNS heuristic additionally claims some cut datagrams (#1030).
