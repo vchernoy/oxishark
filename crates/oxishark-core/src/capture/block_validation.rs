@@ -169,4 +169,40 @@ mod block_validation_tests {
             assert_eq!(trailer_mismatch(r, &input, 6, 12), None);
         }
     }
+
+    #[test]
+    fn padding_name_records_and_the_end_option() {
+        for le in [true, false] {
+            let r = Rd { le };
+            let head = |code: u16, len: u16| {
+                let both = [code, len];
+                both.map(|v| if le { v.to_le_bytes() } else { v.to_be_bytes() })
+                    .concat()
+            };
+            let zeros = |n: usize| vec![0; n];
+            for (kind, body, len) in [
+                // Five value bytes take eight. Six are enough without the padding only.
+                (1, [zeros(8), head(1, 5), zeros(6)].concat(), 5),
+                // Code 0 with a length is an option like any other, not the end of the list.
+                (
+                    1,
+                    [zeros(8), head(0, 4), zeros(4), head(1, 99)].concat(),
+                    99,
+                ),
+                // A name record of five bytes, padded, then the end record, then the options.
+                (
+                    4,
+                    [head(1, 5), zeros(8), head(0, 0), head(1, 99)].concat(),
+                    99,
+                ),
+            ] {
+                let message = format!("pcapng: Not enough data to handle option of length {len}");
+                assert_eq!(
+                    option_error(r, kind, &body),
+                    Some((message, true)),
+                    "{kind}, {le}"
+                );
+            }
+        }
+    }
 }
