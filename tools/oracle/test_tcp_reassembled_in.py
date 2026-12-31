@@ -1,4 +1,4 @@
-"""Exercise the two-pass corpus gate without native tools or external captures."""
+"""Exercise the corpus gate without native tools or external captures."""
 
 import io
 import json
@@ -24,6 +24,7 @@ class CorpusExitStatus(unittest.TestCase):
             with (
                 patch.object(oracle, "ROOT", Path(temp)),
                 patch.object(oracle, "MODES", ()),
+                patch.object(oracle, "PASSES", (oracle.TWO,)),
                 patch.object(oracle, "filter_only_projections") as filter_gate,
                 patch.object(oracle.tshark_table, "our_env", return_value={}),
                 patch.object(oracle.subprocess, "run", side_effect=[banner, reference, product]),

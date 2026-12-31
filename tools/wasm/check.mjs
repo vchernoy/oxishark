@@ -13,7 +13,7 @@ import { spawnSync } from "node:child_process";
 import { checkFieldCatalog } from "./field-catalog.mjs";
 import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import "./log-views.test.mjs";
 // Only deterministic synthetic scoring/CLI tests, never run an actual model.
@@ -372,33 +372,74 @@ function checkOpenVpnMeasuredBoundaries(snapshot) {
 checkOpenVpnMeasuredBoundaries(true);
 checkOpenVpnMeasuredBoundaries(false);
 
-// #726: compare complete capture-local selections, including the spooled scan used by
-// the browser. An unsupported filter or a failed CLI run must not count as agreement.
-const exceptionFiles = new Set([
-  join(root, "corpus/synthetic/dns_tcp_retrans.pcap"),
-  join(root, "corpus/synthetic/edge_seed100.pcap"),
-]);
-function checkExceptions(file, mem, sp, stored) {
-  for (const expr of ["_ws.malformed", "_ws.short"]) {
-    const label = `${file} ${expr}`;
-    const r = spawnSync(cli, ["-r", file, "-Y", expr, "-T", "fields", "-e", "frame.number"], { encoding: "utf8" });
+// #726: run an explicit exception parity gate over every committed synthetic
+// capture, even when the caller selects only web/examples for the wider test.
+// The sampled CLI checks below do not guarantee either exception is compared.
+// A legitimate empty selection is evidence too, but not a refused filter,
+// failed/partial read, missing fixture, or two empty outputs from a broken test.
+function checkCorpusExceptions() {
+  const required = new Set(["dns_tcp_retrans.pcap", "edge_seed100.pcap"]);
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
+    key !== "OXISHARK_COMPAT" && !key.startsWith("OXISHARK_MAX_")));
+  env.LC_ALL = "C";
+  let captures = 0, total = 0, empty = 0, nonempty = 0;
+
+  function cliFrames(file, expr, count) {
+    const label = `${file} ${expr || "(all frames)"}`;
+    const r = spawnSync(cli, ["-n", "-r", file, "-Y", expr, "-T", "fields", "-e", "frame.number"],
+      { encoding: "utf8", env, timeout: 10000 });
     assert.equal(r.status, 0, `${label}: ${r.error || r.stderr}`);
-    const expected = r.stdout.split("\n").filter(Boolean).map(Number);
-    assert.ok(expected.length, `${label}: no CLI matches`);
-    for (const [session, data, mode] of [[mem, null, "memory"], [sp, stored, "spooled"]]) {
-      assert.ok(JSON.parse(session.set_filter(expr)).ok, `${label}: ${mode} rejected filter`);
-      for (const indexed of [true, false]) {
-        session.set_summary(indexed);
-        const frames = allHits(session, data).map(i => i + 1);
-        assert.deepEqual(frames, expected, `${label}: ${mode}, summary=${indexed}`);
-      }
-    }
-    console.log(`${label}: ${expected.length} frames match the CLI in all four scans`);
+    assert.equal(r.stderr, "", `${label}: incomplete or diagnostic output`);
+    // Only complete, ordered original frame numbers are expected; do not
+    // silently discard blank/invalid lines or accept duplicate frame IDs.
+    assert.match(r.stdout, /^(?:[1-9][0-9]*\n)*$/, label);
+    const frames = r.stdout === "" ? [] : r.stdout.slice(0, -1).split("\n").map(Number);
+    assert.ok(frames.every((n, i) => Number.isSafeInteger(n) && n > 0 && n <= count &&
+      (i === 0 || frames[i - 1] < n)), label);
+    return frames;
   }
+
+  for (const file of files(join(root, "corpus/synthetic"))) {
+    const bytes = readFileSync(file);
+    const mem = Session.streaming();
+    const sp = Session.spooled();
+    try {
+      for (const session of [mem, sp]) {
+        session.push(bytes); session.finish();
+      }
+      const count = mem.frames();
+      assert.ok(count > 0, `${file}: empty capture`);
+      assert.equal(sp.frames(), count, `${file}: spooled frame count`);
+      for (const session of [mem, sp]) assert.equal(JSON.parse(session.info()).total, count, file);
+      assert.equal(cliFrames(file, "", count).length, count, `${file}: CLI frame count`);
+      const stored = Buffer.from(sp.take_spool());
+      const positiveControl = required.delete(basename(file));
+      for (const expr of ["_ws.malformed", "_ws.short"]) {
+        const label = `${file} ${expr}`;
+        const expected = cliFrames(file, expr, count);
+        if (positiveControl) assert.ok(expected.length, `${label}: no CLI matches`);
+        if (expected.length) nonempty++; else empty++;
+        for (const [session, data, mode] of [[mem, null, "memory"], [sp, stored, "spooled"]]) {
+          assert.ok(JSON.parse(session.set_filter(expr)).ok, `${label}: ${mode} rejected filter`);
+          for (const indexed of [true, false]) {
+            session.set_summary(indexed);
+            const frames = allHits(session, data).map(i => i + 1);
+            assert.deepEqual(frames, expected, `${label}: ${mode}, summary=${indexed}`);
+          }
+        }
+      }
+      captures++; total += count;
+    } finally {
+      mem.free(); sp.free();
+    }
+  }
+  assert.equal(required.size, 0, `Missing exception controls: ${[...required].join(", ")}`);
+  assert.ok(empty > 0 && nonempty > 0, "Exception parity needs both empty and nonempty selections");
+  console.log(`#726: ${captures} synthetic captures, ${total} frames, ${empty} empty and ${nonempty} nonempty exception selections agree in CLI and all four Wasm scans`);
 }
+checkCorpusExceptions();
 
 function checkFilters(file, bytes) {
-  const exceptions = exceptionFiles.has(resolve(file));
   const mem = Session.streaming();
   const sp = Session.spooled();
   let stored;
@@ -408,7 +449,6 @@ function checkFilters(file, bytes) {
     stored = Buffer.from(sp.take_spool());
   } catch (error) {
     mem.free(); sp.free();
-    if (exceptions) throw error;
     return 0;
   }
   let bad = 0;
@@ -433,7 +473,6 @@ function checkFilters(file, bytes) {
     if (want !== got) { bad += 1; console.log(`FAIL ${file}: filter "${e}" differs from oxishark -Y`); }
   }
   rmSync(dir, { recursive: true, force: true });
-  if (exceptions) checkExceptions(file, mem, sp, stored);
   mem.free(); sp.free();
   return bad + 0 * frames;
 }
