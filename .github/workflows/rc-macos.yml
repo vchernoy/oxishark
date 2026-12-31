@@ -1,0 +1,116 @@
+name: Frozen RC macOS comparison
+on:
+  push:
+    branches: [dot/rc-1db28f61-macos-bench]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compare:
+    runs-on: macos-15
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+        working-directory: frozen
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: test
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: frozen
+          ref: 1db28f6115b61b3bb334ee1866a6ecc0bd3f8441
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - run: python3 -B -m unittest discover -s tools/bench -p test_release_candidate.py
+      - name: Verify branch, frozen source and packages without executing them
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I -B ../test/tools/bench/rc_macos.py
+      - name: Mount signed TShark 4.6.10 read-only
+        timeout-minutes: 10
+        run: |
+          test "$(uname -m)" = arm64
+          dmg="$RUNNER_TEMP/reference.dmg"
+          mount="$RUNNER_TEMP/reference"
+          # Published checksum: https://lists.wireshark.org/archives/wireshark-dev/202611/msg00010.html
+          curl --fail --silent --show-error --location --proto '=https' --max-redirs 4 \
+            --max-time 360 --max-filesize 143928564 --output "$dmg" \
+            'https://www.wireshark.org/download/osx/all-versions/Wireshark%204.6.10.dmg'
+          test "$(stat -f %z "$dmg")" = 143928564
+          echo "1fa2b3cca5da747eedb83cb023f46b876edbf54dcc234b7d2a80863f417f036b  $dmg" | shasum -a 256 -c -
+          hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$mount" "$dmg"
+          app="$mount/Wireshark.app"
+          ref="$app/Contents/MacOS/tshark"
+          test -x "$ref"
+          test ! -L "$ref"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          req='anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists'
+          codesign --verify --strict -R="$req" "$app"
+          codesign --verify --strict -R="$req" "$ref"
+          lipo -verify_arch arm64 "$ref"
+          shasum -a 256 "$dmg" "$ref" > evidence/tools.txt
+          codesign -dv --verbose=2 "$app" 2>&1 | grep -E '^(TeamIdentifier|Authority|Identifier)=' >> evidence/tools.txt
+          "$ref" --version >> evidence/tools.txt
+          actual=$("$ref" --version | awk 'NR==1 {sub(/[.]$/, "", $3); print $3}')
+          test "$actual" = 4.6.10
+          echo "$app/Contents/MacOS" >> "$GITHUB_PATH"
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build and verify frozen source and packages
+        timeout-minutes: 40
+        run: |
+          test "$(command -v tshark)" = "$RUNNER_TEMP/reference/Wireshark.app/Contents/MacOS/tshark"
+          rustc -vV >> evidence/tools.txt
+          cargo build --release --locked -p oxishark
+          mkdir "$RUNNER_TEMP/clean-home"
+          env -i PATH="$PATH" HOME="$RUNNER_TEMP/clean-home" python3 -I tools/bench/release_candidate.py versions >> evidence/tools.txt
+      - name: Same synthetic input for both packages and source
+        timeout-minutes: 30
+        run: |
+          python3 tools/bench/gen_proto.py "$RUNNER_TEMP/gen100.pcap" 100 1
+          echo "ba825e29e3e6adf5c5cdc6290ed4d841301f77d4cadbb8fbc4476752709d6e0c  $RUNNER_TEMP/gen100.pcap" | shasum -a 256 -c -
+          python3 tools/bench/gen_proto.py "$RUNNER_TEMP/gen500.pcap" 500 1
+          status=0
+          for size in 100 500; do
+            frames=128799
+            if [[ "$size" == 500 ]]; then frames=647156; fi
+            input="$RUNNER_TEMP/gen$size.pcap"
+            shasum -a 256 "$input" > "$RUNNER_TEMP/input.sha256"
+            for package in candidate previous; do
+              report="evidence/$package-$size.md"
+              shasum -a 256 -c "$RUNNER_TEMP/input.sha256"
+              env -i PATH="$PATH" HOME="$RUNNER_TEMP/clean-home" python3 -u tools/bench/repro.py \
+                --captures "file:$input" --oxishark target/release/oxishark \
+                --released "./$package" --tshark "$(command -v tshark)" --no-trimmed \
+                --require-comparable --expected-frames "$frames" --repeats 5 --timeout 300 \
+                > "$report" || status=1
+              grep -Fxq 'Strict comparison status: complete' "$report" || status=1
+            done
+          done
+          exit "$status"
+      - name: Clean up the reference and generated captures
+        if: always()
+        working-directory: ${{ runner.temp }}
+        run: |
+          rm -f gen100.pcap gen500.pcap input.sha256
+          if mount | grep -F " on $RUNNER_TEMP/reference (" >/dev/null; then
+            hdiutil detach "$RUNNER_TEMP/reference"
+          fi
+          rm -f reference.dmg
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: macos-frozen-reports-${{ github.run_attempt }}
+          path: |
+            frozen/evidence/provenance.json
+            frozen/evidence/tools.txt
+            frozen/evidence/candidate-100.md
+            frozen/evidence/candidate-500.md
+            frozen/evidence/previous-100.md
+            frozen/evidence/previous-500.md
+          if-no-files-found: error
