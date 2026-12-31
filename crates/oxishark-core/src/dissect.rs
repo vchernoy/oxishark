@@ -1120,13 +1120,18 @@ impl Fields {
         }
     }
 
-    /// The payload of a datagram no dissector wants. Some heuristic dissector reads four bytes
-    /// first, so a capture that cuts a longer payload below that throws.
-    pub(crate) fn udp_data(&mut self, cap: usize, rep: usize) {
+    /// The payload of a datagram no dissector wants. The heuristic dissectors look at it first, so
+    /// a capture that cuts it below what one of them reads throws.
+    fn udp_data(&mut self, payload: &[u8], rep: usize) {
+        let dns = !self
+            .10
+            .as_ref()
+            .is_some_and(|binding| binding.ports.no_dns_heuristic);
+        let needed = heuristics_need(payload, rep, dns, self.compat());
         if self.thrown() {
             return;
         }
-        if cap == 0 || (rep >= 4 && cap < 4) {
+        if payload.len() < rep && payload.len() < needed {
             self.exception(true);
         } else {
             self.11.push("data");
@@ -4290,25 +4295,6 @@ fn quote_needed_v6(quote: &[u8], reported: usize, compat: Compat) -> Option<usiz
             _ => reported,
         });
     }
-    // The UDP payload probe is observable only after at least one data byte. Swept for payloads of
-    // 4 to 31 bytes (a zero tail after the first byte); a longer one is outside what was observed.
-    if let Some(payload) = reported.checked_sub(48).filter(|p| (4..32).contains(p)) {
-        let length = u16::try_from(8 + payload).ok();
-        // (SSDP reads its datagrams itself)
-        let ssdp = [be16(quote, 40), be16(quote, 42)].contains(&Some(1900));
-        if quote.get(6) == Some(&17)
-            && be16(quote, 4) == length
-            && be16(quote, 44) == length
-            && !ssdp
-        {
-            if let Some(&start) = quote.get(48) {
-                let tail = quote.get(49..).unwrap_or_default();
-                let third = tail.get(1).copied().unwrap_or(0);
-                let rest_zero = tail.iter().enumerate().all(|(i, &b)| i == 1 || b == 0);
-                return Some(48 + udp_payload_needed(compat, payload, start, (rest_zero, third)));
-            }
-        }
-    }
     let mut at = 40;
     let mut next = *quote.get(6)?;
     while matches!(next, 0 | 43 | 60) {
@@ -4324,21 +4310,34 @@ fn quote_needed_v6(quote: &[u8], reported: usize, compat: Compat) -> Option<usiz
     Some(at + transport_min(next, body, sizes, compat))
 }
 
-/// How many bytes of a UDP payload of `n` bytes (4 to 31) a quote must hold for tshark to count the
-/// frame. Observed on 4.2.2, 4.4.19 and 4.6.10; only the first byte, the third byte and whether the
-/// other bytes are zero were varied. Unless bits 3 to 6 of the third byte are set, a payload of up to 12
-/// bytes needs 4 and a longer one 10 (4.2.2, and 4.4/4.6 for a first byte outside 0x20-0x3f). The
-/// newer releases look at a first byte of 0x20 to 0x3f, in groups of four values.
-fn udp_payload_needed(
-    compat: Compat,
-    n: usize,
-    start: u8,
-    (rest_zero, third): (bool, u8),
-) -> usize {
-    let plain = if third & 0x78 != 0 || n <= 12 { 4 } else { 10 };
-    if compat.is_40_or_42() || !(0x20..=0x3f).contains(&start) {
-        return plain;
+/// How many bytes the heuristic dissectors read of a UDP payload of `n` bytes that begins with
+/// `payload` and that no dissector wants. Observed on 4.2.2, 4.4.19, 4.6.4 and 4.6.10 for every first
+/// and third byte and lengths up to 200 (#1355); `frame.protocols` names the dissector that a cut
+/// payload stops: `wg` reads 4 bytes, `dns` see [`crate::dns::heuristic_need`], `wol` 6 of 102 and
+/// more, `dtls` more behind a first byte of 0x20 to 0x3f from 4.4 on. `dns`: whether that heuristic is
+/// on. Some contents need more (a DTLS record or an RTCP packet); those cuts are not found.
+fn heuristics_need(payload: &[u8], n: usize, dns: bool, compat: Compat) -> usize {
+    if n < 4 {
+        return 1;
     }
+    let start = byte(payload, 0).unwrap_or(0);
+    let needed = if !compat.is_40_or_42() && (0x20..=0x3f).contains(&start) {
+        let third = byte(payload, 2).unwrap_or(0);
+        let mut rest = payload.iter().take(16).enumerate();
+        let zero = rest.all(|(i, &b)| b == 0 || i == 0 || i == 2);
+        dtls_need(n, start, (zero, third))
+    } else if dns {
+        crate::dns::heuristic_need(payload, n)
+    } else {
+        0
+    };
+    needed.max(if n < 102 { 4 } else { 6 })
+}
+
+/// [`heuristics_need`] for a first byte of 0x20 to 0x3f from 4.4 on (observed on 4.4.19 and 4.6.10,
+/// #204), in groups of four values. Only the first byte, the third byte and whether the other bytes
+/// are zero were varied.
+fn dtls_need(n: usize, start: u8, (rest_zero, third): (bool, u8)) -> usize {
     if !rest_zero {
         return match start & 0x0c {
             0x04 => 4,
@@ -4817,7 +4816,7 @@ fn udp_app(payload: &[u8], reported: usize, cut: bool, (src, dst): (u16, u16), f
         // Explicit overrides precede ordinary registrations on either port.
         match binding.ports.selected(src, dst) {
             Some(UdpProtocol::Ssdp) => return ssdp_udp(payload, cut, (src, dst), f),
-            Some(UdpProtocol::Data) => return f.udp_data(payload.len(), reported),
+            Some(UdpProtocol::Data) => return f.unclaimed(payload.len(), reported),
             Some(UdpProtocol::Vxlan) => return vxlan_udp(payload, f),
             Some(kind @ (UdpProtocol::Dns | UdpProtocol::Mdns | UdpProtocol::Llmnr)) => {
                 let mdns = kind == UdpProtocol::Mdns;
@@ -4877,7 +4876,7 @@ fn udp_app(payload: &[u8], reported: usize, cut: bool, (src, dst): (u16, u16), f
                         let need = if all { reported } else { 1 };
                         f.layer(name, (payload.len(), reported), 1, need);
                     }
-                    None => f.udp_data(payload.len(), reported),
+                    None => f.udp_data(payload, reported),
                 };
             }
             _ => {}
@@ -4891,7 +4890,7 @@ fn udp_app(payload: &[u8], reported: usize, cut: bool, (src, dst): (u16, u16), f
     {
         dns_udp(payload, "dns", false, f);
     } else {
-        f.udp_data(payload.len(), reported);
+        f.udp_data(payload, reported);
     }
 }
 
@@ -4998,7 +4997,8 @@ fn dns_udp(payload: &[u8], name: &'static str, mdns: bool, f: &mut Fields) {
         }
     }
     // The transaction ID and flags precede the protocol node.
-    if !f.check((payload.len(), f.12), 4) {
+    let sizes = (payload.len(), f.12);
+    if [1, 2, 4].into_iter().any(|need| !f.check(sizes, need)) {
         return;
     }
     let at = f.11.len();
@@ -6011,16 +6011,25 @@ mod reuse_tests {
 }
 
 #[cfg(test)]
-mod quoted_udp_payload_tests {
-    use super::{Compat, udp_payload_needed};
+mod cut_udp_payload_tests {
+    use super::{Compat, heuristics_need};
 
     #[test]
-    fn a_twelve_byte_payload_starting_with_a_space() {
-        // #204: a quote of 0x20 and eleven zeros is counted only when whole on 4.4 and 4.6.
-        assert_eq!(udp_payload_needed(Compat::V44, 12, 0x20, (true, 0)), 12);
-        assert_eq!(udp_payload_needed(Compat::V42, 12, 0x20, (true, 0)), 4);
-        assert_eq!(udp_payload_needed(Compat::V44, 13, 0x40, (true, 0)), 10);
-        assert_eq!(udp_payload_needed(Compat::V44, 13, 0x40, (true, 8)), 4);
+    fn heuristics_read_the_first_bytes() {
+        let need = |payload: &[u8], n| {
+            [Compat::V42, Compat::V44].map(|compat| heuristics_need(payload, n, true, compat))
+        };
+        // #204: a payload of 0x20 and eleven zeros is looked at as a whole on 4.4 and 4.6.
+        assert_eq!(need(&[0x20, 0, 0, 0], 12), [4, 12]);
+        assert_eq!(need(&[0x40, 0, 0, 0], 13), [10, 10]);
+        assert_eq!(need(&[0x40, 0, 8, 0], 13), [4, 4]);
+        // #1355: lengths, and the counts of a DNS message.
+        assert_eq!([1, 3, 4].map(|n| need(&[], n)[0]), [1, 1, 4]);
+        assert_eq!([12, 13].map(|n| need(&[0; 4], n)[0]), [4, 10]);
+        assert_eq!([101, 102].map(|n| need(b"text", n)[0]), [4, 6]);
+        let query = [1, 2, 1, 0, 0, 1, 0, 0, 0, 0];
+        assert_eq!([9, 10].map(|cut| need(&query[..cut], 40)[0]), [10, 12]);
+        assert_eq!(heuristics_need(&query, 40, false, Compat::V42), 4);
     }
 }
 
