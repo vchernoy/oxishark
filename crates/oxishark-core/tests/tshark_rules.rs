@@ -1030,6 +1030,30 @@ fn an_icmp_length_past_the_end_of_the_message_is_malformed() {
 }
 
 #[test]
+fn a_short_icmp_length_hides_the_rest_of_the_quoted_packet() {
+    // Behind the quoted header 4 bytes for each unit are shown, if the packet states more.
+    for (kind, length, quoted, ports, sizes) in [
+        (3, 0, 92, 1, 1),
+        (3, 1, 92, 1, 0),
+        (4, 1, 92, 1, 0),
+        (11, 1, 25, 1, 0),
+        (12, 2, 92, 1, 1),
+        (11, 1, 24, 1, 0),
+        (11, 1, 23, 0, 0),
+        // No total length, as in most IPv6 packets: nothing is hidden.
+        (11, 1, 0, 1, 1),
+        // The byte is a part of the gateway in a redirect.
+        (5, 1, 92, 1, 1),
+    ] {
+        let f = run(&icmp_error(kind, length, quoted, 92), Compat::V46);
+        let what = format!("{kind} {length} {quoted}");
+        assert_eq!(all(&f, "udp.dstport").len(), ports, "{what}");
+        assert_eq!(all(&f, "udp.length").len(), sizes, "{what}");
+        assert_eq!(thrown(&f), None, "{what}");
+    }
+}
+
+#[test]
 fn an_icmp_length_is_read_in_a_cut_frame_too() {
     let d = icmp_error(11, 36, 92, 140);
     for cut in 0..d.len() {
