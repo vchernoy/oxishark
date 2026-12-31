@@ -1049,7 +1049,7 @@ fn headers(
     // (each time the second of the two headers is read, whatever comes behind it)
     let both = |length: Option<u64>, coding, f: &mut Fields| {
         if length.is_some() && coding != Coding::Unsaid {
-            f.http_malformed();
+            f.malformed_item();
         }
     };
     loop {
@@ -1851,7 +1851,7 @@ pub(crate) fn dissect(d: &[u8], single: bool, cut: bool, f: &mut Fields) {
         let layers = f.11.len();
         let step = message(d, pos, (cut, false, Reply::Plain), carry, f);
         if blank && (f.11.len() > layers || matches!(step, Step::Next(..))) {
-            f.http_malformed();
+            f.malformed_item();
         }
         match step {
             Step::NotMessage => {

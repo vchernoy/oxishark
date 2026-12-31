@@ -53,6 +53,8 @@ pub(super) struct Selection {
     records: Vec<[u64; 2]>,
     /// How many are kept.
     pub(super) kept: u64,
+    /// The pass ended at a damaged or cut record.
+    pub(super) damaged: bool,
     /// The frame that completes the datagram of each earlier fragment (`ip.reassembled_in`).
     pub(super) reassembled: std::sync::Arc<std::collections::HashMap<u32, u32>>,
     /// The frame of the reply to each earlier echo request (`icmp.resp_in`), when asked for.
@@ -259,6 +261,7 @@ pub(super) fn scan(
     for record in flows.datagrams_shown_later() {
         keep.set(record, Verdict::PassedOn);
     }
+    keep.damaged = reader.warning().is_some();
     drop(reader);
     file.rewind().map_err(failure)?;
     Ok((open(file)?, keep))

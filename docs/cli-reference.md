@@ -120,6 +120,10 @@ packet used for deltas. Flow-dependent fields (including `dns.*`),
 captured names, Decode As, statistics and capture writes are outside
 this subset.
 
+A file that is cut short or damaged ends like in a single pass: the packets
+before the damage, a message on standard error and exit status 14 (2 when
+OxiShark imitates 4.4 or older), also when the filter retains none of them.
+
 ### Relative timestamps
 
 Select `-e frame.time_relative` for seconds since the first timestamp,

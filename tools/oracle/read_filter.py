@@ -79,6 +79,25 @@ def resets(env, data):
     print(f"Session reset: {3 * len(cases)} selections on {env['OXISHARK_COMPAT']}")
 
 
+def damaged(env, paths, cases, fields):
+    """Files that end inside a record, or have one of an impossible length (#1106): the same rows,
+    status and kind of message as tshark, whichever pass meets the damage."""
+    for path in paths:
+        for flags in cases:
+            args = ["-n", "-2", "-r", path, *flags, *fields]
+            results = [
+                subprocess.run([exe, *args], check=False, capture_output=True, env=env)
+                for exe in ("tshark", CLI)
+            ]
+            want, got = [
+                (r.returncode, r.stdout, b"cut short" in r.stderr, b"or corrupt" in r.stderr)
+                for r in results
+            ]
+            if want != got:
+                raise SystemExit(f"{path.name} {flags}: {want} vs {got}")
+    print(f"Damaged files: {len(paths) * len(cases)} runs on {env['OXISHARK_COMPAT']}")
+
+
 def check():
     env = tshark_table.our_env()
     sample = ROOT / "docs/samples/dns_basic.pcap"
@@ -128,6 +147,19 @@ def check():
         for path in (classic, ng, long, spaced):
             for flags in cases:
                 compare(env, path, flags, fields)
+        cut = Path(tmp) / "cut.pcap"
+        cut.write_bytes(data[:-3])
+        cut_ng = Path(tmp) / "cut.pcapng"
+        cut_ng.write_bytes(ng.read_bytes()[:-3])
+        length = Path(tmp) / "length.pcap"
+        # Behind the first records: tshark up to 4.4 takes damage there for another pcap variant.
+        frames = bytearray(data + data[24:] * 3)
+        offset = 24
+        for _ in range(8):
+            offset += 16 + struct.unpack_from("<I", frames, offset + 8)[0]
+        struct.pack_into("<I", frames, offset + 8, 900_000_000)
+        length.write_bytes(frames)
+        damaged(env, (cut, cut_ng, length), cases, fields)
         for fmt in ("json", "ek"):
             selected = ["-T", fmt, *fields[1:], "-eudp.port"]
             for path in (ng, spaced):
