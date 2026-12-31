@@ -128,8 +128,15 @@ Counters must be unsigned decimal integer tokens (no fraction or exponent), no l
 9,007,199,254,740,991 (the exact JavaScript safe-integer limit). A malformed or out-of-range
 displayed counter invalidates that line instead of showing a rounded total. Missing counters remain unavailable, distinct from zero.
 See the [Suricata flow event format](https://docs.suricata.io/en/suricata-7.0.11/output/eve/eve-json-format.html#event-type-flow).
+Anomaly events show the recorded category (`anomaly.type`), event name, detecting layer,
+application protocol (`anomaly.event`, `anomaly.layer`, `anomaly.app_proto`) and optional
+numeric `anomaly.code` (documented for unrecognized event types). The code uses the same unsigned
+decimal safe-integer limit as flow counters. These are external sensor observations, not OxiWatch
+detections or imported signature alerts; no severity, packet reference or code meaning is inferred.
+See the [Suricata anomaly event format](https://docs.suricata.io/en/suricata-7.0.11/output/eve/eve-json-format.html#event-type-anomaly)
+and [EVE index](https://docs.suricata.io/en/suricata-8.0.8/appendix/eve-index.html).
 Other event-specific fields are not yet projected. DNS query names, answers and grouped data,
-payloads, HTTP URLs/headers, TLS SNI/certificates, flow IDs, file paths in records and packet
+payloads, anomaly packet headers, HTTP URLs/headers, TLS SNI/certificates, flow IDs, file paths in records and packet
 references are not displayed or searched. Displayed metadata can still be sensitive.
 The viewer keeps the selected file in memory only during inspection. Close or choose another file to clear it.
 

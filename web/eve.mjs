@@ -4,7 +4,8 @@ export const MAX_EVE_BYTES = 8 * 1024 * 1024;
 export const EVE_COLUMNS = ["Line", "Event", "Timestamp", "Severity", "Signature ID", "Signature",
   "Category", "Action", "Protocol", "Source", "Source port", "Destination", "Destination port", "GID", "Revision",
   "HTTP method", "HTTP status", "HTTP protocol", "TLS version", "DNS message", "DNS query types", "DNS RCODE",
-  "Flow state", "Flow reason", "Packets to server", "Packets to client", "Bytes to server", "Bytes to client"];
+  "Flow state", "Flow reason", "Packets to server", "Packets to client", "Bytes to server", "Bytes to client",
+  "Anomaly type", "Anomaly event", "Anomaly layer", "Anomaly app protocol", "Anomaly code"];
 
 function check(ok) {
   if (!ok) throw new Error("Invalid EVE field");
@@ -58,32 +59,34 @@ function record(text) {
   // This count cannot tell whether the overwritten field was displayed.
   if (members !== 0) return null;
   check(string(event?.event_type));
-  if (event.event_type === "flow" && event.flow != null) checkFlowCounterTokens(text);
+  if (event.event_type === "flow" && event.flow != null) checkUnsignedTokens(text, "flow", FLOW_COUNTERS);
+  if (event.event_type === "anomaly" && event.anomaly?.code != null) checkUnsignedTokens(text, "anomaly", ANOMALY_CODES);
   return event;
 }
 
 // JSON.parse can round a fractional literal or an underflow into a safe
-// integer. Sensor counters are unsigned decimal integer tokens; validate
+// integer. Sensor counters and event codes are unsigned decimal integer tokens; validate
 // their original spelling in the already parsed, duplicate-free record.
-// Only direct members of the top-level flow object are relevant, even
+// Only selected direct members of the native event object are relevant, even
 // when property names are escaped or nested metadata uses the same keys.
 const FLOW_COUNTERS = new Set(["pkts_toserver", "pkts_toclient", "bytes_toserver", "bytes_toclient"]);
-function checkFlowCounterTokens(text) {
-  let depth = 0, inFlow = false, previous, key;
+const ANOMALY_CODES = new Set(["code"]);
+function checkUnsignedTokens(text, kind, fields) {
+  let depth = 0, inEvent = false, previous, key;
   for (const [token] of text.matchAll(/"(?:[^"\\]|\\[\s\S])*"|[\[\]{}:,]|[^\s\[\]{}:,"]+/g)) {
     if (token === ":") {
-      key = depth === 1 || (inFlow && depth === 2) ? JSON.parse(previous) : null;
+      key = depth === 1 || (inEvent && depth === 2) ? JSON.parse(previous) : null;
       continue;
     }
-    if (inFlow && depth === 2 && FLOW_COUNTERS.has(key)) {
+    if (inEvent && depth === 2 && fields.has(key)) {
       check(token === "null" || /^(?:0|[1-9]\d*)$/.test(token));
     }
     if (token === "{") {
-      if (depth === 1 && key === "flow") inFlow = true;
+      if (depth === 1 && key === kind) inEvent = true;
       depth++;
     } else if (token === "[") depth++;
     else if (token === "}" || token === "]") {
-      if (depth === 2) inFlow = false;
+      if (depth === 2) inEvent = false;
       depth--;
     }
     key = null;
@@ -125,7 +128,7 @@ function project(line, event) {
   const a = alert ? event.alert : {};
   if (alert) check(a && typeof a === "object" && !Array.isArray(a));
   const http = eventObject(event, "http"), tls = eventObject(event, "tls"), dns = eventObject(event, "dns");
-  const flow = eventObject(event, "flow");
+  const flow = eventObject(event, "flow"), anomaly = eventObject(event, "anomaly");
   const cells = [line, event.event_type, stamp, integer(a.severity), integer(a.signature_id),
     string(a.signature), string(a.category), string(a.action), string(event.proto),
     string(event.src_ip), integer(event.src_port, 65535), string(event.dest_ip),
@@ -136,7 +139,10 @@ function project(line, event) {
     // integer rounded by JSON.parse or add the bypassed subset to the total.
     string(flow.state), string(flow.reason),
     integer(flow.pkts_toserver, Number.MAX_SAFE_INTEGER), integer(flow.pkts_toclient, Number.MAX_SAFE_INTEGER),
-    integer(flow.bytes_toserver, Number.MAX_SAFE_INTEGER), integer(flow.bytes_toclient, Number.MAX_SAFE_INTEGER)];
+    integer(flow.bytes_toserver, Number.MAX_SAFE_INTEGER), integer(flow.bytes_toclient, Number.MAX_SAFE_INTEGER),
+    // Sensor anomaly labels are not OxiWatch rule names or severities.
+    string(anomaly.type), string(anomaly.event), string(anomaly.layer), string(anomaly.app_proto),
+    integer(anomaly.code, Number.MAX_SAFE_INTEGER)];
   return { cells, time, kind: alert ? "alert" : "other" };
 }
 

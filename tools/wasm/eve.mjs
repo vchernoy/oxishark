@@ -184,7 +184,7 @@ export async function checkEve(browser, base, root) {
       ].join("\n"));
       await wait("1–7 of 7");
       assert.match(await page.textContent("#eve-status"), /External alerts: 1 .*Other events: 4 .*Invalid lines: 2/);
-      const flowDetails = () => rows.evaluateAll(rs => rs.map(r => Array.from(r.cells).slice(22).map(c => c.textContent)));
+      const flowDetails = () => rows.evaluateAll(rs => rs.map(r => Array.from(r.cells).slice(22, 28).map(c => c.textContent)));
       assert.deepEqual(await flowDetails(), [
         ["closed", "timeout", "2", "0", "4294967296", "0"],
         ["established", "shutdown", "10", "3", "9007199254740991", "100"],
@@ -214,6 +214,55 @@ export async function checkEve(browser, base, root) {
       await wait("No matching lines");
       assert.doesNotMatch(await page.textContent("#eve"), /PRIVATE_|900719925474099[23]/);
       assert.ok(await page.$eval("#eve", e => e.scrollWidth <= e.clientWidth && e.getBoundingClientRect().right <= innerWidth));
+      // Native anomaly records stay in Other events, without private
+      // packet bytes, invented signatures or rounded numeric event codes.
+      await input([
+        '{"event_type":"anomaly","anomaly":{"type":"decode","event":"decoder.example"},"packethdr":"PRIVATE_HEADER","pcap_cnt":7654321}',
+        '{"event_type":"anomaly","anomaly":{"type":"applayer","event":"EXAMPLE_APP","layer":"proto_parser","app_proto":"http"}}',
+        '{"event_type":"anomaly","anomaly":{"type":"unknown","code":10}}',
+        '{"event_type":"anomaly","anomaly":{"type":"unknown","code":2}}',
+        '{"event_type":"anomaly","anomaly":{"type":"unknown","code":0}}',
+        '{"event_type":"anomaly","anomaly":{"code":1.0000000000000001}}',
+        '{"event_type":"alert","alert":{},"anomaly":{"type":"PRIVATE_WRONG_TYPE"}}',
+        '{"event_type":"anomaly"}',
+      ].join("\n"));
+      await wait("1–8 of 8");
+      assert.match(await page.textContent("#eve-status"), /External alerts: 1 .*Other events: 6 .*Invalid lines: 1/);
+      const anomalyDetails = () => rows.evaluateAll(rs => rs.map(r => Array.from(r.cells).slice(28).map(c => c.textContent)));
+      assert.deepEqual(await anomalyDetails(), [
+        ["decode", "decoder.example", "—", "—", "—"],
+        ["applayer", "EXAMPLE_APP", "proto_parser", "http", "—"],
+        ["unknown", "—", "—", "—", "10"],
+        ["unknown", "—", "—", "—", "2"],
+        ["unknown", "—", "—", "—", "0"],
+        ...Array.from({ length: 3 }, () => Array(5).fill("—")),
+      ]);
+      assert.deepEqual(await rows.first().locator("td").allTextContents().then(cells => cells.slice(3, 8)),
+        ["—", "—", "—", "—", "—"]);
+      const anomalyCode = page.getByRole("button", { name: "Anomaly code", exact: true });
+      await anomalyCode.press("Enter");
+      await waitOrder("5,4,3,1,2,6,7,8");
+      assert.equal(await anomalyCode.evaluate(button => button.parentElement.getAttribute("aria-sort")), "ascending");
+      await anomalyCode.press("Enter");
+      await waitOrder("3,4,5,1,2,6,7,8");
+      assert.equal(await anomalyCode.evaluate(button => button.parentElement.getAttribute("aria-sort")), "descending");
+      await page.fill("#eve-query", "proto_parser");
+      await page.selectOption("#eve-kind", "other");
+      await wait("1–1 of 1");
+      await waitOrder("2");
+      await page.selectOption("#eve-kind", "alert");
+      await wait("No matching lines");
+      await page.fill("#eve-query", "");
+      await page.selectOption("#eve-kind", "invalid");
+      await wait("1–1 of 1");
+      await waitOrder("6");
+      assert.equal(await rows.first().locator("td").nth(1).textContent(), "Invalid line");
+      await page.selectOption("#eve-kind", "");
+      await page.fill("#eve-query", "PRIVATE");
+      await page.press("#eve-query", "Enter");
+      await wait("No matching lines");
+      assert.doesNotMatch(await page.textContent("#eve"), /PRIVATE_|7654321/);
+      assert.ok(await page.$eval("#eve", e => e.scrollWidth <= e.clientWidth && e.getBoundingClientRect().right <= innerWidth));
       await page.keyboard.press("Escape");
       await page.waitForSelector("#eve", { state: "hidden" });
       await page.waitForSelector("#eve-body tr", { state: "detached" });
@@ -230,7 +279,7 @@ export async function checkEve(browser, base, root) {
       assert.match(await page.textContent("#displayed"), /^16 of 16/);
       assert.deepEqual(errors, []);
       assert.deepEqual(requests, []);
-      console.log("[eve] " + (url === base ? "hosted" : "standalone") + ": HTTP/TLS, DNS v2/v3 and flow metadata, stable keyboard sorting, offline and capture isolation");
+      console.log("[eve] " + (url === base ? "hosted" : "standalone") + ": HTTP/TLS, DNS v2/v3, flow and anomaly metadata, stable keyboard sorting, offline and capture isolation");
     } finally {
       await page.close();
     }
