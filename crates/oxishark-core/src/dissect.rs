@@ -1681,9 +1681,85 @@ fn ethernet(d: &[u8], rem: usize, fcs: usize, f: &mut Fields) {
             eth_payload(d.get(..end).unwrap_or(d), end, kind, 22, f);
         }
         let stop = 14 + usize::from(len);
+        logical_link(d, end, 14, len, f);
+        // Up to 4.2 a length beyond the frame is an expert item that the filter finds.
+        if stop > end && f.compat().is_40_or_42() {
+            f.9.mark(HeaderPresence::MALFORMED);
+        }
         if matches!(fcs, 0 | 4) {
             eth_trailer(d, rem, end, Some((stop, Tag::None, 0)), f);
         }
+    }
+}
+
+/// Marks a frame of `end` bytes whose LLC header at `at`, or spanning tree message, ends early.
+/// tshark reads all bytes that the 802.3 length counts, and these are the marks alone: the
+/// protocols are not in the hierarchy yet (#550).
+fn logical_link(d: &[u8], end: usize, at: usize, len: u16, f: &mut Fields) {
+    let reported = usize::from(len).min(end.saturating_sub(at));
+    let data = d.get(at..).unwrap_or(&[]);
+    if crate::llc::ends_early(data.get(..reported).unwrap_or(data), reported) {
+        f.9.mark(HeaderPresence::MALFORMED);
+    }
+    if data.len() < reported {
+        f.9.mark(HeaderPresence::SHORT);
+    }
+}
+
+/// From 4.4 on tshark looks for the six bytes of a redundancy control trailer (IEC 62439-3) at
+/// the end of every trailer: the sequence number, the LAN (0xa or 0xb) and size, the suffix
+/// 0x88fb. `size`: how many bytes the frame has there. `fcs`: the last four may be a frame check
+/// sequence. Three bytes that are left are too few even to look for it. Returns whether it is
+/// there and whether the trailer ends too early.
+fn redundancy_control(trailer: &[u8], size: usize, fcs: bool) -> (bool, bool) {
+    let found =
+        |bytes: &[u8]| matches!(bytes, [.., lan, _, 0x88, 0xfb] if matches!(lan >> 4, 0xa | 0xb));
+    if trailer.len() == size && found(trailer) {
+        return (true, size < 6);
+    }
+    let Some(rest) = trailer.get(..size - if fcs { 4 } else { 0 }) else {
+        return (false, false);
+    };
+    let found = found(rest);
+    (found, rest.len() == 3 || (found && rest.len() < 6))
+}
+
+/// What tshark says about the bytes behind the payload and its padding: `trailer` are the captured
+/// ones and how many the frame has. `fcs`: the last four are a frame check sequence. `cut`: the
+/// capture ends before the frame does.
+fn behind_payload(
+    (trailer, size): (&[u8], usize),
+    fcs: bool,
+    cut: bool,
+    lengthy: bool,
+    f: &mut Fields,
+) {
+    let (found, early) = if f.compat().is_40_or_42() {
+        (false, false)
+    } else {
+        redundancy_control(trailer, size, fcs)
+    };
+    if found && !lengthy {
+        f.11.push("prp");
+    }
+    // A trailer of these sizes may be one of a monitoring switch, which tshark tells by its first
+    // eight bytes.
+    let monitoring = matches!(size, 8 | 9 | 12 | 13) && trailer.len() < 8;
+    if early || cut && (fcs || monitoring) {
+        trailer_ends(!early, lengthy, f);
+    }
+}
+
+/// tshark reads past the end behind the payload of an Ethernet frame. In the hierarchy that
+/// stands below the payload, whatever happened there. `lengthy`: behind an 802.3 length the
+/// layers of the payload are missing (#550), and the marks have to do.
+fn trailer_ends(short: bool, lengthy: bool, f: &mut Fields) {
+    if !lengthy {
+        f.11.push(if short { "_ws.short" } else { "_ws.malformed" });
+    } else if short {
+        f.9.mark(HeaderPresence::SHORT);
+    } else {
+        f.9.mark(HeaderPresence::MALFORMED);
     }
 }
 
@@ -1772,6 +1848,12 @@ fn eth_trailer(
         return;
     }
     let seen = d.get(end..rem.min(d.len())).unwrap_or(&[]);
+    let lengthy = be16(d, 12 + 4 * tags).is_some_and(|t| t <= 1500);
+    // It does not follow a length behind an 802.1ad tag; a declared FCS is not measured.
+    let silent = declared || (lengthy && tag == Tag::Ad);
+    // tshark looks behind the payload once the capture reaches a byte there, and behind an 802.3
+    // length always.
+    let looks = !silent && d.len() < rem && (lengthy || !seen.is_empty());
     // The minimum frame: 60 bytes, and from 4.4 on four more for every VLAN tag.
     let minimum = 60 + if legacy { 0 } else { 4 * tags };
     let need = minimum.saturating_sub(end);
@@ -1799,6 +1881,10 @@ fn eth_trailer(
                 padding = zeros;
             }
         } else if first.len() < need {
+            // The zeros may go on: the padding is read up to its end.
+            if looks {
+                trailer_ends(true, lengthy, f);
+            }
             return;
         } else {
             padding = need;
@@ -1813,6 +1899,10 @@ fn eth_trailer(
     // The last four bytes are an FCS when declared, or on a plain frame of 64 bytes or more;
     // a VLAN tag moves everything after the payload to its trailer.
     let carve = declared || (tag == Tag::None && rem >= 64 && left >= 4);
+    if !silent {
+        let trailer = (seen.get(padding..).unwrap_or(&[]), left);
+        behind_payload(trailer, carve, looks, lengthy, f);
+    }
     // Padding leaving less than four bytes for the declared FCS shows nothing after it, except
     // for three bytes (a 63 byte frame) cut by the capture: those are shown as captured.
     let short = declared && padding > 0 && left < 4;
@@ -2274,6 +2364,9 @@ fn eth_payload(d: &[u8], rem: usize, mut t: u16, mut off: usize, f: &mut Fields)
                     if usize::from(inner) > left.1.saturating_sub(4) {
                         f.9.mark(HeaderPresence::MALFORMED);
                     }
+                    if inner > 0 {
+                        logical_link(d, off + left.1, off + 4, inner, f);
+                    }
                 }
                 _ => f.set_text("vlan.etype", || hex_number(inner, 4)),
             }
@@ -2291,7 +2384,7 @@ fn eth_payload(d: &[u8], rem: usize, mut t: u16, mut off: usize, f: &mut Fields)
         0x88cc | 0x8942 => lldp(rest, f),
         0x8847 | 0x8848 => mpls(rest, f),
         // Nothing captured of an unknown payload is no exception here.
-        _ if rest.is_empty() && t > 1500 => {}
+        _ if rest.is_empty() && (t > 1500 || alone) => {}
         _ => {
             // XNS IDP counts its 30-byte header in the datagram length (#726).
             // Only diagnose a length we actually captured. Keep the opaque payload.

@@ -154,12 +154,17 @@ def check_trailers():
     cuts = [(orig, body[:cut]) for orig, body in whole for cut in range(len(body))]
 
     # With a declared FCS the padding behind a VLAN tag and behind an 802.3 length is not worked
-    # out: plain EtherType frames only.
+    # out: plain EtherType frames, and below 802.3 frames without padding.
     def simple(body):
         return body[12:14] in (b"\x08\x00", b"\x08\x06", b"\x86\xdd")
 
     plain = [(orig, body) for orig, body in whole if simple(body)]
     plain_cuts = [(orig, body) for orig, body in cuts if simple(body)]
+    for tags in (b"", b"\x81\0\0\5", b"\x88\xa8\0\5", b"\x88\xa8\0\5\x88\xa8\0\6"):
+        for size in (46, 80):
+            body = bytes(12) + tags + struct.pack(">H", size) + b"\xfe\xfe\3".ljust(size, b"\1")
+            body += b"\xaa\xbb\xcc\xdd"
+            plain_cuts += [(len(body), body[:cut]) for cut in range(len(body) + 1)]
     pcap = bytearray(struct.pack("<IHH4I", 0xA1B2C3D4, 2, 4, 0, 0, 65535, link))
     for orig, body in whole + cuts:
         pcap.extend(struct.pack("<4I", 0, 0, len(body), orig) + body)
