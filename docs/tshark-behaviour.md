@@ -4023,7 +4023,7 @@ address families.
 
 ## NTP flags (#292)
 
-`python3 tools/oracle/ntp.py` compares 1,224 Ethernet frames on TShark
+`python3 tools/oracle/ntp.py` compares the flags of 1,224 Ethernet frames on TShark
 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10. Each version exposes
 `ntp.flags` as two hexadecimal digits with a `0x` prefix. Bits 3 through
 5 give the version and the low three bits give the mode. The high two
@@ -4044,14 +4044,37 @@ See `hierarchy` in `tools/oracle/ntp.py`. With mode 3, a tail of one
 to three reported bytes does not need to be captured. A tail of four
 or more bytes in the test needs to be fully captured.
 
-For a control request with opcode zero, the checks for trailing bytes
-start only once the counted data is captured. In `-V`, Count 0 gives
-four padding bytes before the authenticator. Counts 1 and 5 put the
-authenticator at offsets 16 and 24 respectively. With 20 or 24 bytes
-reported at that offset, a capture ending before the end of the
-authenticator is short. For other positive lengths, capturing the
-padding is enough on 4.4.19. The other releases also need the next
-byte. These are hierarchy checks only. No signatures are verified.
+Control and private messages have to be as long as they announce
+(#1369), or they are `_ws.malformed`; one that the capture cut is
+`_ws.short`. The rules are in `crates/oxishark-core/src/ntp.rs`, found
+with every length and random contents on 4.0.17, 4.2.2, 4.4.19, 4.6.4
+and 4.6.10. `lengths` in `tools/oracle/ntp.py` compares 20,000 messages.
+
+- Control operations 7 to 12 need the 12 bytes of the header and the
+  counted data. 0, 6 and 13 to 31 need the header only.
+- Operation 1 without an association is a list of pairs, and the count is
+  rounded down to a multiple of 4. Up to 4.6.9 a count that is no such
+  multiple is malformed whatever the length.
+- Operations 2 to 5, and 1 with an association, are read as a text like
+  `stratum=2, refid="GPS"`. It is read up to an item that begins with no
+  name, so a text that ends early is fine if such an item comes before
+  the end. Quotes hide commas.
+- Behind the data, an authenticator is looked for at the next multiple of
+  eight: in every request, and in responses with data to operations 8 to
+  12. With 20 or 24 bytes reported at that offset, a capture ending before
+  the end of the authenticator is short. For other positive lengths,
+  capturing the padding is enough on 4.4.19. The other releases also need
+  the next byte, 4.6 only in the hierarchy: there `-Y _ws.short` does not
+  match a capture that ends just before that byte, and we show it. No
+  signatures are verified.
+- A private message has 4 bytes, and 8 with implementation 3. That one has
+  items. Each needs the announced size and the size that belongs to its
+  request code, for example 72 bytes for code 42 if it is about IPv6 and
+  40 if not. A request with the authentication bit is at least 196 bytes
+  long.
+- Code 7 with an item size below 19 is always malformed.
+- Open: a private message that is cut on the wire and by the capture can
+  be short here and malformed in tshark, or the other way round.
 
 As a separate local check, exchange two 48-byte datagrams between UDP
 loopback sockets on ephemeral ports. Use first bytes 0x23 and 0x24 and
