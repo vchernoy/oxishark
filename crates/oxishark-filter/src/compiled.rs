@@ -8,9 +8,10 @@
 //!   depend on the order;
 //! - turns the common shapes of leaf into specialized ones: a field against a literal compares
 //!   borrowed values and stops at the first value that decides; a set of integers is searched in
-//!   sorted order.
+//!   sorted order;
+//! - leaves what is computed (slices, functions, `all`) to the reference evaluator.
 //!
-//! Evaluation never builds a `Vec<Value>` and never copies text. The reference evaluator
+//! All other tests never build a `Vec<Value>` and never copy text. The reference evaluator
 //! ([`crate::eval`]) stays the definition of correct: `tests/differential.rs` and the fuzz target
 //! compare the two on random filters and frames.
 //!
@@ -18,11 +19,11 @@
 //! `match`) and [`crate::closures::Closure`] (a tree of boxed closures). `docs/benchmarks.md`
 //! says which one is faster and so which one [`crate::Filter::matches`] uses.
 
-use crate::ast::{CmpOp, Expr, Operand, SetItem, Test};
+use crate::ast::{CmpOp, Expr, Operand, Quant, SetItem, Test};
 use crate::regex::Regex;
 use crate::registry::{FieldDef, protocol_present};
-use crate::value::{Val, Value, val_cmp, val_eq};
-use oxishark_core::Fields;
+use crate::value::{FieldType, Val, Value, val_cmp, val_eq};
+use oxishark_core::{Compat, Fields};
 use std::cmp::Ordering;
 
 /// One frame as the evaluators see it.
@@ -30,6 +31,7 @@ use std::cmp::Ordering;
 pub(crate) struct Ctx<'a> {
     pub(crate) number: u64,
     pub(crate) fields: &'a Fields,
+    pub(crate) compat: Compat,
 }
 
 /// A lowered expression.
@@ -79,17 +81,19 @@ pub(crate) enum Leaf {
         op: CmpOp,
         rhs: Value,
     },
-    /// Any other comparison (two fields, literal on the left, ...), done as the reference does
-    /// it, on borrowed values.
-    CmpGeneric(Operand, CmpOp, Operand),
+    /// A comparison of two fields, done as the reference does it, on borrowed values.
+    CmpFields(&'static FieldDef, CmpOp, &'static FieldDef),
     /// `field contains bytes`.
     Contains(&'static FieldDef, Vec<u8>),
     /// `field matches regex`.
     Matches(&'static FieldDef, Regex),
     /// `field in { integers }`.
     InUint(&'static FieldDef, UintSet),
-    /// `field in { items }`.
+    /// `field in { literals }`.
     In(&'static FieldDef, Vec<SetItem>),
+    /// Anything computed (slices, functions, `all`, a set of fields, bytes): the reference
+    /// evaluator answers.
+    Other(Box<Test>),
 }
 
 impl Node {
@@ -185,26 +189,41 @@ fn group(e: &Expr, is_and: bool) -> Node {
 
 impl Leaf {
     fn lower(t: &Test) -> Leaf {
+        let mut bytes = false;
+        t.each_field(&mut |d| bytes |= d.ty == FieldType::Bytes);
+        if bytes {
+            return Leaf::Other(Box::new(t.clone()));
+        }
         match t {
-            Test::Present(d) => Leaf::Present(d),
-            Test::BitAnd(d, m) => Leaf::BitAnd(d, *m),
-            Test::Cmp(Operand::Field(d), op, Operand::Const(v)) => Leaf::CmpConst {
-                def: d,
-                mask: None,
-                op: *op,
-                rhs: v.clone(),
+            Test::Present(def) => Leaf::Present(def),
+            Test::NonZero(a) => match masked(a) {
+                Some((def, Some(mask))) => Leaf::BitAnd(def, mask),
+                _ => Leaf::Other(Box::new(t.clone())),
             },
-            Test::Cmp(Operand::Masked(d, m), op, Operand::Const(v)) => Leaf::CmpConst {
-                def: d,
-                mask: Some(*m),
-                op: *op,
-                rhs: v.clone(),
+            Test::Cmp(lhs, op, rhs) => match (masked(lhs), rhs) {
+                (Some((def, mask)), Operand::Const(v)) => Leaf::CmpConst {
+                    def,
+                    mask,
+                    op: *op,
+                    rhs: v.clone(),
+                },
+                (Some((left, None)), Operand::Field(right)) => Leaf::CmpFields(left, *op, right),
+                _ => Leaf::Other(Box::new(t.clone())),
             },
-            Test::Cmp(l, op, r) => Leaf::CmpGeneric(l.clone(), *op, r.clone()),
-            Test::Contains(d, n) => Leaf::Contains(d, n.clone()),
-            Test::Matches(d, re) => Leaf::Matches(d, re.clone()),
-            Test::In(d, items) => uint_set(d, items)
-                .map_or_else(|| Leaf::In(d, items.clone()), |s| Leaf::InUint(d, s)),
+            // (an empty text is found nowhere)
+            Test::Contains(
+                Operand::Field(def),
+                Operand::Const(Value::Str(text) | Value::Bytes(text)),
+                Quant::Any,
+            ) if !text.is_empty() => Leaf::Contains(def, text.clone()),
+            Test::Matches(Operand::Field(def), re, Quant::Any) => Leaf::Matches(def, re.clone()),
+            Test::In(Operand::Field(def), items, Quant::Any) if items.iter().all(is_literal) => {
+                uint_set(def, items)
+                    .map_or_else(|| Leaf::In(def, items.clone()), |s| Leaf::InUint(def, s))
+            }
+            Test::Contains(..) | Test::Matches(..) | Test::In(..) => {
+                Leaf::Other(Box::new(t.clone()))
+            }
         }
     }
 
@@ -214,8 +233,9 @@ impl Leaf {
             Leaf::CmpConst { def, .. } if def.name == "frame.number" => 1,
             Leaf::CmpConst { .. } | Leaf::InUint(..) => 3,
             Leaf::Proto(_) => 5,
-            Leaf::CmpGeneric(..) | Leaf::In(..) => 6,
+            Leaf::CmpFields(..) | Leaf::In(..) => 6,
             Leaf::Contains(..) => 12,
+            Leaf::Other(_) => 20,
             Leaf::Matches(..) => 40,
         }
     }
@@ -226,18 +246,37 @@ impl Leaf {
             Leaf::Present(d) => present(d, cx),
             Leaf::BitAnd(d, m) => bit_and(d, *m, cx),
             Leaf::CmpConst { def, mask, op, rhs } => cmp_const(def, *mask, *op, rhs, cx),
-            Leaf::CmpGeneric(l, op, r) => cmp_generic(l, *op, r, cx),
+            Leaf::CmpFields(l, op, r) => cmp_fields(l, *op, r, cx),
             Leaf::Contains(d, n) => contains(d, n, cx),
             Leaf::Matches(d, re) => matches_re(d, re, cx),
             Leaf::InUint(d, s) => in_uint(d, s, cx),
             Leaf::In(d, items) => in_items(d, items, cx),
+            Leaf::Other(t) => other(t, cx),
         }
     }
 }
 
+/// A field, or a field `&` an integer literal.
+fn masked(a: &Operand) -> Option<(&'static FieldDef, Option<u64>)> {
+    match a {
+        Operand::Field(d) => Some((d, None)),
+        Operand::And(a, m) => match (&**a, m) {
+            (Operand::Field(d), Value::Uint(m)) => Some((d, Some(*m))),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn is_literal(item: &SetItem) -> bool {
+    matches!(
+        item,
+        SetItem::One(Operand::Const(_)) | SetItem::Range(Operand::Const(_), Operand::Const(_))
+    )
+}
+
 /// The items as integers, if the field only yields integers and every item is one.
 fn uint_set(d: &FieldDef, items: &[SetItem]) -> Option<UintSet> {
-    use crate::value::FieldType;
     if !matches!(d.ty, FieldType::Uint(_)) {
         return None;
     }
@@ -247,8 +286,10 @@ fn uint_set(d: &FieldDef, items: &[SetItem]) -> Option<UintSet> {
     };
     for it in items {
         match it {
-            SetItem::One(Value::Uint(x)) => set.points.push(*x),
-            SetItem::Range(Value::Uint(lo), Value::Uint(hi)) => set.ranges.push((*lo, *hi)),
+            SetItem::One(Operand::Const(Value::Uint(x))) => set.points.push(*x),
+            SetItem::Range(Operand::Const(Value::Uint(lo)), Operand::Const(Value::Uint(hi))) => {
+                set.ranges.push((*lo, *hi));
+            }
             _ => return None,
         }
     }
@@ -279,16 +320,6 @@ pub(crate) fn bit_and(d: &FieldDef, mask: u64, cx: &Ctx<'_>) -> bool {
     )
 }
 
-fn holds(op: CmpOp, o: Ordering) -> bool {
-    match op {
-        CmpOp::Gt => o == Ordering::Greater,
-        CmpOp::Ge => o != Ordering::Less,
-        CmpOp::Lt => o == Ordering::Less,
-        CmpOp::Le => o != Ordering::Greater,
-        _ => false,
-    }
-}
-
 /// `field [& mask] <op> rhs`: the quantifiers of the reference, with early exit.
 pub(crate) fn cmp_const(
     def: &FieldDef,
@@ -308,66 +339,54 @@ pub(crate) fn cmp_const(
             },
         })
     };
-    match op {
-        CmpOp::AnyEq => each(&mut |l| val_eq(&l, &r)),
-        CmpOp::AnyNe => each(&mut |l| !val_eq(&l, &r)),
-        CmpOp::AllEq | CmpOp::AllNe => {
-            let want_eq = op == CmpOp::AllEq;
-            let mut seen = false;
-            let broken = each(&mut |l| {
-                seen = true;
-                val_eq(&l, &r) != want_eq
-            });
-            seen && !broken
-        }
-        CmpOp::Gt | CmpOp::Ge | CmpOp::Lt | CmpOp::Le => {
-            each(&mut |l| val_cmp(&l, &r).is_some_and(|o| holds(op, o)))
-        }
+    let pass = |l: Val<'_>| op.passes(|| val_eq(&l, &r), || val_cmp(&l, &r));
+    if !op.every() {
+        return each(&mut |l| pass(l));
     }
+    let mut seen = false;
+    let broken = each(&mut |l| {
+        seen = true;
+        !pass(l)
+    });
+    seen && !broken
 }
 
-fn operand_vals<'a>(op: &'a Operand, cx: &Ctx<'a>, out: &mut Vec<Val<'a>>) {
-    match op {
-        Operand::Field(d) => {
-            d.any_value(cx.number, cx.fields, &mut |v| {
-                out.push(v);
-                false
-            });
-        }
-        Operand::Masked(d, m) => {
-            d.any_value(cx.number, cx.fields, &mut |v| {
-                if let Val::Uint(x) = v {
-                    out.push(Val::Uint(x & m));
-                }
-                false
-            });
-        }
-        Operand::Const(v) => out.push(Val::from(v)),
-    }
-}
-
-/// The reference comparison on borrowed values (two fields, literal on the left, ...).
-pub(crate) fn cmp_generic(l: &Operand, op: CmpOp, r: &Operand, cx: &Ctx<'_>) -> bool {
-    let (mut lv, mut rv) = (Vec::new(), Vec::new());
-    operand_vals(l, cx, &mut lv);
-    operand_vals(r, cx, &mut rv);
+/// The reference comparison of two fields on borrowed values.
+pub(crate) fn cmp_fields(l: &FieldDef, op: CmpOp, r: &FieldDef, cx: &Ctx<'_>) -> bool {
+    let values = |d: &FieldDef| {
+        let mut out = Vec::new();
+        d.any_value(cx.number, cx.fields, &mut |v| {
+            out.push(v);
+            false
+        });
+        out
+    };
+    let (lv, rv) = (values(l), values(r));
     if lv.is_empty() || rv.is_empty() {
         return false;
     }
-    let pairs = || lv.iter().flat_map(|a| rv.iter().map(move |b| (a, b)));
-    match op {
-        CmpOp::AnyEq => pairs().any(|(a, b)| val_eq(a, b)),
-        CmpOp::AllEq => pairs().all(|(a, b)| val_eq(a, b)),
-        CmpOp::AnyNe => pairs().any(|(a, b)| !val_eq(a, b)),
-        CmpOp::AllNe => pairs().all(|(a, b)| !val_eq(a, b)),
-        CmpOp::Gt | CmpOp::Ge | CmpOp::Lt | CmpOp::Le => {
-            pairs().any(|(a, b)| val_cmp(a, b).is_some_and(|o| holds(op, o)))
-        }
+    let pass = |a: &Val<'_>, b: &Val<'_>| op.passes(|| val_eq(a, b), || val_cmp(a, b));
+    if op.every() {
+        lv.iter().all(|a| rv.iter().all(|b| pass(a, b)))
+    } else {
+        lv.iter().any(|a| rv.iter().any(|b| pass(a, b)))
     }
 }
 
+/// What only the reference evaluator knows.
+pub(crate) fn other(t: &Test, cx: &Ctx<'_>) -> bool {
+    crate::eval::test(
+        t,
+        &crate::eval::Frame {
+            number: cx.number,
+            fields: cx.fields,
+            compat: cx.compat,
+        },
+    )
+}
+
 fn bytes_contain(hay: &[u8], needle: &[u8]) -> bool {
-    needle.is_empty() || hay.windows(needle.len()).any(|w| w == needle)
+    hay.windows(needle.len()).any(|w| w == needle)
 }
 
 pub(crate) fn contains(d: &FieldDef, needle: &[u8], cx: &Ctx<'_>) -> bool {
@@ -379,11 +398,11 @@ pub(crate) fn contains(d: &FieldDef, needle: &[u8], cx: &Ctx<'_>) -> bool {
 }
 
 pub(crate) fn matches_re(d: &FieldDef, re: &Regex, cx: &Ctx<'_>) -> bool {
-    d.any_value(
-        cx.number,
-        cx.fields,
-        &mut |v| matches!(v, Val::Str(s) if re.is_match(s)),
-    )
+    d.any_value(cx.number, cx.fields, &mut |v| match v {
+        Val::Str(s) => re.is_match(s),
+        Val::Mac(m) => re.is_match(&m),
+        _ => false,
+    })
 }
 
 pub(crate) fn in_uint(d: &FieldDef, set: &UintSet, cx: &Ctx<'_>) -> bool {
@@ -397,11 +416,13 @@ pub(crate) fn in_uint(d: &FieldDef, set: &UintSet, cx: &Ctx<'_>) -> bool {
 pub(crate) fn in_items(d: &FieldDef, items: &[SetItem], cx: &Ctx<'_>) -> bool {
     d.any_value(cx.number, cx.fields, &mut |v| {
         items.iter().any(|it| match it {
-            SetItem::One(x) => val_eq(&v, &Val::from(x)),
-            SetItem::Range(lo, hi) => {
+            SetItem::One(Operand::Const(x)) => val_eq(&v, &Val::from(x)),
+            SetItem::Range(Operand::Const(lo), Operand::Const(hi)) => {
                 val_cmp(&v, &Val::from(lo)).is_some_and(|o| o != Ordering::Less)
                     && val_cmp(&v, &Val::from(hi)).is_some_and(|o| o != Ordering::Greater)
             }
+            // (`Leaf::lower` leaves these to the reference)
+            _ => false,
         })
     })
 }

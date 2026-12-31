@@ -6,7 +6,7 @@ import { setupExercises } from "./exercise-ui.mjs";
 import { buildPacketCommand } from "./packet-command.mjs";
 import { setupRowExport } from "./packet-export.mjs";
 import { setupShareReview } from "./share-review.mjs";
-import { filterString } from "./literal.mjs";
+import { filterLiteral } from "./literal.mjs";
 import { epochNs, formatUtc, headings, parseUtc, referenceTime, signedTime, sizes, summary } from "./summary.mjs";
 import { classify } from "./legend.mjs";
 import { setupLegend } from "./legend-ui.mjs";
@@ -556,8 +556,7 @@ function renderDetails(data) {
       const button = document.createElement("button");
       button.textContent = name;
       const type = types.get(name);
-      const literal = type === "string" ? filterString(value) : value;
-      const expression = type === "presence" ? name : name + " == " + literal;
+      const expression = type === "presence" ? name : name + " == " + filterLiteral(type, value);
       button.title = "Filter on " + expression;
       button.addEventListener("click", () => $("filter").value ? preview() : insertFilter(expression));
       const addColumn = Object.assign(document.createElement("button"), { type: "button", className: "addcol", textContent: "+ column" });

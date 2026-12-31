@@ -117,9 +117,9 @@ fn is_field(name: &str) -> bool {
         || is_supported_field(name)
 }
 
-/// Whether a field holds text that the sender wrote.
+/// Whether a field holds text or bytes that the sender wrote.
 fn is_text(name: &str) -> bool {
-    registry::lookup(name).is_some_and(|f| matches!(f.ty, FieldType::Str))
+    registry::lookup(name).is_some_and(|f| matches!(f.ty, FieldType::Str | FieldType::Bytes))
         && !name.starts_with("frame.")
 }
 

@@ -219,6 +219,13 @@ fn atoms(pool: &BTreeMap<&'static str, Vec<String>>) -> Vec<String> {
                 .take(3)
                 .map(|v| format!("\"{}\"", v.replace(['\\', '"'], "")))
                 .collect(),
+            FieldType::Bytes => values
+                .iter()
+                .take(3)
+                .filter(|v| v.len() < 40 && v.bytes().all(|b| b.is_ascii_hexdigit()))
+                .map(|v| format!("{v}:"))
+                .chain(["00:00".to_owned()])
+                .collect(),
             FieldType::Bool => vec!["1".into(), "0".into()],
             FieldType::Time => vec!["1.5".into(), "0".into()],
             FieldType::Ipv4 => values
@@ -279,6 +286,32 @@ fn atoms(pool: &BTreeMap<&'static str, Vec<String>>) -> Vec<String> {
                 out.push(format!("{} contains 00:11", d.name));
             }
         }
+        // What the reference evaluator computes for every back end: a few of each field.
+        if let Some(l) = lits.first() {
+            if d.ty == FieldType::Str {
+                out.push(format!("all {} contains {l}", d.name));
+                out.push(format!("lower({}) == {l}", d.name));
+                out.push(format!("upper({0}) != {0}", d.name));
+            }
+            if !matches!(d.ty, FieldType::Bool | FieldType::Time | FieldType::Int8) {
+                out.push(format!("{} not in {{{l}}}", d.name));
+                out.push(format!("all {} in {{{l}}}", d.name));
+                out.push(format!("all {} > {l}", d.name));
+            }
+        }
+        if matches!(d.ty, FieldType::Mac | FieldType::Bytes) {
+            out.push(format!("{} matches r\"^\\x00\"", d.name));
+            out.push(format!("{}[0:2] == 00:11", d.name));
+        }
+        out.push(format!("count({}) > 1", d.name));
+        if matches!(
+            d.ty,
+            FieldType::Str | FieldType::Bytes | FieldType::Mac | FieldType::Ipv4 | FieldType::Ipv6
+        ) {
+            out.push(format!("len({}) > 6", d.name));
+            out.push(format!("{}[1:3]", d.name));
+            out.push(format!("{0}[-2:] == {0}[0:2]", d.name));
+        }
         if let (Some(a), Some(b)) = (lits.first(), lits.get(1)) {
             if matches!(d.ty, FieldType::Uint(_)) {
                 out.push(format!("{} in {{{a}, {b}, 0..5, 200..300}}", d.name));
@@ -316,6 +349,13 @@ fn atoms(pool: &BTreeMap<&'static str, Vec<String>>) -> Vec<String> {
         "frame.number > 3",
         "frame.number in {1, 3, 5..9}",
         "frame.number == frame.len",
+        "1 < ip.ttl <= 64",
+        "ip.addr & 255.0.0.0 == 10.0.0.0",
+        "eth.src[0] & 1",
+        "tcp.srcport in {tcp.dstport, 1..ip.ttl}",
+        "count(ip.addr) == count(tcp.port)",
+        "len(upper(http.host[1:])) & 3 == 1",
+        "http.referer contains http.host",
     ] {
         out.push(e.to_owned());
     }
