@@ -7,6 +7,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from decimal import Decimal
@@ -33,7 +34,7 @@ class ReproTests(unittest.TestCase):
         return status["oxishark"], "\n".join(notes)
 
     def test_summary_counts_input_independently(self):
-        with patch.object(repro.subprocess, "run") as run:
+        with patch.object(repro, "bounded_process") as run:
             run.return_value.stdout = '{"capture":{"frames":42},"flow_evictions":3}'
             self.assertEqual(repro.capture_summary("build", "input", {})[:2], (42, 3))
             for invalid in ("true", "-1", "1.5", "null"):
@@ -152,7 +153,7 @@ class ReproTests(unittest.TestCase):
             seconds = {"tshark": 6, "trimmed": 4, "build": 2, "release": 1}[name]
             return seconds, seconds * 10
 
-        def capture_summary(binary, path, env):
+        def capture_summary(binary, path, env, **kwargs):
             name = Path(binary).name
             self.summary_calls.append(name)
             if name == "release":
@@ -401,6 +402,183 @@ class ReproTests(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, "reported 11 stderr bytes"):
                 repro.run(run, path, out, os.environ, require_clean=True)
             self.assertGreater(repro.run(run, path, out, os.environ)[1], 0)
+
+    @unittest.skipUnless(sys.platform in ("linux", "darwin"), "needs POSIX process groups")
+    def test_query_timeout_kills_native_child_of_timing_helper(self):
+        capture = self.root / "capture"
+        capture.touch()
+        started = self.root / "started"
+        leaked = self.root / "leaked"
+        code = (
+            "import sys,time; from pathlib import Path; "
+            "Path(sys.argv[1]).touch(); print('partial row', flush=True); "
+            "time.sleep(2); Path(sys.argv[2]).touch()"
+        )
+        command = [sys.executable, "-c", code, str(started), str(leaked)]
+        with (
+            (self.root / "out").open("wb") as out,
+            self.assertRaisesRegex(repro.AnalysisTimeout, "warm-up.*timed out after 1 s"),
+        ):
+            repro.run(command, capture, out, os.environ, timeout=1, phase="warm-up")
+        self.assertTrue(started.exists(), "native child did not start")
+        self.assertEqual((self.root / "out").read_bytes(), b"partial row\n")
+        # Killing only the timing interpreter would let the native child
+        # create this marker even after the report has already failed.
+        time.sleep(2.1)
+        self.assertFalse(leaked.exists(), "native child survived the timeout")
+
+    @unittest.skipUnless(sys.platform in ("linux", "darwin"), "needs POSIX subprocess timing")
+    def test_timeout_fails_report_for_each_phase_even_with_matching_output(self):
+        fields = repro.cc.BASE_FIELDS + repro.cc.FLOW_FIELDS
+        registry = "\n".join(
+            f"F\tfield\t{field}\tFT_STRING\t{field.partition('.')[0]}" for field in fields
+        )
+        capture = self.root / "capture"
+        capture.write_bytes(b"synthetic test input")
+        tools = {name: self.root / name for name in ("source", "reference", "release")}
+        command = [
+            sys.executable,
+            repro.__file__,
+            "--captures",
+            f"file:{capture}",
+            "--oxishark",
+            str(tools["source"]),
+            "--tshark",
+            str(tools["reference"]),
+            "--released",
+            str(tools["release"]),
+            "--no-trimmed",
+            "--repeats",
+            "1",
+            "--timeout",
+            "1",
+        ]
+        cases = (
+            (None, None, True, ""),
+            ("source", "summary", True, "source (summary"),
+            ("release", "summary", True, "release (summary"),
+            ("reference", "warm-up", True, "tshark warm-up"),
+            ("source", "timed", True, "oxishark timed repeat 1/1"),
+            ("reference", "timed", False, "tshark timed repeat 1/1"),
+        )
+        for stalled, phase, strict, diagnostic in cases:
+            with self.subTest(stalled=stalled, phase=phase, strict=strict):
+                for name, path in tools.items():
+                    count = self.root / f"{name}.count"
+                    count.unlink(missing_ok=True)
+                    path.write_text(
+                        f"#!{sys.executable}\n"
+                        "import sys,time\n"
+                        "from pathlib import Path\n"
+                        "args = sys.argv[1:]\n"
+                        f"phase = {phase if name == stalled else None!r}\n"
+                        "if '-v' in args or '--version' in args:\n"
+                        "    print('TShark (Wireshark) 4.6.4')\n"
+                        "elif '-G' in args:\n"
+                        f"    print({registry!r})\n"
+                        "elif args[0] == 'summary':\n"
+                        f"    print({json.dumps(self.good_summary())!r}, flush=True)\n"
+                        "    if phase == 'summary': time.sleep(20)\n"
+                        "else:\n"
+                        "    sys.stdin.buffer.read()\n"
+                        f"    count = Path({str(count)!r})\n"
+                        "    prior = int(count.read_text()) if count.exists() else 0\n"
+                        "    count.write_text(str(prior + 1))\n"
+                        "    print('1\t80\t10' + '\t' * (args.count('-e') - 3), flush=True)\n"
+                        "    if ((phase == 'warm-up' and prior == 0) "
+                        "or (phase == 'timed' and prior == 1)):\n"
+                        "        time.sleep(20)\n",
+                        encoding="utf-8",
+                    )
+                    path.chmod(0o700)
+                result = subprocess.run(
+                    command
+                    + (["--require-comparable", "--expected-frames", "1"] if strict else []),
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    timeout=15,
+                )
+                self.assertIn("Analysis timeout: 1 s", result.stdout)
+                if stalled is None:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn("Wall time, median s", result.stdout)
+                    self.assertIn("Strict comparison status: complete", result.stdout)
+                else:
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertIn(diagnostic, result.stderr)
+                    self.assertIn("timed out after 1 s; incomplete benchmark", result.stderr)
+                    self.assertNotIn("Wall time, median s", result.stdout)
+                    self.assertNotIn("Strict comparison status: complete", result.stdout)
+
+    @unittest.skipUnless(sys.platform in ("linux", "darwin"), "needs POSIX process groups")
+    def test_outer_sigterm_does_not_leave_detached_query_running(self):
+        capture = self.root / "capture"
+        capture.touch()
+        binary = self.root / "tool"
+        started = self.root / "started"
+        leaked = self.root / "leaked"
+        binary.write_text(
+            f"#!{sys.executable}\n"
+            "import sys,time\n"
+            "from pathlib import Path\n"
+            "args = sys.argv[1:]\n"
+            "if '-v' in args or '--version' in args:\n"
+            "    print('TShark (Wireshark) 4.6.4')\n"
+            "elif args[0] == 'summary':\n"
+            '    print(\'{"capture": {"frames": 1}, "flow_evictions": 0}\')\n'
+            "else:\n"
+            f"    Path({str(started)!r}).touch()\n"
+            "    time.sleep(2)\n"
+            f"    Path({str(leaked)!r}).touch()\n"
+        )
+        binary.chmod(0o700)
+        command = [
+            sys.executable,
+            repro.__file__,
+            "--captures",
+            f"file:{capture}",
+            "--oxishark",
+            str(binary),
+            "--tshark",
+            str(binary),
+            "--no-trimmed",
+            "--repeats",
+            "1",
+            "--timeout",
+            "30",
+        ]
+        # Like the weekly workflow's outer timeout, signal the parent during a
+        # native invocation. The query's separate process group must be killed.
+        with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
+            try:
+                deadline = time.monotonic() + 5
+                while not started.exists() and proc.poll() is None and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                self.assertTrue(started.exists())
+                proc.terminate()
+                out, err = proc.communicate(timeout=5)
+                self.assertEqual(proc.returncode, 143, err)
+                self.assertNotIn(b"Wall time, median s", out)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait()
+        time.sleep(2.1)
+        self.assertFalse(leaked.exists(), "outer timeout left the native child running")
+
+    def test_timeout_requires_positive_bounded_cli_value(self):
+        for timeout in ("0", "3601", "-1"):
+            with self.subTest(timeout=timeout):
+                result = subprocess.run(
+                    [sys.executable, repro.__file__, "--timeout", timeout],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    timeout=10,
+                )
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("--timeout must be 1..3600 seconds", result.stderr)
 
     def test_report_contains_capture_identity_and_exact_query(self):
         report = self.report("80", "80", "80")
