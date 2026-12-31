@@ -4883,6 +4883,7 @@ fn udp_app(payload: &[u8], reported: usize, cut: bool, (src, dst): (u16, u16), f
                     f.compat(),
                 ) {
                     Some("openvpn") => openvpn_udp(payload, reported, f),
+                    Some("who") => who_udp(payload, reported, f),
                     Some(name) => {
                         let all = crate::protoports::reads_all(name, false, f.compat());
                         let need = if all { reported } else { 1 };
@@ -4904,6 +4905,20 @@ fn udp_app(payload: &[u8], reported: usize, cut: bool, (src, dst): (u16, u16), f
     } else {
         f.udp_data(payload, reported);
     }
+}
+
+/// A packet of `rwhod`: 60 bytes, and 24 for each of up to 42 users. One that ends inside a field
+/// is malformed, and short if only the capture ends there (swept over every length up to 140 bytes
+/// and every cut on 4.2.2, 4.4.19, 4.6.4 and 4.6.10, #1301).
+fn who_udp(payload: &[u8], reported: usize, f: &mut Fields) {
+    let users = (0..42).map(|user| 60 + 24 * user);
+    let ends = [1, 2, 4, 8, 12, 44, 48, 52, 56, 60].into_iter().chain(
+        users
+            .take_while(|&start| start < reported)
+            .flat_map(|start| [8, 16, 20, 24].map(|end| start + end)),
+    );
+    let need = ends.into_iter().find(|&end| end > payload.len());
+    f.layer("who", (payload.len(), reported), 1, need.unwrap_or(1));
 }
 
 /// The initial opcode/key and session-ID boundary, plus the measured complete

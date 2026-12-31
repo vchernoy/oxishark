@@ -544,7 +544,7 @@ pub(crate) fn reads_all(name: &str, tcp: bool, compat: Compat) -> bool {
     match name {
         "chargen" | "discard" => true,
         "memcache" | "rsync" | "rtsp" | "ssh" => tcp,
-        "bfd_echo" | "who" => !tcp,
+        "bfd_echo" => !tcp,
         "syslog" => !tcp && !matches!(compat, Compat::V40 | Compat::V42),
         _ => false,
     }
