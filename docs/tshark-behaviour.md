@@ -3151,11 +3151,14 @@ first; an unnamed claimed port ends the search. `ssh` with 4 or fewer reported b
 **Cut payloads of these protocols (#1286).** Swept on 4.2.2, 4.4.19 and 4.6.10 with every protocol of the tables, eight payloads
 of 100 bytes and 14 cuts (34,384 frames). A UDP payload of which nothing was captured is `udp:_ws.short`, whatever the port.
 Some protocols read their whole payload, so any cut of it puts `_ws.short` behind the name: over TCP `ssh`, `rtsp`, `rsync`,
-`memcache`, `discard` and `chargen`, over UDP `who`, `bfd_echo`, `discard`, `chargen` and, from 4.4 on, `syslog`. TCP with
+`memcache`, `discard` and `chargen`, over UDP `bfd_echo`, `discard`, `chargen` and, from 4.4 on, `syslog`. TCP with
 nothing captured of the payload is `tcp`. `echo`, `daytime`, `time`, `rpc`, `gopher`, `pop`, `nntp`, `nbss`, `lpd`, `socks`,
 `irc`, `vnc` and `resp` never got an exception. What the others read depends on the payload; oxishark shows their bare name
 (#891). **[4.6]** a cut `rsync` payload in a first fragment has no exception with TCP reassembly on (not modelled).
-See `ports()` in `tools/oracle/hierarchy.py`.
+A `who` packet (UDP 513) has 60 bytes and 24 for each of up to 42 users; what follows is not read. One that ends inside a
+field is `who:_ws.malformed`, and `who:_ws.short` if the field would have ended on the wire (#1301; every length up to 140 bytes
+and every cut of it, on 4.2.2, 4.4.19, 4.6.4 and 4.6.10; the content does not matter).
+See `ports()` and `who()` in `tools/oracle/hierarchy.py`.
 
 **IP protocols** with their own name: igmp 2, igrp 9, dccp 33, xtp 36, rsvp 46/134, dsr 48, esp 50,
 swipe 53, nhrp 54, mipv6 62/135, clnp 80, vines_frp 83, eigrp 88, ospf 89, ax25 93, etherip 97,
