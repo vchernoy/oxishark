@@ -802,8 +802,8 @@ pub struct Annotation {
     /// The conversation was taken for HTTP by an earlier segment (no reassembly): the HTTP fields
     /// of a segment that does not look like HTTP by itself.
     bound: Option<Box<Bound>>,
-    /// The URIs of requests that responses of the plain dissection show (#64), and where they go in
-    /// its fields.
+    /// The URIs of requests that responses of the plain dissection show (#64), keyed by HTTP
+    /// message ordinal. A different field plan can replay the same messages with fewer fields.
     uris: Option<Box<Uris>>,
     /// The TLS fields of the segment, read with the conversation's state.
     tls: Option<Box<crate::tls::Packed>>,
@@ -976,13 +976,26 @@ impl Annotation {
         }
     }
 
-    /// Adds the fields to a frame's list, right after its TCP fields.
-    pub fn apply(&self, f: &mut Fields) {
+    fn replay_uris(&self, f: &mut Fields) {
         if f.wants("http.request.uri") {
-            for (at, uri) in self.uris.iter().flat_map(|u| &u.0).rev() {
-                f.0.insert((*at).min(f.0.len()), ("http.request.uri", uri.clone()));
+            for (ordinal, uri) in self.uris.iter().flat_map(|u| &u.0).rev() {
+                // Only this dissection knows the field offset. Never guess a position
+                // for an unrelated or incomplete message on replay.
+                match f.5.http.get(*ordinal) {
+                    Some(crate::http::Msg::Response {
+                        shown: true, at, ..
+                    }) if *at <= f.0.len() => {
+                        f.0.insert(*at, ("http.request.uri", uri.clone()));
+                    }
+                    _ => {}
+                }
             }
         }
+    }
+
+    /// Adds the fields to a frame's list, right after its TCP fields.
+    pub fn apply(&self, f: &mut Fields) {
+        self.replay_uris(f);
         let pairs: &[crate::dns_match::Match] = self.reasm.as_ref().map_or(&[], |r| &r.pairs);
         // A note that only carries the matching fields is not a reassembly.
         let reasm = self.reasm.as_deref().filter(|r| !r.only_pairs);
@@ -1895,8 +1908,8 @@ impl Conv {
         // one: a NOTIFY and its kin, which no response takes, take the place of that request when
         // they come behind it in the frame (the `objects` module has the same rule).
         let (mut info, mut open): (Asked, Option<bool>) = (None, None);
-        for (msgs, shown) in sources.into_iter().zip(&mut shown) {
-            for m in msgs {
+        for (source, (msgs, shown)) in sources.into_iter().zip(&mut shown).enumerate() {
+            for (ordinal, m) in msgs.iter().enumerate() {
                 match m {
                     Msg::Request { uri, tracked } => {
                         let this = uri.clone();
@@ -1930,7 +1943,9 @@ impl Conv {
                         info.clone_from(&taken);
                         open = Some(*interim);
                         if let Some(uri) = taken.filter(|_| *whole) {
-                            shown.push((*at, uri));
+                            // Only plain messages cross field plans. Reassembled and
+                            // bound messages keep their own fields and offsets below.
+                            shown.push((if source == 0 { ordinal } else { *at }, uri));
                         }
                     }
                 }

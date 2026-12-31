@@ -368,3 +368,114 @@ fn control_characters_in_dhcp_fields() {
         check_controls(field, field, &data);
     }
 }
+
+/// Replay a response's URI relative to the destination's HTTP messages (#1066).
+fn check_uri_replay(packets: &[Vec<u8>], want: &[&str], desegment: bool) {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let data = pcap(packets);
+    for format in ["json", "ek"] {
+        for reference in [true, false] {
+            let mut cmd = Command::new(env!("CARGO_BIN_EXE_oxishark"));
+            if reference {
+                cmd.arg("--reference");
+            }
+            if !desegment {
+                cmd.args(["-o", "tcp.desegment_tcp_streams:FALSE"]);
+            }
+            let mut child = cmd
+                .args([
+                    "-r",
+                    "-",
+                    "-Y",
+                    "http.response.code",
+                    "-T",
+                    format,
+                    "-e",
+                    "frame.number",
+                    "-e",
+                    "http.request.uri",
+                ])
+                .env("OXISHARK_COMPAT", "4.6.4")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            child.stdin.take().unwrap().write_all(&data).unwrap();
+            let out = child.wait_with_output().unwrap();
+            assert!(out.status.success());
+            let text = String::from_utf8(out.stdout).unwrap();
+            let (layers, frame, uri) = if format == "json" {
+                let rows: serde_json::Value = serde_json::from_str(&text).unwrap();
+                assert_eq!(rows.as_array().unwrap().len(), 1);
+                (
+                    rows.pointer("/0/_source/layers").unwrap().clone(),
+                    "frame.number",
+                    "http.request.uri",
+                )
+            } else {
+                let lines: Vec<_> = text.lines().collect();
+                assert_eq!(lines.len(), 2);
+                let row: serde_json::Value = serde_json::from_str(lines.last().unwrap()).unwrap();
+                (
+                    row.get("layers").unwrap().clone(),
+                    "frame_number",
+                    "http_request_uri",
+                )
+            };
+            assert_eq!(
+                layers.get(frame).unwrap(),
+                &serde_json::json!([packets.len().to_string()])
+            );
+            assert_eq!(
+                layers.get(uri).unwrap(),
+                &serde_json::json!(want),
+                "{cmd:?}"
+            );
+        }
+    }
+}
+
+const OK: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n";
+
+#[test]
+fn response_uri_order() {
+    let a = b"GET /a HTTP/1.1\r\nHost: h\r\n\r\n";
+    let b = b"GET /b HTTP/1.1\r\nHost: h\r\n\r\n";
+    let combined = [&a[..], b, OK].concat();
+    for desegment in [true, false] {
+        let want = ["/a", "/b", "/b"];
+        check_uri_replay(&[segment(1, &combined)], &want, desegment);
+        check_uri_replay(
+            &[segment(1, a), segment(1 + a.len() as u32, &combined)],
+            &want,
+            desegment,
+        );
+    }
+}
+
+#[test]
+fn response_uri_tab() {
+    let request = segment(1, b"GET /a\tb HTTP/1.1\r\nHost: h\r\n\r\n");
+    let reply = |seq, data: &[u8]| {
+        let mut frame = segment(seq, data);
+        // Reverse IPv4 addresses and TCP ports.
+        frame.swap(29, 33);
+        frame.swap(34, 36);
+        frame.swap(35, 37);
+        frame
+    };
+    for desegment in [true, false] {
+        check_uri_replay(&[request.clone(), reply(1, OK)], &["/a\tb"], desegment);
+    }
+    check_uri_replay(
+        &[
+            request,
+            reply(1, OK.split_at(30).0),
+            reply(31, OK.split_at(30).1),
+        ],
+        &["/a\tb"],
+        true,
+    );
+}
