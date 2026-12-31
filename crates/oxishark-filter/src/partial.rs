@@ -8,9 +8,8 @@
 //! is true). Whatever it answers is therefore what the reference evaluator answers on the whole
 //! frame; `None` means "dissect the frame and ask the reference".
 
-use crate::ast::{Expr, Operand, Test};
+use crate::ast::Expr;
 use crate::eval::{Frame, test};
-use crate::registry::FieldDef;
 
 /// What is known about one frame.
 pub trait View {
@@ -22,25 +21,6 @@ pub trait View {
     fn protocol(&self, name: &str) -> Option<bool>;
 }
 
-fn operand_def(o: &Operand) -> Option<&'static FieldDef> {
-    match o {
-        Operand::Field(d) | Operand::Masked(d, _) => Some(d),
-        Operand::Const(_) => None,
-    }
-}
-
-/// The (at most two) fields a test reads.
-fn test_defs(t: &Test) -> [Option<&'static FieldDef>; 2] {
-    match t {
-        Test::Present(d)
-        | Test::BitAnd(d, _)
-        | Test::Contains(d, _)
-        | Test::Matches(d, _)
-        | Test::In(d, _) => [Some(d), None],
-        Test::Cmp(l, _, r) => [operand_def(l), operand_def(r)],
-    }
-}
-
 pub(crate) fn references(e: &Expr, name: &str) -> bool {
     match e {
         Expr::Always | Expr::Proto(_) => false,
@@ -48,7 +28,11 @@ pub(crate) fn references(e: &Expr, name: &str) -> bool {
         Expr::And(a, b) | Expr::Or(a, b) | Expr::Xor(a, b) => {
             references(a, name) || references(b, name)
         }
-        Expr::Test(t) => test_defs(t).into_iter().flatten().any(|d| d.name == name),
+        Expr::Test(t) => {
+            let mut found = false;
+            t.each_field(&mut |d| found |= d.name == name);
+            found
+        }
     }
 }
 
@@ -61,9 +45,7 @@ fn collect(e: &Expr, out: &mut Vec<&'static str>) {
             collect(b, out);
         }
         Expr::Test(t) => {
-            for d in test_defs(t).into_iter().flatten() {
-                d.each_dependency(|n| out.push(n));
-            }
+            t.each_field(&mut |d| d.each_dependency(|n| out.push(n)));
         }
     }
 }
@@ -131,9 +113,7 @@ fn collect_needs(e: &Expr, out: &mut Needs) {
             other => out.protocols.push(other),
         },
         Expr::Test(t) => {
-            for d in test_defs(t).into_iter().flatten() {
-                d.each_dependency(|n| out.fields.push(n));
-            }
+            t.each_field(&mut |d| d.each_dependency(|n| out.fields.push(n)));
         }
     }
 }
@@ -176,9 +156,7 @@ pub fn eval(e: &Expr, fr: &Frame<'_>, view: &impl View) -> Option<bool> {
         Expr::Proto(p) => view.protocol(p),
         Expr::Test(t) => {
             let mut known = true;
-            for d in test_defs(t).into_iter().flatten() {
-                d.each_dependency(|n| known &= view.covers(n));
-            }
+            t.each_field(&mut |d| d.each_dependency(|n| known &= view.covers(n)));
             known.then(|| test(t, fr))
         }
     }

@@ -66,12 +66,13 @@ pub mod partial;
 pub mod problems;
 pub mod regex;
 pub mod registry;
+pub mod slice;
 pub mod value;
 
 pub use ast::Expr;
 pub use error::{ErrorKind, FilterError};
 
-use oxishark_core::Fields;
+use oxishark_core::{Compat, Fields};
 
 /// A parsed display filter.
 #[derive(Debug, Clone)]
@@ -79,6 +80,8 @@ pub struct Filter {
     expr: Expr,
     node: compiled::Node,
     fast: std::sync::Arc<closures::Closure>,
+    /// The release whose rules the filter follows, whatever release a field list was made for.
+    compat: Compat,
 }
 
 impl Filter {
@@ -88,7 +91,7 @@ impl Filter {
     ///
     /// [`FilterError`] describing the first problem found.
     pub fn parse(src: &str) -> Result<Self, FilterError> {
-        Self::parse_as(src, oxishark_core::Compat::default())
+        Self::parse_as(src, Compat::default())
     }
 
     /// Parses with the same release profile as the packet dissector.
@@ -96,8 +99,9 @@ impl Filter {
     /// # Errors
     ///
     /// Returns the first syntax or type error as in [`Self::parse`].
-    pub fn parse_as(src: &str, compat: oxishark_core::Compat) -> Result<Self, FilterError> {
-        parser::parse_as(src, compat, registry::CaptureFields::None).map(Self::compile)
+    pub fn parse_as(src: &str, compat: Compat) -> Result<Self, FilterError> {
+        parser::parse_as(src, compat, registry::CaptureFields::None)
+            .map(|e| Self::compile(e, compat))
     }
 
     /// Parses a filter with [`registry::CAPTURE_TIMES`] enabled. The caller must
@@ -107,8 +111,9 @@ impl Filter {
     /// # Errors
     ///
     /// Returns the first syntax or type error as in [`Self::parse`].
-    pub fn parse_with_times(src: &str, compat: oxishark_core::Compat) -> Result<Self, FilterError> {
-        parser::parse_as(src, compat, registry::CaptureFields::Times).map(Self::compile)
+    pub fn parse_with_times(src: &str, compat: Compat) -> Result<Self, FilterError> {
+        parser::parse_as(src, compat, registry::CaptureFields::Times)
+            .map(|e| Self::compile(e, compat))
     }
 
     /// Parses a statistics filter with packet options and no displayed time history.
@@ -117,11 +122,9 @@ impl Filter {
     /// # Errors
     ///
     /// Returns the first syntax or type error as in [`Self::parse`].
-    pub fn parse_with_options(
-        src: &str,
-        compat: oxishark_core::Compat,
-    ) -> Result<Self, FilterError> {
-        parser::parse_as(src, compat, registry::CaptureFields::Options).map(Self::compile)
+    pub fn parse_with_options(src: &str, compat: Compat) -> Result<Self, FilterError> {
+        parser::parse_as(src, compat, registry::CaptureFields::Options)
+            .map(|e| Self::compile(e, compat))
     }
 
     /// Like [`Self::parse_with_times`], also accepting pcapng packet options.
@@ -130,19 +133,18 @@ impl Filter {
     /// # Errors
     ///
     /// Returns the first syntax or type error as in [`Self::parse`].
-    pub fn parse_with_record(
-        src: &str,
-        compat: oxishark_core::Compat,
-    ) -> Result<Self, FilterError> {
-        parser::parse_as(src, compat, registry::CaptureFields::Record).map(Self::compile)
+    pub fn parse_with_record(src: &str, compat: Compat) -> Result<Self, FilterError> {
+        parser::parse_as(src, compat, registry::CaptureFields::Record)
+            .map(|e| Self::compile(e, compat))
     }
 
-    fn compile(expr: Expr) -> Self {
+    fn compile(expr: Expr, compat: Compat) -> Self {
         let node = compiled::Node::lower(&expr);
         Self {
-            fast: std::sync::Arc::new(closures::Closure::new(&node)),
+            fast: std::sync::Arc::new(closures::Closure::new(&node, compat)),
             node,
             expr,
+            compat,
         }
     }
 
@@ -168,7 +170,7 @@ impl Filter {
             compiled::Node::Leaf(compiled::Leaf::InUint(d, set)) if d.name == "frame.number" => {
                 Some(set.contains(number))
             }
-            _ => partial::eval(&self.expr, &eval::Frame { number, fields }, view),
+            _ => partial::eval(&self.expr, &self.frame(number, fields), view),
         }
     }
 
@@ -199,7 +201,7 @@ impl Filter {
     /// fields pass the filter?
     #[must_use]
     pub fn matches_reference(&self, number: u64, fields: &Fields) -> bool {
-        eval::eval(&self.expr, &eval::Frame { number, fields })
+        eval::eval(&self.expr, &self.frame(number, fields))
     }
 
     /// Optimized evaluation: the answer of [`Filter::matches_reference`] for every filter and
@@ -215,12 +217,25 @@ impl Filter {
     /// [`Filter::compile_closure`], to benchmark and cross-check the two designs.
     #[must_use]
     pub fn matches_enum(&self, number: u64, fields: &Fields) -> bool {
-        self.node.eval(&compiled::Ctx { number, fields })
+        self.node.eval(&compiled::Ctx {
+            number,
+            fields,
+            compat: self.compat,
+        })
     }
 
     /// The closure back end as a value of its own (what [`Filter::matches`] runs).
     #[must_use]
     pub fn compile_closure(&self) -> closures::Closure {
-        closures::Closure::new(&self.node)
+        closures::Closure::new(&self.node, self.compat)
+    }
+
+    /// The frame as the reference evaluation sees it.
+    fn frame<'a>(&self, number: u64, fields: &'a Fields) -> eval::Frame<'a> {
+        eval::Frame {
+            number,
+            fields,
+            compat: self.compat,
+        }
     }
 }

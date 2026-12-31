@@ -145,6 +145,14 @@ impl FieldDef {
             ),
         }
     }
+
+    /// How many values the frame has: a field without a value counts each time it is there.
+    pub(crate) fn count(&self, frame_number: u64, fields: &Fields) -> usize {
+        match self.source {
+            Source::Present(n) | Source::True(n) => fields.get_all(n).count(),
+            _ => self.values(frame_number, fields).len(),
+        }
+    }
 }
 
 /// A `show_if` that also asks for LLMNR: `dns.flags.conflict` and `dns.flags.tentative` are flags of
@@ -3330,12 +3338,12 @@ static FIELDS: &[FieldDef] = &[
     },
     FieldDef {
         name: "ah.reserved",
-        ty: FieldType::Str,
+        ty: FieldType::Bytes,
         source: Source::Direct("ah.reserved"),
     },
     FieldDef {
         name: "ah.icv",
-        ty: FieldType::Str,
+        ty: FieldType::Bytes,
         source: Source::Direct("ah.icv"),
     },
     FieldDef {
@@ -3380,12 +3388,12 @@ static FIELDS: &[FieldDef] = &[
     },
     FieldDef {
         name: "eth.padding",
-        ty: FieldType::Str,
+        ty: FieldType::Bytes,
         source: Source::Direct("eth.padding"),
     },
     FieldDef {
         name: "eth.trailer",
-        ty: FieldType::Str,
+        ty: FieldType::Bytes,
         source: Source::Direct("eth.trailer"),
     },
     FieldDef {
@@ -5901,9 +5909,10 @@ fn complete_fields(
             FieldType::Uint(_) => ("integer", "== != < <= > >= in &"),
             FieldType::Bool => ("boolean", "== !="),
             FieldType::Str => ("string", "== != < <= > >= in contains matches"),
-            FieldType::Mac => ("mac", "== != < <= > >= in contains"),
-            FieldType::Ipv4 => ("ipv4", "== != < <= > >= in"),
-            FieldType::Ipv6 => ("ipv6", "== != < <= > >= in"),
+            FieldType::Bytes => ("bytes", "== != < <= > >= in contains matches"),
+            FieldType::Mac => ("mac", "== != < <= > >= in & contains matches"),
+            FieldType::Ipv4 => ("ipv4", "== != < <= > >= in &"),
+            FieldType::Ipv6 => ("ipv6", "== != < <= > >= in &"),
             FieldType::Time => ("time", "== != < <= > >= in"),
         };
         add(field.name, kind, ops);

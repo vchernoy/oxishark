@@ -405,7 +405,9 @@ differing.
 {data["filter_expressions"]} fixed display filters on three sets of captures. Some are invalid on
 purpose, and both programs must refuse those. The filters name {count - unused} of the {count}
 fields; the other {unused} are not tried in a filter here. TCP reassembly and IP defragmentation are
-off, and of the generated captures five are used, each with all expressions.
+off, and of the generated captures five are used, each with all expressions. The synthetic captures
+and two of the generated ones get {data["computed_expressions"]} more, which compute something:
+slices, `len()`, `count()`, masks and the like.
 
 {filter_table(releases)}
 

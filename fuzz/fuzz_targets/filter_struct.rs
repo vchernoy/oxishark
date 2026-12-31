@@ -17,6 +17,10 @@ const REGEX: &[&str] = &[
 const STRS: &[&str] = &[
     "a", "abc", "\\xff", "\\xc3\\x28", "\\x00", "\\u00e9", "\\n\\r\\t", "\\\\", "\\\"", "é☃𝄞", "A.B", "..", "\\xe2\\x82", "\\377",
 ];
+const SLICES: &[&str] = &[
+    "[0]", "[-1]", "[0:3]", "[1-2]", "[:2]", "[3:]", "[-3:2]", "[0:0]", "[2-1]", "[]", "[4294967296:1]", "[0:,0:]", "[1,2:3,-4:]",
+    "[0:4294967295]", "[-9999999999]", "[0x1:2]",
+];
 const NUMS: &[&str] = &[
     "0", "1", "255", "256", "65535", "65536", "4294967295", "4294967296", "18446744073709551615",
     "18446744073709551616", "-1", "0x", "0xffffffffffffffff", "0b101", "017", "1.5", "1e308", "1.7976931348623157e309", "10.0.0.0/8",
@@ -71,13 +75,29 @@ impl G<'_> {
             _ => self.out.push_str(NUMS[usize::from(self.s.u8()) % NUMS.len()]),
         }
     }
+    /// A field, or something computed from one: slices, functions and masks in each other.
+    fn operand(&mut self) -> String {
+        let mut a = self.field().to_string();
+        if self.s.u8() % 3 > 0 {
+            return a;
+        }
+        for _ in 0..self.s.len(12) {
+            let k = usize::from(self.s.u8());
+            a = match k % 8 {
+                0..=2 => a + SLICES[usize::from(self.s.u8()) % SLICES.len()],
+                3 => format!("{a} & {}", NUMS[usize::from(self.s.u8()) % NUMS.len()]),
+                k => format!("{}({a})", ["len", "count", "upper", "lower"][k - 4]),
+            };
+        }
+        a
+    }
     fn test(&mut self) {
-        let f = self.field();
+        let f = self.operand();
         let op = ["==", "!=", "<", ">", "<=", ">=", "===", "!==", "eq", "ne", "gt", "lt", "ge", "le", "any_eq", "all_ne", "all_eq", "any_ne"];
         match self.s.u8() % 10 {
-            0 => self.out.push_str(f),
+            0 => self.out.push_str(&f),
             1 => {
-                let _ = write!(self.out, "{f} contains ");
+                let _ = write!(self.out, "{}{f} contains ", ["", "all "][usize::from(self.s.u8() % 2)]);
                 self.string();
             }
             2 | 3 => {
@@ -90,15 +110,15 @@ impl G<'_> {
                 }
             }
             4 => {
-                let _ = write!(self.out, "{f} in {{");
+                let _ = write!(self.out, "{f} {} {{", ["in", "not in"][usize::from(self.s.u8() % 2)]);
                 let n = self.s.len(40);
-                for _ in 0..n {
+                for i in 0..n {
+                    self.out.push_str(if i > 0 { ", " } else { "" });
                     self.value();
                     if self.s.u8() % 5 == 0 {
                         self.out.push_str("..");
                         self.value();
                     }
-                    self.out.push(' ');
                 }
                 self.out.push('}');
             }
@@ -106,8 +126,12 @@ impl G<'_> {
                 let _ = write!(self.out, "{f} & {}", NUMS[usize::from(self.s.u8()) % 9]);
             }
             6 => {
-                let g = self.field();
+                let g = self.operand();
                 let _ = write!(self.out, "{f} {} {g}", op[usize::from(self.s.u8()) % op.len()]);
+                if self.s.u8() % 4 == 0 {
+                    self.out.push_str(" < ");
+                    self.value();
+                }
             }
             _ => {
                 let _ = write!(self.out, "{f} {} ", op[usize::from(self.s.u8()) % op.len()]);
@@ -171,9 +195,12 @@ fn regex_steps(e: &Expr, number: u64, fields: &Fields) -> usize {
         Expr::And(a, b) | Expr::Or(a, b) | Expr::Xor(a, b) => {
             regex_steps(a, number, fields).saturating_add(regex_steps(b, number, fields))
         }
-        Expr::Test(Test::Matches(d, re)) => {
-            let bytes = |v: &Value| if let Value::Str(s) = v { s.len() + 1 } else { 0 };
-            d.values(number, fields).iter().map(bytes).sum::<usize>().saturating_mul(re.program_len())
+        Expr::Test(t @ Test::Matches(_, re, _)) => {
+            // What a slice or function gives is not longer than the field, but for its many ranges.
+            let bytes = |v: &Value| v.bytes().map_or(0, |b| b.len() + 1);
+            let mut total = 0;
+            t.each_field(&mut |d| total += d.values(number, fields).iter().map(bytes).sum::<usize>());
+            total.saturating_mul(re.program_len())
         }
         _ => 0,
     }

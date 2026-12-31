@@ -2218,6 +2218,7 @@ mod tests {
             let lits: Vec<String> = match d.ty {
                 _ if d.has_no_value() => Vec::new(),
                 FieldType::Str => values.iter().take(3).map(|v| format!("\"{v}\"")).collect(),
+                FieldType::Bytes => values.iter().take(3).map(|v| format!("{v}:")).collect(),
                 FieldType::Bool => vec!["1".into(), "0".into()],
                 FieldType::Time => Vec::new(),
                 _ => values

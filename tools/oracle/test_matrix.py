@@ -312,6 +312,7 @@ class Measurement(unittest.TestCase):
             "registry": ["frame.number"],
             "unfiltered": [],
             "filter_expressions": 0,
+            "computed_expressions": 0,
             "protocols": [],
             "date": "2026-12-30",
         }
