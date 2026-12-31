@@ -185,7 +185,8 @@ pub(super) fn scan(
         &[],
         compat,
         read.as_ref().is_some_and(crate::time_fields::needed),
-    );
+    )
+    .map_err(|e| crate::no_zone(&e))?;
     // Without a read filter the numbers of this pass are those of the second.
     let wants_in = read.is_none() && (o.wants_reassembled_in() || o.wants_tcp_reassembled_in());
     let wants_tcp = read.is_none() && o.wants_tcp_reassembled_in();

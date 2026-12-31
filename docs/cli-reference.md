@@ -137,6 +137,12 @@ and then packets at least one second after the last displayed packet, use
 These three fields require sequential history and are unavailable in
 statistics filters and the browser.
 
+`-e frame.time` is the date and time in the zone of the machine (set `TZ` for
+another one), as the imitated release writes it: `2023-11-04T17:13:20.000000000-0500`
+by default, `Nov  4, 2023 17:13:20.000000000 EST` up to 4.4. Without `TZ` and
+`/etc/localtime`, as on Windows, it is UTC. It is an output column only: in a
+filter use `frame.time_epoch`.
+
 ### Compressed CLI input
 
 The CLI detects gzip, Zstandard and standard LZ4 frames from their first

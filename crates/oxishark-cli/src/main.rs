@@ -790,10 +790,7 @@ fn run(o: &Options) -> ExitCode {
     };
     let clock = match hex::Clock::new(o.time_format.filter(|_| o.hex_time || o.text_summary())) {
         Ok(clock) => clock,
-        Err(e) => {
-            eprintln!("oxishark: cannot load local time zone: {e}");
-            return ExitCode::from(2);
-        }
+        Err(e) => return no_zone(&e),
     };
     let mut selection = None;
     let input = if o.two_pass {
@@ -986,6 +983,11 @@ fn stream(
     state_report(o, (&lost, closed), code)
 }
 
+fn no_zone(e: &tz::Error) -> ExitCode {
+    eprintln!("oxishark: cannot load local time zone: {e}");
+    ExitCode::from(2)
+}
+
 #[allow(clippy::too_many_lines)]
 fn stream_run(
     (o, path): (&Options, &str),
@@ -1041,7 +1043,10 @@ fn stream_run(
         .flatten()
         .any(|(_, spec)| spec.name == args::COMMENT);
     let filter_times = display_filter.is_some_and(time_fields::needed);
-    let mut times = time_fields::Times::selected(&selectors, compat, filter_times);
+    let mut times = match time_fields::Times::selected(&selectors, compat, filter_times) {
+        Ok(times) => times,
+        Err(e) => return no_zone(&e),
+    };
     let split_lines = comments && reports::family(compat) != "4.0";
     let services = o.services.then(|| reports::Services::for_profile(compat));
     let summary = o.text_summary();

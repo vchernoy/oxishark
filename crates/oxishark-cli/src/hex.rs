@@ -62,6 +62,19 @@ pub(crate) struct Clock {
     digits: u32,
 }
 
+/// The zone of `TZ`, or of the system without it.
+pub(crate) fn local_zone() -> Result<tz::TimeZone, tz::Error> {
+    match std::env::var("TZ") {
+        Ok(zone) if zone.is_empty() => Ok(tz::TimeZone::utc()),
+        Ok(zone) => tz::TimeZone::from_posix_tz(&zone),
+        // A small container has no zone file; the C library takes UTC there.
+        Err(_) if cfg!(unix) && !std::path::Path::new("/etc/localtime").exists() => {
+            Ok(tz::TimeZone::utc())
+        }
+        Err(_) => tz::TimeZone::local(),
+    }
+}
+
 impl Clock {
     pub(crate) fn new(mode: Option<Time>) -> Result<Self, tz::Error> {
         let mut clock = Self::default();
@@ -69,11 +82,7 @@ impl Clock {
             mode,
             Some(Time::Local | Time::LocalDate | Time::LocalOrdinal)
         ) {
-            clock.zone = Some(match std::env::var("TZ") {
-                Ok(zone) if zone.is_empty() => tz::TimeZone::utc(),
-                Ok(zone) => tz::TimeZone::from_posix_tz(&zone)?,
-                Err(_) => tz::TimeZone::local()?,
-            });
+            clock.zone = Some(local_zone()?);
         }
         Ok(clock)
     }

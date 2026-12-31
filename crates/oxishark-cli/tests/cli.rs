@@ -2071,6 +2071,51 @@ fn selected_time_fields_track_filtered_frames() {
     }
 }
 
+/// `frame.time` is in the zone of the machine and in the format of the release (#1241,
+/// `check_local` in `tools/oracle/time_fields.py`).
+#[test]
+fn the_frame_time_is_local() {
+    let time = |version: &str, zone: &str, args: &[&str]| {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_oxishark"))
+            .env("OXISHARK_COMPAT", version)
+            .env("TZ", zone)
+            .args(["-r-", "-c1"])
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        // (a refused filter ends the program before it reads)
+        let _ = child.stdin.take().unwrap().write_all(&sample_pcap());
+        let out = child.wait_with_output().unwrap();
+        (
+            out.status.code(),
+            String::from_utf8(out.stdout).unwrap(),
+            String::from_utf8(out.stderr).unwrap(),
+        )
+    };
+    let fields = ["-Tfields", "-eframe.time"];
+    for (version, zone, want) in [
+        ("4.2.2", "UTC0", "Jan  1, 1970 00:00:01.000000000 UTC\n"),
+        ("4.4.19", "EST5", "Dec 31, 1969 19:00:01.000000000 EST\n"),
+        ("4.6.10", "UTC0", "1970-01-01T00:00:01.000000000+0000\n"),
+        ("4.6.10", "EST5", "1969-12-31T19:00:01.000000000-0500\n"),
+        ("4.6.10", "", "1970-01-01T00:00:01.000000000+0000\n"),
+    ] {
+        assert_eq!(
+            time(version, zone, &fields),
+            (Some(0), want.to_owned(), String::new()),
+            "{version} {zone}"
+        );
+    }
+    // It is a column only: no filter knows it.
+    let (code, out, err) = time("4.6.10", "UTC0", &["-Y", "frame.time"]);
+    assert_ne!(code, Some(0));
+    assert_eq!(out, "");
+    assert!(err.contains("frame.time"), "{err}");
+}
+
 #[test]
 fn udp_conversation_fields_survive_a_display_filter() {
     // The conversation of a frame counts the frames the filter rejects (#622).

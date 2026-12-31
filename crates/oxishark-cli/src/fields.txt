@@ -356,6 +356,8 @@
 *|F|LG bit|eth.lg|FT_BOOLEAN|eth|24|0x20000|Specifies if this is a locally administered or globally unique (IEEE assigned) address
 *|F|IG bit|eth.ig|FT_BOOLEAN|eth|24|0x10000|Specifies if this is an individual (unicast) or group (broadcast/multicast) address
 *|P|Frame|frame
+4.0|F|Arrival Time|frame.time|FT_ABSOLUTE_TIME|frame||0x0|Absolute time when this frame was captured
+4.2,4.4,4.6|F|Arrival Time|frame.time|FT_ABSOLUTE_TIME|frame||0x0|Absolute time when this frame was captured, in local time
 4.0|F|Epoch Time|frame.time_epoch|FT_RELATIVE_TIME|frame||0x0|Epoch time when this frame was captured
 4.2,4.4,4.6|F|Epoch Arrival Time|frame.time_epoch|FT_ABSOLUTE_TIME|frame||0x0|Absolute time when this frame was captured, in Epoch time (also known as Unix time)
 *|F|Time delta from previous captured frame|frame.time_delta|FT_RELATIVE_TIME|frame||0x0|
@@ -396,6 +398,7 @@
 *|F|Request Method|http.request.method|FT_STRING|http||0x0|HTTP Request Method
 *|F|Request URI|http.request.uri|FT_STRING|http||0x0|HTTP Request-URI
 *|F|Request Version|http.request.version|FT_STRING|http||0x0|HTTP Request HTTP-Version
+*|F|Full request URI|http.request.full_uri|FT_STRING|http||0x0|The full requested URI (including host name)
 4.0|F|Status Code|http.response.code|FT_UINT16|http|BASE_DEC|0x0|HTTP Response Status Code
 4.2,4.4,4.6|F|Status Code|http.response.code|FT_UINT24|http|BASE_DEC|0x0|HTTP Response Status Code
 *|F|Authorization|http.authorization|FT_STRING|http||0x0|HTTP Authorization header
