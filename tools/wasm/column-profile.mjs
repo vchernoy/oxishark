@@ -126,6 +126,90 @@ export async function checkColumnProfile(browser, root) {
     await dest.click("#columns-reset");
     await dest.waitForFunction(() => document.getElementById("preset").value === "all");
     assert.ok(await dest.isHidden("#profile-apply"), "layout change must clear a staged replacement");
+
+    // Options-only transfer across the same offline served/standalone pair.
+    const watchOpen = async page => {
+      await page.fill("#filter", "frame.number == 2");
+      await page.press("#filter", "Escape");
+      await page.click("#tab-connections");
+      await page.waitForFunction(() => document.getElementById("stats-body").dataset.key === "conn|frame.number == 2");
+    };
+    const watchPanel = async page => {
+      await page.evaluate(() => { document.getElementById("watch-options-profile").open = true; });
+      await page.waitForSelector("#watch-options-export");
+    };
+    const waitKey = (page, key) => page.waitForFunction(k => document.getElementById("stats-body").dataset.key === k, key);
+    await watchOpen(source);
+    await source.selectOption("#stats-scope-choice", "whole");
+    await waitKey(source, "conn|");
+    await source.click("#tab-alerts");
+    await source.selectOption("#stats-scope-choice", "matching");
+    await waitKey(source, "conn|frame.number == 2");
+    await source.click("#tab-connections");
+    await waitKey(source, "conn|");
+    // The DNS-only capture has no TLS/SSH log checkbox. Stage the preference
+    // using the same versioned codec contract, then export the actual state.
+    await watchPanel(source);
+    const engine = await source.locator(".build[data-revision]").first().evaluate(el => ({ version: el.dataset.version, revision: el.dataset.revision }));
+    await source.setInputFiles("#watch-options-file", {
+      name: "source-options.json", mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify({ kind: "oxishark-profile", version: 1, engine,
+        sections: { watchOptions: { connections: "whole", alerts: "matching", fingerprints: true } } })),
+    });
+    await source.waitForSelector("#watch-options-apply");
+    await source.click("#watch-options-apply");
+    await waitKey(source, "conn,fingerprints|");
+    await watchPanel(source);
+    await source.click("#watch-options-export");
+    assert.match(await source.textContent("#watch-options-note"), /Connections: whole input; Alerts: frames matching.*Fingerprints: on/);
+    const [optionsDownload] = await Promise.all([source.waitForEvent("download"), source.click("#watch-options-download")]);
+    assert.equal(optionsDownload.suggestedFilename(), "oxishark-analysis-options.json");
+    const optionsText = readFileSync(await optionsDownload.path(), "utf8");
+    const optionsDoc = JSON.parse(optionsText);
+    assert.deepEqual(optionsDoc.sections, { watchOptions: { connections: "whole", alerts: "matching", fingerprints: true } });
+    assert.doesNotMatch(optionsText, /PRIVATE_MARKER|nxdomain\.pcap|frame\.number/);
+    await watchOpen(dest);
+    const previewOptions = async data => {
+      await watchPanel(dest);
+      const [chooser] = await Promise.all([dest.waitForEvent("filechooser"), dest.click("#watch-options-import")]);
+      await chooser.setFiles({ name: "options.json", mimeType: "application/json", buffer: Buffer.from(data) });
+      await dest.waitForFunction(() => {
+        const note = document.getElementById("watch-options-note").textContent;
+        return note && !note.startsWith("Checking");
+      });
+    };
+    await previewOptions(optionsText);
+    assert.equal(await dest.inputValue("#stats-scope-choice"), "matching");
+    await dest.click("#watch-options-cancel");
+    assert.ok(await dest.isHidden("#watch-options-apply"));
+    for (const bad of [optionsText.replace(revision, "b".repeat(40)), text, "{", Buffer.from([0xff]), " ".repeat(16385)]) {
+      await previewOptions(bad);
+      assert.ok(await dest.isHidden("#watch-options-apply"));
+      assert.equal(await dest.inputValue("#stats-scope-choice"), "matching");
+    }
+    await previewOptions(optionsText);
+    await dest.selectOption("#stats-scope-choice", "whole");
+    await waitKey(dest, "conn|");
+    assert.ok(await dest.isHidden("#watch-options-apply"));
+    await dest.selectOption("#stats-scope-choice", "matching");
+    await waitKey(dest, "conn|frame.number == 2");
+    await previewOptions(optionsText);
+    await dest.click("#watch-options-apply");
+    await waitKey(dest, "conn,fingerprints|");
+    assert.equal(await dest.inputValue("#stats-scope-choice"), "whole");
+    assert.equal(await dest.inputValue("#filter"), "frame.number == 2");
+    assert.equal(await dest.locator("#stats-table tbody tr").count(), 8);
+    await dest.click("#tab-alerts");
+    await waitKey(dest, "conn,fingerprints|frame.number == 2");
+    assert.equal(await dest.inputValue("#stats-scope-choice"), "matching");
+    await dest.click("#tab-connections");
+    await waitKey(dest, "conn,fingerprints|");
+    await dest.click("#tab-packets");
+    // Return to the Packets state used by the remaining profile checks.
+    await dest.fill("#filter", "");
+    await source.click("#tab-packets");
+    await source.fill("#filter", "");
+
     // Coloring-only transfer: real served -> standalone, both offline.
     // Markup-like rule names must render as text, never as HTML.
     for (const page of [source, dest]) {
@@ -236,6 +320,7 @@ export async function checkColumnProfile(browser, root) {
 
     assert.deepEqual(errors, []);
     assert.deepEqual(requests, []);
+    console.log("[profile] columns, analysis options and coloring transferred offline (served to standalone)");
   } finally {
     for (const page of pages) await page.close();
     server?.close();

@@ -430,6 +430,14 @@ the whole input; each tab keeps its choice. Downloads are made from the scope on
 follows the same read limits as the other tabs. The Wasm spec is `conn,<unix seconds>`, with `,fingerprints` after it for the columns of `oxiwatch --fingerprints` (the box above `ssl.log` and `ssh.log`, or a rule that names one); the seconds
 are the page's clock for the `#open`/`#close` lines.
 
+**Analysis options profile.** In Connections or Alerts, open **Analysis options profile** to preview and
+download a JSON file containing only both scope choices and the fingerprint preference. Import the same
+build's options-only JSON, review the three values and explicitly replace the current options. This
+recomputes the selected view; the destination display filter, rules and capture are not included or changed.
+Rules may require fingerprints even when the preference is off. Changing the capture, tab, filter or
+scope invalidates a pending preview; a new capture resets scope defaults. The temporary Overview evidence
+view does not offer profile transfer.
+
 The CLI hint next to each download uses `CAPTURE.pcap` as a placeholder for the original file. It shows
 `oxiwatch -r CAPTURE.pcap --stdout --log conn` for the full connection log and follows the selected log and its
 fingerprint columns. For Alerts it uses `--rules crates/oxiwatch/rules/builtin.rules` from the same version of OxiShark.
