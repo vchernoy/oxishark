@@ -13,7 +13,7 @@ test("only projected EVE fields survive, without packet or flow identity", () =>
   const { rows, alerts, invalid } = read([alert(null), '{"event_type":"dns"}', '{"event_type":"new_type"}']);
   assert.deepEqual([alerts, invalid, rows.length], [1, 0, 3]);
   assert.deepEqual(rows[0].cells, [1, "alert", null, 2, 4294967295, "Example", "Test", "allowed",
-    "TCP", "2001:db8::1", null, "192.0.2.1", 0, 1, 3]);
+    "TCP", "2001:db8::1", null, "192.0.2.1", 0, 1, 3, null, null, null, null]);
   assert.equal(rows[2].cells[1], "new_type");
   assert.equal(rows[0].cells.length, EVE_COLUMNS.length);
   assert.doesNotMatch(JSON.stringify(rows), /PRIVATE|135|123/);
@@ -110,4 +110,50 @@ test("file and line count limits still reject the batch without a partial prefix
   lines[0] = " ".repeat(65537);
   assert.equal(read(lines).rows.length, 20000);
   assert.throws(() => read([...lines, alert(null)]), /20,000/);
+});
+
+
+test("HTTP and TLS metadata is optional, typed, and limited to the event's own projection", () => {
+  const { rows, alerts, invalid } = read([
+    JSON.stringify({ event_type: "http", proto: "TCP", http: {
+      http_method: "GET", status: 503, protocol: "HTTP/1.1", url: "PRIVATE_URL", cookie: "PRIVATE_COOKIE",
+    }, tls: { version: "PRIVATE_WRONG_TYPE" } }),
+    JSON.stringify({ event_type: "http", http: { http_method: "POST", status: 204, protocol: "HTTP/2" } }),
+    JSON.stringify({ event_type: "tls", tls: { version: "TLS 1.3", sni: "PRIVATE_SNI", subject: "PRIVATE_CERT" },
+      http: { http_method: "PRIVATE_WRONG_TYPE" } }),
+    JSON.stringify({ event_type: "alert", alert: { signature: "Example alert" }, http: { status: 202 },
+      tls: { version: "PRIVATE_WRONG_TYPE" } }),
+    '{"event_type":"http"}', '{"event_type":"tls","tls":{}}', '{"event_type":"dns","http":{"status":404}}',
+    '{"event_type":"http","http":{"status":0}}',
+  ]);
+  assert.deepEqual([alerts, invalid], [1, 0]);
+  assert.deepEqual(rows.map(row => row.cells.slice(-4)), [
+    ["GET", 503, "HTTP/1.1", null], ["POST", 204, "HTTP/2", null], [null, null, null, "TLS 1.3"],
+    [null, null, null, null], [null, null, null, null], [null, null, null, null],
+    [null, null, null, null], [null, 0, null, null],
+  ]);
+  const order = (query, column, direction = 1, kind = "") =>
+    selectEve(rows, { query, column: EVE_COLUMNS.indexOf(column), direction, kind }).map(row => row.cells[0]);
+  assert.deepEqual(order("", "HTTP status"), [8, 2, 1, 3, 4, 5, 6, 7]);
+  assert.deepEqual(order("", "HTTP status", -1), [1, 2, 8, 3, 4, 5, 6, 7]);
+  assert.deepEqual(order("tls 1.3", "Line", 1, "other"), [3]);
+  assert.deepEqual(order("http/2", "Line"), [2]);
+  assert.deepEqual(order("PRIVATE", "Line"), []);
+  assert.doesNotMatch(JSON.stringify(rows), /PRIVATE/);
+});
+
+test("malformed projected HTTP/TLS values retain invalid line provenance, not raw contents", () => {
+  const malformed = [
+    '{"event_type":"http","http":[]}', '{"event_type":"tls","tls":"PRIVATE"}',
+    '{"event_type":"http","http":{"status":"503"}}', '{"event_type":"http","http":{"status":1000}}',
+    '{"event_type":"http","http":{"status":-1}}', '{"event_type":"http","http":{"status":2.5}}',
+    '{"event_type":"http","http":{"http_method":{}}}', '{"event_type":"tls","tls":{"version":42}}',
+    JSON.stringify({ event_type: "tls", tls: { version: "PRIVATE".padEnd(1025, "x") } }),
+  ];
+  const { rows, invalid } = read([...malformed, alert(null)]);
+  assert.equal(invalid, malformed.length);
+  assert.ok(rows.slice(0, -1).every((row, i) =>
+    row.cells[0] === i + 1 && row.kind === "invalid" && row.cells.slice(2).every(c => c === null)));
+  assert.equal(rows.at(-1).kind, "alert");
+  assert.doesNotMatch(JSON.stringify(rows), /PRIVATE/);
 });
