@@ -53,7 +53,7 @@ jobs:
           req='anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists'
           codesign --verify --strict -R="$req" "$app"
           codesign --verify --strict -R="$req" "$ref"
-          lipo -verify_arch arm64 "$ref"
+          lipo "$ref" -verify_arch arm64
           shasum -a 256 "$dmg" "$ref" > evidence/tools.txt
           codesign -dv --verbose=2 "$app" 2>&1 | grep -E '^(TeamIdentifier|Authority|Identifier)=' >> evidence/tools.txt
           "$ref" --version >> evidence/tools.txt
