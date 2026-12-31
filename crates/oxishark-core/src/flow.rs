@@ -2066,31 +2066,6 @@ impl Conv {
         &mut self,
         seg: &TcpSeg,
         dir: usize,
-        data: (u32, Option<&[u8]>, Option<&[u8]>),
-        prefs: (Prefs, Option<&mut Option<HttpInput>>),
-        plan: (&FieldPlan, &mut u32),
-        ann: &mut Annotation,
-    ) {
-        self.dissectors(seg, dir, data, prefs, plan, ann);
-        // (each protocol keeps the last message of its own)
-        let web = self.web.as_deref_mut().map(|w| &mut w.late);
-        let d = self.dirs.get_mut(dir);
-        let (dns, tls) = d.map_or((None, None), |d| {
-            (d.dns.as_deref_mut(), d.tls.as_deref_mut())
-        });
-        let kept = [web, dns.map(|d| &mut d.held.late), tls.map(|t| &mut t.late)];
-        for late in kept.into_iter().flatten().map(std::mem::take) {
-            // (4.0.17 shows it for no late segment)
-            if late.frame != 0 && seg.compat != Compat::V40 {
-                ann.reasm.get_or_insert_with(ReasmNote::aside).late = late;
-            }
-        }
-    }
-
-    fn dissectors(
-        &mut self,
-        seg: &TcpSeg,
-        dir: usize,
         (frame, payload, whole): (u32, Option<&[u8]>, Option<&[u8]>),
         (prefs, mut tap): (Prefs, Option<&mut Option<HttpInput>>),
         (plan, streams): (&FieldPlan, &mut u32),
@@ -2124,16 +2099,36 @@ impl Conv {
             if seg.tls.is_some() {
                 ann.tls = Some(Box::default());
             }
-            return;
+        } else {
+            self.tls(
+                seg,
+                dir,
+                (frame, payload, whole),
+                (prefs, tap),
+                (plan, streams),
+                ann,
+            );
         }
-        self.tls(
-            seg,
-            dir,
-            (frame, payload, whole),
-            (prefs, tap),
-            (plan, streams),
-            ann,
-        );
+        // A later dissector may replace the note. Attach late links only once
+        // all three have finished, in the same HTTP, DNS, TLS order.
+        let mut attach = |late: &mut crate::reasm::Late| {
+            if late.frame != 0 {
+                let value = std::mem::take(late);
+                if seg.compat != Compat::V40 {
+                    ann.reasm.get_or_insert_with(ReasmNote::aside).late = value;
+                }
+            }
+        };
+        if let Some(web) = self.web.as_deref_mut() {
+            attach(&mut web.late);
+        }
+        let d = self.pair(dir).0;
+        if let Some(dns) = d.dns.as_deref_mut() {
+            attach(&mut dns.held.late);
+        }
+        if let Some(tls) = d.tls.as_deref_mut() {
+            attach(&mut tls.late);
+        }
     }
 
     /// Opens the tunnel if the segment just read granted a CONNECT request. `depth`: how many
@@ -2654,15 +2649,14 @@ impl Conv {
         input: &crate::reasm::Input<'_>,
         mode: (Compat, &FieldPlan),
     ) -> crate::reasm::Outcome {
-        let mut web = self.web.take().unwrap_or_default();
-        let Web { heads, stash, .. } = &mut *web;
+        let web = self.web.get_or_insert_with(Box::default);
+        let Web { heads, stash, .. } = &mut **web;
         let [a, b] = stash;
-        let (fwd, _) = self.pair(dir);
-        let stash = if dir == 0 { a } else { b };
+        let [first, second] = &mut self.dirs;
+        let (fwd, stash) = if dir == 0 { (first, a) } else { (second, b) };
         let (slot, done) = (&mut fwd.reasm, &mut fwd.reasm_done);
         let o = crate::reasm::feed(slot, stash, done, input, mode, heads);
         web.late = o.late;
-        self.web = Some(web);
         o
     }
 
