@@ -40,6 +40,12 @@ FIELDS13 = [
 ]  # fmt: skip
 
 
+# Keep this projection identical to the reproduction in issue #776.
+FIELDS7 = [
+    "frame.number", "frame.len", "ip.src", "ip.dst", "ip.proto", "tcp.srcport", "tcp.dstport",
+]  # fmt: skip
+
+
 def fields(*names):
     return ["-T", "fields", *[a for n in names for a in ("-e", n)]]
 
@@ -49,6 +55,9 @@ FLOW_OPTS = ["-o", "tcp.analyze_sequence_numbers:TRUE", "-o", "tcp.relative_sequ
 # name -> (capture generator args, oxishark arguments). The captures are deterministic.
 WORKLOADS = {
     "fields13": (["gen"], fields(*FIELDS13)),
+    # Use the same capture and options for both: the only difference is tcp.stream.
+    "fields7": (["flows", "1000"], ["-n", *fields(*FIELDS7)]),
+    "fields7_tcp_stream": (["flows", "1000"], ["-n", *fields(*FIELDS7, "tcp.stream")]),
     "flows_tcp_analysis": (
         ["flows", "1000"],
         [

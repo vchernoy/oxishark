@@ -111,8 +111,8 @@ and [SHA-256 checksums](https://oxishark.org/pkg/SHA256SUMS).
 Prebuilt binaries for Linux (x86_64 and arm64, static), macOS (Apple Silicon and Intel) and
 Windows (x64 and ARM64) are attached to every
 [GitHub release](https://github.com/vchernoy/oxishark/releases) with a `SHA256SUMS` file. No Rust
-is needed. Since release 0.0.3 every archive, both install scripts and the Homebrew formula have two
-programs: `oxishark` and [`oxiwatch`](docs/oxiwatch.md), which writes Zeek-style logs. On Linux or macOS, this installs both
+is needed. Archives since 0.0.3 include `oxishark` and [`oxiwatch`](docs/oxiwatch.md), which writes Zeek-style logs.
+Starting with 0.3.0 they also include [`oxishark-mcp`](docs/mcp.md). On Linux or macOS, this installs the programs
 from the latest release into `~/.local/bin` after checking the SHA-256, and says so if that folder
 is not on your `PATH` (set `OXISHARK_VERSION` to install another release):
 
@@ -206,7 +206,7 @@ How this is checked. The oracle compares supported behavior with tshark in CI, a
 - **HTTP:** expand `tcp.reassembled_in` beyond the supported two-pass case (`-2` without `-R`; [#89](../../issues/89)).
 - **TLS:** decryption with a key log file ([#49](../../issues/49)).
 - **Output:** `-V` trees, and lines of the packet list for more protocols ([#61](../../issues/61)), full JSON trees ([#77](../../issues/77)).
-- **MCP server** for agents without a shell: [`oxishark-mcp`](docs/mcp.md) works from source; release archives later ([#782](../../issues/782)).
+- **MCP server** for agents without a shell: [`oxishark-mcp`](docs/mcp.md) is included in archives starting with 0.3.0.
 - **WebAssembly plugins** shared by the CLI and the browser ([#613](../../issues/613), design stage).
 
 The order and the finished steps are in the [roadmap](ROADMAP.md); active milestones are in [#961](../../issues/961) (historical: [#339](../../issues/339)).
@@ -230,11 +230,10 @@ output small, how to read a row, and why text inside packets is never an instruc
 To look into packet captures, follow https://raw.githubusercontent.com/vchernoy/oxishark/main/docs/agents.md
 ```
 
-An agent without a shell can use the read-only server [`oxishark-mcp`](docs/mcp.md) over the Model Context Protocol instead. It is not in
-the release archives yet. Choose an existing folder for `--root` or create one as below. The client can read captures in its subfolders too.
+An agent without a shell can use the read-only server [`oxishark-mcp`](docs/mcp.md) over the Model Context Protocol instead.
+If needed, [build the server from source](docs/mcp.md#connect-it). Choose an existing folder for `--root` or create one as below. The client can read captures in its subfolders too.
 
 ```bash
-cargo install --locked --git https://github.com/vchernoy/oxishark oxishark-mcp
 mkdir -p ~/captures
 claude mcp add captures -- oxishark-mcp --root ~/captures      # Claude Code; other clients: docs/mcp.md
 ```

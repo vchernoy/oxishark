@@ -2,7 +2,10 @@
 // Do not retain payloads, paths or flow_id (which can exceed JS integer precision).
 export const MAX_EVE_BYTES = 8 * 1024 * 1024;
 export const EVE_COLUMNS = ["Line", "Event", "Timestamp", "Severity", "Signature ID", "Signature",
-  "Category", "Action", "Protocol", "Source", "Source port", "Destination", "Destination port", "GID", "Revision"];
+  "Category", "Action", "Protocol", "Source", "Source port", "Destination", "Destination port", "GID", "Revision",
+  "HTTP method", "HTTP status", "HTTP protocol", "TLS version", "DNS message", "DNS query types", "DNS RCODE",
+  "Flow state", "Flow reason", "Packets to server", "Packets to client", "Bytes to server", "Bytes to client",
+  "Anomaly type", "Anomaly event", "Anomaly layer", "Anomaly app protocol", "Anomaly code"];
 
 function check(ok) {
   if (!ok) throw new Error("Invalid EVE field");
@@ -56,19 +59,105 @@ function record(text) {
   // This count cannot tell whether the overwritten field was displayed.
   if (members !== 0) return null;
   check(string(event?.event_type));
-  return event;
+  const flowCounters = event.event_type === "flow" && event.flow != null ?
+    unsignedTokens(text, "flow", FLOW_COUNTERS) : null;
+  if (event.event_type === "anomaly" && event.anomaly?.code != null) unsignedTokens(text, "anomaly", ANOMALY_CODES);
+  return { event, flowCounters };
 }
 
-function project(line, event) {
+// JSON.parse can round a fractional literal or an underflow into a safe
+// integer. Sensor counters and event codes are unsigned decimal integer tokens; validate
+// their original spelling in the already parsed, duplicate-free record.
+// Only selected direct members of the native event object are relevant, even
+// when property names are escaped or nested metadata uses the same keys.
+const FLOW_COUNTERS = new Set(["pkts_toserver", "pkts_toclient", "bytes_toserver", "bytes_toclient"]);
+const ANOMALY_CODES = new Set(["code"]);
+function unsignedTokens(text, kind, fields) {
+  const tokens = new Map();
+  let depth = 0, inEvent = false, previous, key;
+  for (const [token] of text.matchAll(/"(?:[^"\\]|\\[\s\S])*"|[\[\]{}:,]|[^\s\[\]{}:,"]+/g)) {
+    if (token === ":") {
+      key = depth === 1 || (inEvent && depth === 2) ? JSON.parse(previous) : null;
+      continue;
+    }
+    if (inEvent && depth === 2 && fields.has(key)) {
+      check(token === "null" || /^(?:0|[1-9]\d*)$/.test(token));
+      tokens.set(key, token);
+    }
+    if (token === "{") {
+      if (depth === 1 && key === kind) inEvent = true;
+      depth++;
+    } else if (token === "[") depth++;
+    else if (token === "}" || token === "]") {
+      if (depth === 2) inEvent = false;
+      depth--;
+    }
+    key = null;
+    previous = token;
+  }
+  return tokens;
+}
+
+const MAX_FLOW_COUNTER = "18446744073709551615";
+function flowCounter(token) {
+  if (token == null || token === "null") return null;
+  // Bound the original decimal token before any numeric conversion. Keep
+  // safe integers as numbers, and larger uint64 values as exact display text.
+  check(token.length < MAX_FLOW_COUNTER.length ||
+    (token.length === MAX_FLOW_COUNTER.length && token <= MAX_FLOW_COUNTER));
+  const value = Number(token);
+  return Number.isSafeInteger(value) ? value : token;
+}
+
+// The selected optional fields belong only to their own event type. In
+// particular, nested protocol metadata on an alert does not turn that alert
+// into a transaction. Missing extended fields are normal, not zero or guesses.
+function eventObject(event, kind) {
+  if (event.event_type !== kind || event[kind] == null) return {};
+  const value = event[kind];
+  check(typeof value === "object" && !Array.isArray(value));
+  return value;
+}
+
+// Suricata 7 logs one top-level rrtype; Suricata 8's v3 format logs an
+// array of queries. Never derive query types from answers or grouped RDATA.
+// A versionless old answer may describe an answer RR, not the query.
+// Do not guess that it is v2, or fall back to rrtype for v3.
+function dnsQueryTypes(dns) {
+  if (dns.version === 2 || (dns.version == null && dns.type === "query")) return string(dns.rrtype);
+  if (dns.version !== 3 && !(dns.version == null && (dns.type === "request" || dns.type === "response"))) return null;
+  if (dns.queries == null) return null;
+  check(Array.isArray(dns.queries));
+  const types = dns.queries.map(query => {
+    check(query && typeof query === "object" && !Array.isArray(query));
+    return string(query.rrtype);
+  });
+  // Preserve order and repetition. Do not present an incomplete list as complete.
+  return types.length && types.every(type => type !== null) ? string(types.join(", ")) : null;
+}
+
+function project(line, { event, flowCounters }) {
   const stamp = string(event.timestamp);
   const time = instant(stamp);
   const alert = event.event_type === "alert";
   const a = alert ? event.alert : {};
   if (alert) check(a && typeof a === "object" && !Array.isArray(a));
+  const http = eventObject(event, "http"), tls = eventObject(event, "tls"), dns = eventObject(event, "dns");
+  const flow = eventObject(event, "flow"), anomaly = eventObject(event, "anomaly");
   const cells = [line, event.event_type, stamp, integer(a.severity), integer(a.signature_id),
     string(a.signature), string(a.category), string(a.action), string(event.proto),
     string(event.src_ip), integer(event.src_port, 65535), string(event.dest_ip),
-    integer(event.dest_port, 65535), integer(a.gid), integer(a.rev)];
+    integer(event.dest_port, 65535), integer(a.gid), integer(a.rev),
+    string(http.http_method), integer(http.status, 999), string(http.protocol), string(tls.version),
+    string(dns.type), dnsQueryTypes(dns), string(dns.rcode),
+    // Keep exact sensor direction and totals as logged, without adding the
+    // bypassed subset or using the rounded JSON.parse numbers.
+    string(flow.state), string(flow.reason),
+    flowCounter(flowCounters?.get("pkts_toserver")), flowCounter(flowCounters?.get("pkts_toclient")),
+    flowCounter(flowCounters?.get("bytes_toserver")), flowCounter(flowCounters?.get("bytes_toclient")),
+    // Sensor anomaly labels are not OxiWatch rule names or severities.
+    string(anomaly.type), string(anomaly.event), string(anomaly.layer), string(anomaly.app_proto),
+    integer(anomaly.code, Number.MAX_SAFE_INTEGER)];
   return { cells, time, kind: alert ? "alert" : "other" };
 }
 
@@ -91,12 +180,12 @@ export function readEve(bytes) {
       label = "Invalid line (over 64 KiB)";
     } else {
       try {
-        const event = record(decoder.decode(bytes.subarray(start, end)));
-        if (event === null) {
+        const parsed = record(decoder.decode(bytes.subarray(start, end)));
+        if (parsed === null) {
           duplicateLines++;
           label = "Invalid line (duplicate key)";
         } else {
-          row = project(line, event);
+          row = project(line, parsed);
         }
       } catch {
         // Never echo a JSON diagnostic containing raw data.
@@ -120,7 +209,14 @@ export function selectEve(rows, { query, kind, column, direction }) {
   const needle = query.toLowerCase();
   const selected = rows.filter(row => (!kind || row.kind === kind) &&
     (!needle || row.cells.some(cell => cell != null && String(cell).toLowerCase().includes(needle))));
-  const key = row => column === 2 ? row.time : row.cells[column];
+  const flowCounterColumn = column >= EVE_COLUMNS.indexOf("Packets to server") &&
+    column <= EVE_COLUMNS.indexOf("Bytes to client");
+  const key = row => {
+    if (column === 2) return row.time;
+    const value = row.cells[column];
+    // Compare mixed safe numbers and decimal strings as exact integers.
+    return flowCounterColumn && value !== null ? BigInt(value) : value;
+  };
   return selected.sort((left, right) => {
     const a = key(left), b = key(right);
     if (a === b) return 0; // stable ties in source order

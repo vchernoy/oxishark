@@ -731,8 +731,17 @@ are recorded for the log and never fail the check: the ratio to tshark is stable
 standard file) but depends on the tshark version the runner has, so it cannot be a gate. Instruction counts do not
 see cache misses and I/O; the manual MAWI benchmark above stays the measure of absolute speed.
 
-Workloads are the three captures of [profiling.md](profiling.md) (20,000 frames each, generated and deterministic)
-plus the wasm open. Run it with `make perf-check` (needs valgrind; `make perf-check BASE=old.json` also compares).
+Workloads use the three captures of [profiling.md](profiling.md) (20,000 frames each, generated and deterministic)
+plus the wasm open. The `fields7` and `fields7_tcp_stream` workloads exercise the exact seven-field projection from
+#776 on the same existing 1,000-flow capture as `flows_tcp_analysis`. They differ only by the added `tcp.stream`
+column, without extra TCP preference overrides. The matched pair isolates the cost of requesting TCP state; compare
+each workload against the same workload from a fresh baseline rather than treating the difference between the two
+as a regression. Older baselines without these workloads omit their comparisons until a baseline includes both.
+
+Run with `make perf-check` (needs valgrind; `make perf-check BASE=old.json` also compares). The 20,000-frame pair is
+a deterministic regression gate, not a replacement for a controlled before/after measurement using the original
+100 MB mixed HTTP/DNS capture (`python3 tools/bench/gen_proto.py bench-data/gp100.pcap 100 123`) and checking
+the exact output bytes for each projection.
 
 The `Performance check` workflow (`.github/workflows/perf.yml`):
 
