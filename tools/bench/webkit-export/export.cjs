@@ -66,24 +66,33 @@ async function main(rev) {
   const server = await serve(0);
   const base = "http://127.0.0.1:" + server.address().port + "/";
   const errors = [];
+  const page = await context.newPage();
   try {
-    await context.route("**/*", route => {
+    // The worker and downloads are local blob URLs, never network traffic.
+    context.on("request", req => {
+      if (req.method() !== "GET" || !(req.url().startsWith(base) || req.url().startsWith("blob:" + base))) {
+        errors.push("unexpected request: " + new URL(req.url()).protocol);
+      }
+    });
+    await context.route(/^https?:/, route => {
       const req = route.request();
       if (req.url().startsWith(base) && req.method() === "GET") return route.continue();
       errors.push("unexpected request");
       return route.abort();
     });
-    const page = context.pages()[0] || await context.newPage();
+    await page.bringToFront();
     page.on("pageerror", err => errors.push(err.message));
     await page.addInitScript(cols => localStorage.setItem("oxishark.columns",
       JSON.stringify({ v: 1, columns: cols, time: "dd" })), columns);
     await page.goto(base);
-    await page.setInputFiles("#file", "test.pcap");
+    await page.setInputFiles("#file", {
+      name: "test.pcap", mimeType: "application/octet-stream", buffer: readFileSync("test.pcap"),
+    });
     await page.waitForFunction(() => /20000 frames parsed/.test(document.querySelector("#status").textContent),
-      null, { timeout: 60000 });
+      null, { timeout: 60000, polling: 100 });
     await page.fill("#filter", filter);
     await page.waitForFunction(() => document.querySelector("#range").textContent.endsWith(" of 10000")
-      && /done:/.test(document.querySelector("#progress").textContent), null, { timeout: 60000 });
+      && /done:/.test(document.querySelector("#progress").textContent), null, { timeout: 60000, polling: 100 });
     assert.equal(await page.inputValue("#time-format"), "dd");
     const storage = await page.getAttribute("#storage", "data-mode");
     assert.equal(storage, "opfs");
@@ -97,6 +106,11 @@ async function main(rev) {
     }
     assert.deepEqual(errors, []);
     console.log(JSON.stringify({ rev, playwright, version, storage, times }));
+  } catch (err) {
+    console.error(rev, errors, await page.evaluate(() =>
+      ["status", "input-status", "range", "progress", "storage", "export-progress"]
+        .map(id => [id, document.getElementById(id)?.textContent.slice(0, 160)])));
+    throw err;
   } finally {
     await context.close();
     server.close();
