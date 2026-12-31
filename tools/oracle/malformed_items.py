@@ -12,7 +12,10 @@ without a node in the hierarchy, so the two say different things.
   and length; SACK options that end inside a block, also in a quoted header;
 - ICMPv6: every type at every length, options of neighbor discovery with every type and length,
   MLD queries and reports with every number of bytes;
-- lengths: UDP and TCP in IPv4 and IPv6 packets of a few bytes, and tunnels without a packet.
+- lengths: UDP and TCP in IPv4 and IPv6 packets of a few bytes, and tunnels without a packet;
+- 802.3: LLC headers, SNAP and spanning tree messages of every length, whole and cut by the
+  capture, with and without VLAN tags, and lengths beyond the frame;
+- Ethernet trailers: every length up to 30 bytes, whole and cut.
 
     malformed_items.py            the gate of `make oracle`
     malformed_items.py --show N   print N frames that differ for each part
@@ -79,8 +82,8 @@ def udp(payload, port=40001, length=None):
 class Capture:
     """A capture of raw IP packets, each from a host of its own, and what every frame is."""
 
-    def __init__(self):
-        self.packets, self.names, self.host = [], [], 0
+    def __init__(self, link=101):
+        self.packets, self.names, self.host, self.link = [], [], 0, link
 
     def add(self, name, wrap, protocol, payload, captured=None, **more):
         """`captured`: how many bytes of the payload the capture holds."""
@@ -101,8 +104,15 @@ class Capture:
             self.names.append(f"{name}, piece {k + 1}")
             seq += len(piece)
 
+    def ethernet(self, name, kind, payload, tags=b"", captured=None):
+        """`captured`: how many bytes behind the last type or length the capture holds."""
+        frame = b"\x01\x80\xc2\0\0\0\2\0\0\0\0\1" + tags + struct.pack(">H", kind) + payload
+        size = len(frame) - len(payload) + captured if captured is not None else len(frame)
+        self.packets.append((frame[:size], len(frame)))
+        self.names.append(name + (f", {captured} captured" if captured is not None else ""))
+
     def data(self):
-        out = bytearray(struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 101))
+        out = bytearray(struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, self.link))
         for k, (packet, size) in enumerate(self.packets):
             stamp = 1 + k // 1000, k % 1000 * 1000
             out += struct.pack("<4I", *stamp, len(packet), size) + packet
@@ -372,6 +382,52 @@ def lengths():
     return out
 
 
+TAGS = {
+    "no tag": b"",
+    "VLAN": b"\x81\0\0\5",
+    "two VLANs": b"\x81\0\0\5\x81\0\0\6",
+    "802.1ad": b"\x88\xa8\0\5",
+}
+
+
+def logical_link():
+    out = Capture(1)
+    kinds = {f"STP type {kind}": b"\x42\x42\3\0\0\0" + bytes([kind]) for kind in (0, 2, 128)}
+    kinds["STP, information"] = b"\x42\x42\0\0\0\0\0\0"
+    kinds["STP, supervisory"] = b"\x42\x42\1\0\0\0\0\0"
+    kinds["SNAP"] = b"\xaa\xaa\3\x11\x22\x33\x44\x55"
+    kinds["other address"] = b"\x2e\x2e\3"
+    for (name, start), (tag, tags) in itertools.product(kinds.items(), TAGS.items()):
+        for size in range(47):
+            data, title = start.ljust(60, b"\0")[:size], f"{name}, {size} bytes, {tag}"
+            # (a length of zero is a type)
+            out.ethernet(title, max(size, 1), data, tags)
+            for more in (1, 30):
+                out.ethernet(f"{title}, length {more} more", size + more, data, tags)
+            for captured in range(size):
+                out.ethernet(title, size, data, tags, captured)
+        for captured in range(60):
+            data = start.ljust(60, b"\0")
+            out.ethernet(f"{name}, 40 of 60 bytes, {tag}", 40, data, tags, captured)
+    return out
+
+
+def trailers():
+    out = Capture(1)
+    fills = {"zeros": bytes(30), "ones": b"\1" * 30, "PRP": b"\1" * 26 + b"\xa0\x10\x88\xfb"}
+    for (tag, tags), size, (fill, tail) in itertools.product(
+        TAGS.items(), (0, 10, 18, 40), fills.items()
+    ):
+        packet = ipv4(17, udp(b"\7" * size))
+        for more in range(31):
+            title, data = f"{size} bytes, {more} {fill}, {tag}", packet + tail[30 - more :]
+            out.ethernet(title, 0x800, data, tags)
+            if fill != "PRP":
+                for captured in range(len(packet), len(data)):
+                    out.ethernet(title, 0x800, data, tags, captured)
+    return out
+
+
 def rows(tool, data, options, env):
     """The frames that each filter selects, and the hierarchy."""
     args = [tool, "-r", "-", "-n", *options]
@@ -396,6 +452,8 @@ def main():
         ("TCP options", tcp_options(), []),
         ("ICMPv6", icmpv6(), []),
         ("lengths", lengths(), []),
+        ("802.3", logical_link(), []),
+        ("Ethernet trailers", trailers(), []),
     ):
         data = capture.data()
         (want, tree), (got, ours) = (rows(tool, data, options, env) for tool in ("tshark", CLI))
@@ -411,8 +469,9 @@ def main():
                 for side in (want, got)
             ]
             print(f"  frame {k}: {capture.names[k - 1]}: tshark {marks[0]}, oxishark {marks[1]}")
-        # (a few cut segments with an empty line have one node more or less, #1328)
-        if tree != ours and not part.startswith("HTTP"):
+        # (a few cut segments with an empty line have one node more or less, #1328; LLC and what it
+        # carries are no nodes yet, #550)
+        if tree != ours and not part.startswith(("HTTP", "802.3")):
             print("  the protocol hierarchy differs:")
             print(
                 "\n".join(
