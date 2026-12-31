@@ -6,7 +6,7 @@ Every case is a conversation of its own, and every frame gets its own table
 releases in `OBSERVED` (docs/tshark-behaviour.md, "The chain of single frames"): there every table
 has to be the same. On other releases the differing frames are only reported.
 
-Issues #650, #658, #659, #1276, #1286.
+Issues #650, #658, #659, #1276, #1286, #1301.
 """
 
 import itertools
@@ -209,6 +209,18 @@ def ports():
                 for size in (len(content), len(content) - 3, len(content) - len(payload)):
                     quote = ip(False, 1, 2, protocol, content[:size], len(content))
                     yield whole(f"port {number} over {protocol} quoted {size}", error(False, quote))
+
+
+def who():
+    """A packet of `rwhod` that ends inside a field, on the wire or in the capture (#1301)."""
+    sizes = (1, 3, 12, 30, 59, 60, 61, 68, 83, 84, 100, 108, 1067, 1068, 1069, 1100)
+    for port, size in enumerate(sizes, 42000):
+        payload = (b"\1\1host name " * 100)[:size]
+        udp = struct.pack(">HHHH", port, 513, 8 + size, 0) + payload
+        for v6 in (False, True):
+            frame = ethernet(ip(v6, 1, 2, 17, udp))
+            for cut in sorted({min(c, size) for c in (0, 1, 11, 12, 43, 59, 60, 67, 84, size)}):
+                yield f"who {size} cut {cut} {v6=}", frame, len(frame) - size + cut
 
 
 def tags():
@@ -495,6 +507,7 @@ def main():
         quoted,
         cuts,
         ports,
+        who,
         tags,
         fragments,
         conversations,
