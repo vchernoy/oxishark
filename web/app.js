@@ -4,7 +4,7 @@
 import { clearBytes, showBytes } from "./bytes.js";
 import { setupExercises } from "./exercise-ui.mjs";
 import { buildPacketCommand } from "./packet-command.mjs";
-import { csvLine } from "./csv.mjs";
+import { setupRowExport } from "./packet-export.mjs";
 import { setupShareReview } from "./share-review.mjs";
 import { filterString } from "./literal.mjs";
 import { epochNs, formatUtc, headings, parseUtc, referenceTime, signedTime, sizes, summary } from "./summary.mjs";
@@ -658,68 +658,13 @@ function resetView() {
   lastKey = "";
 }
 
-// Snapshot the displayed frame order, including only hits already received.
-// Negative request IDs keep export replies (even cancelled ones) out of the viewport cache.
-let exporting = null;
-function finishExport(message) {
-  exporting = null;
-  $("export-progress").textContent = message;
-  $("cancel-export").hidden = true;
-  $("export").disabled = $("filter").disabled;
-}
-
-function advanceExport(rows = []) {
-  const job = exporting;
-  try {
-    let text = "";
-    for (const row of rows) {
-      if (!row || row.length !== columns.length) throw new Error("Incomplete row");
-      if (job.csv) text += csvLine(row.slice(0, visible));
-      else {
-        if (job.done) text += ",";
-        text += JSON.stringify(Object.fromEntries(columns.slice(0, visible).map((key, i) => [key, row[i]])));
-      }
-      job.done++;
-    }
-    if (text) job.parts.push(new Blob([text]));
-    if (job.done < job.count) {
-      $("export-progress").textContent = `Exporting ${job.done}/${job.count}${job.note}`;
-      const end = Math.min(job.done + 128, job.count);
-      const indices = job.ids ? job.ids.subarray(job.done, end)
-        : Uint32Array.from({ length: end - job.done }, (_, i) => job.done + i);
-      const previous = job.ids && timeMode === "dd"
-        ? Uint32Array.from(indices, (_, i) => job.done + i ? job.ids[job.done + i - 1] + 1 : 0)
-        : null;
-      worker.postMessage({ type: "rows", id: job.id, indices, previous });
-      return;
-    }
-    if (!job.csv) job.parts.push("]");
-    const file = new Blob(job.parts, { type: job.csv ? "text/csv;charset=utf-8" : "application/json" });
-    const link = document.createElement("a");
-    link.download = job.csv ? "oxishark.csv" : "oxishark.json";
-    const url = URL.createObjectURL(file);
-    link.href = url;
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 30000);
-    finishExport(`Exported ${job.count} rows${job.note}`);
-  } catch (error) {
-    finishExport(`Export failed: ${error.message}`);
-  }
-}
-
-$("export").addEventListener("click", () => {
-  const csv = $("export-format").value === "csv";
-  exporting = {
-    csv, id: -(++requestSeq), count: rowCount(), done: 0,
-    ids: view.all ? null : view.ids.slice(0, view.n),
-    parts: [csv ? csvLine(columns.slice(0, visible)) : "["],
-    note: $("scanbar").hidden ? "" : " (partial results at export start)",
-  };
-  $("export").disabled = true;
-  $("cancel-export").hidden = false;
-  advanceExport();
+const rowExport = setupRowExport({
+  $,
+  selection: () => ({ count: rowCount(), ids: view.all ? null : view.ids, partial: !$("scanbar").hidden }),
+  layout: () => ({ columns, visible, timeMode }),
+  nextRequestId: () => ++requestSeq,
+  send: message => worker.postMessage(message),
 });
-$("cancel-export").addEventListener("click", () => finishExport("Export cancelled"));
 
 // ---- Save as a capture file -----------------------------------------------------------------------
 // The worker writes the frames (all, or those the current filter passes) with the CLI's writer to a
@@ -1070,7 +1015,7 @@ function onMessage({ data }) {
   } else if (data.type === "parsing") {
     status("parsing...");
   } else if (data.type === "error") {
-    if (exporting) finishExport("Export failed");
+    rowExport.fail();
     if (saving) finishSave(`Save failed: ${data.message}`, true);
     if (opening) openError(`error: ${data.message}`);
     else status(`error: ${data.message}`, true);
@@ -1158,7 +1103,7 @@ function onMessage({ data }) {
     namesUi.message(data);
   } else if (data.type === "rows") {
     if (data.id >= 0) gotRows(data);
-    else if (exporting?.id === data.id) advanceExport(JSON.parse(data.json));
+    else rowExport.receive(data);
   }
 }
 
@@ -1488,7 +1433,7 @@ async function begin(message, what, lesson = null) {
   opening = true;
   workspace(false);
   status(what);
-  finishExport("");
+  rowExport.reset();
   $("export").disabled = true;
   completion.reset();
   $("filter").disabled = true;
@@ -1501,7 +1446,7 @@ async function begin(message, what, lesson = null) {
   worker = new Worker(workerURL);
   worker.onmessage = onMessage;
   worker.onerror = (e) => {
-    if (exporting) finishExport("Export failed");
+    rowExport.fail();
     if (opening) openError(`worker failed: ${e.message}`);
     else status(`worker failed: ${e.message}`, true);
   };
@@ -1555,7 +1500,7 @@ async function closeCapture(forget) {
   exercises.loading(null);
   exerciseJump = null;
   const id = ++captureRequest;
-  finishExport("");
+  rowExport.reset();
   $("export").disabled = true;
   await retireCurrent(forget);
   if (id !== captureRequest) return;
