@@ -67,7 +67,8 @@ jobs:
             brew list --versions wireshark > evidence/tools.txt
           fi
           tshark --version >> evidence/tools.txt
-          test "$(tshark --version | awk 'NR==1 {sub(/\\.$/, "", $3); print $3}')" = "$REFERENCE"
+          actual=$(tshark --version | awk 'NR==1 {sub(/[.]$/, "", $3); print $3}')
+          test "$actual" = "$REFERENCE"
           rustc -vV >> evidence/tools.txt
           cargo build --release --locked -p oxishark
           mkdir "$RUNNER_TEMP/clean-home"

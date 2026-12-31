@@ -3,9 +3,12 @@
 import copy
 import io
 import json
+import os
+import subprocess
 import tarfile
 import unittest
 import zipfile
+from pathlib import Path
 from unittest.mock import patch
 
 import release_candidate as rc
@@ -50,6 +53,48 @@ def fixture(sums=None):
             "head_repository_id": 1503908845,
         },
     }
+
+
+class ReferenceBanner(unittest.TestCase):
+    def test_workflow_accepts_only_the_pinned_reference(self):
+        # Execute the actual workflow's version-extraction and comparison lines
+        # with an isolated replacement for tshark; no installation or network.
+        workflow = (
+            Path(__file__).resolve().parents[2] / ".github/workflows/candidate-bench.yml"
+        ).read_text()
+        lines = workflow.splitlines()
+        start = next(
+            i for i, line in enumerate(lines) if "tshark --version >> evidence/tools.txt" in line
+        )
+        end = next(i for i, line in enumerate(lines[start + 1 :], start + 1) if "rustc -vV" in line)
+        script = (
+            'set -euo pipefail\ntshark() { printf "%s\\n" "$BANNER"; return "$BANNER_STATUS"; }\n'
+        )
+        script += "\n".join(line.strip() for line in lines[start + 1 : end])
+        for banner, expected, status, ok in [
+            ("TShark (Wireshark) 4.6.10.", "4.6.10", "0", True),
+            ("TShark (Wireshark) 4.2.2 (Git v4.2.2)", "4.2.2", "0", True),
+            ("TShark (Wireshark) 4.6.10.\nsecond line", "4.6.10", "0", True),
+            ("TShark (Wireshark) 4.6.11.", "4.6.10", "0", False),
+            ("TShark (Wireshark) 4.6.10-rc0.", "4.6.10", "0", False),
+            ("", "4.6.10", "0", False),
+            ("TShark (Wireshark) 4.6.10.", "4.6.10", "1", False),
+            ("TShark (Wireshark) 4.2.2", "4.2.2", "1", False),
+        ]:
+            with self.subTest(banner=banner, status=status):
+                result = subprocess.run(
+                    ["bash", "-c", script],
+                    env={
+                        **os.environ,
+                        "BANNER": banner,
+                        "BANNER_STATUS": status,
+                        "REFERENCE": expected,
+                    },
+                    capture_output=True,
+                    timeout=5,
+                    check=False,
+                )
+                self.assertEqual(result.returncode == 0, ok, result.stderr.decode())
 
 
 class Provenance(unittest.TestCase):
