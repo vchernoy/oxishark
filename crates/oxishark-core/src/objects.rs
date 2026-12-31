@@ -65,7 +65,7 @@ struct Request {
 struct Dir {
     pending: Option<Box<Pending>>,
     stash: Vec<Pending>,
-    done: Option<(u32, u32)>,
+    done: Option<reasm::Built>,
 }
 
 /// What both directions share.

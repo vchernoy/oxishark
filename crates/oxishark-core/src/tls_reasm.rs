@@ -10,7 +10,7 @@
 
 use crate::dissect::Compat;
 use crate::flow::flag;
-use crate::reasm::Segments;
+use crate::reasm::{Built, Late, Segments};
 use std::collections::BTreeMap;
 
 /// Records of one direction that wait at the same time; the oldest one goes first.
@@ -209,7 +209,9 @@ pub(crate) struct Held {
     waiting: Vec<Record>,
     /// The sequence numbers of the last record put together: a segment that starts inside it is
     /// looked at from its end on.
-    done: Option<(u32, u32)>,
+    done: Option<Built>,
+    /// What the segment just read shows of that one.
+    pub late: Late,
 }
 
 #[allow(clippy::cast_possible_wrap)]
@@ -225,8 +227,8 @@ impl Held {
     /// The bytes `data` of `frame`, from sequence number `start` on, wait for the rest.
     pub(crate) fn hold(&mut self, start: u32, data: Vec<u8>, frame: u32, seen: bool) {
         // The last record put together ends where this one starts.
-        if let Some((_, end)) = self.done.as_mut().filter(|d| distance(start, d.1) > 0) {
-            *end = start;
+        if let Some(last) = self.done.as_mut().filter(|d| distance(start, d.end) > 0) {
+            last.end = start;
         }
         if self.waiting.len() >= MAX_WAITING {
             self.waiting.remove(0);
@@ -246,6 +248,12 @@ impl Held {
             .any(|r| r.takes(distance(r.start, seq), len, false))
     }
 
+    /// The last record put together, if `seq` is in it.
+    fn inside(&self, seq: u32) -> Option<Built> {
+        self.done
+            .filter(|d| distance(d.start, seq) >= 0 && distance(seq, d.end) > 0)
+    }
+
     /// Takes a segment that holds data. `seen`: the conversation has had a record (see
     /// [`crate::tls::starts_record`]).
     pub(crate) fn feed(
@@ -255,11 +263,10 @@ impl Held {
         seen: bool,
     ) -> Step {
         let mut skip = 0;
-        if let Some(over) = self
-            .done
-            .filter(|&(start, end)| distance(start, seq) >= 0 && distance(seq, end) > 0)
-            .map(|(_, end)| end.wrapping_sub(seq) as usize)
-        {
+        if let Some(last) = self.inside(seq) {
+            let over = last.end.wrapping_sub(seq) as usize;
+            let starts = self.waiting.iter().map(|r| r.start);
+            self.late = last.late(seq, payload.len(), starts);
             let Some(rest) = payload.get(over..).filter(|r| !r.is_empty()) else {
                 return Step::Dropped;
             };
@@ -302,7 +309,7 @@ impl Held {
                     shown: None,
                 };
             }
-            let mut step = self.ends(k, need);
+            let mut step = self.ends(k, need, frame);
             if let (Step::Ends { data, .. }, Some(tail)) = (&mut step, tail) {
                 data.extend_from_slice(payload.get(tail..).unwrap_or(&[]));
             }
@@ -335,14 +342,15 @@ impl Held {
             };
         }
         let length = r.data.len();
-        self.ends(k, length)
+        self.ends(k, length, frame)
     }
 
-    fn ends(&mut self, k: usize, length: usize) -> Step {
+    fn ends(&mut self, k: usize, length: usize, frame: u32) -> Step {
         let mut r = self.waiting.remove(k);
         #[allow(clippy::cast_possible_truncation)]
         {
-            self.done = Some((r.start, r.start.wrapping_add(length as u32)));
+            let end = r.start.wrapping_add(length as u32);
+            self.done = Some(Built::new(r.start, end, frame));
         }
         Step::Ends {
             tcp: r.fields(length),

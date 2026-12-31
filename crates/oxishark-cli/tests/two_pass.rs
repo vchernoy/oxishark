@@ -408,3 +408,13 @@ fn echo_requests_show_their_reply_or_that_there_is_none() {
         .expect("run");
     assert_eq!(out.status.code(), Some(2));
 }
+
+#[test]
+fn a_segment_after_its_message_shows_the_frame_that_ended_it() {
+    // Values of tshark 4.2.2, 4.4.19 and 4.6.10. Frame 19 repeats the middle of a response.
+    let file = corpus("tcp_retransmission.pcap");
+    let fields = ["frame.number", "tcp.reassembled_in"];
+    let late = ["-Y", "frame.number >= 16 && frame.number <= 19"];
+    assert_eq!(rows(&file, &late, &fields)[0], "16 17");
+    assert_eq!(rows(&file, &late, &fields)[3], "19 17");
+}

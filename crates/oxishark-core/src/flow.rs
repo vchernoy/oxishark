@@ -452,9 +452,8 @@ struct Dir {
     since_push: u32,
     /// The HTTP message being reassembled in this direction.
     reasm: Option<Box<crate::reasm::Pending>>,
-    /// The sequence range (see `Dir::relative`) of the last message the reassembly put together from
-    /// several segments.
-    reasm_done: Option<(u32, u32)>,
+    /// The last message the reassembly put together from several segments (see `Dir::relative`).
+    reasm_done: Option<crate::reasm::Built>,
     marks: Marks,
     /// The end of the data handed to a dissector so far (see `Dir::sent`).
     top: u32,
@@ -627,6 +626,8 @@ struct Web {
     stash: [Vec<crate::reasm::Pending>; 2],
     /// A CONNECT request was granted: what the segments carry since.
     tunnel: Option<Tunnel>,
+    /// The finished message the segment just read starts in.
+    late: crate::reasm::Late,
 }
 
 /// The most CONNECT tunnels inside one another that are followed (see
@@ -839,6 +840,18 @@ struct ReasmNote {
     /// `tcp.reassembled_in`: the frame that ends the message of this segment (0: none), from the
     /// first pass of `-2`.
     ends_in: u32,
+    /// The finished message the segment starts in, for the same field.
+    late: crate::reasm::Late,
+}
+
+impl ReasmNote {
+    /// The note of a frame that took no part in a reassembly (see `only_pairs`).
+    fn aside() -> Box<Self> {
+        Box::new(Self {
+            only_pairs: true,
+            ..Self::default()
+        })
+    }
 }
 
 /// A segment whose layers above TCP depend on earlier ones, although it is in no message that the
@@ -1006,8 +1019,14 @@ impl Annotation {
         if self.analyze && self.show_analysis && self.ta.exists {
             self.analysis_fields(&mut out);
         }
-        if let Some(r) = self.reasm.as_deref().filter(|r| r.ends_in != 0) {
-            out.add("tcp.reassembled_in", || r.ends_in.text());
+        // The message the segment starts in, and the one it is a part of (from the first pass).
+        if let Some(r) = self.reasm.as_deref() {
+            if r.late.frame != 0 && r.late.frame != r.ends_in {
+                out.add("tcp.reassembled_in", || r.late.frame.text());
+            }
+            if r.ends_in != 0 {
+                out.add("tcp.reassembled_in", || r.ends_in.text());
+            }
         }
         if let Some(r) = reasm {
             for (name, value) in &r.tcp {
@@ -1296,6 +1315,8 @@ pub struct Flows {
     /// For IPv4 and for IPv6.
     defrag_on: [bool; 2],
     reassembled_in: std::sync::Arc<HashMap<u32, u32>>,
+    /// It was set: this is the second pass of `-2`.
+    second_pass: bool,
     /// UDP conversations, for `udp.stream` and the times.
     udp: crate::udpconv::UdpConvs,
     /// Keep a copy of what the HTTP reassembly is fed (for the object export).
@@ -1341,6 +1362,7 @@ impl Flows {
             defrag: None,
             defrag_on: [false; 2],
             reassembled_in: std::sync::Arc::default(),
+            second_pass: false,
             udp: crate::udpconv::UdpConvs::default(),
         }
     }
@@ -1436,6 +1458,7 @@ impl Flows {
     /// (`ip.reassembled_in`), as the first pass found out.
     pub fn set_reassembled_in(&mut self, frames: std::sync::Arc<HashMap<u32, u32>>) {
         self.reassembled_in = frames;
+        self.second_pass = true;
     }
 
     /// First pass of a two-pass run: the read filter's verdict on the capture record `record`, for
@@ -1604,18 +1627,20 @@ impl Flows {
             .filter(|_| seg.app && seg.cut && !seg.in_error)
             .and_then(|end| fr.data.get(seg.payload_at..end));
         let mut ann = self.process(fr.number, fr.ts_sec, fr.ts_nsec, seg, (payload, whole));
+        // Observed with `-2`: a retransmission that goes past the end of a finished message says
+        // which one that was only when a message that waits for more starts there.
+        let again = flag::RETRANSMISSION | flag::SPURIOUS_RETRANSMISSION;
+        if self.second_pass && ann.findings() & again != 0 {
+            if let Some(note) = ann.reasm.as_deref_mut().filter(|r| r.late.past) {
+                note.late = crate::reasm::Late::default();
+            }
+        }
         // The message of an earlier segment ends in a later frame (second pass, #89).
         let ends = u32::try_from(fr.number)
             .ok()
             .and_then(|n| self.reassembled_in.get(&n).copied());
         if let Some(ends) = ends {
-            let note = ann.reasm.get_or_insert_with(|| {
-                Box::new(ReasmNote {
-                    only_pairs: true,
-                    ..ReasmNote::default()
-                })
-            });
-            note.ends_in = ends;
+            ann.reasm.get_or_insert_with(ReasmNote::aside).ends_in = ends;
         }
         // The messages the frame shows: the ones of the reassembly when it replaced the plain
         // dissection, none when the segment shows no DNS.
@@ -1626,13 +1651,7 @@ impl Flows {
         };
         let pairs = dns_now(self, &txs);
         if !pairs.is_empty() {
-            let note = ann.reasm.get_or_insert_with(|| {
-                Box::new(ReasmNote {
-                    only_pairs: true,
-                    ..ReasmNote::default()
-                })
-            });
-            note.pairs = pairs;
+            ann.reasm.get_or_insert_with(ReasmNote::aside).pairs = pairs;
         }
         // (no message to place in this segment: no table lookup)
         let any = !f.5.http.is_empty() || ann.reasm.is_some() || ann.bound.is_some();
@@ -2026,8 +2045,34 @@ impl Conv {
         }
     }
 
-    /// What the application protocols make of the payload of a segment.
+    /// What the application protocols make of the payload of a segment, and the finished message
+    /// it starts in.
     fn payload(
+        &mut self,
+        seg: &TcpSeg,
+        dir: usize,
+        data: (u32, Option<&[u8]>, Option<&[u8]>),
+        prefs: (Prefs, Option<&mut Option<HttpInput>>),
+        plan: (&FieldPlan, &mut u32),
+        ann: &mut Annotation,
+    ) {
+        self.dissectors(seg, dir, data, prefs, plan, ann);
+        // (each protocol keeps the last message of its own)
+        let web = self.web.as_deref_mut().map(|w| &mut w.late);
+        let d = self.dirs.get_mut(dir);
+        let (dns, tls) = d.map_or((None, None), |d| {
+            (d.dns.as_deref_mut(), d.tls.as_deref_mut())
+        });
+        let kept = [web, dns.map(|d| &mut d.held.late), tls.map(|t| &mut t.late)];
+        for late in kept.into_iter().flatten().map(std::mem::take) {
+            // (4.0.17 shows it for no late segment)
+            if late.frame != 0 && seg.compat != Compat::V40 {
+                ann.reasm.get_or_insert_with(ReasmNote::aside).late = late;
+            }
+        }
+    }
+
+    fn dissectors(
         &mut self,
         seg: &TcpSeg,
         dir: usize,
@@ -2456,6 +2501,7 @@ impl Conv {
                         chain: o.chain,
                         only_pairs: false,
                         ends_in: 0,
+                        late: crate::reasm::Late::default(),
                     }));
                 }
             }
@@ -2600,6 +2646,7 @@ impl Conv {
         let stash = if dir == 0 { a } else { b };
         let (slot, done) = (&mut fwd.reasm, &mut fwd.reasm_done);
         let o = crate::reasm::feed(slot, stash, done, input, mode, heads);
+        web.late = o.late;
         self.web = Some(web);
         o
     }

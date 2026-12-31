@@ -19,6 +19,7 @@ use crate::dissect::{Compat, Fields};
 use crate::http::{self, Asked, Authority, Chunks, Extent, Need, Preface, Reply, WalkFrom};
 use crate::info::body::Start;
 use std::collections::BTreeMap;
+use std::num::NonZeroU32;
 
 /// Field name and value pairs, as in [`Fields`].
 pub(crate) type Pairs = Vec<(&'static str, String)>;
@@ -862,6 +863,8 @@ pub(crate) struct Outcome {
     pub joined: bool,
     /// `tcp.reassembled.*` and `tcp.segment*`, when the segment ends a message.
     pub tcp: Pairs,
+    /// The segment starts inside the last message put together.
+    pub late: Late,
     /// The HTTP fields of the messages that end in this segment.
     pub http: Pairs,
     /// The messages behind `http`, in order.
@@ -1147,10 +1150,68 @@ pub(crate) enum Place {
     Alone { cut: bool },
 }
 
-/// How much of a message from `start` to `end` is left at `seq`, `None` if `seq` is not in it.
-pub(crate) fn inside((start, end): (u32, u32), seq: u32) -> Option<usize> {
-    let into = seq.checked_sub(start)?;
-    let len = end.wrapping_sub(start);
+/// A message that was put together from several segments.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Built {
+    /// Sequence number of its first byte, and of the one behind it.
+    pub start: u32,
+    pub end: u32,
+    /// The frame that ended it, [`NO_FRAME`] if none did. (Not 0, so that an `Option` of this
+    /// takes no more room: every direction of a conversation has one.)
+    frame: NonZeroU32,
+}
+
+const NO_FRAME: NonZeroU32 = NonZeroU32::MAX;
+
+/// What a segment that starts in a finished message shows of it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Late {
+    /// The frame that ended the message, for `tcp.reassembled_in` (0: not shown).
+    pub frame: u32,
+    /// The segment goes past the end of the message, and no message that waits for more starts
+    /// there.
+    pub past: bool,
+}
+
+impl Built {
+    /// `frame`: the one that ended the message, 0 if none did or its number is not known.
+    pub(crate) fn new(start: u32, end: u32, frame: u32) -> Self {
+        Self {
+            start,
+            end,
+            frame: NonZeroU32::new(frame).unwrap_or(NO_FRAME),
+        }
+    }
+
+    /// For a segment of `len` bytes at `seq`, which is in the message. One that starts with the
+    /// message and brings nothing behind its end does not show it (observed on 4.2.2, 4.4.19 and
+    /// 4.6.10). `waiting`: where the messages that wait for more start.
+    pub(crate) fn late(
+        &self,
+        seq: u32,
+        len: usize,
+        mut waiting: impl Iterator<Item = u32>,
+    ) -> Late {
+        let past = len > self.end.wrapping_sub(seq) as usize;
+        if seq == self.start && !past || self.frame == NO_FRAME {
+            return Late::default();
+        }
+        Late {
+            frame: self.frame.get(),
+            past: past && !waiting.any(|start| start == self.end),
+        }
+    }
+}
+
+/// Where the messages that wait for more start.
+fn starts<'a>(slot: Option<&'a Pending>, stash: &'a [Pending]) -> impl Iterator<Item = u32> + 'a {
+    slot.into_iter().chain(stash).map(|p| p.start)
+}
+
+/// How much of a message is left at `seq`, `None` if `seq` is not in it.
+pub(crate) fn inside(done: Built, seq: u32) -> Option<usize> {
+    let into = seq.checked_sub(done.start)?;
+    let len = done.end.wrapping_sub(done.start);
     (into < len).then(|| (len - into) as usize)
 }
 
@@ -1160,7 +1221,7 @@ pub(crate) fn inside((start, end): (u32, u32), seq: u32) -> Option<usize> {
 pub(crate) fn place(
     slot: &mut Option<Box<Pending>>,
     stash: &mut Vec<Pending>,
-    done: Option<(u32, u32)>,
+    done: Option<Built>,
     i: &mut Input<'_>,
     compat: Compat,
 ) -> Place {
@@ -1176,7 +1237,7 @@ pub(crate) fn place(
             }
         }
         let last = done
-            .and_then(|(start, _)| i.seq.checked_sub(start))
+            .and_then(|last| i.seq.checked_sub(last.start))
             .map(|rel| rel as usize);
         if near.zip(last).is_some_and(|(n, l)| l < n) {
             return false;
@@ -1223,7 +1284,7 @@ pub(crate) fn place(
 pub(crate) fn feed(
     slot: &mut Option<Box<Pending>>,
     stash: &mut Vec<Pending>,
-    done: &mut Option<(u32, u32)>,
+    done: &mut Option<Built>,
     i: &Input<'_>,
     mode: Mode<'_>,
     heads: &mut Heads,
@@ -1239,7 +1300,7 @@ pub(crate) fn feed(
 fn take(
     slot: &mut Option<Box<Pending>>,
     stash: &mut Vec<Pending>,
-    done: &mut Option<(u32, u32)>,
+    done: &mut Option<Built>,
     i: &Input<'_>,
     mode: Mode<'_>,
     heads: &mut Heads,
@@ -1257,7 +1318,14 @@ fn take(
     }
     let mut i = *i;
     let whole = i.payload.len();
-    match place(slot, stash, *done, &mut i, mode.0) {
+    let late = done.map_or(Late::default(), |done| {
+        done.late(i.seq, whole, starts(slot.as_deref(), stash))
+    });
+    let found = place(slot, stash, *done, &mut i, mode.0);
+    if i.payload.len() < whole {
+        out.late = late;
+    }
+    match found {
         Place::Joins => out.joined = true,
         Place::Again => {
             out.touched = true;
@@ -1384,10 +1452,8 @@ fn take(
         let Some(mut p) = slot.take() else { return out };
         // (a flagged segment that completes the headers is not read)
         heads.seen |= p.response && !p.chain.is_empty();
-        *done = Some((
-            p.start,
-            p.start.wrapping_add(u32::try_from(length).unwrap_or(0)),
-        ));
+        let end = p.start.wrapping_add(u32::try_from(length).unwrap_or(0));
+        *done = Some(Built::new(p.start, end, i.frame));
         out.tcp = p.tcp_fields(length);
         let hands_over = !muted && !out.broken && p.hands_over(length, mode.0);
         out.switched |= hands_over;
@@ -1469,8 +1535,8 @@ fn take(
                     return out;
                 }
             }
-            if let (Some(next), Some((_, end))) = (slot.as_deref(), done.as_mut()) {
-                *end = next.start;
+            if let (Some(next), Some(last)) = (slot.as_deref(), done.as_mut()) {
+                last.end = next.start;
             }
             out.end_of_joined();
             let read = i.payload.len() - behind.len();
@@ -1499,7 +1565,7 @@ fn take(
 fn feed_rest(
     slot: &mut Option<Box<Pending>>,
     stash: &mut Vec<Pending>,
-    done: &mut Option<(u32, u32)>,
+    done: &mut Option<Built>,
     rest: Input<'_>,
     mode: Mode<'_>,
     heads: &mut Heads,
@@ -1530,10 +1596,12 @@ fn feed_rest(
 pub(crate) struct DnsHeld {
     slot: Option<Box<Pending>>,
     stash: Vec<Pending>,
-    done: Option<(u32, u32)>,
+    done: Option<Built>,
+    /// What the segment just read shows of that one.
+    pub late: Late,
     /// Messages that begin in a segment the capture cut short and go on behind it: nothing of what
     /// later segments have of them is read.
-    cut: Vec<(u32, u32)>,
+    cut: Vec<Built>,
 }
 
 impl DnsHeld {
@@ -1550,19 +1618,19 @@ impl DnsHeld {
         if self.cut.len() >= MAX_STASH {
             self.cut.remove(0);
         }
-        self.cut.push((start, end));
+        self.cut.push(Built::new(start, end, 0));
     }
 
     /// Another message starts at `start`.
     fn forget(&mut self, start: u32) {
-        self.cut.retain(|&(s, _)| s != start);
+        self.cut.retain(|m| m.start != start);
     }
 
     /// The message with an end that begins last in front of `seq`.
-    fn over(&self, seq: u32) -> Option<(u32, u32)> {
+    fn over(&self, seq: u32) -> Option<Built> {
         let all = self.cut.iter().chain(&self.done);
-        all.filter(|&&(start, _)| start <= seq)
-            .max_by_key(|&&(start, _)| start)
+        all.filter(|m| m.start <= seq)
+            .max_by_key(|m| m.start)
             .copied()
     }
 
@@ -1604,7 +1672,14 @@ impl DnsHeld {
         let whole = i.payload.len();
         let behind = i.role.behind();
         let over = self.over(i.seq);
-        match place(&mut self.slot, &mut self.stash, over, &mut i, f.compat()) {
+        let late = over.map_or(Late::default(), |last| {
+            last.late(i.seq, whole, starts(self.slot.as_deref(), &self.stash))
+        });
+        let found = place(&mut self.slot, &mut self.stash, over, &mut i, f.compat());
+        if i.payload.len() < whole {
+            self.late = late;
+        }
+        match found {
             Place::Joins => out.joined = true,
             Place::Again => {
                 out.touched = true;
@@ -1661,15 +1736,15 @@ impl DnsHeld {
         }
         out.tcp = p.tcp_fields(length);
         let end = p.start.wrapping_add(u32::try_from(length).unwrap_or(0));
-        self.done = Some((p.start, end));
+        self.done = Some(Built::new(p.start, end, i.frame));
         let held = p.held.get(..length).unwrap_or(&[]);
         if muted {
             f.extend_chain(&["tcp.segments"]);
         } else if known.is_none() {
             self.scan(held, p.start, i.frame, mdns, f);
             f.extend_chain(&["tcp.segments"]); // (also behind a malformed one, observed)
-            if let (Some(next), Some((_, end))) = (self.slot.as_deref(), self.done.as_mut()) {
-                *end = next.start;
+            if let (Some(next), Some(last)) = (self.slot.as_deref(), self.done.as_mut()) {
+                last.end = next.start;
             }
             return out;
         } else {
