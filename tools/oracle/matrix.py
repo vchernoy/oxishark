@@ -169,8 +169,13 @@ def add(zero, counters, parts):
 
 def layers(fmt, text):
     if fmt == "json":
-        return [p["_source"]["layers"] for p in json.loads(text)]
-    return [json.loads(ln)["layers"] for ln in text.splitlines()[1::2]]
+        return [p["_source"]["layers"] for p in parse(text)]
+    return [parse(ln)["layers"] for ln in text.splitlines()[1::2]]
+
+
+def parse(text):
+    """tshark 4.0 also writes text as it is in the packet, valid UTF-8 or not."""
+    return json.loads(text.decode(errors="surrogateescape"))
 
 
 def compare_json(release, path, fmt):

@@ -17,6 +17,7 @@ from matrix import (
     compare_protocols,
     fingerprint,
     inputs,
+    layers,
     main,
     protocol_totals,
 )
@@ -263,6 +264,14 @@ class Measurement(unittest.TestCase):
                     )
                 self.assertEqual(result, [])
                 self.assertEqual(len(release.failures), 1)
+
+    def test_text_that_is_no_utf8_is_compared(self):
+        # tshark 4.0 writes the bytes of a certificate's name as they are.
+        raw, escaped = b'{"layers":{"x":["\xf4"]}}', b'{"layers":{"x":["\\ufffd"]}}'
+        for fmt, wrap in (("json", b'[{"_source":%s}]'), ("ek", b"{}\n%s\n")):
+            reference = layers(fmt, wrap % raw)
+            self.assertEqual(reference, layers(fmt, wrap % raw))
+            self.assertNotEqual(reference, layers(fmt, wrap % escaped))
 
     def test_partial_measurement_is_visible(self):
         self.assertEqual(coverage_notice({"4.2.2": {"failures": []}}), "")
