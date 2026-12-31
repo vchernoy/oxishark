@@ -136,7 +136,7 @@ async function checkInputChoices(page) {
   assert.equal(await page.isVisible("#open-folder"), await page.$eval("#input-folder", el => "webkitdirectory" in el));
   assert.match(await page.textContent("#log-formats"), /Uncompressed UTF-8 TSV \(\.log\).*No capture required; logs stay in memory/);
   assert.match(await page.textContent("#log-limits"), /1–16 files · 8 MiB each · 16 MiB and 50,000 rows total/);
-  assert.match(await page.textContent("#eve-formats"), /Uncompressed UTF-8 JSON Lines \(eve\.json\).*other events show common fields and selected HTTP\/TLS\/DNS and flow metadata.*No capture required; events stay in memory/);
+  assert.match(await page.textContent("#eve-formats"), /Uncompressed UTF-8 JSON Lines \(eve\.json\).*other events show common fields and selected HTTP\/TLS\/DNS, flow and anomaly metadata.*No capture required; events stay in memory/);
   assert.match(await page.textContent("#eve-limits"), /One file · 8 MiB · 20,000 lines · 64 KiB per line/);
   assert.equal(await page.locator("#dropzone #open-logs, #dropzone #open-eve").count(), 0);
   assert.equal(await page.$eval("#welcome", el => el.scrollWidth - el.clientWidth), 0);

@@ -14,7 +14,7 @@ test("only projected EVE fields survive, without packet or flow identity", () =>
   assert.deepEqual([alerts, invalid, rows.length], [1, 0, 3]);
   assert.deepEqual(rows[0].cells, [1, "alert", null, 2, 4294967295, "Example", "Test", "allowed",
     "TCP", "2001:db8::1", null, "192.0.2.1", 0, 1, 3, null, null, null, null, null, null, null,
-    null, null, null, null, null, null]);
+    null, null, null, null, null, null, null, null, null, null, null]);
   assert.equal(rows[2].cells[1], "new_type");
   assert.equal(rows[0].cells.length, EVE_COLUMNS.length);
   assert.doesNotMatch(JSON.stringify(rows), /PRIVATE|135|123/);
@@ -244,9 +244,9 @@ test("native flow metadata preserves directional totals, zero and missing values
     '{"event_type":"dns","flow":{"state":"PRIVATE_WRONG_TYPE"}}',
   ]);
   assert.deepEqual([alerts, invalid, rows.length], [1, 0, 7]);
-  assert.deepEqual(EVE_COLUMNS.slice(22), ["Flow state", "Flow reason", "Packets to server", "Packets to client",
+  assert.deepEqual(EVE_COLUMNS.slice(22, 28), ["Flow state", "Flow reason", "Packets to server", "Packets to client",
     "Bytes to server", "Bytes to client"]);
-  assert.deepEqual(rows.map(row => row.cells.slice(22)), [
+  assert.deepEqual(rows.map(row => row.cells.slice(22, 28)), [
     ["closed", "timeout", 2, 0, 4294967296, 0],
     ["established", "shutdown", 10, 3, Number.MAX_SAFE_INTEGER, 100],
     [null, null, 2, null, 0, null],
@@ -305,4 +305,89 @@ test("raw counter token checks apply only to direct native flow members, includi
   assert.deepEqual(rows.map(row => row.kind), ["other", "invalid", "other", "other", "invalid", "other", "alert"]);
   assert.deepEqual(rows.map(row => [row.cells[24], row.cells[26]]),
     [[null, 123], [null, null], [0, null], [null, null], [null, null], [null, 1], [null, null]]);
+});
+
+test("native anomaly details are separate from external alerts and preserve missing values", () => {
+  const { rows, alerts, invalid } = read([
+    JSON.stringify({ event_type: "anomaly", src_ip: "192.0.2.1", dest_ip: "192.0.2.2",
+      anomaly: { type: "decode", event: "decoder.example", extra: "PRIVATE_ANOMALY" },
+      packet: "PRIVATE_PACKET", packethdr: "PRIVATE_HEADER", pcap_cnt: 7654321, flow_id: 7654322 }),
+    '{"event_type":"anomaly","anomaly":{"type":"stream","event":"stream.example"}}',
+    '{"event_type":"anomaly","anomaly":{"type":"applayer","event":"EXAMPLE_APPLICATION_EVENT","layer":"proto_parser","app_proto":"http"}}',
+    '{"event_type":"anomaly","anomaly":{"type":"unknown","code":10}}',
+    '{"event_type":"anomaly","anomaly":{"type":"unknown","code":2}}',
+    '{"event_type":"anomaly","anomaly":{"type":"unknown","code":0}}',
+    '{"event_type":"anomaly","anomaly":{"type":"unknown","code":2}}',
+    '{"event_type":"anomaly","anomaly":{"type":"future_type","event":"future.example"}}',
+    '{"event_type":"anomaly","anomaly":{}}',
+    '{"event_type":"anomaly"}',
+    '{"event_type":"alert","alert":{},"anomaly":{"type":"PRIVATE_WRONG_TYPE","code":"PRIVATE"}}',
+    '{"event_type":"flow","flow":{"bytes_toserver":9},"anomaly":{"type":"PRIVATE_WRONG_TYPE","code":1.2}}',
+  ]);
+  assert.deepEqual([alerts, invalid, rows.length], [1, 0, 12]);
+  assert.deepEqual(EVE_COLUMNS.slice(28), ["Anomaly type", "Anomaly event", "Anomaly layer", "Anomaly app protocol", "Anomaly code"]);
+  assert.deepEqual(rows.map(row => row.cells.slice(28)), [
+    ["decode", "decoder.example", null, null, null],
+    ["stream", "stream.example", null, null, null],
+    ["applayer", "EXAMPLE_APPLICATION_EVENT", "proto_parser", "http", null],
+    ["unknown", null, null, null, 10],
+    ["unknown", null, null, null, 2],
+    ["unknown", null, null, null, 0],
+    ["unknown", null, null, null, 2],
+    ["future_type", "future.example", null, null, null],
+    ...Array.from({ length: 4 }, () => Array(5).fill(null)),
+  ]);
+  assert.deepEqual([rows[0].cells[9], rows[0].cells[11]], ["192.0.2.1", "192.0.2.2"]);
+  assert.deepEqual(rows.map(row => row.kind), [...Array(10).fill("other"), "alert", "other"]);
+  const order = (column, direction = 1, query = "", kind = "") =>
+    selectEve(rows, { column: EVE_COLUMNS.indexOf(column), direction, query, kind }).map(row => row.cells[0]);
+  assert.deepEqual(order("Anomaly code"), [6, 5, 7, 4, 1, 2, 3, 8, 9, 10, 11, 12]);
+  assert.deepEqual(order("Anomaly code", -1), [4, 5, 7, 6, 1, 2, 3, 8, 9, 10, 11, 12]);
+  assert.deepEqual(order("Line", 1, "PROTO_PARSER", "other"), [3]);
+  assert.deepEqual(order("Line", 1, "unknown", "alert"), []);
+  assert.deepEqual(order("Line", 1, "PRIVATE"), []);
+  assert.doesNotMatch(JSON.stringify(rows), /PRIVATE|765432[12]/);
+});
+
+test("malformed anomaly projections retain invalid source lines without exposing raw data", () => {
+  const bad = [
+    '{"event_type":"anomaly","anomaly":[]}',
+    '{"event_type":"anomaly","anomaly":{"type":1}}',
+    '{"event_type":"anomaly","anomaly":{"event":{}}}',
+    '{"event_type":"anomaly","anomaly":{"layer":["PRIVATE"]}}',
+    '{"event_type":"anomaly","anomaly":{"app_proto":false}}',
+    '{"event_type":"anomaly","anomaly":{"code":"10"}}',
+    '{"event_type":"anomaly","anomaly":{"code":-1}}',
+    '{"event_type":"anomaly","anomaly":{"code":9007199254740993}}',
+    '{"event_type":"anomaly","anomaly":{"code":9007199254740991.1}}',
+    '{"event_type":"anomaly","anomaly":{"code":1.0000000000000001}}',
+    '{"event_type":"anomaly","anomaly":{"code":-1e-400}}',
+    '{"event_type":"anomaly","anomaly":{"code":1e3}}',
+    '{"event_type":"anomaly","anomaly":{"code":-0}}',
+    '{"event_type":"anomaly","anomaly":{"code":1,"co\\u0064e":2}}',
+    JSON.stringify({ event_type: "anomaly", anomaly: { event: "PRIVATE".padEnd(1025, "x") } }),
+  ];
+  const { rows, invalid, duplicateLines } = read([...bad, '{"event_type":"anomaly","anomaly":{"code":null}}', alert(null)]);
+  assert.equal(invalid, bad.length);
+  assert.equal(duplicateLines, 1);
+  assert.ok(rows.slice(0, -2).every((row, i) =>
+    row.cells[0] === i + 1 && row.kind === "invalid" && row.cells.slice(2).every(c => c === null)));
+  assert.deepEqual(rows.slice(-2).map(row => row.kind), ["other", "alert"]);
+  assert.doesNotMatch(JSON.stringify(rows), /PRIVATE|900719925474099[123]/);
+});
+
+test("anomaly code token checks isolate the native object, including escaped keys", () => {
+  const { rows, invalid } = read([
+    '{"event_type":"anomaly","an\\u006fmaly":{"co\\u0064e":9007199254740991,"extra":{"code":1.2}}}',
+    '{"event_type":"anomaly","an\\u006fmaly":{"co\\u0064e":1.0000000000000001}}',
+    '{"event_type":"anomaly","anomaly":{"extra":"\\\"code\\\":1.1","nested":[{"code":1e-400}],"code":0}}',
+    '{"event_type":"anomaly","outside":{"anomaly":{"code":0.1}},"anomaly":{"code":null}}',
+    '{"event_type":"anomaly","anomaly":{"extra":[{}],"code":1.1}}',
+    '{"event_type":"anomaly","anomaly":{"code":1},"outside":{"code":1.1}}',
+    '{"event_type":"anomaly","anomaly":{"code":2},"flow":{"bytes_toserver":1.1}}',
+    '{"event_type":"flow","flow":{"bytes_toserver":3},"anomaly":{"code":1.1}}',
+  ]);
+  assert.equal(invalid, 2);
+  assert.deepEqual(rows.map(row => row.kind), ["other", "invalid", "other", "other", "invalid", "other", "other", "other"]);
+  assert.deepEqual(rows.map(row => row.cells[32]), [Number.MAX_SAFE_INTEGER, null, 0, null, null, 1, 2, null]);
 });
