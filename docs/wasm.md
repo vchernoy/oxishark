@@ -702,6 +702,10 @@ with a short list. Choosing a different time format in Summary opens All fields.
   `-E separator=,` and `-E quote=d`. Use the default `OXISHARK_COMPAT=4.6` for doubled quotes.
   The CLI escapes backslashes and control characters and writes LF line endings. The separate
   **Download table** choice still produces browser CSV or JSON.
+  The packet command is not a log or alert command: on **Connections** and **Alerts**, it remains
+  disabled for both whole-input and matching-frame scopes. Use the log's own reproduction guidance
+  when available. A display filter alone does not restrict CLI logs; save the filtered capture first
+  to reproduce a matching-frame log.
   **CLI tool** defaults to OxiShark. Selecting **TShark 4.6.4 (verified subset)** offers only
   raw TSV for the exact filter and ordered field lists verified on the committed DNS and split
   HTTP examples, with name resolution disabled. Check your local version with `tshark --version`.
