@@ -218,6 +218,19 @@ def extension_errors():
         yield frame(M2, M1, with_extension(11, 0, body, bytes(quote))), 14 + 20 + 8 + 128
 
 
+def type_messages():
+    """A message of every type but the extended echo (42 and 43, RFC 8335), and router
+    advertisements with lists of addresses (#1389). For `tools/oracle/icmp.py`, which cuts them at
+    every length, in no capture of the corpus."""
+    for kind in range(256):
+        if kind not in (9, 42, 43):
+            yield bytes([kind, 0, 0, 0]) + b"\x11" * 20
+    for count in (0, 1, 2, 3, 255):
+        for size in range(4):
+            entries = bytes(range(1, 8 * min(count, 3) + 1))
+            yield bytes([9, 0, 0, 0, count, size, 7, 8]) + entries
+
+
 def nested_errors(v6=False):
     """Errors that quote errors, two and three deep, ICMP and ICMPv6 mixed (#1273). The outermost
     is ICMPv6 with `v6`, the innermost quotes a DNS query."""

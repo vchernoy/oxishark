@@ -85,7 +85,7 @@ pub(super) fn message(d: &[u8], reported: usize, context: (bool, bool), f: &mut 
                 f.set_text("icmp.redir_gw", || ipv4_addr(a));
             }
         }
-        9 => router_advertisement(d, f),
+        9 => router_advertisement(d, reported, quoted, f),
         3 | 11 | 12 => error_header(d, kind, code, f),
         _ => {}
     }
@@ -150,7 +150,7 @@ fn identifiers(d: &[u8], f: &mut Fields) {
 }
 
 /// RFC 1256: the count, entry size and lifetime, then (for two-word entries) address and preference.
-fn router_advertisement(d: &[u8], f: &mut Fields) {
+fn router_advertisement(d: &[u8], reported: usize, quoted: bool, f: &mut Fields) {
     if let Some(n) = byte(d, 4) {
         f.set("icmp.num_addrs", n);
     }
@@ -173,6 +173,11 @@ fn router_advertisement(d: &[u8], f: &mut Fields) {
             f.set("icmp.pref_level", i32::from_be_bytes(v.to_be_bytes()));
         }
         if d.len() < at + 8 {
+            // The address and the preference are read one after the other.
+            let sizes = (d.len(), reported);
+            if !quoted && !f.thrown() && f.check(sizes, at + 4) {
+                f.check(sizes, at + 8);
+            }
             break;
         }
     }

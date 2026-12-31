@@ -327,6 +327,20 @@ def check_extensions():
     check_marks("ICMP extensions", frames, fields)
 
 
+def check_types():
+    """Messages of every type, cut at every length by the capture and on the wire (#1389)."""
+    frames = []
+    for message in gen_icmp.type_messages():
+        whole = bytes(gen_icmp.frame(gen_icmp.M2, gen_icmp.M1, gen_icmp.Raw(message)))
+        for size in range(1, len(message)):
+            cut = bytearray(whole[: 34 + size])
+            cut[16:18], cut[24:26] = struct.pack(">H", 20 + size), b"\0\0"
+            cut[24:26] = struct.pack(">H", gen_icmp.csum(bytes(cut[14:34])))
+            frames += [(whole, 34 + size), (bytes(cut), len(cut))]
+        frames.append((whole, len(whole)))
+    check_marks("ICMP types", frames, V4)
+
+
 def check_short_lengths():
     """A length of the original datagram that ends inside the quoted packet (#1274): how much of
     the packet is shown, the marks and the protocol hierarchy."""
@@ -420,6 +434,7 @@ if __name__ == "__main__":
     check_short_quotes()
     check_short_lengths()
     check_extensions()
+    check_types()
     for v6 in (False, True):
         check_lengths(v6)
         check_first_fragments(v6)
