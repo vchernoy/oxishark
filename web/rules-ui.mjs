@@ -4,6 +4,8 @@
 // "did you mean" names as the filter box, and is not saved. Colors of the rows come back with the
 // rows the page fetches anyway (see worker.js); the counts of the legend chips are counted by the
 // worker in small steps and arrive as `rule-counts`.
+import { setupRulesProfile } from "./rules-profile.mjs";
+import { stageColoringProfile } from "./profile.mjs";
 import { MAX_NAME, MAX_RULES, PALETTE, defaultName, load, nextColor, save, toWorker } from "./rules.mjs";
 
 /**
@@ -22,10 +24,45 @@ export function setupRules(host) {
   let applySeq = 0;
   const waits = new Map();
   let queue = Promise.resolve();
+  let profileEpoch = 0, queued = 0;
 
   const list = $("rules-list");
   const msg = $("rules-msg");
   const status = (text) => { $("rules-status").textContent = text; };
+  const profile = setupRulesProfile($, {
+    snapshot: () => rules.map(rule => ({ ...rule })),
+    check,
+    replace: replaceProfile,
+  });
+
+  function enqueue(run) {
+    const epoch = ++profileEpoch;
+    queued++;
+    profile.reset(false);
+    const job = queue.then(() => run(epoch), () => run(epoch));
+    queue = job.catch(() => {});
+    return job.finally(() => {
+      queued--;
+      profile.reset(connected && queued === 0);
+    });
+  }
+
+  async function replaceProfile(text, engine) {
+    const err = await enqueue(async epoch => {
+      try {
+        const next = await stageColoringProfile(text, engine, check);
+        if (!connected || epoch !== profileEpoch) return "Coloring profile not applied: capture or rules changed.";
+        rules = next;
+        const persisted = save(host.storage, rules);
+        render();
+        apply();
+        return persisted ? null : "Coloring profile applied for this session only: local storage unavailable.";
+      } catch (error) {
+        return error.message;
+      }
+    });
+    status(err ?? "Coloring profile applied");
+  }
 
   /** Shows the error `e` of the worker's parser in `box`, with the names to try instead of the unknown word. */
   function showError(box, e, fix) {
@@ -102,9 +139,7 @@ export function setupRules(host) {
       else { renderLegend(); host.redraw(); }
       return null;
     };
-    const job = queue.then(run, run);
-    queue = job.catch(() => {});
-    return job;
+    return enqueue(run);
   }
 
   function swatchClass(el, color) {
@@ -241,12 +276,16 @@ export function setupRules(host) {
     /** A capture was opened: the worker takes the saved rules. */
     attach() {
       connected = true;
+      profileEpoch++;
+      profile.reset(queued === 0);
       render();
       apply();
     },
     /** The capture was closed. */
     detach() {
       connected = false;
+      profileEpoch++;
+      profile.reset(false);
       for (const resolve of waits.values()) resolve(null);
       waits.clear();
       counts = [];

@@ -3,7 +3,7 @@
 // `Session.streaming()` (the page's path: chunks in, rows out) with several chunk sizes, including
 // 1 byte, and on every truncation of the small files. Usage: node tools/wasm/check.mjs [dir-or-file ...]
 // Needs: tools/wasm/build.sh and `cargo build --release` (target/release/oxishark).
-import { checkProfileCodec, checkProfileSessions } from "./profile.mjs";
+import { checkColoringProfile, checkProfileCodec, checkProfileSessions } from "./profile.mjs";
 import { checkProblemsCompleteness } from "./problems-completeness.mjs";
 import { lz4 } from "./lz4.mjs";
 import { gzipSync } from "node:zlib";
@@ -20,7 +20,7 @@ import "./log-views.test.mjs";
 import "../agents/evidence.test.mjs";
 
 const root = resolve(fileURLToPath(import.meta.url), "../../..");
-const { initSync, parse_capture, Session, Lz4Stream, filter_fields } = await import(join(root, "web/pkg/oxishark_wasm.js"));
+const { initSync, parse_capture, Session, Lz4Stream, filter_fields, check_filters } = await import(join(root, "web/pkg/oxishark_wasm.js"));
 initSync({ module: readFileSync(join(root, "web/pkg/oxishark_wasm_bg.wasm")) });
 
 const cli = join(root, "target/release/oxishark");
@@ -93,6 +93,7 @@ checkProblemsCompleteness(Session, cli, readFileSync(join(root, "web/examples/nx
   readFileSync(join(root, "docs/samples/tcp_eviction.pcap")));
 checkProfileCodec();
 checkProfileSessions(Session, readFileSync(join(root, "web/examples/nxdomain.pcap")));
+await checkColoringProfile(Session, check_filters, readFileSync(join(root, "web/examples/nxdomain.pcap")));
 
 // Mixed pcapng precision, including an untimed Simple Packet Block. A restored
 // capture should reproduce the time column without the manifest's digit count.

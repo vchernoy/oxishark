@@ -249,7 +249,7 @@ function validateFilters(sections, checkFilters) {
     parsed.every(result => result?.ok === true), "Invalid profile filter expression");
 }
 
-function validate(doc, { engine, available, checkFilters, watchLibrary, checkWatchCustom }) {
+function validateStructure(doc, { engine, available, watchLibrary }, coloringOnly = false) {
   record(doc, ["kind", "version", "engine", "sections"]);
   requireProfile(doc.kind === KIND && doc.version === 1, "Unsupported profile format");
   record(doc.engine, ["version", "revision"]);
@@ -262,6 +262,10 @@ function validate(doc, { engine, available, checkFilters, watchLibrary, checkWat
   const selected = doc.sections;
   requireProfile(selected && typeof selected === "object" && !Array.isArray(selected) &&
     Object.keys(selected).length > 0, "Select at least one profile section");
+  // Reject other sections before consulting their unavailable UI-specific
+  // catalogs (e.g. a named column needs the packet field catalog).
+  if (coloringOnly) requireProfile(Object.keys(selected).length === 1 && Object.hasOwn(selected, "coloringRules"),
+    "Choose a coloring-rules-only profile");
   for (const key of Object.keys(selected)) {
     if (key === "columns") sections.columns = layout(selected.columns, available);
     else if (key === "appearance") sections.appearance = appearance(selected.appearance);
@@ -272,9 +276,43 @@ function validate(doc, { engine, available, checkFilters, watchLibrary, checkWat
     else if (key === "watchCustom") sections.watchCustom = watchCustom(selected.watchCustom);
     else throw new Error("Unsupported profile section");
   }
-  validateFilters(sections, checkFilters);
-  validateWatchCustom(sections, checkWatchCustom);
   return { kind: KIND, version: 1, engine: { version, revision }, sections };
+}
+
+function validate(doc, context) {
+  const normalized = validateStructure(doc, context);
+  validateFilters(normalized.sections, context.checkFilters);
+  validateWatchCustom(normalized.sections, context.checkWatchCustom);
+  return normalized;
+}
+
+// The coloring editor has an asynchronous worker parser rather than a local
+// Wasm export. Validate the entire wire document before sending expressions;
+// never use a permissive placeholder parser or apply only a subset.
+async function checkedColoringDocument(doc, engine, check) {
+  const normalized = validateStructure(doc, { engine }, true);
+  const { sections } = normalized;
+  const rules = sections.coloringRules;
+  if (rules.length) {
+    requireProfile(typeof check === "function", "Profile filter validation unavailable");
+    let result;
+    try { result = await check(rules); }
+    catch { throw new Error("Profile filter validation unavailable"); }
+    validateFilters(sections, () => JSON.stringify(result));
+  }
+  return normalized;
+}
+
+export async function stageColoringProfile(text, engine, check) {
+  return (await checkedColoringDocument(parse(text, MAX_FILTER_PROFILE_BYTES), engine, check)).sections.coloringRules;
+}
+
+export async function encodeColoringProfile(rules, engine, check) {
+  const doc = await checkedColoringDocument({ kind: KIND, version: 1, engine,
+    sections: { coloringRules: rules } }, engine, check);
+  const text = JSON.stringify(doc, null, 2) + "\n";
+  requireProfile(new TextEncoder().encode(text).length <= MAX_FILTER_PROFILE_BYTES, "Oversized profile");
+  return { text, rules: doc.sections.coloringRules };
 }
 
 /** Context supplies trusted build metadata and Session.info().available.

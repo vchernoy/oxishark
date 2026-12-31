@@ -308,6 +308,20 @@
     <p id="rules-empty">No rules yet. Type a display filter above and press <strong>Highlight</strong>.</p>
     <ol id="rules-list"></ol>
     <span id="rules-status" role="status"></span>
+    <fieldset id="rules-profile" hidden>
+      <legend>Portable coloring rules</legend>
+      <p>Names and filters may contain sensitive information. Only coloring rules are included, not capture data or the active display filter. Profiles require the same engine build.</p>
+      <button type="button" id="rules-profile-export">Preview coloring JSON download</button>
+      <button type="button" id="rules-profile-import">Preview coloring JSON import</button>
+      <input type="file" id="rules-profile-file" accept=".json" hidden>
+      <p role="status" id="rules-profile-note"></p>
+      <ol id="rules-profile-preview"></ol>
+      <div id="rules-profile-confirm" hidden>
+        <button type="button" id="rules-profile-download" hidden>Download coloring JSON</button>
+        <button type="button" id="rules-profile-apply" hidden>Replace coloring rules</button>
+        <button type="button" id="rules-profile-cancel">Cancel</button>
+      </div>
+    </fieldset>
   </details>
   <details id="columns">
     <summary>Columns (<span id="columns-count">all</span>) and time format</summary>
