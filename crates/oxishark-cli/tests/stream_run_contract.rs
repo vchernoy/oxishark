@@ -188,7 +188,8 @@ fn check(case: &Case, want: &Expect) {
         let mut got = Vec::new();
         for entry in fs::read_dir(listing).unwrap() {
             let entry = entry.unwrap();
-            let bytes = fs::read(entry.path()).unwrap();
+            // A directory (a made `--export-objects` target) has no bytes to compare.
+            let bytes = fs::read(entry.path()).unwrap_or_default();
             let kept = if case.logs {
                 bytes
                     .split(|b| *b == b'\n')
@@ -4849,5 +4850,560 @@ fn sink_closed_logs() {
 &b"1700000000.040000\tCAzka039zZFjsKatoE\t192.0.2.20\t40002\t192.0.2.80\t80\ttcp\t-\t0.020000\t0\t0\tS1\tT\tT\t0\tShA\t2\t88\t1\t48\t-\t6\n"[..],
 ].concat())]),
         },
+    );
+}
+
+#[test]
+fn sink_closed_lost_strict() {
+    check(
+        &Case {
+            args: &["-r", "{IN}", "--ox-strict", "-T", "fields", "-e", "tcp.stream"],
+            src: Src::File("docs/samples/tcp_eviction.pcap"),
+            stdin: false,
+            env: &[("OXISHARK_MAX_FLOWS", "1")],
+            sink: Sink::Closed,
+            logs: false,
+        },
+        &Expect {
+            code: 20,
+            stdout: Vec::new(),
+            stderr: b"oxishark: warning: to stay within its memory limits oxishark forgot 2 TCP conversations; the output is complete for what each packet shows by itself, but these fields can be incomplete or different from a run with enough room: tcp.stream, tcp.seq, tcp.window_size, tcp.time_relative, tcp.time_delta, tcp.analysis.*, tcp.reassembled.* and the HTTP, DNS and TLS fields read from reassembled TCP data. Raise OXISHARK_MAX_FLOWS, OXISHARK_MAX_SEGMENTS or OXISHARK_MAX_REASM_BYTES (0 removes a limit) and run again; --ox-strict makes this exit with status 20.\n".to_vec(),
+            files: vec![],
+            listing: None,
+        },
+    );
+}
+
+#[test]
+fn sink_closed_lost_plain() {
+    check(
+        &Case {
+            args: &["-r", "{IN}", "-T", "fields", "-e", "tcp.stream"],
+            src: Src::File("docs/samples/tcp_eviction.pcap"),
+            stdin: false,
+            env: &[("OXISHARK_MAX_FLOWS", "1")],
+            sink: Sink::Closed,
+            logs: false,
+        },
+        &Expect {
+            code: 0,
+            stdout: Vec::new(),
+            stderr: b"oxishark: warning: to stay within its memory limits oxishark forgot 2 TCP conversations; the output is complete for what each packet shows by itself, but these fields can be incomplete or different from a run with enough room: tcp.stream, tcp.seq, tcp.window_size, tcp.time_relative, tcp.time_delta, tcp.analysis.*, tcp.reassembled.* and the HTTP, DNS and TLS fields read from reassembled TCP data. Raise OXISHARK_MAX_FLOWS, OXISHARK_MAX_SEGMENTS or OXISHARK_MAX_REASM_BYTES (0 removes a limit) and run again; --ox-strict makes this exit with status 20.\n".to_vec(),
+            files: vec![],
+            listing: None,
+        },
+    );
+}
+
+#[test]
+fn text_ip_frag_one() {
+    check(
+        &Case {
+            args: &["-r", "{IN}", "-c", "1"],
+            src: Src::File("corpus/synthetic/ipv4_fragments.pcap"),
+            stdin: false,
+            env: &[],
+            sink: Sink::Pipe,
+            logs: false,
+        },
+        &Expect {
+            code: 0,
+            stdout: b"    1   0.000000     10.0.0.5 \xe2\x86\x92 10.0.0.1     IPv4 1034 [oxishark] IP protocol 17\n".to_vec(),
+            stderr: b"oxishark: 1 of 1 packets has [oxishark] in the list: tshark may describe it differently\n".to_vec(),
+            files: vec![],
+            listing: None,
+        },
+    );
+}
+
+#[test]
+fn two_pass_ip_frag_fields() {
+    check(
+        &Case {
+            args: &[
+                "-r",
+                "{IN}",
+                "-2",
+                "-Y",
+                "udp.length>0",
+                "-T",
+                "fields",
+                "-e",
+                "frame.number",
+                "-e",
+                "ip.id",
+            ],
+            src: Src::File("corpus/synthetic/ipv4_fragments.pcap"),
+            stdin: false,
+            env: &[],
+            sink: Sink::Pipe,
+            logs: false,
+        },
+        &Expect {
+            code: 0,
+            stdout: b"4\t0x0309\n".to_vec(),
+            stderr: Vec::new(),
+            files: vec![],
+            listing: None,
+        },
+    );
+}
+
+#[test]
+fn two_pass_ip_frag_reassembled() {
+    check(
+        &Case {
+            args: &[
+                "-r",
+                "{IN}",
+                "-2",
+                "-Y",
+                "ip.reassembled_in",
+                "-T",
+                "fields",
+                "-e",
+                "frame.number",
+                "-e",
+                "ip.reassembled_in",
+            ],
+            src: Src::File("corpus/synthetic/ipv4_fragments.pcap"),
+            stdin: false,
+            env: &[],
+            sink: Sink::Pipe,
+            logs: false,
+        },
+        &Expect {
+            code: 0,
+            stdout: [&b"1\t4\n"[..], &b"2\t4\n"[..], &b"3\t4\n"[..]].concat(),
+            stderr: Vec::new(),
+            files: vec![],
+            listing: None,
+        },
+    );
+}
+
+#[test]
+fn export_objects_none() {
+    check(
+        &Case {
+            args: &["-r", "{IN}", "-q", "--export-objects", "http,{DIR}/new"],
+            src: Src::File("docs/samples/dns_basic.pcap"),
+            stdin: false,
+            env: &[],
+            sink: Sink::Pipe,
+            logs: false,
+        },
+        &Expect {
+            code: 0,
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+            files: vec![],
+            listing: Some(vec![(b"new".to_vec(), 0, Vec::new())]),
+        },
+    );
+}
+
+#[test]
+fn export_objects_after_http_filter() {
+    check(
+        &Case {
+            args: &["-r", "{IN}", "-Y", "http", "--export-objects", "http,{DIR}/x"],
+            src: Src::File("corpus/synthetic/tcp_http.pcap"),
+            stdin: false,
+            env: &[],
+            sink: Sink::Pipe,
+            logs: false,
+        },
+        &Expect {
+            code: 0,
+            stdout: [
+&b"    4   0.030000     10.0.0.5 \xe2\x86\x92 93.184.216.34 HTTP 119 GET /index.html HTTP/1.1 \n"[..],
+&b"    5   0.040000 93.184.216.34 \xe2\x86\x92 10.0.0.5     HTTP 133 HTTP/1.1 200 OK  (text/html)\n"[..],
+].concat(),
+            stderr: Vec::new(),
+            files: vec![],
+            listing: Some(vec![(b"x".to_vec(), 0, Vec::new())]),
+        },
+    );
+}
+
+#[test]
+fn two_pass_ip_frag_udp() {
+    check(
+        &Case {
+            args: &[
+                "-r",
+                "{IN}",
+                "-2",
+                "-Y",
+                "udp.port==6000",
+                "-T",
+                "fields",
+                "-e",
+                "frame.number",
+            ],
+            src: Src::File("corpus/synthetic/ipv4_fragments.pcap"),
+            stdin: false,
+            env: &[],
+            sink: Sink::Pipe,
+            logs: false,
+        },
+        &Expect {
+            code: 0,
+            stdout: b"4\n".to_vec(),
+            stderr: Vec::new(),
+            files: vec![],
+            listing: None,
+        },
+    );
+}
+
+#[test]
+fn two_pass_ip_frag_none() {
+    check(
+        &Case {
+            args: &[
+                "-r",
+                "{IN}",
+                "-2",
+                "-Y",
+                "tcp",
+                "-T",
+                "fields",
+                "-e",
+                "frame.number",
+            ],
+            src: Src::File("corpus/synthetic/ipv4_fragments.pcap"),
+            stdin: false,
+            env: &[],
+            sink: Sink::Pipe,
+            logs: false,
+        },
+        &Expect {
+            code: 0,
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+            files: vec![],
+            listing: None,
+        },
+    );
+}
+
+#[test]
+fn two_pass_echo() {
+    check(
+        &Case {
+            args: &[
+                "-r",
+                "{IN}",
+                "-2",
+                "-Y",
+                "icmp.resp_in",
+                "-T",
+                "fields",
+                "-e",
+                "frame.number",
+                "-e",
+                "icmp.resp_in",
+            ],
+            src: Src::File("corpus/synthetic/arp_icmp.pcap"),
+            stdin: false,
+            env: &[],
+            sink: Sink::Pipe,
+            logs: false,
+        },
+        &Expect {
+            code: 0,
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+            files: vec![],
+            listing: None,
+        },
+    );
+}
+
+#[test]
+fn two_pass_v6_frag() {
+    check(
+        &Case {
+            args: &[
+                "-r",
+                "{IN}",
+                "-2",
+                "-Y",
+                "udp",
+                "-c",
+                "5",
+                "-T",
+                "fields",
+                "-e",
+                "frame.number",
+                "-e",
+                "ip.id",
+            ],
+            src: Src::File("corpus/synthetic/ip_fragments.pcap"),
+            stdin: false,
+            env: &[],
+            sink: Sink::Pipe,
+            logs: false,
+        },
+        &Expect {
+            code: 0,
+            stdout: b"3\t0x1111\n".to_vec(),
+            stderr: Vec::new(),
+            files: vec![],
+            listing: None,
+        },
+    );
+}
+
+#[test]
+fn two_pass_defrag_completed() {
+    check(
+        &Case {
+            args: &[
+                "-r",
+                "{IN}",
+                "-2",
+                "-Y",
+                "frame.number==3",
+                "-T",
+                "fields",
+                "-e",
+                "frame.number",
+                "-e",
+                "udp.length",
+                "-e",
+                "ip.fragment.count",
+            ],
+            src: Src::File("corpus/synthetic/ip_fragments.pcap"),
+            stdin: false,
+            env: &[],
+            sink: Sink::Pipe,
+            logs: false,
+        },
+        &Expect {
+            code: 0,
+            stdout: b"3\t3008\t3\n".to_vec(),
+            stderr: Vec::new(),
+            files: vec![],
+            listing: None,
+        },
+    );
+}
+
+#[test]
+fn two_pass_defrag_completed_count() {
+    check(
+        &Case {
+            args: &[
+                "-r",
+                "{IN}",
+                "-2",
+                "-Y",
+                "frame.number>=3",
+                "-c",
+                "2",
+                "-T",
+                "fields",
+                "-e",
+                "frame.number",
+                "-e",
+                "udp.length",
+            ],
+            src: Src::File("corpus/synthetic/ip_fragments.pcap"),
+            stdin: false,
+            env: &[],
+            sink: Sink::Pipe,
+            logs: false,
+        },
+        &Expect {
+            code: 0,
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+            files: vec![],
+            listing: None,
+        },
+    );
+}
+
+#[test]
+fn sink_closed_line_buffered() {
+    check(
+        &Case {
+            args: &["-r", "{IN}", "-l"],
+            src: Src::File("docs/samples/tcp_eviction.pcap"),
+            stdin: false,
+            env: &[],
+            sink: Sink::Closed,
+            logs: false,
+        },
+        &Expect {
+            code: 0,
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+            files: vec![],
+            listing: None,
+        },
+    );
+}
+
+#[test]
+fn sink_closed_line_buffered_fields() {
+    check(
+        &Case {
+            args: &[
+                "-r",
+                "{IN}",
+                "-l",
+                "-T",
+                "fields",
+                "-e",
+                "frame.number",
+                "-e",
+                "ip.src",
+                "-e",
+                "tcp.stream",
+                "-e",
+                "tcp.dstport",
+            ],
+            src: Src::File("docs/samples/tcp_eviction.pcap"),
+            stdin: false,
+            env: &[],
+            sink: Sink::Closed,
+            logs: false,
+        },
+        &Expect {
+            code: 0,
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+            files: vec![],
+            listing: None,
+        },
+    );
+}
+
+#[test]
+fn sink_closed_line_buffered_strict() {
+    check(
+        &Case {
+            args: &[
+                "-r",
+                "{IN}",
+                "-l",
+                "--ox-strict",
+                "-T",
+                "fields",
+                "-e",
+                "tcp.stream",
+            ],
+            src: Src::File("docs/samples/tcp_eviction.pcap"),
+            stdin: false,
+            env: &[("OXISHARK_MAX_FLOWS", "1")],
+            sink: Sink::Closed,
+            logs: false,
+        },
+        &Expect {
+            code: 0,
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+            files: vec![],
+            listing: None,
+        },
+    );
+}
+
+#[test]
+fn sink_closed_line_buffered_save() {
+    check(
+        &Case {
+            args: &["-r", "{IN}", "-l", "-w", "{OUT}"],
+            src: Src::File("docs/samples/tcp_eviction.pcap"),
+            stdin: false,
+            env: &[],
+            sink: Sink::Closed,
+            logs: false,
+        },
+        &Expect {
+            code: 0,
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+            files: vec![("{OUT}", Some([
+&b"\n"[..],
+&b"\r\r\n"[..],
+&b"\x1c\x00\x00\x00M<+\x1a\x01\x00\x00\x00\xff\xff\xff\xff\xff\xff\xff\xff\x1c\x00\x00\x00\x01\x00\x00\x00\x14\x00\x00\x00\x01\x00\x00\x00\xff\xff\x00\x00\x14\x00\x00\x00\x06\x00\x00\x00`\x00\x00\x00\x00\x00\x00\x00$\n"[..],
+&b"\x06\x00\x00@\x1e\x18>\x00\x00\x00>\x00\x00\x00\x02\x00\x00\x00\x00\x02\x02\x00\x00\x00\x00\x01\x08\x00E\x00\x000\x00\x00@\x00@\x06\xb6m\xc0\x00\x02\n"[..],
+&b"\xc0\x00\x02P\x9cA\x00P\x00\x00\x03\xe8\x00\x00\x00\x00p\x02 \x00?D\x00\x00\x02\x04\x05\xb4\x01\x03\x03\x07\x00\x00`\x00\x00\x00\x06\x00\x00\x00`\x00\x00\x00\x00\x00\x00\x00$\n"[..],
+&b"\x06\x00\x10g\x1e\x18>\x00\x00\x00>\x00\x00\x00\x02\x00\x00\x00\x00\x02\x02\x00\x00\x00\x00\x01\x08\x00E\x00\x000\x00\x00@\x00@\x06\xb6m\xc0\x00\x02P\xc0\x00\x02\n"[..],
+&b"\x00P\x9cA\x00\x00\x13\x88\x00\x00\x03\xe9p\x12 \x00+\xab\x00\x00\x02\x04\x05\xb4\x01\x03\x03\x07\x00\x00`\x00\x00\x00\x06\x00\x00\x00X\x00\x00\x00\x00\x00\x00\x00$\n"[..],
+&b"\x06\x00 \x8e\x1e\x186\x00\x00\x006\x00\x00\x00\x02\x00\x00\x00\x00\x02\x02\x00\x00\x00\x00\x01\x08\x00E\x00\x00(\x00\x00@\x00@\x06\xb6u\xc0\x00\x02\n"[..],
+&b"\xc0\x00\x02P\x9cA\x00P\x00\x00\x03\xe9\x00\x00\x13\x89P\x10 \x00Wv\x00\x00\x00\x00X\x00\x00\x00\x06\x00\x00\x00x\x00\x00\x00\x00\x00\x00\x00$\n"[..],
+&b"\x06\x000\xb5\x1e\x18W\x00\x00\x00W\x00\x00\x00\x02\x00\x00\x00\x00\x02\x02\x00\x00\x00\x00\x01\x08\x00E\x00\x00I\x00\x00@\x00@\x06\xb6T\xc0\x00\x02\n"[..],
+&b"\xc0\x00\x02P\x9cA\x00P\x00\x00\x03\xe9\x00\x00\x13\x89P\x18 \x00\x1e\xb6\x00\x00GET /report HTTP/1.1\r\n"[..],
+&b"Host: a.exa\x00x\x00\x00\x00\x06\x00\x00\x00`\x00\x00\x00\x00\x00\x00\x00$\n"[..],
+&b"\x06\x00@\xdc\x1e\x18>\x00\x00\x00>\x00\x00\x00\x02\x00\x00\x00\x00\x02\x02\x00\x00\x00\x00\x01\x08\x00E\x00\x000\x00\x00@\x00@\x06\xb6c\xc0\x00\x02\x14\xc0\x00\x02P\x9cB\x00P\x00\x00\x07\xd0\x00\x00\x00\x00p\x02 \x00;Q\x00\x00\x02\x04\x05\xb4\x01\x03\x03\x07\x00\x00`\x00\x00\x00\x06\x00\x00\x00`\x00\x00\x00\x00\x00\x00\x00$\n"[..],
+&b"\x06\x00P\x03\x1f\x18>\x00\x00\x00>\x00\x00\x00\x02\x00\x00\x00\x00\x02\x02\x00\x00\x00\x00\x01\x08\x00E\x00\x000\x00\x00@\x00@\x06\xb6c\xc0\x00\x02P\xc0\x00\x02\x14\x00P\x9cB\x00\x00\x1bX\x00\x00\x07\xd1p\x12 \x00\x1f\xe8\x00\x00\x02\x04\x05\xb4\x01\x03\x03\x07\x00\x00`\x00\x00\x00\x06\x00\x00\x00X\x00\x00\x00\x00\x00\x00\x00$\n"[..],
+&b"\x06\x00`*\x1f\x186\x00\x00\x006\x00\x00\x00\x02\x00\x00\x00\x00\x02\x02\x00\x00\x00\x00\x01\x08\x00E\x00\x00(\x00\x00@\x00@\x06\xb6k\xc0\x00\x02\x14\xc0\x00\x02P\x9cB\x00P\x00\x00\x07\xd1\x00\x00\x1bYP\x10 \x00K\xb3\x00\x00\x00\x00X\x00\x00\x00\x06\x00\x00\x00`\x00\x00\x00\x00\x00\x00\x00$\n"[..],
+&b"\x06\x00pQ\x1f\x18>\x00\x00\x00>\x00\x00\x00\x02\x00\x00\x00\x00\x02\x02\x00\x00\x00\x00\x01\x08\x00E\x00\x000\x00\x00@\x00@\x06\xb6m\xc0\x00\x02\n"[..],
+&b"\xc0\x00\x02P\x9cA\x00P\x00\x00\x04\n"[..],
+&b"\x00\x00\x13\x89P\x18 \x00c[\x00\x00mple\r\n"[..],
+&b"\r\n"[..],
+&b"\x00\x00`\x00\x00\x00\x06\x00\x00\x00\x80\x00\x00\x00\x00\x00\x00\x00$\n"[..],
+&b"\x06\x00\x80x\x1f\x18^\x00\x00\x00^\x00\x00\x00\x02\x00\x00\x00\x00\x02\x02\x00\x00\x00\x00\x01\x08\x00E\x00\x00P\x00\x00@\x00@\x06\xb6M\xc0\x00\x02P\xc0\x00\x02\n"[..],
+&b"\x00P\x9cA\x00\x00\x13\x89\x00\x00\x04\x12P\x18 \x008\xb1\x00\x00HTTP/1.1 200 OK\r\n"[..],
+&b"Content-Length: 2\r\n"[..],
+&b"\r\n"[..],
+&b"ok\x00\x00\x80\x00\x00\x00\x06\x00\x00\x00X\x00\x00\x00\x00\x00\x00\x00$\n"[..],
+&b"\x06\x00\x90\x9f\x1f\x186\x00\x00\x006\x00\x00\x00\x02\x00\x00\x00\x00\x02\x02\x00\x00\x00\x00\x01\x08\x00E\x00\x00(\x00\x00@\x00@\x06\xb6u\xc0\x00\x02\n"[..],
+&b"\xc0\x00\x02P\x9cA\x00P\x00\x00\x04\x12\x00\x00\x13\xb1P\x10 \x00W%\x00\x00\x00\x00X\x00\x00\x00"[..],
+].concat()))],
+            listing: None,
+        },
+    );
+}
+
+/// `--stats-file`: the last line of the file says what the run read and what it showed; its time
+/// and rate differ from run to run.
+fn stats_file_line(args: &[&str]) -> String {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("stream_run_contract_stats");
+    fs::create_dir_all(&dir).unwrap();
+    let file = dir.join(format!("stats-{}.json", args.join("_").replace('/', "_")));
+    let _ = fs::remove_file(&file);
+    let sample = Path::new(ROOT).join("docs/samples/tcp_eviction.pcap");
+    let out = Command::new(env!("CARGO_BIN_EXE_oxishark"))
+        .env_clear()
+        .env("OXISHARK_COMPAT", "4.6")
+        .args([
+            "-r",
+            sample.to_str().unwrap(),
+            "--stats-file",
+            file.to_str().unwrap(),
+        ])
+        .args(args)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    let text = fs::read_to_string(&file).unwrap();
+    let line = text.lines().last().unwrap().to_owned();
+    // {"time":T,"reason":"final","elapsed":E,"frames_read":..,"bytes_read":..,"frames_shown":..,"rate":R}
+    let (_, rest) = line.split_once(",\"reason\"").unwrap();
+    let (rest, _) = rest.split_once(",\"rate\"").unwrap();
+    let (_, rest) = rest.split_once(",\"frames_read\"").unwrap();
+    format!("\"frames_read\"{rest}")
+}
+
+#[test]
+fn stats_file_final_line_counts_read_and_shown_frames() {
+    assert_eq!(
+        stats_file_line(&["-q"]),
+        "\"frames_read\":10,\"bytes_read\":653,\"frames_shown\":0"
+    );
+    assert_eq!(
+        stats_file_line(&["-T", "fields", "-e", "frame.number"]),
+        "\"frames_read\":10,\"bytes_read\":653,\"frames_shown\":10"
+    );
+    assert_eq!(
+        stats_file_line(&["-T", "fields", "-e", "frame.number", "-Y", "http"]),
+        "\"frames_read\":10,\"bytes_read\":653,\"frames_shown\":2"
     );
 }
