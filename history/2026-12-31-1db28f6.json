@@ -1,0 +1,75 @@
+{
+  "commit": "1db28f6115b61b3bb334ee1866a6ecc0bd3f8441",
+  "environment": {
+    "arch": "x86_64",
+    "libc": "glibc 2.43",
+    "rustc": "rustc 1.101.0 (4fe83d837 2026-12-22)",
+    "valgrind": "valgrind-3.26.0"
+  },
+  "frames": 20000,
+  "schema": 1,
+  "workloads": {
+    "fields13": {
+      "alloc_blocks": 12378,
+      "alloc_blocks_per_frame": 0.62,
+      "alloc_bytes": 213334,
+      "heap_peak_bytes": 88489,
+      "info_cpu_s": 0.015,
+      "info_peak_rss_kib": 78160,
+      "info_wall_s": 0.0152,
+      "ir": 203071173,
+      "ir_per_frame": 10153.6
+    },
+    "fields7": {
+      "alloc_blocks": 159,
+      "alloc_blocks_per_frame": 0.01,
+      "alloc_bytes": 94305,
+      "heap_peak_bytes": 85967,
+      "info_cpu_s": 0.0121,
+      "info_peak_rss_kib": 78160,
+      "info_wall_s": 0.0122,
+      "ir": 144792041,
+      "ir_per_frame": 7239.6
+    },
+    "fields7_tcp_stream": {
+      "alloc_blocks": 3206,
+      "alloc_blocks_per_frame": 0.16,
+      "alloc_bytes": 969293,
+      "heap_peak_bytes": 827708,
+      "info_cpu_s": 0.0188,
+      "info_peak_rss_kib": 78160,
+      "info_wall_s": 0.019,
+      "ir": 205101189,
+      "ir_per_frame": 10255.1
+    },
+    "flows_tcp_analysis": {
+      "alloc_blocks": 3176,
+      "alloc_blocks_per_frame": 0.16,
+      "alloc_bytes": 965803,
+      "heap_peak_bytes": 826458,
+      "info_cpu_s": 0.0165,
+      "info_peak_rss_kib": 78160,
+      "info_wall_s": 0.0167,
+      "ir": 159570361,
+      "ir_per_frame": 7978.5
+    },
+    "http_reassembly": {
+      "alloc_blocks": 26105,
+      "alloc_blocks_per_frame": 1.31,
+      "alloc_bytes": 33607996,
+      "heap_peak_bytes": 17917048,
+      "info_cpu_s": 0.0271,
+      "info_peak_rss_kib": 78160,
+      "info_wall_s": 0.0274,
+      "ir": 163252268,
+      "ir_per_frame": 8162.6
+    },
+    "wasm_open": {
+      "info_open_ms": 302.8,
+      "info_rows5000_ms": 227.7,
+      "info_scan_tcp443_ms": 11.1,
+      "wasm_index_bytes": 3572720,
+      "wasm_mem_after_open": 26673152
+    }
+  }
+}
