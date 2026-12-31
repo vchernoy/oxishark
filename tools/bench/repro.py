@@ -3,7 +3,7 @@
 
 usage: repro.py [--captures gen10,gen100,loop20,bigflows,file:PATH,...] [--repeats 5]
                 [--oxishark PATH] [--tshark PATH] [--released PATH]
-                [--no-trimmed] [--require-comparable] [--expected-frames N]
+                [--no-trimmed] [--require-comparable] [--expected-frames N] [--timeout SECONDS]
 
 Captures (all go to bench-data/, which is in .gitignore; nothing is committed):
   gen10 gen100 gen500  seeded well-formed HTTP/DNS/ICMP/ARP of that many MB (gen_proto.py)
@@ -37,6 +37,9 @@ query stops the run immediately. Executable paths are resolved once, and their h
 file identities are rechecked after measurement; changed or unavailable identities invalidate
 the report before any timing ratios are printed.
 --expected-frames N independently checks the summary count for a single capture.
+--timeout SECONDS bounds each summary, warm-up and timed analysis invocation (default 1800).
+On timeout, kill the measurement process group and fail without publishing result tables,
+even if the command already wrote matching output. This is not a total setup/run deadline.
 Prints markdown, with the commit and the build of what was measured. Runs on Linux and macOS.
 No network access except the bigFlows download on demand.
 """
@@ -49,10 +52,12 @@ import platform
 import re
 import shlex
 import shutil
+import signal
 import statistics
 import subprocess
 import sys
 import tempfile
+from contextlib import suppress
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -70,6 +75,7 @@ TRIM = [
     "frame,eth,ethertype,ip,ipv6,arp,icmp,tcp,udp,dns,http",
 ]
 PROGRAMS = ["tshark", "tshark-trimmed", "oxishark"]
+DEFAULT_TIMEOUT = 1800
 RSS_UNIT = 1 << 20 if sys.platform == "darwin" else 1 << 10  # ru_maxrss: bytes there, KiB here
 
 # A tiny fresh interpreter forks the tool, so that its peak RSS is not inflated by this script.
@@ -113,16 +119,46 @@ def cmd(prog, tools, mode):
     return c[:1] + extra + c[1:]
 
 
-def run(command, path, out, env, *, require_clean=False):
+class AnalysisTimeout(RuntimeError):
+    """A timed-out measurement cannot be used in a comparable report."""
+
+
+def bounded_process(command, *, timeout, label, **kwargs):
+    # The timing interpreter has a native child of its own. Killing just that
+    # interpreter (as subprocess.run(timeout=...) would) can leave the child
+    # running and writing to the output after the measurement has failed.
+    with subprocess.Popen(command, start_new_session=True, **kwargs) as proc:
+        try:
+            try:
+                stdout, stderr = proc.communicate(timeout=timeout)
+            except subprocess.TimeoutExpired as exc:
+                raise AnalysisTimeout(
+                    f"{label}: timed out after {timeout:g} s; "
+                    "incomplete benchmark, no comparable result"
+                ) from exc
+        except BaseException:
+            # Also clean up on Ctrl+C or an outer workflow timeout's SIGTERM.
+            # A new session does not receive the parent's process-group signal.
+            with suppress(ProcessLookupError):
+                os.killpg(proc.pid, signal.SIGKILL)
+            proc.communicate()
+            raise
+        result = subprocess.CompletedProcess(command, proc.returncode, stdout, stderr)
+        result.check_returncode()
+        return result
+
+
+def run(command, path, out, env, *, require_clean=False, timeout=DEFAULT_TIMEOUT, phase="query"):
     with open(path, "rb") as fin:
-        r = subprocess.run(
+        r = bounded_process(
             [sys.executable, "-I", "-S", "-c", HELPER, str(int(require_clean)), *command],
             stdin=fin,
             stdout=out,
             stderr=subprocess.PIPE,
             text=True,
             env=env,
-            check=True,
+            timeout=timeout,
+            label=f"{command[0]} ({phase})",
         )
     wall, rss, code, diagnostics = r.stderr.split()
     if int(code) != 0:
@@ -140,13 +176,34 @@ def sha(path):
     return h.hexdigest()
 
 
-def timed_repeats(command, path, env, warmup, scratch, reps, *, require_clean=False):
+def timed_repeats(
+    command,
+    path,
+    env,
+    warmup,
+    scratch,
+    reps,
+    *,
+    require_clean=False,
+    timeout=DEFAULT_TIMEOUT,
+    label="query",
+):
     """Measure the same local-file output for every program, then verify it outside the timer."""
     expected = sha(warmup)
     runs, changed = [], []
     for number in range(1, reps + 1):
         with open(scratch, "wb") as out:
-            runs.append(run(command, path, out, env, require_clean=require_clean))
+            runs.append(
+                run(
+                    command,
+                    path,
+                    out,
+                    env,
+                    require_clean=require_clean,
+                    timeout=timeout,
+                    phase=f"{label} timed repeat {number}/{reps}",
+                )
+            )
         if sha(scratch) != expected:
             changed.append(number)
         os.unlink(scratch)
@@ -188,10 +245,18 @@ def given(path):
     return f"{output(path, '--version')}, not built by this script"
 
 
-def capture_summary(binary, path, env):
+def capture_summary(binary, path, env, *, timeout=DEFAULT_TIMEOUT):
     """Count input frames and TCP evictions independently of the timed fields queries."""
     command = [binary, "summary", path]
-    r = subprocess.run(command, capture_output=True, text=True, env=env, check=True)
+    r = bounded_process(
+        command,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        env=env,
+        timeout=timeout,
+        label=f"{binary} (summary of {path})",
+    )
     data = json.loads(r.stdout)
     frames = data["capture"]["frames"]
     if type(frames) is not int or frames < 0:
@@ -279,10 +344,10 @@ def registry_report(tools, env, notes):
     return failures
 
 
-def released_summary_gate(binary, path, env, expected, notes):
+def released_summary_gate(binary, path, env, expected, notes, *, timeout=DEFAULT_TIMEOUT):
     """Old or damaged packages without modern summary evidence cannot certify a ratio."""
     try:
-        _, _, summary, diagnostics = capture_summary(binary, path, env)
+        _, _, summary, diagnostics = capture_summary(binary, path, env, timeout=timeout)
     except (
         OSError,
         subprocess.SubprocessError,
@@ -492,7 +557,15 @@ def main():
         type=int,
         help="independently known frame count for a single capture",
     )
+    ap.add_argument(
+        "--timeout",
+        type=int,
+        default=DEFAULT_TIMEOUT,
+        help="maximum seconds per summary, warm-up or timed query (default: %(default)s)",
+    )
     a = ap.parse_args()
+    if not 1 <= a.timeout <= 3600:
+        ap.error("--timeout must be 1..3600 seconds")
     if a.repeats < 1:
         ap.error("--repeats must be positive")
     if a.expected_frames is not None and (
@@ -523,6 +596,7 @@ def main():
     elif a.require_comparable:
         sys.exit("cannot identify the reference compatibility version; no comparable result")
     print("\n".join(machine(tools, label, identities)) + "\n")
+    print(f"Analysis timeout: {a.timeout} s per summary, warm-up or timed query.")
     print("Exact query arguments (input on stdin; LC_ALL=C):")
     for mode, (opts, fields) in cc.MODES.items():
         print(
@@ -544,7 +618,9 @@ def main():
             mb = size / 1e6
             capture_digest = sha(path)
             notes.append(f"- {name}: {size} input bytes, SHA-256 {capture_digest}.")
-            frames, evicted, summary, diagnostics = capture_summary(binary, path, env)
+            frames, evicted, summary, diagnostics = capture_summary(
+                binary, path, env, timeout=a.timeout
+            )
             expected = a.expected_frames if a.expected_frames is not None else frames
             input_failures = {}
             if a.require_comparable:
@@ -557,7 +633,7 @@ def main():
                             f"- {name}: released row count checked against source summary."
                         )
                     input_failures["released"] = released_summary_gate(
-                        tools["released"], path, env, expected, notes
+                        tools["released"], path, env, expected, notes, timeout=a.timeout
                     )
                 failures.extend(
                     f"{name} {prog}: {failure}"
@@ -578,7 +654,15 @@ def main():
                     command = cmd(prog, tools, mode)
                     outs[prog] = f"{tmp}/{prog}.out"
                     with open(outs[prog], "wb") as o:
-                        run(command, path, o, env, require_clean=a.require_comparable)  # warm-up
+                        run(
+                            command,
+                            path,
+                            o,
+                            env,
+                            require_clean=a.require_comparable,
+                            timeout=a.timeout,
+                            phase=f"{name} {mode} {prog} warm-up",
+                        )
                     runs, changed[prog] = timed_repeats(
                         command,
                         path,
@@ -587,6 +671,8 @@ def main():
                         f"{tmp}/timed.out",
                         reps,
                         require_clean=a.require_comparable,
+                        timeout=a.timeout,
+                        label=f"{name} {mode} {prog}",
                     )
                     ws = [r[0] for r in runs]
                     med = statistics.median(ws)
@@ -697,5 +783,14 @@ def main():
             sys.exit(1)
 
 
+def terminate(signum, _frame):
+    # Turn SIGTERM into normal stack unwinding so bounded_process kills its group.
+    raise SystemExit(128 + signum)
+
+
 if __name__ == "__main__":
-    main()
+    signal.signal(signal.SIGTERM, terminate)
+    try:
+        main()
+    except AnalysisTimeout as exc:
+        sys.exit(str(exc))
