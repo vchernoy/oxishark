@@ -3,7 +3,7 @@
 export const MAX_EVE_BYTES = 8 * 1024 * 1024;
 export const EVE_COLUMNS = ["Line", "Event", "Timestamp", "Severity", "Signature ID", "Signature",
   "Category", "Action", "Protocol", "Source", "Source port", "Destination", "Destination port", "GID", "Revision",
-  "HTTP method", "HTTP status", "HTTP protocol", "TLS version"];
+  "HTTP method", "HTTP status", "HTTP protocol", "TLS version", "DNS message", "DNS query types", "DNS RCODE"];
 
 function check(ok) {
   if (!ok) throw new Error("Invalid EVE field");
@@ -70,18 +70,36 @@ function eventObject(event, kind) {
   return value;
 }
 
+// Suricata 7 logs one top-level rrtype; Suricata 8's v3 format logs an
+// array of queries. Never derive query types from answers or grouped RDATA.
+// A versionless old answer may describe an answer RR, not the query.
+// Do not guess that it is v2, or fall back to rrtype for v3.
+function dnsQueryTypes(dns) {
+  if (dns.version === 2 || (dns.version == null && dns.type === "query")) return string(dns.rrtype);
+  if (dns.version !== 3 && !(dns.version == null && (dns.type === "request" || dns.type === "response"))) return null;
+  if (dns.queries == null) return null;
+  check(Array.isArray(dns.queries));
+  const types = dns.queries.map(query => {
+    check(query && typeof query === "object" && !Array.isArray(query));
+    return string(query.rrtype);
+  });
+  // Preserve order and repetition. Do not present an incomplete list as complete.
+  return types.length && types.every(type => type !== null) ? string(types.join(", ")) : null;
+}
+
 function project(line, event) {
   const stamp = string(event.timestamp);
   const time = instant(stamp);
   const alert = event.event_type === "alert";
   const a = alert ? event.alert : {};
   if (alert) check(a && typeof a === "object" && !Array.isArray(a));
-  const http = eventObject(event, "http"), tls = eventObject(event, "tls");
+  const http = eventObject(event, "http"), tls = eventObject(event, "tls"), dns = eventObject(event, "dns");
   const cells = [line, event.event_type, stamp, integer(a.severity), integer(a.signature_id),
     string(a.signature), string(a.category), string(a.action), string(event.proto),
     string(event.src_ip), integer(event.src_port, 65535), string(event.dest_ip),
     integer(event.dest_port, 65535), integer(a.gid), integer(a.rev),
-    string(http.http_method), integer(http.status, 999), string(http.protocol), string(tls.version)];
+    string(http.http_method), integer(http.status, 999), string(http.protocol), string(tls.version),
+    string(dns.type), dnsQueryTypes(dns), string(dns.rcode)];
   return { cells, time, kind: alert ? "alert" : "other" };
 }
 

@@ -106,7 +106,7 @@ export async function checkEve(browser, base, root) {
       ].join("\n"));
       await wait("1–6 of 6");
       assert.match(await page.textContent("#eve-status"), /External alerts: 1 .*Other events: 4 .*Invalid lines: 1/);
-      const details = () => rows.evaluateAll(rs => rs.map(r => Array.from(r.cells).slice(-4).map(c => c.textContent)));
+      const details = () => rows.evaluateAll(rs => rs.map(r => Array.from(r.cells).slice(15, 19).map(c => c.textContent)));
       assert.deepEqual(await details(), [
         ["GET", "503", "HTTP/1.1", "—"], ["—", "—", "—", "TLS 1.3"], ["POST", "204", "HTTP/2", "—"],
         ["—", "—", "—", "—"], ["—", "—", "—", "—"], ["—", "—", "—", "—"],
@@ -132,6 +132,45 @@ export async function checkEve(browser, base, root) {
       await wait("No matching lines");
       assert.doesNotMatch(await page.textContent("#eve"), /PRIVATE_(URL|SNI|WRONG_TYPE|INVALID)/);
       assert.equal(await page.locator("#eve img, #eve a").count(), 0);
+      // Synthetic DNS v2/v3 records, preserving multiple queries and log direction.
+      await input([
+        JSON.stringify({ event_type: "dns", dns: { type: "query", rrtype: "A", rrname: "PRIVATE_QUERY" } }),
+        JSON.stringify({ event_type: "dns", src_ip: "192.0.2.10", dest_ip: "192.0.2.53",
+          dns: { version: 2, type: "answer", rrtype: "AAAA", rcode: "NXDOMAIN" } }),
+        JSON.stringify({ event_type: "dns", dns: { version: 3, type: "request", rcode: "NOERROR",
+          queries: [{ rrtype: "MX", rrname: "PRIVATE_NAME" }, { rrtype: "A" }, { rrtype: "MX" }] } }),
+        JSON.stringify({ event_type: "dns", src_ip: "192.0.2.53", dest_ip: "192.0.2.10",
+          dns: { version: 3, type: "response", rcode: "NXDOMAIN", queries: [{ rrtype: "AAAA" }],
+            answers: [{ rdata: "PRIVATE_ANSWER" }] } }),
+        '{"event_type":"dns","dns":{"version":3,"type":"response"}}',
+        '{"event_type":"dns","dns":{"version":3,"queries":"PRIVATE_INVALID"}}',
+        '{"event_type":"alert","alert":{},"dns":{"type":"PRIVATE_WRONG_TYPE"}}',
+      ].join("\n"));
+      await wait("1–7 of 7");
+      assert.match(await page.textContent("#eve-status"), /External alerts: 1 .*Other events: 5 .*Invalid lines: 1/);
+      const dnsDetails = () => rows.evaluateAll(rs => rs.map(r => Array.from(r.cells).slice(-3).map(c => c.textContent)));
+      assert.deepEqual(await dnsDetails(), [
+        ["query", "A", "—"], ["answer", "AAAA", "NXDOMAIN"], ["request", "MX, A, MX", "NOERROR"],
+        ["response", "AAAA", "NXDOMAIN"], ["response", "—", "—"], ["—", "—", "—"], ["—", "—", "—"],
+      ]);
+      assert.deepEqual(await rows.evaluateAll(rs => [rs[1], rs[3]].map(r => [r.cells[9].textContent, r.cells[11].textContent])),
+        [["192.0.2.10", "192.0.2.53"], ["192.0.2.53", "192.0.2.10"]]);
+      const rcode = page.getByRole("button", { name: "DNS RCODE", exact: true });
+      await rcode.press("Enter");
+      await waitOrder("3,2,4,1,5,6,7");
+      assert.equal(await rcode.evaluate(button => button.parentElement.getAttribute("aria-sort")), "ascending");
+      await rcode.press("Enter");
+      await waitOrder("2,4,3,1,5,6,7");
+      assert.equal(await rcode.evaluate(button => button.parentElement.getAttribute("aria-sort")), "descending");
+      await page.fill("#eve-query", "mx, a, mx");
+      await page.selectOption("#eve-kind", "other");
+      await wait("1–1 of 1");
+      assert.equal(await first.textContent(), "3");
+      await page.fill("#eve-query", "PRIVATE");
+      await page.press("#eve-query", "Enter");
+      await wait("No matching lines");
+      assert.doesNotMatch(await page.textContent("#eve"), /PRIVATE_/);
+      assert.ok(await page.$eval("#eve", e => e.scrollWidth <= e.clientWidth && e.getBoundingClientRect().right <= innerWidth));
       await page.keyboard.press("Escape");
       await page.waitForSelector("#eve", { state: "hidden" });
       await page.waitForSelector("#eve-body tr", { state: "detached" });
@@ -148,7 +187,7 @@ export async function checkEve(browser, base, root) {
       assert.match(await page.textContent("#displayed"), /^16 of 16/);
       assert.deepEqual(errors, []);
       assert.deepEqual(requests, []);
-      console.log("[eve] " + (url === base ? "hosted" : "standalone") + ": HTTP/TLS metadata and stable keyboard sorting, offline and capture isolation");
+      console.log("[eve] " + (url === base ? "hosted" : "standalone") + ": HTTP/TLS and DNS v2/v3 metadata, stable keyboard sorting, offline and capture isolation");
     } finally {
       await page.close();
     }
