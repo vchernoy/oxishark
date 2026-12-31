@@ -71,7 +71,7 @@ Rules found by cross-checking (all in `crates/oxishark-core/src/dissect.rs` with
   - `udp.length` less than 8 ("Bad length"): nothing after the field, neither `udp.checksum` nor any protocol above. Exception: IPv6 with length 0
     is a jumbogram (the length is taken from the packet and dissection continues).
     `-Y _ws.malformed` finds the frame, also when an ICMP error quotes the datagram (#869). A length
-    beyond the packet is malformed as well, but not in a quote.
+    beyond the packet is malformed as well, but not in a quote. With `ip.len` 0 the frame gives the size of the packet.
   - The protocol above sees only `udp.length - 8` bytes, but no more than is actually in the packet (`ip.len`, `ipv6.plen`,
     the frame length); "truncated" for HTTP is counted the same way.
   - Dissector selection (`udp_app`): first the **lower** port, then the higher, then heuristics. 53, 5353, 5355 are DNS, 1900 is HTTP (SSDP).

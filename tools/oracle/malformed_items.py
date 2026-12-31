@@ -360,6 +360,11 @@ def lengths():
             out.add(f"UDP length {length}, {size} bytes", wrap, 17, data)
             if size > 0:
                 out.add(f"UDP length {length}, {size} bytes of 24", wrap, 17, data.ljust(24), size)
+        # The size of the frame stands for an IP length of zero (TSO).
+        out.add(f"UDP length {length}, {size} bytes, IP 0", ipv4, 17, data, length=0)
+        if size > 0:
+            name = f"UDP length {length}, {size} bytes of 24, IP 0"
+            out.add(name, ipv4, 17, data.ljust(24), size, length=0)
     for wrap, protocol in ((ipv4, 4), (ipv4, 41), (ipv4, 47), (ipv6, 4), (ipv6, 41)):
         out.add(f"protocol {protocol} without a payload", wrap, protocol, b"")
     for kind in (b"\x08\0", b"\x86\xdd", b"\x08\x06", b"\x65\x58", b"\x12\x34"):

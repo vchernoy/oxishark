@@ -6381,18 +6381,25 @@ mod presence_tests {
         data[3] = 36;
         data[9] = 17;
         data[20..24].copy_from_slice(&[0xc0, 1, 0xc0, 2]);
-        for (len, cap, orig_len, flags, malformed) in [
-            (0u16, 36, 36, 0, true),
-            (7, 36, 36, 0, true),
-            (8, 36, 36, 0, false),
-            (16, 36, 36, 0, false),
-            (17, 36, 36, 0, true),
-            (16, 30, 36, 0, false),
+        for (total, len, cap, orig_len, flags, malformed) in [
+            (36, 0u16, 36, 36, 0, true),
+            (36, 7, 36, 36, 0, true),
+            (36, 8, 36, 36, 0, false),
+            (36, 16, 36, 36, 0, false),
+            (36, 17, 36, 36, 0, true),
+            (36, 16, 30, 36, 0, false),
             // The IP and UDP lengths agree even on a short wire frame.
             // A reported wire payload shorter than the declared IP/UDP payload is malformed.
-            (16, 34, 34, 0, true),
-            (24, 36, 36, 0x20, false), // More fragments.
+            (36, 16, 34, 34, 0, true),
+            (36, 24, 36, 36, 0x20, false), // More fragments.
+            // The size of the frame stands for an IP length of zero (TSO).
+            (0, 7, 36, 36, 0, true),
+            (0, 16, 36, 36, 0, false),
+            (0, 17, 36, 36, 0, true),
+            (0, 16, 30, 36, 0, false),
+            (0, 17, 30, 36, 0, true),
         ] {
+            data[3] = total;
             data[6] = flags;
             data[24..26].copy_from_slice(&len.to_be_bytes());
             let frame = Frame {
