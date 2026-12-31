@@ -20,6 +20,8 @@ mod ah_tests;
 mod cut_udp_payload_tests;
 mod icmp;
 #[cfg(test)]
+mod link_tests;
+#[cfg(test)]
 mod mpls_tests;
 #[cfg(test)]
 mod openvpn_tests;
