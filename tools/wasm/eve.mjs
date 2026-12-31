@@ -171,8 +171,9 @@ export async function checkEve(browser, base, root) {
       await wait("No matching lines");
       assert.doesNotMatch(await page.textContent("#eve"), /PRIVATE_/);
       assert.ok(await page.$eval("#eve", e => e.scrollWidth <= e.clientWidth && e.getBoundingClientRect().right <= innerWidth));
-      // Directional flow totals stay numeric above 32 bits; no nested
-      // alert flow fields or unsafe rounded integers are projected.
+      // Directional flow totals keep their exact uint64 values, including
+      // adjacent integers above the safe-number boundary. No nested alert
+      // flow fields or rounded/out-of-range integers are projected.
       await input([
         '{"event_type":"flow","src_ip":"192.0.2.1","dest_ip":"192.0.2.2","flow":{"state":"closed","reason":"timeout","pkts_toserver":2,"pkts_toclient":0,"bytes_toserver":4294967296,"bytes_toclient":0,"bypassed":{"bytes_toserver":12345},"extra":"PRIVATE_FLOW"}}',
         '{"event_type":"flow","flow":{"state":"established","reason":"shutdown","pkts_toserver":10,"pkts_toclient":3,"bytes_toserver":9007199254740991,"bytes_toclient":100}}',
@@ -181,38 +182,51 @@ export async function checkEve(browser, base, root) {
         '{"event_type":"alert","alert":{},"flow":{"state":"PRIVATE_WRONG_TYPE"}}',
         '{"event_type":"flow"}',
         '{"event_type":"flow","flow":{"bytes_toserver":9007199254740991.1}}',
+        '{"event_type":"flow","flow":{"bytes_toserver":9007199254740992}}',
+        '{"event_type":"flow","flow":{"bytes_toserver":18446744073709551615,"bytes_toclient":18446744073709551614}}',
+        '{"event_type":"flow","flow":{"bytes_toserver":18446744073709551616}}',
       ].join("\n"));
-      await wait("1–7 of 7");
-      assert.match(await page.textContent("#eve-status"), /External alerts: 1 .*Other events: 4 .*Invalid lines: 2/);
+      await wait("1–10 of 10");
+      assert.match(await page.textContent("#eve-status"), /External alerts: 1 .*Other events: 7 .*Invalid lines: 2/);
       const flowDetails = () => rows.evaluateAll(rs => rs.map(r => Array.from(r.cells).slice(22, 28).map(c => c.textContent)));
       assert.deepEqual(await flowDetails(), [
         ["closed", "timeout", "2", "0", "4294967296", "0"],
         ["established", "shutdown", "10", "3", "9007199254740991", "100"],
         ["—", "—", "2", "—", "0", "—"],
-        ...Array.from({ length: 4 }, () => Array(6).fill("—")),
+        ["—", "—", "—", "—", "9007199254740993", "—"],
+        ...Array.from({ length: 3 }, () => Array(6).fill("—")),
+        ["—", "—", "—", "—", "9007199254740992", "—"],
+        ["—", "—", "—", "—", "18446744073709551615", "18446744073709551614"],
+        Array(6).fill("—"),
       ]);
       const totals = page.getByRole("button", { name: "Bytes to server", exact: true });
       await totals.press("Enter");
-      await waitOrder("3,1,2,4,5,6,7");
+      await waitOrder("3,1,2,8,4,9,5,6,7,10");
       assert.equal(await totals.evaluate(button => button.parentElement.getAttribute("aria-sort")), "ascending");
       await totals.press("Enter");
-      await waitOrder("2,1,3,4,5,6,7");
+      await waitOrder("9,4,8,2,1,3,5,6,7,10");
       assert.equal(await totals.evaluate(button => button.parentElement.getAttribute("aria-sort")), "descending");
       await page.fill("#eve-query", "shutdown");
       await page.selectOption("#eve-kind", "other");
       await wait("1–1 of 1");
       assert.equal(await first.textContent(), "2");
+      await page.fill("#eve-query", "9007199254740993");
+      await page.press("#eve-query", "Enter");
+      await waitOrder("4");
+      await page.fill("#eve-query", "18446744073709551615");
+      await page.press("#eve-query", "Enter");
+      await waitOrder("9");
       await page.selectOption("#eve-kind", "invalid");
       await page.fill("#eve-query", "");
       await page.press("#eve-query", "Enter");
       await wait("1–2 of 2");
-      await waitOrder("4,7");
+      await waitOrder("7,10");
       assert.equal(await rows.first().locator("td").nth(1).textContent(), "Invalid line");
       await page.selectOption("#eve-kind", "");
       await page.fill("#eve-query", "PRIVATE");
       await page.press("#eve-query", "Enter");
       await wait("No matching lines");
-      assert.doesNotMatch(await page.textContent("#eve"), /PRIVATE_|900719925474099[23]/);
+      assert.doesNotMatch(await page.textContent("#eve"), /PRIVATE_|18446744073709551616/);
       assert.ok(await page.$eval("#eve", e => e.scrollWidth <= e.clientWidth && e.getBoundingClientRect().right <= innerWidth));
       // Native anomaly records stay in Other events, without private
       // packet bytes, invented signatures or rounded numeric event codes.
@@ -279,7 +293,7 @@ export async function checkEve(browser, base, root) {
       assert.match(await page.textContent("#displayed"), /^16 of 16/);
       assert.deepEqual(errors, []);
       assert.deepEqual(requests, []);
-      console.log("[eve] " + (url === base ? "hosted" : "standalone") + ": HTTP/TLS, DNS v2/v3, flow and anomaly metadata, stable keyboard sorting, offline and capture isolation");
+      console.log("[eve] " + (url === base ? "hosted" : "standalone") + ": HTTP/TLS, DNS v2/v3, exact uint64 flow counters and anomaly metadata, stable keyboard sorting, offline and capture isolation");
     } finally {
       await page.close();
     }
