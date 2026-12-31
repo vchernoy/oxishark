@@ -288,11 +288,6 @@ fn open(o: &Options) -> Result<(Reader, &str), String> {
 
 /// The whole run.
 pub(super) fn run(o: &Options, rules: &Rules) -> ExitCode {
-    let known = |name: &str| name == rules::SPEC.path || save::names().contains(&name);
-    if o.stdout && !known(&o.log) {
-        eprintln!("oxiwatch: unknown log: {}", o.log);
-        return ExitCode::from(1);
-    }
     if !o.stdout {
         // A packet that has come and cannot be written does not come again.
         if let Err(e) = make_dir(o) {
