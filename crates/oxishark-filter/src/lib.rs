@@ -57,6 +57,7 @@
 //! Optimized evaluators (issue #35) must agree with the reference on every filter and frame.
 
 pub mod ast;
+mod calc;
 pub mod closures;
 mod compiled;
 pub mod error;

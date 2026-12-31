@@ -87,7 +87,7 @@ impl G<'_> {
             _ => self.out.push_str(NUMS[usize::from(self.s.u8()) % NUMS.len()]),
         }
     }
-    /// A field, or something computed from one: slices, functions and masks in each other.
+    /// A field, or something computed from one: slices, functions and calculations in each other.
     fn operand(&mut self) -> String {
         let whole = self.s.u8() % 16 == 0;
         let mut a = if whole { "frame" } else { self.field() }.to_string();
@@ -96,10 +96,22 @@ impl G<'_> {
         }
         for _ in 0..self.s.len(12) {
             let k = usize::from(self.s.u8());
-            a = match k % 8 {
+            a = match k % 12 {
                 0..=2 => a + SLICES[usize::from(self.s.u8()) % SLICES.len()],
-                3 => format!("{a} & {}", NUMS[usize::from(self.s.u8()) % NUMS.len()]),
-                k => format!("{}({a})", ["len", "count", "upper", "lower"][k - 4]),
+                3 => format!("{{{a}}}"),
+                4 => format!("-{a}"),
+                5 | 6 => {
+                    let sign = ["&", "+", "-", "*", "/", "%"][k / 12 % 6];
+                    let other = if k % 12 == 5 {
+                        NUMS[usize::from(self.s.u8()) % NUMS.len()]
+                    } else {
+                        self.field()
+                    };
+                    if self.s.u8() % 4 == 0 { format!("{other} {sign} {a}") } else { format!("{a} {sign} {other}") }
+                }
+                // (a chain of signs and braces that an integer keeps its type in)
+                7 => format!("{{{a} + 1}} * 3"),
+                k => format!("{}({a})", ["len", "count", "upper", "lower"][k - 8]),
             };
         }
         a

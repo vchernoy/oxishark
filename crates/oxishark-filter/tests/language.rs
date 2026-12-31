@@ -362,11 +362,10 @@ fn kind_or_ok(e: &str) -> Option<ErrorKind> {
 #[test]
 fn unsupported_syntax_is_reported_as_such() {
     for e in [
-        "ip.ttl + 1 == 65",
-        "ip.ttl == -1",
-        "ip.ttl * 2 == 128",
-        "{ip.ttl} == 64",
-        "ip.ttl == {64}",
+        "tcp.time_relative * 2 == 1",
+        "tcp.time_relative == 3 / 2",
+        "{tcp} contains \"x\"",
+        "+tcp",
         "tcp contains \"x\"",
         "tcp matches \"x\"",
         "tcp[0:2] == 00:50",
@@ -375,8 +374,6 @@ fn unsupported_syntax_is_reported_as_such() {
         "count(tcp) == 1",
         "max(tcp.port) == 80",
         "tcp.port#1 == 80",
-        "tcp.flags & tcp.flags",
-        "2 & tcp.flags",
     ] {
         assert_eq!(kind(e), ErrorKind::Unsupported, "{e}");
     }
@@ -931,7 +928,221 @@ fn computed_operands_are_bounded() {
         format!("tcp.flags{} == 1", " & 1".repeat(10_000)),
         format!("http.host[0{}] == \"a\"", ",0:".repeat(10_000)),
         format!("ip.ttl{} < 1", " < ip.ttl".repeat(10_000)),
+        format!("ip.ttl{} == 1", " + 1".repeat(10_000)),
+        format!("ip.ttl == {}1", "-".repeat(10_000)),
+        format!("ip.ttl == {}1{}", "{".repeat(10_000), "}".repeat(10_000)),
     ] {
         assert_eq!(kind(&text), ErrorKind::Syntax);
     }
+}
+
+#[test]
+fn calculations() {
+    by_release(
+        HTTP,
+        &[
+            ("ip.ttl + 1 == 65", [YES; 3]),
+            ("ip.ttl - 1 == 63", [YES; 3]),
+            ("ip.ttl * 4 == 256", [None; 3]),
+            ("ip.ttl / 5 == 12", [YES; 3]),
+            ("ip.ttl % 5 == 4", [YES; 3]),
+            ("ip.ttl + 200 == 264", [None; 3]),
+            ("ip.ttl + 200 > 255", [YES; 3]),
+            ("tcp.srcport - tcp.dstport == 920", [YES; 3]),
+            ("tcp.dstport - tcp.srcport == -920", [YES; 3]),
+            ("tcp.dstport - tcp.srcport < 0", [YES; 3]),
+            ("{tcp.dstport - tcp.srcport} / 100 == -9", [YES; 3]),
+            ("{tcp.dstport - tcp.srcport} % 100 == -20", [YES; 3]),
+            ("tcp.port + tcp.port == 160", [YES; 3]),
+            ("tcp.port + tcp.port == 1080", [YES; 3]),
+            ("all tcp.port + tcp.port >= 160", [YES; 3]),
+            ("ip.ttl + 1 * 2 == 66", [YES; 3]),
+            ("{ip.ttl + 1} * 2 == 130", [YES; 3]),
+            ("ip.ttl - 1 - 1 == 62", [YES; 3]),
+            ("ip.ttl * 4 / 3 == 85", [YES; 3]),
+            ("ip.ttl & 15 + 81 == 64", [YES; 3]),
+            ("{ip.ttl & 15} + 80 == 80", [YES; 3]),
+            ("tcp.flags & tcp.flags == 0x18", [YES; 3]),
+            ("ip.src & ip.dst == 10.0.0.0", [YES; 3]),
+            ("eth.src & eth.dst", [YES; 3]),
+            ("-ip.ttl == -64", [YES; 3]),
+            ("-ip.ttl < 0", [YES; 3]),
+            ("--ip.ttl == 64", [None, YES, YES]),
+            ("-{ip.ttl + 1} == -65", [None, YES, YES]),
+            ("+ip.ttl == 64", [YES; 3]),
+            ("{ip.ttl} == {64}", [YES; 3]),
+            ("{{ip.ttl}} == 64", [YES; 3]),
+            ("ip.ttl == 60 + 4", [YES; 3]),
+        ],
+    );
+}
+
+#[test]
+fn calculations_without_a_result_or_a_field() {
+    by_release(
+        HTTP,
+        &[
+            ("ip.ttl == -1", [NO, YES, NO]),
+            ("ip.ttl != -1", [YES; 3]),
+            ("all ip.ttl >= -1", [YES; 3]),
+            ("-ip.ttl < tcp.srcport", [YES; 3]),
+            ("ip.ttl - 64", [NO; 3]),
+            ("ip.ttl - 63", [YES; 3]),
+            ("-ip.ttl", [YES; 3]),
+            ("{ip.ttl}", [YES; 3]),
+            ("{http.host}", [YES; 3]),
+            ("ip.ttl / 0 == 1", [NO; 3]),
+            ("ip.ttl % 0 == 1", [NO; 3]),
+            ("ip.ttl - 64 / 0 != 1", [YES, YES, None]),
+            ("udp.srcport + 1 != 5", [NO; 3]),
+            ("udp.srcport + ip.ttl != 5", [NO; 3]),
+            ("ip.ttl + udp.srcport != 5", [NO; 3]),
+        ],
+    );
+}
+
+/// Only from 4.6 on does tshark compare an unsigned field with a negative number.
+#[test]
+fn negative_numbers_and_unsigned_fields() {
+    for (expr, want) in [
+        ("ip.ttl > -1", [NO, YES, NO, YES, YES]),
+        ("ip.ttl in {-1 .. 100}", [NO, YES, NO, YES, YES]),
+        ("ip.ttl in {-ip.ttl .. 100}", [NO, YES, NO, YES, YES]),
+    ] {
+        for (compat, want) in RELEASES.iter().zip(want) {
+            assert_eq!(
+                answer(*compat, expr, &[], HTTP),
+                want,
+                "{expr} on {compat:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn calculations_with_times() {
+    by_release(
+        &[
+            ("frame.time_epoch", "100.000000000"),
+            ("tcp.time_relative", "0.000000000"),
+        ],
+        &[
+            ("tcp.time_relative + 1.5 == 1.5", [YES; 3]),
+            ("tcp.time_relative - 1.5 == -1.5", [YES; 3]),
+            ("-tcp.time_relative == 0", [YES; 3]),
+            ("tcp.time_relative + tcp.time_relative", [NO; 3]),
+            ("frame.time_epoch - 100 == 0", [YES; 3]),
+            (
+                "frame.time_epoch - tcp.time_relative == 100",
+                [YES, None, YES],
+            ),
+            (
+                "frame.time_epoch - 100 > tcp.time_relative",
+                [NO, None, None],
+            ),
+            ("frame.time_epoch > tcp.time_relative", [YES, None, None]),
+        ],
+    );
+}
+
+#[test]
+fn literals_in_calculations() {
+    by_release(
+        HTTP,
+        &[
+            ("80 + 1 == tcp.dstport + 1", [None, None, YES]),
+            ("1 + tcp.dstport == 81", [None, None, YES]),
+            ("tcp.dstport + 1 == 1 + tcp.dstport", [YES; 3]),
+            ("tcp.dstport == 16 + ip.ttl", [YES; 3]),
+            ("tcp.srcport == 1000 + 0 * ip.ttl", [YES; 3]),
+            ("{80} == tcp.dstport", [None, YES, YES]),
+            ("-1 < tcp.dstport", [None, None, YES]),
+            ("50 + 30 == tcp.dstport", [None, None, YES]),
+            ("1 < ip.ttl + 1 < 100", [None, YES, YES]),
+            ("ip.ttl < 60 + 5 < 100", [None; 3]),
+        ],
+    );
+    by_release(
+        &[("frame.time_epoch", "100.000000000")],
+        &[("100 == frame.time_epoch", [None, YES, YES])],
+    );
+}
+
+#[test]
+fn calculations_in_sets_and_functions() {
+    by_release(
+        HTTP,
+        &[
+            ("ip.ttl in {60 + 4}", [None, YES, YES]),
+            ("ip.ttl in {tcp.dstport - 16 .. 100}", [None, YES, YES]),
+            ("ip.ttl in {{64}}", [None, YES, YES]),
+            ("ip.ttl in {+64, 5}", [YES; 3]),
+            ("len({ip.src}) == 4", [YES; 3]),
+            ("count({ip.src}) == 1", [YES; 3]),
+            ("len(+http.request.uri) == 6", [YES; 3]),
+            ("count(ip.src + 1) == 1", [None; 3]),
+            ("upper({http.request.uri}) == \"/A/WWW\"", [YES; 3]),
+            ("len(ip.src & ip.dst) == 4", [None, None, YES]),
+            ("len(ip.src) + 1 == 5", [YES; 3]),
+            ("{ip.src} == 10.0.0.1", [YES; 3]),
+            ("tcp.dstport == 'a' - 17", [None, None, YES]),
+            ("tcp.dstport == \"80\" + 1", [None; 3]),
+            ("tcp.dstport + 'a' == 177", [None, None, YES]),
+        ],
+    );
+}
+
+#[test]
+fn refused_calculations() {
+    by_release(
+        HTTP,
+        &[
+            ("ip.ttl + 256 == 1", [None; 3]),
+            ("ip.ttl + 1 == 300", [None; 3]),
+            ("ip.ttl & 1 == 300", [None; 3]),
+            ("ip.ttl + abc == 1", [None; 3]),
+            ("ip.ttl == 1 / 0", [NO, NO, None]),
+            ("ip.src + 1 == 10.0.0.2", [None; 3]),
+            ("-ip.src == 1", [None; 3]),
+            ("http.host + \"a\" == \"a\"", [None; 3]),
+            ("tcp.flags.syn + 1 == 2", [None; 3]),
+            ("ip.ttl + 0.5 == 1", [None; 3]),
+            ("ip.ttl + tcp.time_relative == 1", [None; 3]),
+            ("tcp.time_relative % 2 == 0", [None; 3]),
+            ("tcp.time_relative & 2 == 0", [None; 3]),
+            ("ip.src & eth.src", [None; 3]),
+            ("ip.ttl - == 1", [None; 3]),
+            ("ip.ttl + 1}", [None; 3]),
+            ("{ip.ttl + 1", [None; 3]),
+            ("{} == 1", [None; 3]),
+            ("(ip.ttl + 1) == 65", [None; 3]),
+            ("{ip.ttl == 64}", [None; 3]),
+            ("{ip.ttl} in {64}", [None; 3]),
+            ("{http.host} contains \"a\"", [None; 3]),
+            ("ip.ttl + 1 in {65}", [None; 3]),
+            ("ip.ttl & 64 in {64}", [None; 3]),
+            ("http.host contains {\"a\"}", [None; 3]),
+            ("1 + 1 == 2", [None; 3]),
+            ("1 + 1", [None; 3]),
+            ("{64}", [None; 3]),
+            ("-64", [None; 3]),
+            ("eth.src[0] + 1 == 03", [None; 3]),
+            ("ip.ttl-1 == 63", [None; 3]),
+        ],
+    );
+}
+
+/// All pairs of the values are calculated: with too many of them there is no result.
+#[test]
+fn calculations_with_many_values_are_bounded() {
+    let ports = |n: usize| {
+        let mut f = Fields::default();
+        f.0 = vec![("tcp.srcport", "1".to_owned()); n];
+        f
+    };
+    let sum = "tcp.srcport + tcp.srcport == 2";
+    assert!(passes(sum, 1, &ports(500)));
+    assert!(!passes(sum, 1, &ports(5_000)));
+    let doubled = format!("tcp.srcport{} == 1", " + tcp.srcport".repeat(150));
+    assert!(!passes(&doubled, 1, &ports(2)));
 }

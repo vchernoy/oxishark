@@ -13,6 +13,7 @@
 //!   `docs/tshark-behaviour.md`, "Display filters".
 
 use crate::ast::{CmpOp, Expr, Operand, Quant, SetItem, Test, Unit};
+use crate::calc::{self, Limits};
 use crate::regex::Regex;
 use crate::registry::protocol_present;
 use crate::slice::SliceRange;
@@ -34,6 +35,10 @@ pub struct Frame<'a> {
     pub compat: Compat,
 }
 
+/// The most values that a calculation gives for one frame (512 values of a field with 512 of
+/// another); with more it has none.
+const MAX_PAIRS: usize = 1 << 18;
+
 /// Every value of an operand.
 pub(crate) fn operand_values(op: &Operand, fr: &Frame<'_>) -> Vec<Value> {
     let each = |a: &Operand, f: &dyn Fn(Value) -> Option<Value>| {
@@ -43,7 +48,24 @@ pub(crate) fn operand_values(op: &Operand, fr: &Frame<'_>) -> Vec<Value> {
         Operand::Field(d) => d.values(fr.number, fr.fields),
         Operand::Frame => vec![Value::Bytes(fr.data.to_vec())],
         Operand::Const(v) => vec![v.clone()],
-        Operand::And(a, mask) => each(a, &|v| and(&v, mask)),
+        Operand::Calc(op, a, b, ty) => {
+            let limits = Limits::new(fr.compat, *ty);
+            if let Operand::Const(y) = &**b {
+                return each(a, &|x| calc::calculate(*op, &x, y, limits));
+            }
+            let (l, r) = (operand_values(a, fr), operand_values(b, fr));
+            if l.len().saturating_mul(r.len()) > MAX_PAIRS {
+                return Vec::new();
+            }
+            let pairs = l.iter().flat_map(|x| r.iter().map(move |y| (x, y)));
+            pairs
+                .filter_map(|(x, y)| calc::calculate(*op, x, y, limits))
+                .collect()
+        }
+        Operand::Neg(a) => {
+            let limits = Limits::new(fr.compat, a.ty());
+            each(a, &|v| calc::negate(&v, limits))
+        }
         // (without a copy of the whole frame)
         Operand::Slice(a, ranges, _) if matches!(**a, Operand::Frame) => {
             vec![Value::Bytes(pick(fr.data, ranges))]
@@ -71,19 +93,6 @@ fn text(v: &Value) -> Option<&[u8]> {
     match v {
         Value::Str(s) => Some(s),
         _ => None,
-    }
-}
-
-/// `x & y`; byte strings of different lengths give the shorter one.
-fn and(x: &Value, y: &Value) -> Option<Value> {
-    match (x, y) {
-        (Value::Uint(a), Value::Uint(b)) => Some(Value::Uint(a & b)),
-        (Value::V4(a, _), Value::V4(b, _)) => Some(Value::V4(a & b, u32::MAX)),
-        (Value::V6(a, _), Value::V6(b, _)) => Some(Value::V6(a & b, u128::MAX)),
-        _ => {
-            let (a, b) = (x.bytes()?, y.bytes()?);
-            Some(Value::Bytes(a.iter().zip(&b).map(|(p, q)| p & q).collect()))
-        }
     }
 }
 
@@ -129,25 +138,48 @@ fn order(a: &Value, b: &Value, longer_first: bool) -> Option<Ordering> {
     values_cmp(a, b).map(|o| by_length.then(o))
 }
 
-/// The values of an operand for a test. `None` if a field it reads is not there, which makes every
-/// test false. From tshark 4.2 on `upper(field)` and `lower(field)`, and what is computed from them,
-/// are an empty list instead: a test of all values holds for it, one of any value does not.
-fn present<'a>(op: &'a Operand, fr: &Frame<'_>) -> Option<Cow<'a, [Value]>> {
-    fn needs_field(op: &Operand) -> bool {
-        match op {
-            Operand::Upper(a) | Operand::Lower(a) => {
-                !matches!(**a, Operand::Field(_)) && needs_field(a)
-            }
-            Operand::And(a, _) | Operand::Slice(a, ..) | Operand::Len(a, _) => needs_field(a),
-            Operand::Field(_) | Operand::Frame | Operand::Count(_) | Operand::Const(_) => true,
+/// Whether a field that the operand needs is not there. From tshark 4.2 on `upper(field)` and
+/// `lower(field)`, and what is computed from them, do not need it.
+fn missing(op: &Operand, fr: &Frame<'_>) -> bool {
+    match op {
+        Operand::Calc(_, a, b, _) => missing(a, fr) || missing(b, fr),
+        Operand::Upper(a) | Operand::Lower(a) => {
+            (fr.compat == Compat::V40 || !matches!(**a, Operand::Field(_))) && missing(a, fr)
         }
+        Operand::Neg(a) | Operand::Slice(a, ..) | Operand::Len(a, _) => missing(a, fr),
+        Operand::Field(_) | Operand::Count(_) => operand_values(op, fr).is_empty(),
+        Operand::Frame | Operand::Const(_) => false,
     }
+}
+
+/// The values of an operand for a test. `None` if a field it needs is not there, which makes every
+/// test false. A calculation without a result (`ip.ttl / 0`) is an empty list instead: a test of
+/// all values holds for it, one of any value does not.
+fn present<'a>(op: &'a Operand, fr: &Frame<'_>) -> Option<Cow<'a, [Value]>> {
     if let Operand::Const(v) = op {
         return Some(Cow::Borrowed(std::slice::from_ref(v)));
     }
     let values = operand_values(op, fr);
-    let missing = values.is_empty() && (fr.compat == Compat::V40 || needs_field(op));
-    (!missing).then_some(Cow::Owned(values))
+    let known = !values.is_empty() || !missing(op, fr);
+    known.then_some(Cow::Owned(values))
+}
+
+/// How an unsigned number on the left compares with a negative one. Before 4.6 tshark cannot tell: on
+/// 4.2 every test of the two holds (`Some(true)`), on 4.0 and 4.4 none does. Neither does a signed
+/// number compare on 4.4 with one that is too large for it.
+fn mixed(a: &Value, b: &Value, compat: Compat) -> Option<bool> {
+    const HALF: u64 = 1 << 63;
+    let large = matches!(
+        (a, b),
+        (Value::Int(_) | Value::Int8(_), Value::Uint(HALF..))
+    );
+    let negative = matches!((a, b), (Value::Uint(_), Value::Int(..0) | Value::Int8(..0)));
+    match compat {
+        Compat::V42 if negative => Some(true),
+        Compat::V40 | Compat::V44 if negative => Some(false),
+        Compat::V44 if large => Some(false),
+        _ => None,
+    }
 }
 
 fn cmp(l: &Operand, op: CmpOp, r: &Operand, fr: &Frame<'_>) -> bool {
@@ -157,8 +189,11 @@ fn cmp(l: &Operand, op: CmpOp, r: &Operand, fr: &Frame<'_>) -> bool {
     let quant = if op.every() { Quant::All } else { Quant::Any };
     let longer = longer_first(l, fr);
     quantified(quant, &lv, |a| {
-        quantified(quant, &rv, |b| {
-            op.passes(|| values_eq(a, b), || order(a, b, longer))
+        quantified(quant, &rv, |b| match mixed(a, b, fr.compat) {
+            Some(true) => true,
+            // (a test of every value asks whether the opposite holds for none)
+            Some(false) => op.every(),
+            None => op.passes(|| values_eq(a, b), || order(a, b, longer)),
         })
     })
 }
@@ -198,16 +233,22 @@ fn matches(v: &Value, re: &Regex) -> bool {
     }
 }
 
-fn in_set(v: &Value, items: &[SetItem], longer: bool, fr: &Frame<'_>) -> bool {
+fn in_set(v: &Value, items: &[SetItem], (q, longer): (Quant, bool), fr: &Frame<'_>) -> bool {
+    // (up to 4.0 a set is a comparison with each item, and these hold for every value)
+    let mixed = |b: &Value| {
+        mixed(v, b, fr.compat).map(|m| m || fr.compat == Compat::V40 && q == Quant::All)
+    };
     let any = |op: &Operand, f: &dyn Fn(&Value) -> bool| match op {
         Operand::Const(x) => f(x),
         _ => operand_values(op, fr).iter().any(f),
     };
     items.iter().any(|it| match it {
-        SetItem::One(x) => any(x, &|x| values_eq(v, x)),
+        SetItem::One(x) => any(x, &|x| mixed(x).unwrap_or_else(|| values_eq(v, x))),
         SetItem::Range(lo, hi) => {
             let reaches = |bound: &Operand, wrong: Ordering| {
-                any(bound, &|b| order(v, b, longer).is_some_and(|o| o != wrong))
+                any(bound, &|b| {
+                    mixed(b).unwrap_or_else(|| order(v, b, longer).is_some_and(|o| o != wrong))
+                })
             };
             reaches(lo, Ordering::Less) && reaches(hi, Ordering::Greater)
         }
@@ -218,6 +259,9 @@ fn in_set(v: &Value, items: &[SetItem], longer: bool, fr: &Frame<'_>) -> bool {
 fn non_zero(op: &Operand, v: &Value) -> bool {
     match v {
         Value::Uint(x) => *x != 0,
+        Value::Int(x) => *x != 0,
+        Value::Int8(x) => *x != 0,
+        Value::Time(x) => *x != 0,
         Value::Str(s) => !s.is_empty(),
         _ => v.bytes().is_some_and(|b| match op {
             Operand::Slice(..) => !b.is_empty(),
@@ -246,8 +290,9 @@ pub(crate) fn test(t: &Test, fr: &Frame<'_>) -> bool {
         }
         Test::In(a, items, q) => {
             let longer = longer_first(a, fr);
-            present(a, fr)
-                .is_some_and(|values| quantified(*q, &values, |v| in_set(v, items, longer, fr)))
+            present(a, fr).is_some_and(|values| {
+                quantified(*q, &values, |v| in_set(v, items, (*q, longer), fr))
+            })
         }
     }
 }

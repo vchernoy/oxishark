@@ -9,7 +9,7 @@
 //! - turns the common shapes of leaf into specialized ones: a field against a literal compares
 //!   borrowed values and stops at the first value that decides; a set of integers is searched in
 //!   sorted order;
-//! - leaves what is computed (slices, functions, `all`) to the reference evaluator.
+//! - leaves what is computed (slices, functions, arithmetic, `all`) to the reference evaluator.
 //!
 //! All other tests never build a `Vec<Value>` and never copy text. The reference evaluator
 //! ([`crate::eval`]) stays the definition of correct: `tests/differential.rs` and the fuzz target
@@ -19,7 +19,7 @@
 //! `match`) and [`crate::closures::Closure`] (a tree of boxed closures). `docs/benchmarks.md`
 //! says which one is faster and so which one [`crate::Filter::matches`] uses.
 
-use crate::ast::{CmpOp, Expr, Operand, Quant, SetItem, Test};
+use crate::ast::{Calc, CmpOp, Expr, Operand, Quant, SetItem, Test};
 use crate::regex::Regex;
 use crate::registry::{FieldDef, protocol_present};
 use crate::value::{FieldType, Val, Value, val_cmp, val_eq};
@@ -206,12 +206,14 @@ impl Leaf {
                 _ => Leaf::Other(Box::new(t.clone())),
             },
             Test::Cmp(lhs, op, rhs) => match (masked(lhs), rhs) {
-                (Some((def, mask)), Operand::Const(v)) => Leaf::CmpConst {
-                    def,
-                    mask,
-                    op: *op,
-                    rhs: v.clone(),
-                },
+                (Some((def, mask)), Operand::Const(v)) if v.borrowed().is_some() => {
+                    Leaf::CmpConst {
+                        def,
+                        mask,
+                        op: *op,
+                        rhs: v.clone(),
+                    }
+                }
                 (Some((left, None)), Operand::Field(right)) => Leaf::CmpFields(left, *op, right),
                 _ => Leaf::Other(Box::new(t.clone())),
             },
@@ -275,8 +277,8 @@ impl Leaf {
 fn masked(a: &Operand) -> Option<(&'static FieldDef, Option<u64>)> {
     match a {
         Operand::Field(d) => Some((d, None)),
-        Operand::And(a, m) => match (&**a, m) {
-            (Operand::Field(d), Value::Uint(m)) => Some((d, Some(*m))),
+        Operand::Calc(Calc::And, a, m, _) => match (&**a, &**m) {
+            (Operand::Field(d), Operand::Const(Value::Uint(m))) => Some((d, Some(*m))),
             _ => None,
         },
         _ => None,
@@ -284,10 +286,11 @@ fn masked(a: &Operand) -> Option<(&'static FieldDef, Option<u64>)> {
 }
 
 fn is_literal(item: &SetItem) -> bool {
-    matches!(
-        item,
-        SetItem::One(Operand::Const(_)) | SetItem::Range(Operand::Const(_), Operand::Const(_))
-    )
+    let known = |a: &Operand| matches!(a, Operand::Const(v) if v.borrowed().is_some());
+    match item {
+        SetItem::One(x) => known(x),
+        SetItem::Range(lo, hi) => known(lo) && known(hi),
+    }
 }
 
 /// The items as integers, if the field only yields integers and every item is one.
@@ -343,7 +346,9 @@ pub(crate) fn cmp_const(
     rhs: &Value,
     cx: &Ctx<'_>,
 ) -> bool {
-    let r = Val::from(rhs);
+    let Some(r) = rhs.borrowed() else {
+        return false;
+    };
     // Feeds each (masked) value of the field to `g`; `g` returns true to stop.
     let each = |g: &mut dyn FnMut(Val<'_>) -> bool| {
         def.any_value(cx.number, cx.fields, &mut |v| match mask {
@@ -447,10 +452,11 @@ pub(crate) fn in_uint(d: &FieldDef, set: &UintSet, cx: &Ctx<'_>) -> bool {
 pub(crate) fn in_items(d: &FieldDef, items: &[SetItem], cx: &Ctx<'_>) -> bool {
     d.any_value(cx.number, cx.fields, &mut |v| {
         items.iter().any(|it| match it {
-            SetItem::One(Operand::Const(x)) => val_eq(&v, &Val::from(x)),
+            SetItem::One(Operand::Const(x)) => x.borrowed().is_some_and(|x| val_eq(&v, &x)),
             SetItem::Range(Operand::Const(lo), Operand::Const(hi)) => {
-                val_cmp(&v, &Val::from(lo)).is_some_and(|o| o != Ordering::Less)
-                    && val_cmp(&v, &Val::from(hi)).is_some_and(|o| o != Ordering::Greater)
+                let order = |bound: &Value| val_cmp(&v, &bound.borrowed()?);
+                order(lo).is_some_and(|o| o != Ordering::Less)
+                    && order(hi).is_some_and(|o| o != Ordering::Greater)
             }
             // (`Leaf::lower` leaves these to the reference)
             _ => false,

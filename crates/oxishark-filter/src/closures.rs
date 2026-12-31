@@ -4,7 +4,7 @@
 
 use crate::ast::CmpOp;
 use crate::compiled::{self as c, Ctx, Leaf, Node};
-use crate::value::{Val, val_eq};
+use crate::value::val_eq;
 use oxishark_core::{Compat, Frame};
 
 type Fun = Box<dyn Fn(&Ctx<'_>) -> bool + Send + Sync>;
@@ -78,8 +78,8 @@ fn leaf(l: &Leaf) -> Fun {
             op: CmpOp::AnyEq,
             rhs,
         } => Box::new(move |cx| {
-            let r = Val::from(&rhs);
-            def.any_value(cx.number, cx.fields, &mut |v| val_eq(&v, &r))
+            let same = |r| def.any_value(cx.number, cx.fields, &mut |v| val_eq(&v, &r));
+            rhs.borrowed().is_some_and(same)
         }),
         Leaf::CmpConst { def, mask, op, rhs } => {
             Box::new(move |cx| c::cmp_const(def, mask, op, &rhs, cx))

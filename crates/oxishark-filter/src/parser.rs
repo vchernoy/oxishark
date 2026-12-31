@@ -7,14 +7,19 @@
 //! `field [not] in {a, b, lo..hi}`; `any` or `all` can stand in front of a test.
 //!
 //! An operand is a field or `len(..)`, `count(..)`, `upper(..)`, `lower(..)`, followed by any
-//! number of slices `[0:3]`, and `& mask`. Literals take the type of the operand they are
-//! compared with; what a word means differs between tshark releases (`literal_as`).
+//! number of slices `[0:3]`. In a comparison and in a set it can be a calculation: `&`, then `+` and
+//! `-`, then `*`, `/` and `%`, then a sign, with braces around a part (`{ip.ttl + 1} * 2`).
+//! Literals take the type of the operand they are compared with; what a word means differs
+//! between tshark releases (`literal_as`).
 //!
-//! Wireshark syntax that is valid but not implemented here (arithmetic, the bytes and the
-//! occurrence of a protocol, negative numbers on unsigned fields, date strings) fails with
-//! [`ErrorKind::Unsupported`], never silently.
+//! Wireshark syntax that is valid but not implemented here (the bytes and the occurrence of a
+//! protocol, products of times, date strings) fails with [`ErrorKind::Unsupported`], never
+//! silently.
 
-use crate::ast::{CmpOp, Expr, Operand, Quant, SetItem, Test, Unit};
+mod terms;
+
+use self::terms::{Kind, Term};
+use crate::ast::{Calc, CmpOp, Expr, Operand, Quant, SetItem, Test, Unit};
 use crate::error::{ErrorKind, FilterError};
 use crate::regex::Regex;
 use crate::registry::{CaptureFields, FieldDef, PROTOCOLS, lookup_as};
@@ -42,6 +47,12 @@ enum Tok {
     XorXor,
     Not,
     Amp,
+    Plus,
+    /// `-` in front of a word; inside of it, it is a part of the word (`02-00-..`).
+    Minus,
+    Star,
+    Slash,
+    Percent,
     Tilde,
     /// `..` between the ends of a range in a set.
     DotDot,
@@ -217,9 +228,11 @@ fn lex(src: &str) -> Result<Vec<(Tok, usize)>, FilterError> {
             ('^', Some('^'), _) => (Tok::XorXor, 2),
             ('~', ..) => (Tok::Tilde, 1),
             ('.', Some('.'), _) => (Tok::DotDot, 2),
-            ('+' | '*' | '%', ..) => {
-                return err(ErrorKind::Unsupported, pos, ARITHMETIC);
-            }
+            ('+', ..) => (Tok::Plus, 1),
+            ('-', ..) => (Tok::Minus, 1),
+            ('*', ..) => (Tok::Star, 1),
+            ('/', ..) => (Tok::Slash, 1),
+            ('%', ..) => (Tok::Percent, 1),
             ('#' | '@', ..) => {
                 return err(
                     ErrorKind::Unsupported,
@@ -277,6 +290,22 @@ fn lex(src: &str) -> Result<Vec<(Tok, usize)>, FilterError> {
 /// Whether `a` is a field without a value (or with one that is not read yet).
 fn no_value(a: &Operand) -> bool {
     matches!(a, Operand::Field(d) if d.has_no_value())
+}
+
+/// Whether one side of a comparison can start with the token, other than with a field.
+fn starts_side(t: &Tok) -> bool {
+    matches!(
+        t,
+        Tok::Word(_) | Tok::Str(_) | Tok::Char(_) | Tok::LBrace | Tok::Plus | Tok::Minus
+    )
+}
+
+fn only_fields<T>(function: &str, pos: usize) -> Result<T, FilterError> {
+    err(
+        ErrorKind::Type,
+        pos,
+        format!("Only fields can be used as parameter for {function}()"),
+    )
 }
 
 fn looks_like_name(word: &str) -> bool {
@@ -431,9 +460,8 @@ impl Parser {
                 }
             }
             Some(Tok::Word(w)) => {
-                if let ("any" | "all", Some((Tok::Word(_) | Tok::Str(_) | Tok::Char(_), _))) =
-                    (w.as_str(), self.toks.get(self.i + 1))
-                {
+                let next = self.toks.get(self.i + 1).map(|(t, _)| t);
+                if matches!(w.as_str(), "any" | "all") && next.is_some_and(starts_side) {
                     return self.quantified(w == "all");
                 }
                 if self.starts_operand() {
@@ -458,68 +486,11 @@ impl Parser {
                     self.i += 1;
                     return Ok(Expr::Proto(crate::registry::PKCS_1));
                 }
-                self.literal_first()
+                self.test()
             }
-            Some(Tok::Str(_) | Tok::Char(_)) => self.literal_first(),
-            Some(Tok::LBrace) => err(ErrorKind::Unsupported, pos, ARITHMETIC),
+            Some(t) if starts_side(&t) => self.test(),
             _ => self.unexpected(),
         }
-    }
-
-    /// `80 == tcp.port`: a literal on the left (from tshark 4.2 on), or a word that is nothing.
-    fn literal_first(&mut self) -> Result<Expr, FilterError> {
-        let (at, pos) = (self.i, self.pos());
-        let word = match self.peek() {
-            Some(Tok::Word(w)) => Some(w.clone()),
-            _ => None,
-        };
-        // Up to 4.2 every word can be a literal here, later one that no name looks like.
-        let named = |w: &String| looks_like_name(w);
-        let unknown = |w: &str| unknown_name(w, pos);
-        self.i += 1;
-        if matches!(self.peek(), Some(Tok::Amp)) {
-            return err(
-                ErrorKind::Unsupported,
-                self.pos(),
-                "a constant on the left side of & is not supported yet",
-            );
-        }
-        let op = self.cmp_op();
-        self.i += usize::from(op.is_some());
-        let (Some(op), true) = (op, self.starts_operand()) else {
-            return match &word {
-                Some(w) if named(w) && !w.starts_with('-') => unknown(w),
-                _ => err(ErrorKind::Syntax, pos, "Constant expression is invalid."),
-            };
-        };
-        match &word {
-            _ if self.compat == Compat::V40 => {
-                return err(
-                    ErrorKind::Syntax,
-                    pos,
-                    "Left side of a comparison must be a field or function.",
-                );
-            }
-            Some(w) if self.compat != Compat::V42 && named(w) => return unknown(w),
-            _ => {}
-        }
-        let (lhs, rhs) = self.literal_and_operand(at)?;
-        self.chain(Expr::Test(Test::Cmp(lhs, op, rhs.clone())), rhs)
-    }
-
-    /// The literal at token `at` and the operand at the next one, whose type it takes.
-    fn literal_and_operand(&mut self, at: usize) -> Result<(Operand, Operand), FilterError> {
-        let pos = self.pos();
-        let rhs = self.operand()?;
-        if let Operand::Field(def) = rhs {
-            if def.has_no_value() {
-                return self.valueless(def, "this", pos);
-            }
-        }
-        let end = std::mem::replace(&mut self.i, at);
-        let lhs = Operand::Const(self.literal_for(&rhs)?);
-        self.i = end;
-        Ok((lhs, rhs))
     }
 
     /// `any <test>` and `all <test>`. `any` is the default meaning of `==`, `>` and the like, and
@@ -528,11 +499,7 @@ impl Parser {
     fn quantified(&mut self, all: bool) -> Result<Expr, FilterError> {
         self.i += 1;
         self.quant = Some(if all { Quant::All } else { Quant::Any });
-        let r = if self.starts_operand() {
-            self.test()
-        } else {
-            self.literal_first()
-        };
+        let r = self.test();
         self.quant = None;
         match r? {
             Expr::Test(Test::Present(_) | Test::NonZero(_)) | Expr::Proto(_) => err(
@@ -604,84 +571,7 @@ impl Parser {
                 && matches!(self.toks.get(self.i + 1), Some((Tok::LParen, _)))
     }
 
-    /// One more slice, function or `&`: the evaluator walks them recursively.
-    fn deeper(&mut self) -> Result<(), FilterError> {
-        self.nested += 1;
-        if self.nested > MAX_DEPTH {
-            return err(
-                ErrorKind::Syntax,
-                self.pos(),
-                "expression nested too deeply",
-            );
-        }
-        Ok(())
-    }
-
-    /// A field or function call with its slices and masks.
-    fn operand(&mut self) -> Result<Operand, FilterError> {
-        self.nested = 0;
-        self.masked()
-    }
-
-    fn masked(&mut self) -> Result<Operand, FilterError> {
-        let pos = self.pos();
-        let mut a = self.sliced()?;
-        while matches!(self.peek(), Some(Tok::Amp)) {
-            self.i += 1;
-            self.deeper()?;
-            let ty = a.ty();
-            if !matches!(
-                ty,
-                FieldType::Uint(_)
-                    | FieldType::Ipv4
-                    | FieldType::Ipv6
-                    | FieldType::Mac
-                    | FieldType::Bytes
-            ) || no_value(&a)
-                || matches!(a, Operand::Frame)
-            {
-                return err(
-                    ErrorKind::Type,
-                    pos,
-                    format!("{} cannot participate in a bitwise AND", name(&a)),
-                );
-            }
-            if self.starts_operand() {
-                return err(
-                    ErrorKind::Unsupported,
-                    self.pos(),
-                    "a field on the right side of & is not supported yet",
-                );
-            }
-            // (the field's own width limits the mask, not what the result is compared with)
-            let ty = match &a {
-                Operand::And(b, _) => b.ty(),
-                _ => ty,
-            };
-            a = Operand::And(Box::new(a), self.mask(ty)?);
-        }
-        Ok(a)
-    }
-
-    /// The literal on the right of `&`. Up to 4.2 it is a bare word, from 4.4 on it can be in quotes
-    /// and a word is a name unless it cannot be one.
-    fn mask(&mut self, ty: FieldType) -> Result<Value, FilterError> {
-        match self.peek() {
-            Some(Tok::Str(_) | Tok::Char(_)) if self.compat.is_40_or_42() => {
-                return err(
-                    ErrorKind::Type,
-                    self.pos(),
-                    "a text cannot participate in a bitwise AND",
-                );
-            }
-            Some(Tok::Word(w)) if !self.compat.is_40_or_42() && !is_plain_literal(w) => {
-                return unknown_name(w, self.pos());
-            }
-            _ => {}
-        }
-        self.literal_operand(ty)
-    }
-
+    /// A field or a function call with its slices.
     fn sliced(&mut self) -> Result<Operand, FilterError> {
         let pos = self.pos();
         let mut a = match self.field() {
@@ -768,8 +658,9 @@ impl Parser {
         }
         // Up to 4.2 a function takes a field alone, `count` does in every release.
         let nested = f != "count" && !self.compat.is_40_or_42();
-        let arg = if nested && self.starts_operand() {
-            self.masked()?
+        let grouped = matches!(self.peek(), Some(Tok::LBrace | Tok::Plus));
+        let arg = if grouped || nested && self.starts_operand() {
+            self.argument(&f, nested)?
         } else if let Some(def) = self.field() {
             self.i += 1;
             Operand::Field(def)
@@ -793,11 +684,15 @@ impl Parser {
                     self.pos(),
                     format!("Function {f} can only accept 1 arguments."),
                 ),
-                Some(Tok::Slice(_) | Tok::Amp) => err(
-                    ErrorKind::Type,
-                    apos,
-                    format!("Only fields can be used as parameter for {f}()"),
-                ),
+                Some(
+                    Tok::Slice(_)
+                    | Tok::Amp
+                    | Tok::Plus
+                    | Tok::Minus
+                    | Tok::Star
+                    | Tok::Slash
+                    | Tok::Percent,
+                ) => only_fields(&f, apos),
                 _ => self.unexpected(),
             };
         }
@@ -828,17 +723,19 @@ impl Parser {
     /// A field or something computed, on its own or in a test.
     fn test(&mut self) -> Result<Expr, FilterError> {
         let pos = self.pos();
-        let lhs = self.operand()?;
-        if let Operand::Field(def) = lhs {
+        let side = self.side()?;
+        if let Kind::Value(Operand::Field(def)) = &side.bare().kind {
             if def.has_no_value() {
                 self.no_comparison(def, pos)?;
             }
         }
         if let Some(op) = self.cmp_op() {
-            self.i += 1;
-            let rhs = self.right(&lhs)?;
-            return self.chain(Expr::Test(Test::Cmp(lhs, op, rhs.clone())), rhs);
+            return self.comparisons(side, op);
         }
+        let Kind::Value(lhs) = side.kind else {
+            let a = self.resolve(&side, None)?;
+            return self.alone(a, pos);
+        };
         let op_pos = self.pos();
         let next = self.toks.get(self.i + 1).map(|(t, _)| t);
         let in_next = matches!(next, Some(Tok::Word(w)) if w == "in");
@@ -889,58 +786,103 @@ impl Parser {
         }
     }
 
-    /// `a < b < c` is `a < b and b < c`.
-    fn chain(&mut self, first: Expr, middle: Operand) -> Result<Expr, FilterError> {
-        let (mut e, mut lhs) = (first, middle);
-        while let Some(op) = self.cmp_op() {
-            // (a literal is one token, the one before the operator)
-            let literal = matches!(lhs, Operand::Const(_)).then(|| self.i.saturating_sub(1));
+    /// The comparisons that start with `lhs <op>`: `a < b < c` is `a < b and b < c`.
+    fn comparisons(&mut self, lhs: Term, op: CmpOp) -> Result<Expr, FilterError> {
+        let mut middle = lhs;
+        let mut found = None;
+        let mut next = Some(op);
+        while let Some(op) = next {
             self.i += 1;
-            self.count_op()?;
-            let rhs = match literal {
-                None => self.right(&lhs)?,
-                Some(at) if self.starts_operand() && self.compat != Compat::V40 => {
-                    let rhs;
-                    (lhs, rhs) = self.literal_and_operand(at)?;
-                    rhs
+            let rhs = self.side()?;
+            let test = self.comparison(&middle, op, &rhs)?;
+            found = Some(match found {
+                None => test,
+                Some(e) => {
+                    self.count_op()?;
+                    Expr::And(Box::new(e), Box::new(test))
                 }
-                Some(_) => {
-                    return err(
-                        ErrorKind::Syntax,
-                        self.pos(),
-                        "Constant expression is invalid.",
-                    );
-                }
-            };
-            let next = Expr::Test(Test::Cmp(lhs, op, rhs.clone()));
-            e = Expr::And(Box::new(e), Box::new(next));
-            lhs = rhs;
+            });
+            middle = rhs;
+            next = self.cmp_op();
         }
-        Ok(e)
+        found.map_or_else(|| self.unexpected(), Ok)
     }
 
-    /// The right side of a comparison with `lhs`: an operand, or a literal of its type.
-    fn right(&mut self, lhs: &Operand) -> Result<Operand, FilterError> {
-        if matches!(self.peek(), Some(Tok::LBrace)) {
-            return err(ErrorKind::Unsupported, self.pos(), ARITHMETIC);
+    fn comparison(&mut self, l: &Term, op: CmpOp, r: &Term) -> Result<Expr, FilterError> {
+        let (lhs, rhs) = if l.is_constant() {
+            self.constant_first(l, r)?;
+            let rhs = self.resolve(r, None)?;
+            if let Operand::Field(def) = rhs {
+                if def.has_no_value() {
+                    return self.valueless(def, "this", self.offset(r.at));
+                }
+            }
+            (self.resolve(l, Some(&rhs))?, rhs)
+        } else {
+            let lhs = self.resolve(l, None)?;
+            let rhs = self.resolve(r, Some(&lhs))?;
+            (lhs, rhs)
+        };
+        if !l.is_constant() && !r.is_constant() {
+            self.check_sides(&lhs, &rhs, self.offset(r.at))?;
         }
+        Ok(Expr::Test(Test::Cmp(lhs, op, rhs)))
+    }
+
+    /// Whether a comparison can start with the literals `l`: from tshark 4.2 on, before a field
+    /// (`80 == tcp.port`).
+    fn constant_first(&self, l: &Term, r: &Term) -> Result<(), FilterError> {
+        let pos = self.offset(l.at);
+        let word = match (&l.bare().kind, self.toks.get(l.bare().at)) {
+            (Kind::Literal, Some((Tok::Word(w), _))) => Some(w),
+            _ => None,
+        };
+        if r.is_constant() {
+            return self.constant(l);
+        }
+        match word {
+            _ if self.compat == Compat::V40 => err(
+                ErrorKind::Syntax,
+                pos,
+                "Left side of a comparison must be a field or function.",
+            ),
+            // Up to 4.2 every word can be a literal here, later one that no name looks like.
+            Some(w) if self.compat != Compat::V42 && looks_like_name(w) => unknown_name(w, pos),
+            _ if self.compat == Compat::V42 && !matches!(l.bare().kind, Kind::Literal) => err(
+                ErrorKind::Syntax,
+                pos,
+                "Constant expression is invalid on the left side.",
+            ),
+            _ => Ok(()),
+        }
+    }
+
+    /// What `lhs contains` looks for: a field, a function or a literal of its type.
+    fn right(&mut self, lhs: &Operand) -> Result<Operand, FilterError> {
         if !self.starts_operand() {
             return self.literal_for(lhs).map(Operand::Const);
         }
         let pos = self.pos();
-        let rhs = self.operand()?;
-        if !self.compatible(lhs, &rhs) || no_value(&rhs) {
-            return err(
-                ErrorKind::Type,
-                pos,
-                format!(
-                    "{} and {} are not of compatible types.",
-                    name(lhs),
-                    name(&rhs)
-                ),
-            );
-        }
+        self.nested = 0;
+        let rhs = self.sliced()?;
+        self.check_sides(lhs, &rhs, pos)?;
         Ok(rhs)
+    }
+
+    /// The error for operands that cannot be compared; the right one is at `pos`.
+    fn check_sides(&self, lhs: &Operand, rhs: &Operand, pos: usize) -> Result<(), FilterError> {
+        if self.compatible(lhs, rhs) && !no_value(lhs) && !no_value(rhs) {
+            return Ok(());
+        }
+        err(
+            ErrorKind::Type,
+            pos,
+            format!(
+                "{} and {} are not of compatible types.",
+                name(lhs),
+                name(rhs)
+            ),
+        )
     }
 
     /// Whether the operands can be compared. The bytes of the frame are not a byte string like those
@@ -951,6 +893,8 @@ impl Parser {
             (Operand::Frame, Operand::Frame) => true,
             (Operand::Frame, r) => self.compat == Compat::V40 && slice(r),
             (l, Operand::Frame) => slice(l),
+            // (4.0 has one type for both)
+            _ if self.compat != Compat::V40 && terms::date_and_duration(l, r) => false,
             _ => self.comparable(l.ty(), r.ty()),
         }
     }
@@ -1139,21 +1083,27 @@ impl Parser {
 
     /// A bound or a value of a set.
     fn element(&mut self, lhs: &Operand) -> Result<Operand, FilterError> {
-        let pos = self.pos();
-        let a = self.right(lhs)?;
-        match a {
-            Operand::Slice(..) => err(
+        let at = self.i;
+        let t = self.side()?;
+        if self.compat == Compat::V40 && !terms::is_plain(&t, &self.toks) {
+            return err(
                 ErrorKind::Syntax,
-                pos,
-                "A slice may not appear inside a set.",
-            ),
-            Operand::And(..) if self.compat == Compat::V40 => err(
-                ErrorKind::Syntax,
-                pos,
-                "\"&\" was unexpected in this context.",
-            ),
-            a => Ok(a),
+                self.offset(at),
+                "A calculation may not appear inside a set.",
+            );
         }
+        let a = self.resolve(&t, Some(lhs))?;
+        if matches!(a, Operand::Slice(..)) {
+            return err(
+                ErrorKind::Syntax,
+                self.offset(at),
+                "A slice may not appear inside a set.",
+            );
+        }
+        if !t.is_constant() {
+            self.check_sides(lhs, &a, self.offset(at))?;
+        }
+        Ok(a)
     }
 
     /// `lhs in { items }`, or `not in`.
@@ -1213,7 +1163,6 @@ impl Parser {
     }
 }
 
-const ARITHMETIC: &str = "arithmetic is not supported yet";
 const PROTOCOL_BYTES: &str = "the bytes of a protocol are not supported yet";
 
 /// Protocol names of tshark that read like bytes. `eth.src[0] == ff` compares with the bytes of
@@ -1235,7 +1184,18 @@ fn name(a: &Operand) -> String {
         Operand::Field(d) => d.name.to_owned(),
         Operand::Frame => "frame".to_owned(),
         Operand::Const(_) => "a constant".to_owned(),
-        Operand::And(a, _) => format!("{} & ..", name(a)),
+        Operand::Calc(op, a, b, _) => {
+            let sign = match op {
+                Calc::And => '&',
+                Calc::Add => '+',
+                Calc::Sub => '-',
+                Calc::Mul => '*',
+                Calc::Div => '/',
+                Calc::Rem => '%',
+            };
+            format!("{} {sign} {}", name(a), name(b))
+        }
+        Operand::Neg(a) => format!("-{}", name(a)),
         Operand::Slice(a, ..) => format!("{}[..]", name(a)),
         Operand::Len(a, _) => format!("len({})", name(a)),
         Operand::Count(d) => format!("count({})", d.name),
@@ -1264,6 +1224,11 @@ fn describe(t: &Tok) -> String {
         Tok::XorXor => "^^",
         Tok::Not => "!",
         Tok::Amp => "&",
+        Tok::Plus => "+",
+        Tok::Minus => "-",
+        Tok::Star => "*",
+        Tok::Slash => "/",
+        Tok::Percent => "%",
         Tok::Tilde => "~",
         Tok::DotDot => "..",
         Tok::Slice(_) => "[",
