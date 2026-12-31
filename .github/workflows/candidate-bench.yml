@@ -1,0 +1,149 @@
+name: Frozen package comparison
+on:
+  workflow_dispatch:
+    inputs:
+      release_run:
+        description: Successful Release dry-run ID (first attempt on main)
+        type: string
+        required: true
+      frozen:
+        description: Frozen main commit (40 lowercase hex digits)
+        type: string
+        required: true
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  compare:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, reference: '4.2.2' }
+          - { os: macos-15, reference: '4.6.10' }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 360
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Require this repository and exact main
+        env:
+          FROZEN: ${{ inputs.frozen }}
+        run: |
+          test "$GITHUB_REPOSITORY" = vchernoy/oxishark
+          test "$GITHUB_REF" = refs/heads/main
+          test "$GITHUB_SHA" = "$FROZEN"
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - run: python3 -m unittest discover -s tools/bench -p test_release_candidate.py
+      - name: Verify packages without executing them
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_RUN: ${{ inputs.release_run }}
+          FROZEN: ${{ inputs.frozen }}
+        run: |
+          mkdir evidence
+          python3 -I tools/bench/release_candidate.py fetch > evidence/provenance.json
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build matching source and verify reference
+        timeout-minutes: 40
+        id: prepare
+        env:
+          REFERENCE: ${{ matrix.reference }}
+        run: |
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            sudo apt-get update
+            sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends tshark time
+            dpkg-query -W tshark time > evidence/tools.txt
+          else
+            brew install --force-bottle wireshark
+            brew list --versions wireshark > evidence/tools.txt
+          fi
+          tshark --version >> evidence/tools.txt
+          actual=$(tshark --version | awk 'NR==1 {sub(/[.]$/, "", $3); print $3}')
+          test "$actual" = "$REFERENCE"
+          rustc -vV >> evidence/tools.txt
+          cargo build --release --locked -p oxishark
+          mkdir "$RUNNER_TEMP/clean-home"
+          env -i PATH="$PATH" HOME="$RUNNER_TEMP/clean-home" python3 -I tools/bench/release_candidate.py versions >> evidence/tools.txt
+      - name: Same synthetic input for both packages and source
+        timeout-minutes: 30
+        run: |
+          python3 tools/bench/gen_proto.py "$RUNNER_TEMP/gen100.pcap" 100 1
+          echo "ba825e29e3e6adf5c5cdc6290ed4d841301f77d4cadbb8fbc4476752709d6e0c  $RUNNER_TEMP/gen100.pcap" | shasum -a 256 -c -
+          python3 tools/bench/gen_proto.py "$RUNNER_TEMP/gen500.pcap" 500 1
+          status=0
+          for size in 100 500; do
+            frames=128799
+            if [[ "$size" == 500 ]]; then frames=647156; fi
+            input="$RUNNER_TEMP/gen$size.pcap"
+            shasum -a 256 "$input" > "$RUNNER_TEMP/input.sha256"
+            for package in candidate previous; do
+              report="evidence/$package-$size.md"
+              shasum -a 256 -c "$RUNNER_TEMP/input.sha256"
+              env -i PATH="$PATH" HOME="$RUNNER_TEMP/clean-home" python3 -u tools/bench/repro.py \
+                --captures "file:$input" --oxishark target/release/oxishark \
+                --released "./$package" --tshark "$(command -v tshark)" --no-trimmed \
+                --require-comparable --expected-frames "$frames" --repeats 5 --timeout 300 \
+                > "$report" || status=1
+              grep -Fxq 'Strict comparison status: complete' "$report" || status=1
+            done
+          done
+          exit "$status"
+      # Leave time for both packages and upload even if a package times out.
+      - name: Same-host default-profile gzip controls and 1/5 GB
+        if: ${{ !cancelled() && runner.os == 'Linux' && steps.prepare.outcome == 'success' }}
+        timeout-minutes: 255
+        run: |
+          status=0
+          reference="$(command -v tshark)"
+          ref_package="$(dpkg-query -W -f='${Version}' tshark)"
+          for package in candidate previous; do
+            out="$RUNNER_TEMP/gzip-$package"
+            source_sha="$GITHUB_SHA"
+            if [[ "$package" == previous ]]; then source_sha=666af150440389f616e7306f5f32f0f2864a364a; fi
+            rc=0
+            timeout -k 30s 125m env -i PATH="$PATH" HOME="$RUNNER_TEMP/clean-home" python3 tools/bench/large_gzip.py \
+              --oxishark "./$package" --binary-source "$source_sha" \
+              --tshark "$reference" --expected-tshark 4.2.2 --require-lost-state \
+              --reference-package "$ref_package" --sizes 1 5 --timeout 1800 \
+              --memory-mib 6144 --out "$out" || rc=$?
+            echo "$package exit=$rc" >> evidence/gzip-status.txt
+            if [[ "$rc" != 0 ]]; then status=1; fi
+          done
+          if [[ "$status" != 0 ]]; then exit 1; fi
+          python3 -I tools/bench/release_candidate.py gzip "$RUNNER_TEMP" "$reference" "$ref_package"
+      - name: Record outcome even on failure
+        if: always()
+        env:
+          RESULT: ${{ job.status }}
+        run: |
+          mkdir -p evidence
+          echo "$GITHUB_SHA $RESULT" > evidence/outcome.txt
+          for package in candidate previous; do
+            report="$RUNNER_TEMP/gzip-$package/report.json"
+            if [[ -f "$report" ]]; then cp "$report" "evidence/gzip-$package.json"; fi
+          done
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: candidate-reports-${{ matrix.os }}-${{ github.run_attempt }}
+          path: |
+            evidence/provenance.json
+            evidence/tools.txt
+            evidence/candidate-100.md
+            evidence/candidate-500.md
+            evidence/previous-100.md
+            evidence/previous-500.md
+            evidence/gzip-candidate.json
+            evidence/gzip-previous.json
+            evidence/gzip-status.txt
+            evidence/outcome.txt
+          if-no-files-found: error
