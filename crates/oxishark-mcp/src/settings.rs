@@ -84,6 +84,7 @@ pub(crate) struct Decoder {
     compat: Compat,
     udp_ports: Option<UdpPorts>,
     ssdp: Option<SsdpConversations>,
+    stats: bool,
 }
 
 impl Decoder {
@@ -95,7 +96,16 @@ impl Decoder {
             compat: settings.compat,
             udp_ports,
             ssdp: ssdp.then(SsdpConversations::default),
+            stats: ssdp,
         }
+    }
+
+    /// For `summary`: collects the dissection facts that `Hierarchy::add_frame` (`-z io,phs`) uses,
+    /// without turning on SSDP conversation tracking unless `-d <port>,ssdp` was given.
+    pub(crate) fn for_summary(settings: &Settings) -> Self {
+        let mut decoder = Self::new(settings);
+        decoder.stats = true;
+        decoder
     }
 
     /// The fields of the next frame.
@@ -108,8 +118,8 @@ impl Decoder {
         info: &RecordInfo<'_>,
     ) -> Result<Fields, String> {
         let ports = self.udp_ports.clone();
-        let (flows, ssdp) = (&mut self.flows, self.ssdp.is_some());
-        let mut fields = table::record_fields_with(frame, info, flows, self.compat, ports, ssdp);
+        let (flows, stats) = (&mut self.flows, self.stats);
+        let mut fields = table::record_fields_with(frame, info, flows, self.compat, ports, stats);
         if let Some(ssdp) = &mut self.ssdp {
             if !ssdp.observe(&mut fields, Limits::default().max_flows) {
                 return Err("too many SSDP conversations".into());

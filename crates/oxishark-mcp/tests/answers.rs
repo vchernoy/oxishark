@@ -724,3 +724,42 @@ fn resolved_mac_and_icmp_flags() {
     .expect("answer");
     assert_eq!(a["rows"], json!([[false, true]]), "{a}");
 }
+
+/// The `protocols` table of `summary` matches `-z io,phs` on quoted ICMP/`ICMPv6` payloads and
+/// truncated edge frames (#1315).
+#[test]
+fn summary_protocols_match_io_phs() {
+    let root = Root::new(&repository().join("corpus/synthetic")).expect("root");
+    let rows_of = |capture: &str| {
+        let a = ask(&root, "summary", &json!({"capture": capture})).expect("answer");
+        a["protocols"]["rows"].as_array().expect("rows").clone()
+    };
+
+    let icmp = rows_of("icmp_types.pcap");
+    assert!(icmp.contains(&json!(["eth/ip/icmp", 60, 5105])), "{icmp:?}");
+    assert!(
+        icmp.iter()
+            .all(|r| !r[0].as_str().unwrap_or("").starts_with("eth/ip/icmp/")),
+        "{icmp:?}"
+    );
+
+    let icmpv6 = rows_of("icmpv6_types.pcap");
+    assert!(
+        icmpv6.contains(&json!(["eth/ipv6/icmpv6", 21, 2018])),
+        "{icmpv6:?}"
+    );
+    assert!(
+        icmpv6
+            .iter()
+            .all(|r| !r[0].as_str().unwrap_or("").starts_with("eth/ipv6/icmpv6/")),
+        "{icmpv6:?}"
+    );
+
+    let edge = rows_of("edge_seed100.pcap");
+    assert!(edge.contains(&json!(["eth", 1056, 81118])), "{edge:?}");
+    assert!(edge.contains(&json!(["eth/ip/icmp", 21, 1260])), "{edge:?}");
+    assert!(
+        edge.contains(&json!(["eth/ipv6/icmpv6", 74, 6627])),
+        "{edge:?}"
+    );
+}

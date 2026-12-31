@@ -163,8 +163,8 @@ pub(super) fn call(root: &Root, settings: &Settings, limits: &Limits, args: &Arg
     let (name, size) = (opened.name.clone(), opened.size);
     let mut pass = Pass::new(opened, limits)?;
     let compat = settings.compat;
-    // As in `packets`, so that both name the same protocols.
-    let mut decoder = Decoder::new(settings);
+    // Collect the statistics facts that `Hierarchy::add_frame` (`-z io,phs`) expects (#1315).
+    let mut decoder = Decoder::for_summary(settings);
     let whole = settings.decoding.defrag.v4 == Some(false);
     let mut hierarchy = Hierarchy::new(None).first_fragments(whole);
     let mut logs = Logs::default();
