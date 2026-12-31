@@ -123,6 +123,14 @@ class AnalysisTimeout(RuntimeError):
     """A timed-out measurement cannot be used in a comparable report."""
 
 
+class ProcessTerminated(BaseException):
+    """A signal-driven exit must not be converted into a released-summary failure."""
+
+    def __init__(self, code):
+        super().__init__(code)
+        self.code = code
+
+
 def bounded_process(command, *, timeout, label, **kwargs):
     # The timing interpreter has a native child of its own. Killing just that
     # interpreter (as subprocess.run(timeout=...) would) can leave the child
@@ -785,7 +793,7 @@ def main():
 
 def terminate(signum, _frame):
     # Turn SIGTERM into normal stack unwinding so bounded_process kills its group.
-    raise SystemExit(128 + signum)
+    raise ProcessTerminated(128 + signum)
 
 
 if __name__ == "__main__":
@@ -794,3 +802,5 @@ if __name__ == "__main__":
         main()
     except AnalysisTimeout as exc:
         sys.exit(str(exc))
+    except ProcessTerminated as exc:
+        sys.exit(exc.code)
