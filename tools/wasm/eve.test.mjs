@@ -13,7 +13,8 @@ test("only projected EVE fields survive, without packet or flow identity", () =>
   const { rows, alerts, invalid } = read([alert(null), '{"event_type":"dns"}', '{"event_type":"new_type"}']);
   assert.deepEqual([alerts, invalid, rows.length], [1, 0, 3]);
   assert.deepEqual(rows[0].cells, [1, "alert", null, 2, 4294967295, "Example", "Test", "allowed",
-    "TCP", "2001:db8::1", null, "192.0.2.1", 0, 1, 3, null, null, null, null, null, null, null]);
+    "TCP", "2001:db8::1", null, "192.0.2.1", 0, 1, 3, null, null, null, null, null, null, null,
+    null, null, null, null, null, null]);
   assert.equal(rows[2].cells[1], "new_type");
   assert.equal(rows[0].cells.length, EVE_COLUMNS.length);
   assert.doesNotMatch(JSON.stringify(rows), /PRIVATE|135|123/);
@@ -182,8 +183,8 @@ test("DNS v2/v3 message and query metadata retain recorded values and source end
   ];
   const { rows, alerts, invalid } = read(lines.map(event => JSON.stringify(event)));
   assert.deepEqual([alerts, invalid], [1, 0]);
-  assert.deepEqual(EVE_COLUMNS.slice(-3), ["DNS message", "DNS query types", "DNS RCODE"]);
-  assert.deepEqual(rows.map(row => row.cells.slice(-3)), [
+  assert.deepEqual(EVE_COLUMNS.slice(19, 22), ["DNS message", "DNS query types", "DNS RCODE"]);
+  assert.deepEqual(rows.map(row => row.cells.slice(19, 22)), [
     ["query", "A", null], ["answer", "AAAA", "NXDOMAIN"], ["request", "MX, A, MX", "NOERROR"],
     ["response", "AAAA", "NXDOMAIN"], ["response", null, null], ["request", null, null],
     [null, null, null], [null, null, null], [null, null, null], [null, null, null],
@@ -224,8 +225,61 @@ test("legacy answers and unsupported versions do not guess query types from answ
     { type: "request", queries: [{ rrtype: "TXT" }] },
   ].map(dns => JSON.stringify({ event_type: "dns", dns })));
   assert.equal(invalid, 0);
-  assert.deepEqual(rows.map(row => row.cells.slice(-3)), [
+  assert.deepEqual(rows.map(row => row.cells.slice(19, 22)), [
     ["answer", null, "NOERROR"], ["answer", null, null], ["response", null, null], ["request", "TXT", null],
   ]);
   assert.doesNotMatch(JSON.stringify(rows), /PRIVATE/);
+});
+
+test("native flow metadata preserves directional totals, zero and missing values", () => {
+  const { rows, alerts, invalid } = read([
+    JSON.stringify({ event_type: "flow", src_ip: "192.0.2.1", dest_ip: "192.0.2.2",
+      flow_id: 123456, flow: { state: "closed", reason: "timeout", pkts_toserver: 2, pkts_toclient: 0,
+        bytes_toserver: 4294967296, bytes_toclient: 0, bypassed: { bytes_toserver: 12345 }, extra: "PRIVATE_FLOW" } }),
+    JSON.stringify({ event_type: "flow", flow: { state: "established", reason: "shutdown",
+      pkts_toserver: 10, pkts_toclient: 3, bytes_toserver: Number.MAX_SAFE_INTEGER, bytes_toclient: 100 } }),
+    '{"event_type":"flow","flow":{"pkts_toserver":2,"bytes_toserver":0}}',
+    '{"event_type":"flow","flow":{}}', '{"event_type":"flow"}',
+    '{"event_type":"alert","alert":{},"flow":{"state":"PRIVATE_WRONG_TYPE","bytes_toserver":"PRIVATE"}}',
+    '{"event_type":"dns","flow":{"state":"PRIVATE_WRONG_TYPE"}}',
+  ]);
+  assert.deepEqual([alerts, invalid, rows.length], [1, 0, 7]);
+  assert.deepEqual(EVE_COLUMNS.slice(22), ["Flow state", "Flow reason", "Packets to server", "Packets to client",
+    "Bytes to server", "Bytes to client"]);
+  assert.deepEqual(rows.map(row => row.cells.slice(22)), [
+    ["closed", "timeout", 2, 0, 4294967296, 0],
+    ["established", "shutdown", 10, 3, Number.MAX_SAFE_INTEGER, 100],
+    [null, null, 2, null, 0, null],
+    ...Array.from({ length: 4 }, () => Array(6).fill(null)),
+  ]);
+  assert.deepEqual([rows[0].cells[9], rows[0].cells[11]], ["192.0.2.1", "192.0.2.2"]);
+  const order = (column, direction = 1, query = "", kind = "") =>
+    selectEve(rows, { column: EVE_COLUMNS.indexOf(column), direction, query, kind }).map(row => row.cells[0]);
+  assert.deepEqual(order("Packets to server"), [1, 3, 2, 4, 5, 6, 7]);
+  assert.deepEqual(order("Packets to server", -1), [2, 1, 3, 4, 5, 6, 7]);
+  assert.deepEqual(order("Bytes to server"), [3, 1, 2, 4, 5, 6, 7]);
+  assert.deepEqual(order("Bytes to server", -1), [2, 1, 3, 4, 5, 6, 7]);
+  assert.deepEqual(order("Line", 1, "shutdown", "other"), [2]);
+  assert.deepEqual(order("Line", 1, "PRIVATE"), []);
+  assert.doesNotMatch(JSON.stringify(rows), /PRIVATE|123456|12345/);
+});
+
+test("malformed flow projections and unsafe integers preserve invalid source lines", () => {
+  const bad = [
+    '{"event_type":"flow","flow":[]}',
+    '{"event_type":"flow","flow":{"state":"closed","reason":7}}',
+    '{"event_type":"flow","flow":{"state":{}}}',
+    '{"event_type":"flow","flow":{"pkts_toserver":"2"}}',
+    '{"event_type":"flow","flow":{"pkts_toclient":-1}}',
+    '{"event_type":"flow","flow":{"bytes_toserver":1.5}}',
+    '{"event_type":"flow","flow":{"bytes_toclient":9007199254740993}}',
+    '{"event_type":"flow","flow":{"bytes_toserver":18446744073709551615}}',
+    JSON.stringify({ event_type: "flow", flow: { state: "PRIVATE".padEnd(1025, "x") } }),
+  ];
+  const { rows, invalid } = read([...bad, '{"event_type":"flow","flow":{"bytes_toserver":null}}', alert(null)]);
+  assert.equal(invalid, bad.length);
+  assert.ok(rows.slice(0, -2).every((row, i) =>
+    row.cells[0] === i + 1 && row.kind === "invalid" && row.cells.slice(2).every(c => c === null)));
+  assert.deepEqual(rows.slice(-2).map(row => row.kind), ["other", "alert"]);
+  assert.doesNotMatch(JSON.stringify(rows), /PRIVATE|900719925474099[23]|18446744073709551615/);
 });

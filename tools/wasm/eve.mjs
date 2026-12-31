@@ -148,7 +148,7 @@ export async function checkEve(browser, base, root) {
       ].join("\n"));
       await wait("1–7 of 7");
       assert.match(await page.textContent("#eve-status"), /External alerts: 1 .*Other events: 5 .*Invalid lines: 1/);
-      const dnsDetails = () => rows.evaluateAll(rs => rs.map(r => Array.from(r.cells).slice(-3).map(c => c.textContent)));
+      const dnsDetails = () => rows.evaluateAll(rs => rs.map(r => Array.from(r.cells).slice(19, 22).map(c => c.textContent)));
       assert.deepEqual(await dnsDetails(), [
         ["query", "A", "—"], ["answer", "AAAA", "NXDOMAIN"], ["request", "MX, A, MX", "NOERROR"],
         ["response", "AAAA", "NXDOMAIN"], ["response", "—", "—"], ["—", "—", "—"], ["—", "—", "—"],
@@ -171,6 +171,48 @@ export async function checkEve(browser, base, root) {
       await wait("No matching lines");
       assert.doesNotMatch(await page.textContent("#eve"), /PRIVATE_/);
       assert.ok(await page.$eval("#eve", e => e.scrollWidth <= e.clientWidth && e.getBoundingClientRect().right <= innerWidth));
+      // Directional flow totals stay numeric above 32 bits; no nested
+      // alert flow fields or unsafe rounded integers are projected.
+      await input([
+        '{"event_type":"flow","src_ip":"192.0.2.1","dest_ip":"192.0.2.2","flow":{"state":"closed","reason":"timeout","pkts_toserver":2,"pkts_toclient":0,"bytes_toserver":4294967296,"bytes_toclient":0,"bypassed":{"bytes_toserver":12345},"extra":"PRIVATE_FLOW"}}',
+        '{"event_type":"flow","flow":{"state":"established","reason":"shutdown","pkts_toserver":10,"pkts_toclient":3,"bytes_toserver":9007199254740991,"bytes_toclient":100}}',
+        '{"event_type":"flow","flow":{"pkts_toserver":2,"bytes_toserver":0}}',
+        '{"event_type":"flow","flow":{"bytes_toserver":9007199254740993}}',
+        '{"event_type":"alert","alert":{},"flow":{"state":"PRIVATE_WRONG_TYPE"}}',
+        '{"event_type":"flow"}',
+      ].join("\n"));
+      await wait("1–6 of 6");
+      assert.match(await page.textContent("#eve-status"), /External alerts: 1 .*Other events: 4 .*Invalid lines: 1/);
+      const flowDetails = () => rows.evaluateAll(rs => rs.map(r => Array.from(r.cells).slice(22).map(c => c.textContent)));
+      assert.deepEqual(await flowDetails(), [
+        ["closed", "timeout", "2", "0", "4294967296", "0"],
+        ["established", "shutdown", "10", "3", "9007199254740991", "100"],
+        ["—", "—", "2", "—", "0", "—"],
+        ...Array.from({ length: 3 }, () => Array(6).fill("—")),
+      ]);
+      const totals = page.getByRole("button", { name: "Bytes to server", exact: true });
+      await totals.press("Enter");
+      await waitOrder("3,1,2,4,5,6");
+      assert.equal(await totals.evaluate(button => button.parentElement.getAttribute("aria-sort")), "ascending");
+      await totals.press("Enter");
+      await waitOrder("2,1,3,4,5,6");
+      assert.equal(await totals.evaluate(button => button.parentElement.getAttribute("aria-sort")), "descending");
+      await page.fill("#eve-query", "shutdown");
+      await page.selectOption("#eve-kind", "other");
+      await wait("1–1 of 1");
+      assert.equal(await first.textContent(), "2");
+      await page.selectOption("#eve-kind", "invalid");
+      await page.fill("#eve-query", "");
+      await page.press("#eve-query", "Enter");
+      await wait("1–1 of 1");
+      await waitOrder("4");
+      assert.equal(await rows.first().locator("td").nth(1).textContent(), "Invalid line");
+      await page.selectOption("#eve-kind", "");
+      await page.fill("#eve-query", "PRIVATE");
+      await page.press("#eve-query", "Enter");
+      await wait("No matching lines");
+      assert.doesNotMatch(await page.textContent("#eve"), /PRIVATE_|900719925474099[23]/);
+      assert.ok(await page.$eval("#eve", e => e.scrollWidth <= e.clientWidth && e.getBoundingClientRect().right <= innerWidth));
       await page.keyboard.press("Escape");
       await page.waitForSelector("#eve", { state: "hidden" });
       await page.waitForSelector("#eve-body tr", { state: "detached" });
@@ -187,7 +229,7 @@ export async function checkEve(browser, base, root) {
       assert.match(await page.textContent("#displayed"), /^16 of 16/);
       assert.deepEqual(errors, []);
       assert.deepEqual(requests, []);
-      console.log("[eve] " + (url === base ? "hosted" : "standalone") + ": HTTP/TLS and DNS v2/v3 metadata, stable keyboard sorting, offline and capture isolation");
+      console.log("[eve] " + (url === base ? "hosted" : "standalone") + ": HTTP/TLS, DNS v2/v3 and flow metadata, stable keyboard sorting, offline and capture isolation");
     } finally {
       await page.close();
     }

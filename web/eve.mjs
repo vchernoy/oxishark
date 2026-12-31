@@ -3,7 +3,8 @@
 export const MAX_EVE_BYTES = 8 * 1024 * 1024;
 export const EVE_COLUMNS = ["Line", "Event", "Timestamp", "Severity", "Signature ID", "Signature",
   "Category", "Action", "Protocol", "Source", "Source port", "Destination", "Destination port", "GID", "Revision",
-  "HTTP method", "HTTP status", "HTTP protocol", "TLS version", "DNS message", "DNS query types", "DNS RCODE"];
+  "HTTP method", "HTTP status", "HTTP protocol", "TLS version", "DNS message", "DNS query types", "DNS RCODE",
+  "Flow state", "Flow reason", "Packets to server", "Packets to client", "Bytes to server", "Bytes to client"];
 
 function check(ok) {
   if (!ok) throw new Error("Invalid EVE field");
@@ -94,12 +95,18 @@ function project(line, event) {
   const a = alert ? event.alert : {};
   if (alert) check(a && typeof a === "object" && !Array.isArray(a));
   const http = eventObject(event, "http"), tls = eventObject(event, "tls"), dns = eventObject(event, "dns");
+  const flow = eventObject(event, "flow");
   const cells = [line, event.event_type, stamp, integer(a.severity), integer(a.signature_id),
     string(a.signature), string(a.category), string(a.action), string(event.proto),
     string(event.src_ip), integer(event.src_port, 65535), string(event.dest_ip),
     integer(event.dest_port, 65535), integer(a.gid), integer(a.rev),
     string(http.http_method), integer(http.status, 999), string(http.protocol), string(tls.version),
-    string(dns.type), dnsQueryTypes(dns), string(dns.rcode)];
+    string(dns.type), dnsQueryTypes(dns), string(dns.rcode),
+    // Keep sensor direction and totals as logged. Never display an unsafe
+    // integer rounded by JSON.parse or add the bypassed subset to the total.
+    string(flow.state), string(flow.reason),
+    integer(flow.pkts_toserver, Number.MAX_SAFE_INTEGER), integer(flow.pkts_toclient, Number.MAX_SAFE_INTEGER),
+    integer(flow.bytes_toserver, Number.MAX_SAFE_INTEGER), integer(flow.bytes_toclient, Number.MAX_SAFE_INTEGER)];
   return { cells, time, kind: alert ? "alert" : "other" };
 }
 
