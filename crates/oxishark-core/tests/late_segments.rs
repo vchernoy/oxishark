@@ -115,3 +115,26 @@ fn the_second_pass_leaves_out_what_goes_past_the_message() {
         assert_eq!(got, "- - 2", "port {port}");
     }
 }
+
+#[test]
+fn a_late_link_is_consumed_by_its_own_segment() {
+    for (port, message) in messages() {
+        let n = message.len();
+        let data = message.repeat(2);
+        let ranges = [
+            (0, 8),
+            (8, n),
+            (3, 9),
+            (n, n + 8),
+            (n + 8, 2 * n),
+            (n + 3, n + 9),
+        ];
+        for second in [false, true] {
+            let show = |compat| run((port, &data), &ranges, (compat, second));
+            for compat in NEWER {
+                assert_eq!(show(compat), "- - 2 - - 5", "port {port}, {compat:?}");
+            }
+            assert_eq!(show(Compat::V40), "- - - - - -", "port {port}");
+        }
+    }
+}
