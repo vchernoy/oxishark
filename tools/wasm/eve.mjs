@@ -93,6 +93,40 @@ export async function checkEve(browser, base, root) {
       await wait("1–1 of 1");
       assert.equal(await page.inputValue("#eve-query"), "");
       assert.doesNotMatch(await page.textContent("#eve-status"), /over 64 KiB|Incomplete/);
+      // Native event metadata, not arbitrary nested alert objects. Check the
+      // actual worker projection, numeric status sort, search and privacy on
+      // both hosted and standalone views using the same local JSON Lines.
+      await input([
+        JSON.stringify({ event_type: "http", http: { http_method: "GET", status: 503, protocol: "HTTP/1.1", url: "PRIVATE_URL" } }),
+        JSON.stringify({ event_type: "tls", tls: { version: "TLS 1.3", sni: "PRIVATE_SNI" } }),
+        JSON.stringify({ event_type: "http", http: { http_method: "POST", status: 204, protocol: "HTTP/2" } }),
+        JSON.stringify({ event_type: "alert", alert: { severity: 1 }, http: { status: 100 }, tls: { version: "PRIVATE_WRONG_TYPE" } }),
+        '{"event_type":"http","http":{"status":"PRIVATE_INVALID"}}',
+        '{"event_type":"dns"}',
+      ].join("\n"));
+      await wait("1–6 of 6");
+      assert.match(await page.textContent("#eve-status"), /External alerts: 1 .*Other events: 4 .*Invalid lines: 1/);
+      const details = () => rows.evaluateAll(rs => rs.map(r => Array.from(r.cells).slice(-4).map(c => c.textContent)));
+      assert.deepEqual(await details(), [
+        ["GET", "503", "HTTP/1.1", "—"], ["—", "—", "—", "TLS 1.3"], ["POST", "204", "HTTP/2", "—"],
+        ["—", "—", "—", "—"], ["—", "—", "—", "—"], ["—", "—", "—", "—"],
+      ]);
+      const statusHeading = page.getByRole("button", { name: "HTTP status", exact: true });
+      const waitOrder = order => page.waitForFunction(want =>
+        Array.from(document.querySelectorAll("#eve-body tr td:first-child"), c => c.textContent).join(",") === want, order);
+      await statusHeading.press("Enter");
+      await waitOrder("3,1,2,4,5,6");
+      await statusHeading.press("Enter");
+      await waitOrder("1,3,2,4,5,6");
+      await page.fill("#eve-query", "tls 1.3");
+      await page.selectOption("#eve-kind", "other");
+      await wait("1–1 of 1");
+      assert.equal(await first.textContent(), "2");
+      await page.fill("#eve-query", "PRIVATE");
+      await page.press("#eve-query", "Enter");
+      await wait("No matching lines");
+      assert.doesNotMatch(await page.textContent("#eve"), /PRIVATE_(URL|SNI|WRONG_TYPE|INVALID)/);
+      assert.equal(await page.locator("#eve img, #eve a").count(), 0);
       await page.keyboard.press("Escape");
       await page.waitForSelector("#eve", { state: "hidden" });
       await page.waitForSelector("#eve-body tr", { state: "detached" });
