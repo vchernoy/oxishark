@@ -2,7 +2,7 @@
 //! No expression may make the parser or the evaluator panic or hang. Deterministic, so it runs
 //! in `cargo test`; the same checks run under libFuzzer in `fuzz/fuzz_targets/filter_parse.rs`.
 
-use oxishark_core::Fields;
+use oxishark_core::{Fields, Frame};
 use oxishark_filter::{Filter, registry};
 
 struct Rng(u64);
@@ -90,6 +90,18 @@ const PIECES: &[&str] = &[
     "..",
 ];
 
+/// A frame with this number and these bytes.
+fn frame(number: u64, data: &[u8]) -> Frame<'_> {
+    Frame {
+        number,
+        ts_sec: 0,
+        ts_nsec: 0,
+        orig_len: 0,
+        linktype: 1,
+        data,
+    }
+}
+
 fn sample_fields() -> Fields {
     let mut f = Fields::default();
     f.0 = vec![
@@ -110,10 +122,14 @@ fn exercise(src: &str) {
     if let Ok(f) = Filter::parse(src) {
         let c = f.compile_closure();
         for (n, fields) in [(1, sample_fields()), (2, Fields::default())] {
-            let want = f.matches_reference(n, &fields);
-            assert_eq!(f.matches(n, &fields), want, "{src:?}");
-            assert_eq!(f.matches_enum(n, &fields), want, "{src:?}");
-            assert_eq!(c.matches(n, &fields), want, "{src:?}");
+            let want = f.matches_reference(&frame(n, b"ab\xff"), &fields);
+            assert_eq!(f.matches(&frame(n, b"ab\xff"), &fields), want, "{src:?}");
+            assert_eq!(
+                f.matches_enum(&frame(n, b"ab\xff"), &fields),
+                want,
+                "{src:?}"
+            );
+            assert_eq!(c.matches(&frame(n, b"ab\xff"), &fields), want, "{src:?}");
         }
     }
 }
@@ -200,10 +216,13 @@ fn many_patterns_over_many_long_values() {
         fields.0.extend(other().into_iter().map(|v| (field, v)));
         fields.0.push((field, last));
         let start = std::time::Instant::now();
-        assert_eq!(filter.matches_reference(1, &fields), want);
-        assert_eq!(filter.matches(1, &fields), want);
-        assert_eq!(filter.matches_enum(1, &fields), want);
-        assert_eq!(closure.matches(1, &fields), want);
+        assert_eq!(
+            filter.matches_reference(&frame(1, b"ab\xff"), &fields),
+            want
+        );
+        assert_eq!(filter.matches(&frame(1, b"ab\xff"), &fields), want);
+        assert_eq!(filter.matches_enum(&frame(1, b"ab\xff"), &fields), want);
+        assert_eq!(closure.matches(&frame(1, b"ab\xff"), &fields), want);
         assert!(start.elapsed().as_secs() < 2, "{:?}", start.elapsed());
     }
 }
@@ -221,8 +240,8 @@ fn pathological_regexes_finish() {
         if let Ok(f) = Filter::parse(&e) {
             let mut fields = sample_fields();
             fields.0.push(("dns.qry.name", "a".repeat(5000)));
-            let want = f.matches_reference(1, &fields);
-            assert_eq!(f.matches(1, &fields), want);
+            let want = f.matches_reference(&frame(1, b"ab\xff"), &fields);
+            assert_eq!(f.matches(&frame(1, b"ab\xff"), &fields), want);
         }
     }
 }

@@ -543,7 +543,7 @@ impl Session {
         if store.counter.packet {
             packet.add_fields(&mut fields);
         }
-        store.counter.add(fr.number, &fields);
+        store.counter.add(fr, &fields);
         let summary = Summary::build(&fields, info, &mut store.v6);
         match off {
             Some(off) => {
@@ -754,7 +754,7 @@ impl Session {
 
     /// Does the frame `fr` (index `i`) pass `f`, dissected as `plan` (what `f` needs) says?
     fn pass_with(&self, f: &Filter, plan: &FieldPlan, i: usize, fr: &Frame<'_>) -> bool {
-        f.matches(fr.number, &self.store.fields_with(plan, i, fr))
+        f.matches(fr, &self.store.fields_with(plan, i, fr))
     }
 
     /// What the summary of frame `i` says about the filter: `Some(answer)` (the reference
@@ -2201,6 +2201,14 @@ mod tests {
             }
         }
         let mut out: Vec<String> = PROTOCOLS.iter().map(|p| (*p).to_owned()).collect();
+        // What no summary holds, so every frame is read.
+        for e in [
+            "frame contains 00:00",
+            "frame ~ \"get.*http\"",
+            "frame[0:6] == eth.dst",
+        ] {
+            out.push(e.to_owned());
+        }
         for (k, d) in fields().iter().enumerate() {
             out.push(d.name.to_owned());
             let mut deps = Vec::new();
@@ -2364,7 +2372,7 @@ mod tests {
                 let filter = crate::session::parse_filter(e).unwrap();
                 let mut want = Vec::new();
                 for (i, f) in dissected.iter().enumerate() {
-                    let reference = filter.matches_reference(i as u64 + 1, f);
+                    let reference = filter.matches_reference(&s.store.frame(i).unwrap(), f);
                     if reference {
                         want.push(i as u32);
                     }

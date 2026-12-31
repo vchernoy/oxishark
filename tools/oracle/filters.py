@@ -718,6 +718,33 @@ COMPUTED = [
     "http.host == 'a'",
     'http.host contains ""',
     "http.host contains http.request.method",
+    "eth.src[0:2] & 0a-00",
+    "ip.src & 255.0.0.0/8 == 10.0.0.0",
+    'eth.dst[0] & "a"',
+    # the bytes of the frame
+    'frame matches "^.{12}\\x08"',
+    'frame contains "HTTP/1.1"',
+    "frame contains 0d:0a:0d:0a",
+    'frame contains ""',
+    'frame[0:3] contains ""',
+    'frame matches "get.*http"',
+    r'frame matches r"^\x00{2}"',
+    'all frame ~ "(?-i)host: www"',
+    "frame[0:6] == eth.dst",
+    "ip.src == frame[26:4]",
+    "frame[12:2] == 08:00 and frame[-1]",
+    "frame[90:2]",
+    "frame[0] & 1",
+    "frame > ff:ff",
+    "frame[0:3] > ff:ff",
+    "frame[0:3] > 00:00",
+    "frame in {00:00..frame}",
+    "frame not in {00:01}",
+    "len(frame) == frame.cap_len",
+    "len(frame[14:]) > 40",
+    "frame contains 47",
+    "frame contains eth.src[0:3]",
+    "frame == frame[0:]",
 ]
 # The units of [`COMPUTED`].
 COMPUTED_UNITS = ("synthetic", "http_seed1", "dns_seed1")
@@ -783,6 +810,15 @@ BAD = [
     "all ip.ttl",
     "1 == icmp.no_resp",
     "icmp.no_resp not in {1}",
+    r'http.host matches r"\b*a"',
+    "frame & 00:01",
+    "frame == eth.dst",
+    "eth.dst == frame",
+    "http.host contains frame",
+    "frame contains get",
+    'upper(frame) == "A"',
+    "frame[0:6] in {eth.dst}",
+    "eth.src in {eth.dst[0:6]}",
 ]
 
 # Wireshark syntax we do not implement: exit 2 ("not supported yet"); tshark accepts it.
@@ -1318,8 +1354,32 @@ def hex_of(ty, value):
     return [f"{b:02x}" for b in ipaddress.ip_address(value).packed]
 
 
+def frame_bytes(rng, pool):
+    """A test of the bytes of the frame."""
+    f = rng.choice([n for n, ty in TYPES.items() if ty in ("s", "v4", "v6", "mac")])
+    text = lit(rng, TYPES[f], f, pool).strip('"')
+    pairs = [f"{b:02x}" for b in text.encode()] if TYPES[f] == "s" else hex_of(TYPES[f], text)
+    at = rng.randint(0, max(len(pairs) - 2, 0))
+    part = ":".join(pairs[at : at + 4]) or "00:01"
+    part += "" if ":" in part else ":"  # (a pair on its own reads as a number)
+    first, n = rng.randint(-20, 60), rng.randint(1, 6)
+    return rng.choice(
+        [
+            f"frame contains {part}",
+            f"{rng.choice(['', 'any ', 'all '])}frame contains {part}",
+            f"frame[{first}:{n}] {rng.choice(['==', '!=', '<', '>='])} {part}",
+            f"frame[{first}:] contains {part}",
+            f"frame {rng.choice(['<', '>', '!=', '=='])} {part}",
+            f"len(frame) {rng.choice(['<', '>=', '=='])} {rng.choice([42, 54, 60, 66, 100])}",
+            f'frame matches "{rng.choice(["host: ?[a-c]", "^.{12}", "www|com", "[^a-z]$"])}"',
+        ]
+    )
+
+
 def computed(rng, pool):  # noqa: PLR0911
     """A test of something that the filter computes (#1397)."""
+    if rng.random() < 0.2:
+        return frame_bytes(rng, pool)
     f = rng.choice([n for n, ty in TYPES.items() if ty in ("s", "s", "v4", "v6", "mac")])
     ty = TYPES[f]
     at, n = rng.randint(-4, 5), rng.randint(1, 3)
@@ -1360,7 +1420,7 @@ def computed(rng, pool):  # noqa: PLR0911
     return rng.choice(
         [
             f"{f}[{at}:{n}] {op} {part}",
-            f"{f}[{at}:{n}] & {part.replace('-', ':')}",
+            f"{f}[{at}:{n}] & {part.replace('-', ':') if ':' in part else part + ':'}",
             f"{f}[{cut}] contains {part}",
         ]
     )

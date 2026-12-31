@@ -82,7 +82,7 @@ impl Session {
         let fields = self.store.fields(i, fr);
         for (k, rule) in self.rules.rules.iter().enumerate() {
             if let Some(r) = rule.as_ref().filter(|r| r.enabled) {
-                if r.filter.matches(fr.number, &fields) {
+                if r.filter.matches(fr, &fields) {
                     return u8::try_from(k).unwrap_or(NO_COLOR);
                 }
             }

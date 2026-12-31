@@ -1,7 +1,19 @@
 #![no_main]
 use libfuzzer_sys::fuzz_target;
-use oxishark_core::Fields;
+use oxishark_core::{Fields, Frame};
 use oxishark_filter::{Filter, registry};
+
+/// A frame with this number and these bytes.
+fn frame(number: u64, data: &[u8]) -> Frame<'_> {
+    Frame {
+        number,
+        ts_sec: 0,
+        ts_nsec: 0,
+        orig_len: 0,
+        linktype: 1,
+        data,
+    }
+}
 
 const TEXTS: &[&str] = &[
     "0",
@@ -66,11 +78,11 @@ fuzz_target!(|data: &[u8]| {
         frames.push(extra);
         let closure = f.compile_closure();
         for (i, fr) in frames.iter().enumerate() {
-            let n = i as u64 + 1;
-            let want = f.matches_reference(n, fr);
-            assert_eq!(f.matches(n, fr), want, "matches: {src}");
-            assert_eq!(f.matches_enum(n, fr), want, "enum: {src}");
-            assert_eq!(closure.matches(n, fr), want, "closure: {src}");
+            let bytes = frame(i as u64 + 1, rest);
+            let want = f.matches_reference(&bytes, fr);
+            assert_eq!(f.matches(&bytes, fr), want, "matches: {src}");
+            assert_eq!(f.matches_enum(&bytes, fr), want, "enum: {src}");
+            assert_eq!(closure.matches(&bytes, fr), want, "closure: {src}");
         }
     }
 });

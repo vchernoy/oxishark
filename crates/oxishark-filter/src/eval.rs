@@ -26,6 +26,8 @@ use std::cmp::Ordering;
 pub struct Frame<'a> {
     /// 1-based frame number.
     pub number: u64,
+    /// The captured bytes.
+    pub data: &'a [u8],
     /// Fully dissected fields.
     pub fields: &'a Fields,
     /// The release whose rules the filter follows.
@@ -39,8 +41,16 @@ pub(crate) fn operand_values(op: &Operand, fr: &Frame<'_>) -> Vec<Value> {
     };
     match op {
         Operand::Field(d) => d.values(fr.number, fr.fields),
+        Operand::Frame => vec![Value::Bytes(fr.data.to_vec())],
         Operand::Const(v) => vec![v.clone()],
         Operand::And(a, mask) => each(a, &|v| and(&v, mask)),
+        // (without a copy of the whole frame)
+        Operand::Slice(a, ranges, _) if matches!(**a, Operand::Frame) => {
+            vec![Value::Bytes(pick(fr.data, ranges))]
+        }
+        Operand::Len(a, _) if matches!(**a, Operand::Frame) => {
+            vec![Value::Uint(fr.data.len() as u64)]
+        }
         Operand::Slice(a, ranges, unit) => each(a, &|v| slice(&v, ranges, *unit)),
         Operand::Len(a, unit) => each(a, &|v| length(&v, *unit).map(|n| Value::Uint(n as u64))),
         Operand::Count(d) => {
@@ -85,12 +95,14 @@ fn length(v: &Value, unit: Unit) -> Option<usize> {
     }
 }
 
+/// The `ranges` of a sequence, one after the other.
+fn pick<T: Copy>(all: &[T], ranges: &[SliceRange]) -> Vec<T> {
+    let found = ranges.iter().filter_map(|r| all.get(r.resolve(all.len())?));
+    found.flatten().copied().collect()
+}
+
 /// The `ranges` of a value, one after the other.
 fn slice(v: &Value, ranges: &[SliceRange], unit: Unit) -> Option<Value> {
-    fn pick<T: Copy>(all: &[T], ranges: &[SliceRange]) -> Vec<T> {
-        let found = ranges.iter().filter_map(|r| all.get(r.resolve(all.len())?));
-        found.flatten().copied().collect()
-    }
     if let (Value::Str(s), Unit::Chars) = (v, unit) {
         let all: Vec<char> = String::from_utf8_lossy(s).chars().collect();
         let part: String = pick(&all, ranges).into_iter().collect();
@@ -99,11 +111,17 @@ fn slice(v: &Value, ranges: &[SliceRange], unit: Unit) -> Option<Value> {
     Some(Value::Bytes(pick(&v.bytes()?, ranges)))
 }
 
-/// The order of two values. tshark 4.0 takes the longer of two byte strings for the greater one,
-/// later releases go by the first byte that differs.
-fn order(a: &Value, b: &Value, compat: Compat) -> Option<Ordering> {
+/// Whether the longer of two byte strings is the greater one, for values of `lhs` on the left:
+/// always in tshark 4.0, and for the bytes of a whole frame in every release. Otherwise the first
+/// byte that differs decides.
+fn longer_first(lhs: &Operand, fr: &Frame<'_>) -> bool {
+    fr.compat == Compat::V40 || matches!(lhs, Operand::Frame)
+}
+
+/// The order of two values, see [`longer_first`].
+fn order(a: &Value, b: &Value, longer_first: bool) -> Option<Ordering> {
     let by_length = match (a, b) {
-        (Value::Bytes(_), _) | (_, Value::Bytes(_)) if compat == Compat::V40 => {
+        (Value::Bytes(_), _) | (_, Value::Bytes(_)) if longer_first => {
             a.bytes()?.len().cmp(&b.bytes()?.len())
         }
         _ => Ordering::Equal,
@@ -121,7 +139,7 @@ fn present<'a>(op: &'a Operand, fr: &Frame<'_>) -> Option<Cow<'a, [Value]>> {
                 !matches!(**a, Operand::Field(_)) && needs_field(a)
             }
             Operand::And(a, _) | Operand::Slice(a, ..) | Operand::Len(a, _) => needs_field(a),
-            Operand::Field(_) | Operand::Count(_) | Operand::Const(_) => true,
+            Operand::Field(_) | Operand::Frame | Operand::Count(_) | Operand::Const(_) => true,
         }
     }
     if let Operand::Const(v) = op {
@@ -137,9 +155,10 @@ fn cmp(l: &Operand, op: CmpOp, r: &Operand, fr: &Frame<'_>) -> bool {
         return false;
     };
     let quant = if op.every() { Quant::All } else { Quant::Any };
+    let longer = longer_first(l, fr);
     quantified(quant, &lv, |a| {
         quantified(quant, &rv, |b| {
-            op.passes(|| values_eq(a, b), || order(a, b, fr.compat))
+            op.passes(|| values_eq(a, b), || order(a, b, longer))
         })
     })
 }
@@ -166,6 +185,11 @@ fn contains(hay: &Value, needle: &Value) -> bool {
     h.windows(n.len()).any(|w| w == n)
 }
 
+/// Whether the operand is an empty literal.
+fn nothing(op: &Operand) -> bool {
+    matches!(op, Operand::Const(Value::Bytes(v)) if v.is_empty())
+}
+
 /// An empty byte string matches no pattern, an empty text can.
 fn matches(v: &Value, re: &Regex) -> bool {
     match v {
@@ -174,7 +198,7 @@ fn matches(v: &Value, re: &Regex) -> bool {
     }
 }
 
-fn in_set(v: &Value, items: &[SetItem], fr: &Frame<'_>) -> bool {
+fn in_set(v: &Value, items: &[SetItem], longer: bool, fr: &Frame<'_>) -> bool {
     let any = |op: &Operand, f: &dyn Fn(&Value) -> bool| match op {
         Operand::Const(x) => f(x),
         _ => operand_values(op, fr).iter().any(f),
@@ -183,9 +207,7 @@ fn in_set(v: &Value, items: &[SetItem], fr: &Frame<'_>) -> bool {
         SetItem::One(x) => any(x, &|x| values_eq(v, x)),
         SetItem::Range(lo, hi) => {
             let reaches = |bound: &Operand, wrong: Ordering| {
-                any(bound, &|b| {
-                    order(v, b, fr.compat).is_some_and(|o| o != wrong)
-                })
+                any(bound, &|b| order(v, b, longer).is_some_and(|o| o != wrong))
             };
             reaches(lo, Ordering::Less) && reaches(hi, Ordering::Greater)
         }
@@ -213,13 +235,19 @@ pub(crate) fn test(t: &Test, fr: &Frame<'_>) -> bool {
             let (Some(hays), Some(needles)) = (present(a, fr), present(b, fr)) else {
                 return false;
             };
+            // `frame contains ""` finds nothing, unlike `frame[0:3] contains ""`.
+            if matches!(a, Operand::Frame) && nothing(b) {
+                return false;
+            }
             quantified(*q, &hays, |v| quantified(*q, &needles, |n| contains(v, n)))
         }
         Test::Matches(a, re, q) => {
             present(a, fr).is_some_and(|values| quantified(*q, &values, |v| matches(v, re)))
         }
         Test::In(a, items, q) => {
-            present(a, fr).is_some_and(|values| quantified(*q, &values, |v| in_set(v, items, fr)))
+            let longer = longer_first(a, fr);
+            present(a, fr)
+                .is_some_and(|values| quantified(*q, &values, |v| in_set(v, items, longer, fr)))
         }
     }
 }

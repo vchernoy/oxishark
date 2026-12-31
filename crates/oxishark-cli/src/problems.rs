@@ -257,9 +257,9 @@ fn run(
                 }
                 info.interface.add_fields(&mut fields);
                 info.add_packet_fields(&mut fields);
-                let pass = scope.is_none_or(|scope| scope.matches(frame.number, &fields));
+                let pass = scope.is_none_or(|scope| scope.matches(&frame, &fields));
                 data.scoped += u64::from(pass);
-                data.problems.count(frame.number, &fields, pass);
+                data.problems.count(&frame, &fields, pass);
                 if let Some(overview) = &mut overview {
                     overview.observe(&frame, &info, &fields, note.as_ref(), compat);
                 }

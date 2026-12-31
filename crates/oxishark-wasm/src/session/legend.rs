@@ -3,6 +3,7 @@
 //! the filters on fields already in hand, not another pass over the capture.
 
 use super::Session;
+use oxishark_core::Frame;
 use oxishark_core::dissect::{FieldPlan, Fields};
 use oxishark_filter::Filter;
 use wasm_bindgen::prelude::wasm_bindgen;
@@ -36,10 +37,10 @@ fn indexing(filters: &[Filter]) -> FieldPlan {
 }
 
 impl Counter {
-    /// Counts the frame with this number and (final) fields for every filter.
-    pub(super) fn add(&mut self, number: u64, fields: &Fields) {
+    /// Counts the frame with these (final) fields for every filter.
+    pub(super) fn add(&mut self, frame: &Frame<'_>, fields: &Fields) {
         for (f, n) in self.filters.iter().zip(&mut self.counts) {
-            if f.matches(number, fields) {
+            if f.matches(frame, fields) {
                 *n += 1;
             }
         }

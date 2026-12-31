@@ -124,7 +124,7 @@ impl<'f> Lazy<'f> {
         if let Some(note) = &note {
             note.apply(dissected);
         }
-        if !self.printed || !self.filter.matches(fr.number, dissected) {
+        if !self.printed || !self.filter.matches(fr, dissected) {
             return false;
         }
         if self.redo {
@@ -154,9 +154,9 @@ pub(crate) fn passes(
 ) -> bool {
     filter.is_none_or(|f| {
         if o.reference {
-            f.matches_reference(fr.number, fields)
+            f.matches_reference(fr, fields)
         } else {
-            f.matches(fr.number, fields)
+            f.matches(fr, fields)
         }
     })
 }

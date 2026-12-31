@@ -8,7 +8,7 @@
 //!
 //! The same comparison runs under libFuzzer in `fuzz/fuzz_targets/filter_eval.rs`.
 
-use oxishark_core::{Compat, Fields, dissect::dissect_as, read_capture};
+use oxishark_core::{Compat, Fields, Frame, dissect::dissect_as, read_capture};
 use oxishark_filter::value::FieldType;
 use oxishark_filter::{Filter, registry};
 use std::collections::BTreeMap;
@@ -32,6 +32,24 @@ impl Rng {
     fn below(&mut self, n: usize) -> usize {
         (self.next() % n as u64) as usize
     }
+}
+
+/// The frame with this number and these bytes, for a filter.
+fn frame(number: u64, data: &[u8]) -> Frame<'_> {
+    Frame {
+        number,
+        ts_sec: 0,
+        ts_nsec: 0,
+        orig_len: 0,
+        linktype: 1,
+        data,
+    }
+}
+
+/// The bytes of a frame and what they were dissected into.
+struct Packet {
+    data: Vec<u8>,
+    fields: Fields,
 }
 
 fn corpus_files() -> Vec<std::path::PathBuf> {
@@ -60,7 +78,7 @@ fn corpus_files() -> Vec<std::path::PathBuf> {
 }
 
 /// Dissected frames of the committed captures and of mutated copies of them.
-fn frames(rng: &mut Rng) -> Vec<Fields> {
+fn frames(rng: &mut Rng) -> Vec<Packet> {
     let mut out = Vec::new();
     for path in corpus_files() {
         let Ok(bytes) = std::fs::read(&path) else {
@@ -85,7 +103,10 @@ fn frames(rng: &mut Rng) -> Vec<Fields> {
                 continue;
             };
             for fr in cap.frames.iter().take(FRAMES_PER_FILE) {
-                out.push(dissect_as(fr, Compat::default()));
+                out.push(Packet {
+                    data: fr.data.to_vec(),
+                    fields: dissect_as(fr, Compat::default()),
+                });
             }
         }
     }
@@ -96,10 +117,10 @@ fn frames(rng: &mut Rng) -> Vec<Fields> {
 struct Holders(BTreeMap<&'static str, Vec<usize>>);
 
 impl Holders {
-    fn new(frames: &[Fields]) -> Self {
+    fn new(frames: &[Packet]) -> Self {
         let mut all: BTreeMap<&'static str, Vec<usize>> = BTreeMap::new();
         for (i, f) in frames.iter().enumerate() {
-            for (name, _) in &f.0 {
+            for (name, _) in &f.fields.0 {
                 let e = all.entry(*name).or_default();
                 if e.last() != Some(&i) {
                     e.push(i);
@@ -131,7 +152,7 @@ impl Holders {
 }
 
 /// Hand-built field lists: repeated names (ICMP errors), unparsable text, hex and decimal.
-fn odd_frames(rng: &mut Rng) -> Vec<Fields> {
+fn odd_frames(rng: &mut Rng) -> Vec<Packet> {
     let texts = [
         "0",
         "1",
@@ -166,7 +187,10 @@ fn odd_frames(rng: &mut Rng) -> Vec<Fields> {
             deps
         })
         .collect();
-    let mut out = vec![Fields::default()];
+    let mut out = vec![Packet {
+        data: Vec::new(),
+        fields: Fields::default(),
+    }];
     for _ in 0..600 {
         let mut f = Fields::default();
         for _ in 0..rng.below(14) {
@@ -175,16 +199,17 @@ fn odd_frames(rng: &mut Rng) -> Vec<Fields> {
                 texts[rng.below(texts.len())].to_owned(),
             ));
         }
-        out.push(f);
+        let data = (0..rng.below(80)).map(|_| rng.next() as u8).collect();
+        out.push(Packet { data, fields: f });
     }
     out
 }
 
 /// Values per dissector field name seen in the frames.
-fn pool(frames: &[Fields]) -> BTreeMap<&'static str, Vec<String>> {
+fn pool(frames: &[Packet]) -> BTreeMap<&'static str, Vec<String>> {
     let mut pool: BTreeMap<&'static str, Vec<String>> = BTreeMap::new();
     for f in frames {
-        for (n, v) in &f.0 {
+        for (n, v) in &f.fields.0 {
             let e = pool.entry(*n).or_default();
             if e.len() < 6 && !e.contains(v) {
                 e.push(v.clone());
@@ -356,6 +381,20 @@ fn atoms(pool: &BTreeMap<&'static str, Vec<String>>) -> Vec<String> {
         "count(ip.addr) == count(tcp.port)",
         "len(upper(http.host[1:])) & 3 == 1",
         "http.referer contains http.host",
+        "frame contains \"GET\"",
+        "frame contains 00:00:00",
+        "frame contains \"\"",
+        "frame matches \"^\"",
+        "frame matches r\"get.*http/1\\.[01]\"",
+        "all frame matches \"[\\\\x80-\\\\xff]{2}\"",
+        "frame[0:6] == eth.dst",
+        "frame[-2:]",
+        "frame[12:2] == 08:00 and frame > 01:02:03",
+        "frame[6:6] contains eth.src[0:3]",
+        "frame in {00:00..frame, 00:01}",
+        "frame not in {00:01}",
+        "len(frame) == frame.cap_len",
+        "len(frame[14:]) > 40",
     ] {
         out.push(e.to_owned());
     }
@@ -402,26 +441,27 @@ fn parse(expr: &str) -> Filter {
 
 fn check(
     (expr, f): (&str, &Filter),
-    frames: &[Fields],
+    frames: &[Packet],
     which: impl IntoIterator<Item = usize>,
 ) -> usize {
     let c = f.compile_closure();
     let mut passed = 0;
     for (i, fr) in which.into_iter().filter_map(|i| Some((i, frames.get(i)?))) {
         let n = i as u64 + 1;
-        let want = f.matches_reference(n, fr);
+        let (fr, bytes) = (&fr.fields, frame(n, &fr.data));
+        let want = f.matches_reference(&bytes, fr);
         assert_eq!(
-            f.matches_enum(n, fr),
+            f.matches_enum(&bytes, fr),
             want,
             "enum: frame {n} filter {expr}\n{fr:?}"
         );
         assert_eq!(
-            f.matches(n, fr),
+            f.matches(&bytes, fr),
             want,
             "matches: frame {n} filter {expr}\n{fr:?}"
         );
         assert_eq!(
-            c.matches(n, fr),
+            c.matches(&bytes, fr),
             want,
             "closure: frame {n} filter {expr}\n{fr:?}"
         );

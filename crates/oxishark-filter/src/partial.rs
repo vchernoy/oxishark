@@ -155,7 +155,8 @@ pub fn eval(e: &Expr, fr: &Frame<'_>, view: &impl View) -> Option<bool> {
         Expr::Xor(a, b) => Some(eval(a, fr, view)? != eval(b, fr, view)?),
         Expr::Proto(p) => view.protocol(p),
         Expr::Test(t) => {
-            let mut known = true;
+            // (a view has no bytes)
+            let mut known = !t.reads_frame();
             t.each_field(&mut |d| d.each_dependency(|n| known &= view.covers(n)));
             known.then(|| test(t, fr))
         }
@@ -196,12 +197,33 @@ mod tests {
         let expr = "frame.number in {14..16, 3..9, 2, 6..7, 8..11, 2, 18..12, 16..17}";
         let f = Filter::parse(expr).unwrap();
         for n in 0..=20 {
-            let want = f.matches_reference(n, &fields);
+            let frame = crate::empty_frame(n);
+            let want = f.matches_reference(&frame, &fields);
             assert_eq!(f.matches_partial(n, &fields, &view), Some(want));
-            assert_eq!(f.matches(n, &fields), want);
-            assert_eq!(f.matches_enum(n, &fields), want);
+            assert_eq!(f.matches(&frame, &fields), want);
+            assert_eq!(f.matches_enum(&frame, &fields), want);
         }
         assert_eq!(partial("tcp.port in {1..3}", &fields, &view), None);
+    }
+
+    #[test]
+    fn the_bytes_of_a_frame_are_never_known() {
+        let f = Fields::default();
+        let v = V(&[], &[("tcp", true), ("udp", false)]);
+        for test in ["frame contains \"a\"", "frame ~ \"a\"", "len(frame) < 9"] {
+            assert_eq!(partial(test, &f, &v), None, "{test}");
+            assert_eq!(partial(&format!("tcp and {test}"), &f, &v), None);
+            assert_eq!(partial(&format!("udp and {test}"), &f, &v), Some(false));
+        }
+        for test in [
+            "1 < len(frame[0:3]) < 9",
+            "frame.number in {len(frame)..9}",
+            "00:01 == frame[0:2]",
+            "eth.src contains frame[0:2]",
+            "frame not in {00:01}",
+        ] {
+            assert_eq!(partial(test, &f, &v), None, "{test}");
+        }
     }
 
     #[test]
