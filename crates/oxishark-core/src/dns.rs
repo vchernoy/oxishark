@@ -440,18 +440,36 @@ pub(crate) fn heuristic(d: &[u8], reported: usize) -> bool {
     if reported <= 12 || flags & 0x7800 != 0 {
         return false;
     }
+    let shape = counts_fit(flags, [qd, an, ns]);
     let (qd, an, ns, ar) = (
         usize::from(qd),
         usize::from(an),
         usize::from(ns),
         usize::from(ar),
     );
-    let shape = if flags & 0x8000 == 0 {
+    shape && ar <= 10 && qd + an != 0 && qd * 6 + (an + ns + ar) * 11 <= reported - 12
+}
+
+/// Whether a message can have these numbers of questions, answers and authority records.
+fn counts_fit(flags: u16, [qd, an, ns]: [u16; 3]) -> bool {
+    if flags & 0x8000 == 0 {
         qd == 1 && an == 0 && ns == 0
     } else {
         qd <= 1 && an <= 100 && ns <= 10
-    };
-    shape && ar <= 10 && qd + an != 0 && qd * 6 + (an + ns + ar) * 11 <= reported - 12
+    }
+}
+
+/// How many bytes [`heuristic`] reads of a payload of `reported` bytes that begins with `d`: the
+/// first three counts together, the last one if they fit (#1355).
+pub(crate) fn heuristic_need(d: &[u8], reported: usize) -> usize {
+    if reported <= 12 || d.get(2).is_some_and(|b| b & 0x78 != 0) {
+        return 0;
+    }
+    let counts = be16(d, 4).zip(be16(d, 6)).zip(be16(d, 8));
+    match be16(d, 2).zip(counts) {
+        Some((flags, ((qd, an), ns))) if counts_fit(flags, [qd, an, ns]) => 12,
+        _ => 10,
+    }
 }
 
 pub(crate) fn dissect(d: &[u8], mdns: bool, f: &mut Fields) {

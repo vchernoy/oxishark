@@ -1599,23 +1599,24 @@ compares `tshark -z io,stat,...` with oxishark byte for byte).
   wire, the tap counts the frame from eight captured bytes. With 24–39 on
   the wire it needs 24. Run `python3 tools/oracle/quoted.py` to compare one
   frame per second using `-q -n -z io,stat,1`.
-- For the same sweep with a quoted IPv6 UDP datagram carrying eight payload
-  bytes, capturing exactly the UDP header suffices. Once any payload byte
-  appears, 4.0.17, 4.2.2 and 4.2.6 need at least four bytes. On 4.4.19 and
-  4.6.10 a first byte in 0x20–0x3f raises the requirement to eight, except
-  0x24–0x27 and 0x34–0x37 which require seven. The sweep uses unregistered
-  ports. Nested protocol chains need separate tests.
-- Quoted UDP payloads of 4 to 31 bytes (#204, swept on 4.2.2, 4.4.19 and 4.6.10; 4.4.19 and 4.6.10 agree). A payload of up to
-  3 bytes counts once any payload byte is there. For a longer one the frame is counted when this many payload bytes are
-  captured: 4 for a payload up to 12 bytes and 10 above that (all of 4.2.2, and 4.4/4.6 for a first byte outside
-  0x20-0x3f), but 4 whenever bits 3 to 6 of the third payload byte are set. On 4.4.19 and 4.6.10 a first byte in
-  0x20-0x3f needs more, by groups of four values. When every byte after the first is zero (the third may be non-zero):
-  0x20-23, 0x28-2b, 0x30-33, 0x38-3b need the whole payload up to 16 bytes (16 above); 0x24-27 and 0x34-37 need
-  4, 5, 5, 7, 7, 9 (9 to 14 bytes), 15 (15, 16), 16 above (4 with a non-zero third byte); 0x2c-2f and 0x3c-3f need
-  4, 5, 6, 6, 8, 8, 10 (10 to 15), 16 above. With other non-zero bytes (0xff and 0x41 tails were tried) those need
-  min(n, 13), 4 and min(n, 5). Later bytes matter in more ways than this (byte 3 changes the count for the 0x24
-  group); payloads of 32 bytes and more (the first byte 4 needs 16 there) are not modelled. `tools/oracle/quoted.py`
-  covers the modelled layouts.
+- **Data of a UDP datagram that no protocol of the port reads** (#204, #1355; 4.2.2, 4.4.19, 4.6.4 and 4.6.10). The heuristic
+  dissectors read its first bytes, and a capture that ends before what one of them wants makes the frame `_ws.short`
+  (`eth:ethertype:ip:udp:_ws.short` in `io,phs`; `frame.protocols` names the dissector). In a quote it is the same, and
+  the tap does not see the frame. Of a payload of `n` bytes have to be there:
+  - up to 3 bytes: one; from 4 on: 4 (`wg`); from 102 on: 6 (`wol`);
+  - more than 12, with an operation code of zero where a DNS message has it (bits 3 to 6 of the third byte): 10 (`dns`), and 12
+    if the numbers of questions, answers and authority records are possible: for a query 1, 0 and 0, for a response at most 1, 100
+    and 10. Not with `--disable-heuristic dns_udp`;
+  - from 4.4 on a first byte in 0x20-0x3f needs more (`dtls`), by groups of four values. When every byte after the first is
+    zero (the third may be non-zero): 0x20-23, 0x28-2b, 0x30-33, 0x38-3b need the whole payload up to 16 bytes (16 above);
+    0x24-27 and 0x34-37 need 4, 5, 5, 7, 7, 9 (9 to 14 bytes), 15 (15, 16), 16 above (4 with a non-zero third byte); 0x2c-2f
+    and 0x3c-3f need 4, 5, 6, 6, 8, 8, 10 (10 to 15), 16 above. With other non-zero bytes (0xff and 0x41 tails were tried)
+    those need min(n, 13), 4 and min(n, 5). Later bytes matter in more ways than this.
+
+  Not modelled: a DTLS record (first bytes 0x14 to 0x1a and 1), a packet that looks like RTCP, DCE/RPC. Among 57,000 cuts of
+  random data that is one short frame in 130. A port decoded as `data` has no heuristics: one byte is enough.
+  `tools/oracle/udp_cuts.py` compares the rest.
+- DNS, mDNS and LLMNR read the transaction ID first, so a payload of 2 or 3 bytes needs 2 of them (#1355).
 - The frames that `-Y _ws.short` selects because of what an ICMP error quotes are the frames that the tap does not see (#1345;
   4.2.2, 4.4.19, 4.6.4 and 4.6.10). So it matters where tshark reads. A quoted TCP segment has to be there up to the last
   option it reads (see "What is read of a TCP option" in this file). Its data may be missing as a whole; on a port without a
