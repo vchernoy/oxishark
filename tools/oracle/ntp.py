@@ -1,5 +1,6 @@
 """Compare the NTP flags, stratum and exponents, including control and private modes."""
 
+import random
 import struct
 import subprocess
 
@@ -48,6 +49,66 @@ def hierarchy(env):
     if want != got or want.count(b"Filter:") != number:
         raise SystemExit(f"NTP hierarchy differs on {env['OXISHARK_COMPAT']}")
     print(f"NTP hierarchy: {number} exact tables")
+
+
+def control(rng):
+    """A random control message (mode 6) and where its capture ends, None for a whole one."""
+    operation = rng.choice([0, 1, 1, 2, 2, 3, 4, 5, 6, 7, 8, rng.randrange(32)])
+    association = rng.choice([0, 0, 7])
+    if rng.random() < 0.5:
+        text = b", ".join(rng.choice(ITEMS) for _ in range(rng.randrange(1, 5)))
+    else:
+        text = bytes(rng.choice(SYMBOLS) for _ in range(rng.randrange(20)))
+    count = max(
+        0, rng.choice([len(text), len(text), len(text) + rng.randrange(9), 4 * (len(text) // 4)])
+    )
+    tail = bytes(rng.choice([0, 0, rng.randrange(8), 20, 24, 28, rng.randrange(60)]))
+    flags = rng.choice([0, 0x80, 0xA0, 0xC0]) | operation
+    header = struct.pack(">BBHHHHH", 0x16, flags, 1, 0, association, 0, count)
+    message = (header + text + tail)[: rng.choice([1000, 1000, rng.randrange(40)])]
+    cut = rng.choice([None, None, rng.randrange(len(message) + 1)])
+    # On 4.6 a capture that ends just before an authenticator is short in the hierarchy only.
+    aligned = (12 + count + 7) // 8 * 8
+    return message, None if cut in (16, aligned) else cut
+
+
+def private(rng, code):
+    """The same for a private message (mode 7), long enough on the wire if the capture is cut."""
+    items = rng.choice([0, 1, 1, 1, 2, 3])
+    size = rng.choice([0, 8, 19, 20, 72, rng.randrange(200)])
+    flags = rng.choice([0x17, 0x97])
+    authenticated = rng.choice([0, 0, 0x80])
+    implementation = rng.choice([3, 3, 3, 2])
+    header = struct.pack(">BBBBHH", flags, authenticated, implementation, code, items, size)
+    data = rng.choice([bytes(1200), bytes([1]) * 1200, rng.randbytes(1200)])
+    if rng.random() < 0.3:
+        return header + data, rng.randrange(700)
+    return (header + data)[: rng.choice([rng.randrange(60), rng.randrange(400)])], None
+
+
+# Parts of the text in a control message, and the bytes that its reading depends on.
+ITEMS = [b"a=1", b'b="x y"', b"c", b"d='q r'", b"e=1.5", b'f="a, b=c"', b"g= 2", b'h=""', b"i j=3"]
+SYMBOLS = b"aab1.==,,  \n\0\"'\\:"
+
+
+def lengths(env):
+    """Which control and private messages are malformed or short, by what they announce."""
+    rng = random.Random(1369)
+    data = bytearray(struct.pack("<IHH4I", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
+    messages = [control(rng) for _ in range(12000)]
+    messages += [private(rng, code) for code in range(50) for _ in range(160)]
+    for number, (message, cut) in enumerate(messages):
+        ports = (42000, 123) if number % 2 else (123, 42000)
+        data.extend(packet(False, *ports, message, cut))
+    for name in ("_ws.malformed", "_ws.short"):
+        args = ["-nr", "-", "-Y", name, "-Tfields", "-eframe.number"]
+        want = subprocess.check_output(["tshark", *args], input=data, env=env).split()
+        got = subprocess.check_output([CLI, *args], input=data, env=env).split()
+        differ = sorted(set(map(int, want)) ^ set(map(int, got)))
+        if differ or not want:
+            shown = [(messages[n - 1][0].hex(), messages[n - 1][1]) for n in differ[:5]]
+            raise SystemExit(f"NTP {name}: {len(differ)} frames differ, like {differ[:5]} {shown}")
+        print(f"NTP: the same {len(want)} of {len(messages)} messages are {name}")
 
 
 def check():
@@ -114,6 +175,7 @@ def check():
             ]
         )
     hierarchy(env)
+    lengths(env)
     for expr in filters:
         args = ["-nr", "-", "-Tfields", "-eframe.number"]
         for field in (
