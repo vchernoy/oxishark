@@ -1,6 +1,6 @@
 //! Tests of `dissect.rs`: see the module name.
 
-use super::{Fields, mpls};
+use super::{Fields, link::mpls};
 
 #[test]
 fn unterminated_stack_has_bounded_field_count() {
