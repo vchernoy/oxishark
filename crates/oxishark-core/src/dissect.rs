@@ -987,7 +987,7 @@ impl Fields {
         let dns = !self
             .10
             .as_ref()
-            .is_some_and(|binding| binding.ports.no_dns_heuristic);
+            .is_some_and(|binding| binding.ports.dns_heuristic_disabled());
         let needed = heuristics_need(payload, rep, dns, self.compat());
         if self.thrown() {
             return;
@@ -4886,7 +4886,7 @@ fn udp_app(payload: &[u8], reported: usize, cut: bool, (src, dst): (u16, u16), f
     if !f
         .10
         .as_ref()
-        .is_some_and(|binding| binding.ports.no_dns_heuristic)
+        .is_some_and(|binding| binding.ports.dns_heuristic_disabled())
         && crate::dns::heuristic(payload, reported)
     {
         dns_udp(payload, "dns", false, f);

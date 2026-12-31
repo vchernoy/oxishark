@@ -33,7 +33,7 @@ pub enum UdpProtocol {
 pub struct UdpPorts {
     first: Option<(std::ops::RangeInclusive<u16>, UdpProtocol)>,
     disabled_mask: u32,
-    pub(super) no_dns_heuristic: bool,
+    no_dns_heuristic: bool,
     extra: Option<std::sync::Arc<Vec<Option<UdpProtocol>>>>,
 }
 
@@ -107,6 +107,11 @@ impl UdpPorts {
     /// Disable only payload-based DNS detection on unclaimed UDP ports.
     pub fn disable_dns_heuristic(&mut self) {
         self.no_dns_heuristic = true;
+    }
+
+    /// Whether payload-based DNS detection on unclaimed ports is switched off.
+    pub(super) fn dns_heuristic_disabled(&self) -> bool {
+        self.no_dns_heuristic
     }
 
     fn set_enabled(&mut self, protocol: UdpProtocol, enabled: bool) {
