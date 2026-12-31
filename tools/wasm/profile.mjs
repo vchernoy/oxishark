@@ -698,6 +698,13 @@ export async function checkColoringProfile(Session, checkFilters, bytes) {
     assert.equal(active.rule_colors(ids)[7], 2);
     const extra = JSON.parse(encoded.text);
     extra.sections.appearance = appearance;
+    // The coloring editor has no column catalog; diagnose the wrong kind
+    // of profile rather than reporting its perfectly valid columns as unsupported.
+    const namedColumns = encodeProfile({ columns }, { engine, available: columns.columns });
+    await assert.rejects(stageColoringProfile(namedColumns, engine, () => assert.fail("wrong section checked")),
+      /Choose a coloring-rules-only profile/);
+    await assert.rejects(stageColoringProfile(JSON.stringify(extra), engine, () => assert.fail("mixed profile checked")),
+      /Choose a coloring-rules-only profile/);
     const bad = [
       encoded.text.replace("frame.number == 8", "unknown.field"),
       encoded.text.replace(engine.revision, "b".repeat(40)),
@@ -712,7 +719,7 @@ export async function checkColoringProfile(Session, checkFilters, bytes) {
     const cleared = await encodeColoringProfile([], engine, () => assert.fail("empty list needs no parser"));
     assert.deepEqual(await stageColoringProfile(cleared.text, engine), []);
     assert.equal(active.rule_colors(ids)[3], 0, "rejected imports must not mutate the active session");
-    console.log("Coloring profiles: actual async Wasm validation, ordered rule colors and 10 rejection controls");
+    console.log("Coloring profiles: actual async Wasm validation, ordered rule colors and wrong-section diagnostics");
   } finally {
     active.free();
   }

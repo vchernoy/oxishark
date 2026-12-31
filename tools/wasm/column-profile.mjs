@@ -177,6 +177,7 @@ export async function checkColumnProfile(browser, root) {
       text, "{", Buffer.from([0xff]), " ".repeat(262145)]) {
       await rulePreview(bad);
       assert.ok(await dest.isHidden("#rules-profile-apply"));
+      if (bad === text) assert.match(await dest.textContent("#rules-profile-note"), /Choose a coloring-rules-only profile/);
       assert.deepEqual(await shownRules(dest), savedRules);
     }
     await rulePreview(ruleText);
@@ -193,6 +194,46 @@ export async function checkColumnProfile(browser, root) {
     await dest.waitForFunction(() => [...document.querySelectorAll("#rows .r")].some(r =>
       r.children[0]?.textContent === "4" && [...r.classList].some(c => /^u[0-9]$/.test(c))));
     assert.equal(await dest.locator("#legend .chip.rule").count(), 1);
+    // Deterministically reproduce a lost confirmation reply. Intercept only
+    // the next parser request, after preview validation, and restore the
+    // actual Worker method immediately. All other capture/rule work is real.
+    const replacement = JSON.parse(ruleText);
+    replacement.sections.coloringRules[0].name = "MUST_NOT_APPLY";
+    await rulePreview(JSON.stringify(replacement));
+    await dest.evaluate(() => {
+      const send = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function (message, ...rest) {
+        if (message?.type === "rules-check") {
+          Worker.prototype.postMessage = send;
+          window.profileConfirmationHeld = true;
+          return;
+        }
+        return send.call(this, message, ...rest);
+      };
+    });
+    await dest.click("#rules-profile-apply");
+    await dest.waitForFunction(() => window.profileConfirmationHeld === true);
+    // Real capture replacement (not explicit Close): retirement must release
+    // the rules queue even though the old worker's parser response never arrives.
+    await dest.click("#open-more");
+    await dest.click('[data-example="small.pcap"]');
+    await dest.waitForFunction(() => document.getElementById("capture-name").textContent === "small.pcap" &&
+      !document.getElementById("filter").disabled);
+    await dest.click("#view > summary");
+    await dest.evaluate(() => { document.getElementById("rules").open = true; });
+    await dest.waitForSelector("#rules-profile-export", { timeout: 10000 });
+    assert.ok(await dest.isHidden("#rules-profile-apply"));
+    assert.deepEqual(await shownRules(dest), ruleDoc.sections.coloringRules);
+    // A subsequent real parser request and commit must work, not hang behind
+    // the retired request or overwrite the old rules with the stale profile.
+    await dest.fill("#filter", "frame.number == 1");
+    await dest.click("#highlight");
+    await dest.waitForFunction(() => document.querySelectorAll("#rules-list .rule").length === 3);
+    const afterSwitch = await shownRules(dest);
+    assert.equal(afterSwitch[0].filter, "frame.number == 1");
+    assert.deepEqual(afterSwitch.slice(1), ruleDoc.sections.coloringRules);
+    await dest.waitForSelector("#rules-profile-export", { timeout: 10000 });
+
     assert.deepEqual(errors, []);
     assert.deepEqual(requests, []);
   } finally {
