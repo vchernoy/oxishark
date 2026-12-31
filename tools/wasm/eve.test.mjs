@@ -264,7 +264,28 @@ test("native flow metadata preserves directional totals, zero and missing values
   assert.doesNotMatch(JSON.stringify(rows), /PRIVATE|123456|12345/);
 });
 
-test("malformed flow projections and unsafe integers preserve invalid source lines", () => {
+test("flow counters preserve exact unsigned 64-bit totals and numeric sorting", () => {
+  const keys = ["pkts_toserver", "pkts_toclient", "bytes_toserver", "bytes_toclient"];
+  const values = ["18446744073709551615", "9007199254740993", "10", "9007199254740992",
+    "0", "9007199254740991", "9007199254740993", "10000000000000000", "null", "2"];
+  const lines = values.map(value => '{"event_type":"flow","flow":{' +
+    keys.map(key => JSON.stringify(key) + ":" + value).join(",") + "}}");
+  const { rows, invalid } = read([...lines, '{"event_type":"flow"}', '{"event_type":"alert","alert":{}}']);
+  assert.equal(invalid, 0);
+  const expected = ["18446744073709551615", "9007199254740993", 10, "9007199254740992",
+    0, Number.MAX_SAFE_INTEGER, "9007199254740993", "10000000000000000", null, 2, null, null];
+  for (let column = 24; column <= 27; column++) {
+    assert.deepEqual(rows.map(row => row.cells[column]), expected);
+    const order = (direction, query = "") =>
+      selectEve(rows, { column, direction, query, kind: "" }).map(row => row.cells[0]);
+    assert.deepEqual(order(1), [5, 10, 3, 6, 4, 2, 7, 8, 1, 9, 11, 12]);
+    assert.deepEqual(order(-1), [1, 8, 2, 7, 4, 6, 3, 10, 5, 9, 11, 12]);
+    assert.deepEqual(order(1, "9007199254740993"), [2, 7]);
+    assert.deepEqual(order(1, "18446744073709551615"), [1]);
+  }
+});
+
+test("malformed flow projections and out-of-range counters preserve invalid source lines", () => {
   const bad = [
     '{"event_type":"flow","flow":[]}',
     '{"event_type":"flow","flow":{"state":"closed","reason":7}}',
@@ -272,8 +293,9 @@ test("malformed flow projections and unsafe integers preserve invalid source lin
     '{"event_type":"flow","flow":{"pkts_toserver":"2"}}',
     '{"event_type":"flow","flow":{"pkts_toclient":-1}}',
     '{"event_type":"flow","flow":{"bytes_toserver":1.5}}',
-    '{"event_type":"flow","flow":{"bytes_toclient":9007199254740993}}',
-    '{"event_type":"flow","flow":{"bytes_toserver":18446744073709551615}}',
+    '{"event_type":"flow","flow":{"bytes_toclient":18446744073709551616}}',
+    '{"event_type":"flow","flow":{"bytes_toserver":100000000000000000000}}',
+    '{"event_type":"flow","flow":{"pkts_toserver":' + "9".repeat(10000) + '}}',
     '{"event_type":"flow","flow":{"bytes_toserver":9007199254740991.1}}',
     '{"event_type":"flow","flow":{"bytes_toserver":1.0000000000000001}}',
     '{"event_type":"flow","flow":{"bytes_toserver":-1e-400}}',
@@ -288,12 +310,12 @@ test("malformed flow projections and unsafe integers preserve invalid source lin
   assert.ok(rows.slice(0, -2).every((row, i) =>
     row.cells[0] === i + 1 && row.kind === "invalid" && row.cells.slice(2).every(c => c === null)));
   assert.deepEqual(rows.slice(-2).map(row => row.kind), ["other", "alert"]);
-  assert.doesNotMatch(JSON.stringify(rows), /PRIVATE|900719925474099[23]|18446744073709551615/);
+  assert.doesNotMatch(JSON.stringify(rows), /PRIVATE|18446744073709551616|100000000000000000000|9999999999/);
 });
 
 test("raw counter token checks apply only to direct native flow members, including escaped keys", () => {
   const { rows, invalid } = read([
-    '{"event_type":"flow","fl\\u006fw":{"bytes_to\\u0073erver":123,"extra":{"bytes_toserver":1.1}}}',
+    '{"event_type":"flow","fl\\u006fw":{"bytes_to\\u0073erver":18446744073709551615,"extra":{"bytes_toserver":1.1}}}',
     '{"event_type":"flow","fl\\u006fw":{"bytes_to\\u0073erver":9007199254740991.1}}',
     '{"event_type":"flow","flow":{"extra":"\\\"bytes_toserver\\\":1.1","nested":[{"pkts_toserver":1e-400}],"pkts_toserver":0}}',
     '{"event_type":"flow","outside":{"flow":{"bytes_toserver":0.1}},"flow":{"bytes_toserver":null}}',
@@ -304,7 +326,7 @@ test("raw counter token checks apply only to direct native flow members, includi
   assert.equal(invalid, 2);
   assert.deepEqual(rows.map(row => row.kind), ["other", "invalid", "other", "other", "invalid", "other", "alert"]);
   assert.deepEqual(rows.map(row => [row.cells[24], row.cells[26]]),
-    [[null, 123], [null, null], [0, null], [null, null], [null, null], [null, 1], [null, null]]);
+    [[null, "18446744073709551615"], [null, null], [0, null], [null, null], [null, null], [null, 1], [null, null]]);
 });
 
 test("native anomaly details are separate from external alerts and preserve missing values", () => {
