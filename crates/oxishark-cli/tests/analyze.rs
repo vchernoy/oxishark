@@ -132,7 +132,7 @@ fn partial_empty_gzip_and_representative_cap() {
 fn a_long_capture_has_connection_counts() {
     let bytes = fixture("portscan.pcap");
     let (header, records) = bytes.split_at(24);
-    let mut frames = 0;
+    let mut frames = 0u32;
     let mut at = 0;
     while at < records.len() {
         let length: [u8; 4] = records[at + 8..at + 12].try_into().unwrap();
@@ -149,7 +149,7 @@ fn a_long_capture_has_connection_counts() {
         while at < copy.len() {
             let field = |i: usize| u32::from_le_bytes(copy[at + i..at + i + 4].try_into().unwrap());
             let (seconds, length) = (field(0), field(8) as usize);
-            let moved = seconds % 86_400 + u32::try_from(day).unwrap() * 86_400;
+            let moved = seconds % 86_400 + day * 86_400;
             copy[at..at + 4].copy_from_slice(&moved.to_le_bytes());
             at += 16 + length;
         }
@@ -166,7 +166,7 @@ fn a_long_capture_has_connection_counts() {
         assert!(one > 0);
         assert_eq!(
             long["connections"][count].as_u64().unwrap(),
-            one * copies as u64,
+            one * u64::from(copies),
             "{count}"
         );
     }

@@ -2568,7 +2568,8 @@ fn without_output_options_the_packets_are_listed() {
 
 #[test]
 fn a_line_that_tshark_may_word_differently_is_marked() {
-    // The second packet gets data and the port of a protocol that is not dissected (SNMP).
+    // The second packet gets data and the port of a protocol that is not described (SNMP): the start
+    // of a message, which tshark 4.0.17 to 4.6.10 list with this text (#1416).
     let mut cap = sample_pcap();
     let at = cap.len() - 42;
     cap[at + 17] = 30;
@@ -2578,8 +2579,7 @@ fn a_line_that_tshark_may_word_differently_is_marked() {
     cap[length + 4] = 44;
     cap.extend([0x30, 0x82]);
     let first = LIST.split_inclusive('\n').next().unwrap();
-    let marked =
-        "    2   1.000000     10.0.0.1 → 10.0.0.2     UDP 44 [oxishark] 1234 → 161 Len=2\n";
+    let marked = "    2   1.000000     10.0.0.1 → 10.0.0.2     UDP 44 [oxishark] 1234 → 161 Len=2[Malformed Packet]\n";
     let note =
         "oxishark: 1 of 2 packets has [oxishark] in the list: tshark may describe it differently\n";
     let (code, out, err) = run(&["-r", "-"], &cap);
@@ -2588,8 +2588,11 @@ fn a_line_that_tshark_may_word_differently_is_marked() {
     let (code, _, err) = run(&["-r", "-", "-Q", "-T", "text"], &cap);
     assert_eq!((code, err.as_str()), (Some(0), ""));
     for (format, info) in [
-        ("tabs", "\t[oxishark] 1234 → 161 Len=2\n"),
-        ("psml", "<section>[oxishark] 1234 → 161 Len=2</section>"),
+        ("tabs", "\t[oxishark] 1234 → 161 Len=2[Malformed Packet]\n"),
+        (
+            "psml",
+            "<section>[oxishark] 1234 → 161 Len=2[Malformed Packet]</section>",
+        ),
     ] {
         let (code, out, err) = run(&["-r", "-", "-T", format], &cap);
         assert_eq!((code, err.as_str()), (Some(0), note));
