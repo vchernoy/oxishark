@@ -147,14 +147,14 @@ See [releasing](docs/releasing.md) for how releases are built and checked.
 With Rust 1.85 or newer and Cargo installed, install the released programs from crates.io:
 
 ```bash
-cargo install oxishark oxiwatch
+cargo install oxishark oxiwatch oxishark-mcp
 oxishark --help
 ```
 
 Or build the current `main` branch, which can be ahead of the release:
 
 ```bash
-cargo install --locked --git https://github.com/vchernoy/oxishark oxishark oxiwatch
+cargo install --locked --git https://github.com/vchernoy/oxishark oxishark oxiwatch oxishark-mcp
 ```
 
 ## Latest test results

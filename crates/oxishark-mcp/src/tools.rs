@@ -51,7 +51,7 @@ const TOOLS: [Tool; 5] = [
     Tool {
         name: "summary",
         title: "Summary of a capture",
-        description: "Overview of one capture: number of packets, times, protocols, rows in each log, the connections with the most bytes, TCP problems and alerts (port scans, repeated failures, many unknown names). Call it first.",
+        description: "Overview of one capture: number of packets, times, protocols, rows in each log, the connections with the most bytes, TCP problems and alerts (port scans, repeated failures, many unknown names). The built-in alert rules have low thresholds for short captures, so an alert is a place to look at and not a finding. Call it first.",
         input: summary::input,
         call: summary::call,
     },

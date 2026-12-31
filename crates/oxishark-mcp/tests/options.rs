@@ -180,6 +180,15 @@ fn rules() {
     let builtin = ["Scan::Port_Scan", "Conn::Repeated_Failures"];
     assert_eq!(notes(&Settings::default(), "portscan.pcap"), builtin);
 
+    // A model is told that the thresholds of the built-in rules are low, when one of them has fired.
+    let told = |settings: &Settings, capture: &str| {
+        let answer = ask(settings, EXAMPLES, "summary", &json!({"capture": capture}));
+        answer["alerts"].get("low_thresholds").is_some()
+    };
+    assert!(told(&Settings::default(), "portscan.pcap"));
+    assert!(told(&Settings::default(), "nxdomain.pcap"));
+    assert!(!told(&Settings::default(), "reassembly.pcap"));
+
     // Own rules are added.
     let own = "rule Own::Any {\n log conn\n group id.orig_h\n count rows\n above 0\n window 60s\n msg \"any\"\n}\n";
     let file = write("own.rules", own);
@@ -197,6 +206,11 @@ fn rules() {
     assert_eq!(notes(&s, "portscan.pcap"), ["Conn::Repeated_Failures"]);
     let note = "rule Scan::Port_Scan takes the place of the built-in one";
     assert_eq!(s.notes(), [note]);
+    let scan = same.replace("above 1000", "above 5");
+    let quiet = scan.replace("Scan::Port_Scan", "Conn::Repeated_Failures") + &scan;
+    let s = with(&[write("quiet.rules", &quiet)]).expect("rules");
+    assert_eq!(notes(&s, "portscan.pcap").len(), 2);
+    assert!(!told(&s, "portscan.pcap"), "both are the user's rules now");
 
     // A rule may use the fingerprints of TLS clients, and a list from a file next to it.
     write("names.txt", "example.com\n");
