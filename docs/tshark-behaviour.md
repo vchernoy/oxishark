@@ -4977,6 +4977,11 @@ Observed on tshark 4.2.2 and 4.6.10 with `tools/oracle/icmp.py`: every message o
   Objects are shown for versions 1 and 2: length, class and
   type (an unknown type of class 0 or 1 shows the type twice), MPLS label stack entries (class 1, type 1), interface information
   (class 2) and identification (class 3).
+- **How much of a message is read** (#1389; `check_types()` in `tools/oracle/icmp.py`, 4.0.17, 4.2.2, 4.4.19, 4.6.4 and 4.6.10 alike). A capture that
+  ends before it is short, a message that does malformed: 8 bytes of types 0, 3, 4, 5, 8, 9, 11, 12, 15 and 16, 20 of a timestamp (13, 14), 12 of
+  an address mask (17, 18), 6 of any other. A redirect that quotes nothing is malformed. `io,phs` and `io,stat` leave out a source quench (4)
+  of six or seven bytes. With an entry size of 2 a router advertisement needs all of its addresses, with any other size none. Not done: what
+  follows the addresses (the extensions of Mobile IP), and the extended echo (42 and 43, RFC 8335).
 - **How the objects of an extension structure end** (#1387; `check_extensions()` in `tools/oracle/icmp.py`, 4.0.17, 4.2.2, 4.4.19, 4.6.4 and
   4.6.10, each error whole and cut at every byte of the structure; also 60,000 random structures).
   - A capture that ends before the structure, or before something that is read of it, is `_ws.short`, in `io,phs` below what is counted of the
