@@ -14,6 +14,12 @@ report against the latest official release or current `main`:
 | Latest official release and `main` | Yes |
 | Older `0.x` releases | No (please upgrade) |
 
+## Verify a Release
+
+Files of releases after 0.3.0 carry a build provenance attestation, a signature that names the
+workflow and the commit they were built from. [Releasing](docs/releasing.md#check-where-a-file-comes-from)
+has the command that checks it.
+
 ## Reporting a Vulnerability
 
 **Do not open a public GitHub issue with exploit details or private packet

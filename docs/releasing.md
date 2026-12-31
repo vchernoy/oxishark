@@ -59,6 +59,22 @@ sources differ from the commit), from the commit cargo recorded at publishing fo
 Archive names carry no version, so `https://github.com/vchernoy/oxishark/releases/latest/download/<file>`
 always points at the newest full release.
 
+## Check where a file comes from
+
+`SHA256SUMS` shows that a download is not damaged. It is published together with the archives, so it
+does not show who made them. From the first release after 0.3.0 every file of a release also has a
+[build provenance attestation](https://docs.github.com/en/actions/concepts/security/artifact-attestations):
+a signature by GitHub that names this repository, the workflow and the commit. With the
+[GitHub CLI](https://cli.github.com/):
+
+```sh
+gh attestation verify oxishark-x86_64-unknown-linux-musl.tar.gz --repo vchernoy/oxishark \
+  --signer-workflow vchernoy/oxishark/.github/workflows/release.yml
+```
+
+The commit in the answer is the one that `oxishark --version` prints. The installers check only the
+SHA-256, because `gh` is not on every computer. Release 0.3.0 and earlier ones have no attestation.
+
 ## How releases are made
 
 Nobody has to push a tag: the workflow creates the tag itself, in the same run that publishes
