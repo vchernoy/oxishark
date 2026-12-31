@@ -513,26 +513,51 @@ class ReproTests(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform in ("linux", "darwin"), "needs POSIX process groups")
     def test_outer_sigterm_does_not_leave_detached_query_running(self):
+        self.check_external_sigterm(released_summary=False)
+
+    @unittest.skipUnless(sys.platform in ("linux", "darwin"), "needs POSIX process groups")
+    def test_outer_sigterm_during_released_summary_stops_benchmark(self):
+        self.check_external_sigterm(released_summary=True)
+
+    def check_external_sigterm(self, *, released_summary):
         capture = self.root / "capture"
         capture.touch()
         binary = self.root / "tool"
+        release = self.root / "release"
         started = self.root / "started"
         leaked = self.root / "leaked"
-        binary.write_text(
+        unexpected_query = self.root / "unexpected-query"
+        fields = repro.cc.BASE_FIELDS + repro.cc.FLOW_FIELDS
+        registry = "\n".join(
+            f"F\tfield\t{field}\tFT_STRING\t{field.partition('.')[0]}" for field in fields
+        )
+        script = (
             f"#!{sys.executable}\n"
             "import sys,time\n"
             "from pathlib import Path\n"
             "args = sys.argv[1:]\n"
-            "if '-v' in args or '--version' in args:\n"
-            "    print('TShark (Wireshark) 4.6.4')\n"
-            "elif args[0] == 'summary':\n"
-            '    print(\'{"capture": {"frames": 1}, "flow_evictions": 0}\')\n'
-            "else:\n"
+            f"released_summary = {released_summary!r}\n"
+            "def stall():\n"
             f"    Path({str(started)!r}).touch()\n"
             "    time.sleep(2)\n"
             f"    Path({str(leaked)!r}).touch()\n"
+            "if '-v' in args or '--version' in args:\n"
+            "    print('TShark (Wireshark) 4.6.4')\n"
+            "elif '-G' in args:\n"
+            f"    print({registry!r})\n"
+            "elif args[0] == 'summary':\n"
+            f"    print({json.dumps(self.good_summary())!r}, flush=True)\n"
+            "    if released_summary and Path(sys.argv[0]).name == 'release': stall()\n"
+            "elif released_summary:\n"
+            f"    Path({str(unexpected_query)!r}).touch()\n"
+            "    sys.stdin.buffer.read()\n"
+            "    print('1\\t80\\t10' + '\\t' * (args.count('-e') - 3), flush=True)\n"
+            "else:\n"
+            "    stall()\n"
         )
-        binary.chmod(0o700)
+        for path in (binary, release):
+            path.write_text(script, encoding="utf-8")
+            path.chmod(0o700)
         command = [
             sys.executable,
             repro.__file__,
@@ -548,8 +573,16 @@ class ReproTests(unittest.TestCase):
             "--timeout",
             "30",
         ]
+        if released_summary:
+            command += [
+                "--released",
+                str(release),
+                "--require-comparable",
+                "--expected-frames",
+                "1",
+            ]
         # Like the weekly workflow's outer timeout, signal the parent during a
-        # native invocation. The query's separate process group must be killed.
+        # native invocation. Its separate process group must be killed.
         with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
             try:
                 deadline = time.monotonic() + 5
@@ -558,14 +591,17 @@ class ReproTests(unittest.TestCase):
                 self.assertTrue(started.exists())
                 proc.terminate()
                 out, err = proc.communicate(timeout=5)
-                self.assertEqual(proc.returncode, 143, err)
-                self.assertNotIn(b"Wall time, median s", out)
             finally:
                 if proc.poll() is None:
                     proc.kill()
                     proc.wait()
         time.sleep(2.1)
+        # The released summary's optional-error handling must not swallow the
+        # cancellation and proceed to warm-up or emit a completed report.
         self.assertFalse(leaked.exists(), "outer timeout left the native child running")
+        self.assertFalse(unexpected_query.exists(), "benchmark resumed after cancellation")
+        self.assertEqual(proc.returncode, 143, err)
+        self.assertNotIn(b"Wall time, median s", out)
 
     def test_timeout_requires_positive_bounded_cli_value(self):
         for timeout in ("0", "3601", "-1"):
