@@ -58,7 +58,37 @@ function record(text) {
   // This count cannot tell whether the overwritten field was displayed.
   if (members !== 0) return null;
   check(string(event?.event_type));
+  if (event.event_type === "flow" && event.flow != null) checkFlowCounterTokens(text);
   return event;
+}
+
+// JSON.parse can round a fractional literal or an underflow into a safe
+// integer. Sensor counters are unsigned decimal integer tokens; validate
+// their original spelling in the already parsed, duplicate-free record.
+// Only direct members of the top-level flow object are relevant, even
+// when property names are escaped or nested metadata uses the same keys.
+const FLOW_COUNTERS = new Set(["pkts_toserver", "pkts_toclient", "bytes_toserver", "bytes_toclient"]);
+function checkFlowCounterTokens(text) {
+  let depth = 0, inFlow = false, previous, key;
+  for (const [token] of text.matchAll(/"(?:[^"\\]|\\[\s\S])*"|[\[\]{}:,]|[^\s\[\]{}:,"]+/g)) {
+    if (token === ":") {
+      key = depth === 1 || (inFlow && depth === 2) ? JSON.parse(previous) : null;
+      continue;
+    }
+    if (inFlow && depth === 2 && FLOW_COUNTERS.has(key)) {
+      check(token === "null" || /^(?:0|[1-9]\d*)$/.test(token));
+    }
+    if (token === "{") {
+      if (depth === 1 && key === "flow") inFlow = true;
+      depth++;
+    } else if (token === "[") depth++;
+    else if (token === "}" || token === "]") {
+      if (depth === 2) inFlow = false;
+      depth--;
+    }
+    key = null;
+    previous = token;
+  }
 }
 
 // The selected optional fields belong only to their own event type. In

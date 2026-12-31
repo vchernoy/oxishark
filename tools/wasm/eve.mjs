@@ -180,22 +180,23 @@ export async function checkEve(browser, base, root) {
         '{"event_type":"flow","flow":{"bytes_toserver":9007199254740993}}',
         '{"event_type":"alert","alert":{},"flow":{"state":"PRIVATE_WRONG_TYPE"}}',
         '{"event_type":"flow"}',
+        '{"event_type":"flow","flow":{"bytes_toserver":9007199254740991.1}}',
       ].join("\n"));
-      await wait("1–6 of 6");
-      assert.match(await page.textContent("#eve-status"), /External alerts: 1 .*Other events: 4 .*Invalid lines: 1/);
+      await wait("1–7 of 7");
+      assert.match(await page.textContent("#eve-status"), /External alerts: 1 .*Other events: 4 .*Invalid lines: 2/);
       const flowDetails = () => rows.evaluateAll(rs => rs.map(r => Array.from(r.cells).slice(22).map(c => c.textContent)));
       assert.deepEqual(await flowDetails(), [
         ["closed", "timeout", "2", "0", "4294967296", "0"],
         ["established", "shutdown", "10", "3", "9007199254740991", "100"],
         ["—", "—", "2", "—", "0", "—"],
-        ...Array.from({ length: 3 }, () => Array(6).fill("—")),
+        ...Array.from({ length: 4 }, () => Array(6).fill("—")),
       ]);
       const totals = page.getByRole("button", { name: "Bytes to server", exact: true });
       await totals.press("Enter");
-      await waitOrder("3,1,2,4,5,6");
+      await waitOrder("3,1,2,4,5,6,7");
       assert.equal(await totals.evaluate(button => button.parentElement.getAttribute("aria-sort")), "ascending");
       await totals.press("Enter");
-      await waitOrder("2,1,3,4,5,6");
+      await waitOrder("2,1,3,4,5,6,7");
       assert.equal(await totals.evaluate(button => button.parentElement.getAttribute("aria-sort")), "descending");
       await page.fill("#eve-query", "shutdown");
       await page.selectOption("#eve-kind", "other");
@@ -204,8 +205,8 @@ export async function checkEve(browser, base, root) {
       await page.selectOption("#eve-kind", "invalid");
       await page.fill("#eve-query", "");
       await page.press("#eve-query", "Enter");
-      await wait("1–1 of 1");
-      await waitOrder("4");
+      await wait("1–2 of 2");
+      await waitOrder("4,7");
       assert.equal(await rows.first().locator("td").nth(1).textContent(), "Invalid line");
       await page.selectOption("#eve-kind", "");
       await page.fill("#eve-query", "PRIVATE");

@@ -274,6 +274,13 @@ test("malformed flow projections and unsafe integers preserve invalid source lin
     '{"event_type":"flow","flow":{"bytes_toserver":1.5}}',
     '{"event_type":"flow","flow":{"bytes_toclient":9007199254740993}}',
     '{"event_type":"flow","flow":{"bytes_toserver":18446744073709551615}}',
+    '{"event_type":"flow","flow":{"bytes_toserver":9007199254740991.1}}',
+    '{"event_type":"flow","flow":{"bytes_toserver":1.0000000000000001}}',
+    '{"event_type":"flow","flow":{"bytes_toserver":-1e-400}}',
+    '{"event_type":"flow","flow":{"bytes_toserver":1e-400}}',
+    '{"event_type":"flow","flow":{"bytes_toserver":1e3}}',
+    '{"event_type":"flow","flow":{"bytes_toserver":1.0}}',
+    '{"event_type":"flow","flow":{"bytes_toserver":-0}}',
     JSON.stringify({ event_type: "flow", flow: { state: "PRIVATE".padEnd(1025, "x") } }),
   ];
   const { rows, invalid } = read([...bad, '{"event_type":"flow","flow":{"bytes_toserver":null}}', alert(null)]);
@@ -282,4 +289,20 @@ test("malformed flow projections and unsafe integers preserve invalid source lin
     row.cells[0] === i + 1 && row.kind === "invalid" && row.cells.slice(2).every(c => c === null)));
   assert.deepEqual(rows.slice(-2).map(row => row.kind), ["other", "alert"]);
   assert.doesNotMatch(JSON.stringify(rows), /PRIVATE|900719925474099[23]|18446744073709551615/);
+});
+
+test("raw counter token checks apply only to direct native flow members, including escaped keys", () => {
+  const { rows, invalid } = read([
+    '{"event_type":"flow","fl\\u006fw":{"bytes_to\\u0073erver":123,"extra":{"bytes_toserver":1.1}}}',
+    '{"event_type":"flow","fl\\u006fw":{"bytes_to\\u0073erver":9007199254740991.1}}',
+    '{"event_type":"flow","flow":{"extra":"\\\"bytes_toserver\\\":1.1","nested":[{"pkts_toserver":1e-400}],"pkts_toserver":0}}',
+    '{"event_type":"flow","outside":{"flow":{"bytes_toserver":0.1}},"flow":{"bytes_toserver":null}}',
+    '{"event_type":"flow","flow":{"extra":[{}],"bytes_toserver":1.1}}',
+    '{"event_type":"flow","flow":{"bytes_toserver":1},"outside":{"bytes_toserver":1.1}}',
+    '{"event_type":"alert","alert":{},"flow":{"bytes_toserver":1.1}}',
+  ]);
+  assert.equal(invalid, 2);
+  assert.deepEqual(rows.map(row => row.kind), ["other", "invalid", "other", "other", "invalid", "other", "alert"]);
+  assert.deepEqual(rows.map(row => [row.cells[24], row.cells[26]]),
+    [[null, 123], [null, null], [0, null], [null, null], [null, null], [null, 1], [null, null]]);
 });

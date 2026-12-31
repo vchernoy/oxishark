@@ -124,9 +124,9 @@ directional packet and byte totals (`flow.pkts_toserver`, `flow.pkts_toclient`,
 `flow.bytes_toserver`, `flow.bytes_toclient`). These are sensor-reported totals, not counts
 computed from a capture by the viewer. The directions are Suricata's client/server directions;
 the viewer does not add the separate bypassed subset, or infer totals or direction from other events.
-Counters must be nonnegative integers no larger than 9,007,199,254,740,991 (the exact
-JavaScript safe-integer limit); an out-of-range displayed counter invalidates that line instead of
-showing a rounded total. Missing counters remain unavailable, distinct from zero.
+Counters must be unsigned decimal integer tokens (no fraction or exponent), no larger than
+9,007,199,254,740,991 (the exact JavaScript safe-integer limit). A malformed or out-of-range
+displayed counter invalidates that line instead of showing a rounded total. Missing counters remain unavailable, distinct from zero.
 See the [Suricata flow event format](https://docs.suricata.io/en/suricata-7.0.11/output/eve/eve-json-format.html#event-type-flow).
 Other event-specific fields are not yet projected. DNS query names, answers and grouped data,
 payloads, HTTP URLs/headers, TLS SNI/certificates, flow IDs, file paths in records and packet
