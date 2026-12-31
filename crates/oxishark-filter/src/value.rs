@@ -246,7 +246,7 @@ fn parse_mac(t: &str) -> Option<[u8; 6]> {
 pub(crate) fn is_number(t: &str) -> bool {
     let t = t.strip_prefix(['-', '+']).unwrap_or(t);
     let digits = |t: &str| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit());
-    if parse_uint_text(t).is_some() || parse_binary(t).is_some() {
+    if parse_integer(t).is_some() {
         return true;
     }
     let (mantissa, exponent) = t
@@ -266,6 +266,11 @@ fn parse_binary(t: &str) -> Option<u64> {
     u64::from_str_radix(digits, 2).ok()
 }
 
+/// An integer of a filter: decimal, hexadecimal, octal or binary (`0b101`).
+fn parse_integer(t: &str) -> Option<u64> {
+    parse_uint_text(t).or_else(|| parse_binary(t))
+}
+
 /// A bare word as bytes: hexadecimal digits, optionally in groups separated by `:`, `-` or `.`
 /// (`0a0b`, `0a:0b`, `0a0b.0c0d`, `a`). What releases disagree on (see `docs/tshark-behaviour.md`):
 /// a word that is a number is one byte of that value from 4.4 on (`10` is `0a`) and hexadecimal
@@ -277,7 +282,7 @@ pub(crate) fn parse_bytes(compat: Compat, t: &str) -> Result<Vec<u8>, String> {
         return Err("a byte string cannot be negated".to_owned());
     }
     if !old && is_number(t) {
-        return match parse_uint_text(t).or_else(|| parse_binary(t)) {
+        return match parse_integer(t) {
             Some(n) => u8::try_from(n)
                 .map(|b| vec![b])
                 .map_err(|_| format!("{t} is too large for a byte value")),
@@ -355,7 +360,7 @@ fn parse_bool_literal(text: &str, quoted: bool) -> Result<bool, LiteralError> {
     if text.starts_with('-') {
         return bad("FT_BOOLEAN cannot be negated.");
     }
-    match parse_uint_text(text.strip_prefix('+').unwrap_or(text)) {
+    match parse_integer(text.strip_prefix('+').unwrap_or(text)) {
         Some(n) if i64::try_from(n).is_ok() => Ok(n != 0),
         _ => bad(format!("\"{text}\" is not a valid boolean")),
     }
@@ -373,7 +378,7 @@ pub fn parse_literal(ty: FieldType, text: &str, quoted: bool) -> Result<Value, L
                 return bad("signed integer cannot be converted from a string");
             }
             let magnitude = text.strip_prefix('-').unwrap_or(text);
-            let Some(n) = parse_uint_text(magnitude) else {
+            let Some(n) = parse_integer(magnitude) else {
                 return bad(format!("invalid integer {text}"));
             };
             // TShark checks the magnitude before applying unary minus. A field can
@@ -396,7 +401,7 @@ pub fn parse_literal(ty: FieldType, text: &str, quoted: bool) -> Result<Value, L
                     "negative numbers are not supported yet".into(),
                 ));
             }
-            let Some(v) = parse_uint_text(text) else {
+            let Some(v) = parse_integer(text) else {
                 return bad(format!("\"{text}\" is not a valid number"));
             };
             if v > max_for(bits) {
@@ -418,6 +423,9 @@ pub fn parse_literal(ty: FieldType, text: &str, quoted: bool) -> Result<Value, L
                 .map(Value::Time)
                 .map_or_else(|| bad(format!("\"{text}\" is not a valid time")), Ok)
         }
+        FieldType::Ipv4 | FieldType::Ipv6 | FieldType::Mac if quoted => bad(format!(
+            "an address cannot be converted from a string: write {text} without the quotes"
+        )),
         FieldType::Ipv4 => parse_net4(text).map_or_else(
             || bad(format!("\"{text}\" is not a valid IPv4 address")),
             Ok,

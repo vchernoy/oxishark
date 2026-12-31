@@ -2252,8 +2252,9 @@ dissected frame; `-Y` runs an optimized evaluator that must give the same answer
   `ip.src in {a, 10.0.0.0/8}` take subnets, `ip.src == 10.0.0.5/24` compares under the mask.
 - **`matches` is case-insensitive** by default (`(?-i)` turns that off, only ASCII letters have a case); `contains` is case-sensitive.
   A pattern sees bytes, in a text too: `.` and `[^a]` take one byte, so `dns.qry.name matches "^..\\.de"` finds `é.de` and `"^.\\.de"` does not. A bare word for a string
-  field (`http.request.method == GET`) is accepted. `==` with a literal of another type (`ip.ttl == "64"`, `ip.ttl == 64.0`),
-  with a number above the field's maximum (`ip.ttl == 256`) and `contains` on an address are errors (exit code 4).
+  field (`http.request.method == GET`) is accepted. Integers are decimal, `0x40`, `0100` (octal) or
+  `0b1000000`. `==` with a literal of another type (`ip.ttl == "64"`, `ip.ttl == 64.0`), an address in quotes
+  (`ip.src == "10.0.0.1"`), a number above the field's maximum (`ip.ttl == 256`) and `contains` on an address are errors (exit code 4).
 - **Literals for a boolean field** (`http.request`, `tcp.flags.syn`; observed on 4.2.2, #857): `true` and `false` in any
   letter case, or an integer: `0` (also `0x0`, `00`, `0b0`, `+0`) is false, every other value up to 9223372036854775807
   is true (`== 2`, `== 0x10`, `== 100`); a character constant is its code (`'a'` and `'0'` are true, `'\0'` false);
