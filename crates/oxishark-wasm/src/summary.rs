@@ -446,9 +446,10 @@ impl Summary {
         })
     }
 
-    // A rejected frame can still establish SSDP for a later datagram.
+    // A rejected frame can still establish SSDP for a later datagram, also with the message that
+    // an ICMP error quotes.
     pub(crate) fn excludes_ssdp(&self) -> bool {
-        self.valid() && self.sport != 1900 && self.dport != 1900
+        self.io_tap_guaranteed() && self.sport != 1900 && self.dport != 1900
     }
 
     pub(crate) fn valid(&self) -> bool {

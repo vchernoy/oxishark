@@ -108,7 +108,7 @@
           </div>
           <div>
             <strong>Suricata EVE events</strong>
-            <span id="eve-formats">Uncompressed UTF-8 JSON Lines (eve.json). External alerts; other events show common fields only. No capture required; events stay in memory.</span>
+            <span id="eve-formats">Uncompressed UTF-8 JSON Lines (eve.json). External alerts; other events show common fields and selected HTTP/TLS/DNS, flow and anomaly metadata. No capture required; events stay in memory.</span>
             <span id="eve-limits">One file · 8 MiB · 20,000 lines · 64 KiB per line. Longer lines are marked invalid.</span>
           </div>
         </div>
@@ -137,7 +137,7 @@
           <div>
             <button id="eve-example" aria-haspopup="dialog">
               <strong>Suricata · eve.json</strong>
-              <span>Compare two alerts and find a deliberately invalid line.</span>
+              <span>Compare two alerts, find a DNS response and a deliberately invalid line.</span>
             </button>
             <a id="eve-original">Download original eve.json</a>
           </div>
@@ -489,6 +489,19 @@
       <span id="stats-scope"></span>
       <span id="stats-note" role="status"></span>
     </div>
+    <details id="watch-options-profile" hidden>
+      <summary>Analysis options profile</summary>
+      <p class="hint">Transfer analysis scopes and fingerprint preference only, not filters, rules, or results. New captures reset scopes to their defaults.</p>
+      <button type="button" id="watch-options-export">Preview options JSON download</button>
+      <button type="button" id="watch-options-import">Preview options JSON import</button>
+      <input type="file" id="watch-options-file" accept=".json" hidden>
+      <p role="status" id="watch-options-note"></p>
+      <div id="watch-options-confirm" hidden>
+        <button type="button" id="watch-options-download" hidden>Download options JSON</button>
+        <button type="button" id="watch-options-apply" hidden>Replace analysis options</button>
+        <button type="button" id="watch-options-cancel">Cancel</button>
+      </div>
+    </details>
     <p class="hint" id="stats-hint">Counts the frames that pass the display filter above, like <code>-z conv,tcp,&lt;filter&gt;</code> in the CLI. Click a conversation or endpoint to show its packets.</p>
     <div id="stats-body"></div>
   </section>
@@ -528,7 +541,7 @@
     <button id="eve-close">Close</button>
   </div>
   <p>External events, not OxiWatch detections. No packet links, uploads or saved copy.
-    Missing fields appear as —. No alerts does not mean the traffic is safe.</p>
+    Missing fields appear as —. Endpoints are shown as logged by the sensor. No alerts does not mean the traffic is safe.</p>
   <div class="bar">
     <button id="eve-choose" autofocus>Choose EVE file</button>
     <input id="eve-file" type="file" hidden>

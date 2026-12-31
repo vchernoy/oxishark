@@ -26,6 +26,18 @@ fn same(a: &str, b: &str) -> bool {
     if a.len() != b.len() {
         return false;
     }
+    // For short names the first and last words cover every byte, even when they overlap.
+    match a.len() {
+        4..=7 => {
+            return a.first_chunk::<4>() == b.first_chunk::<4>()
+                && a.last_chunk::<4>() == b.last_chunk::<4>();
+        }
+        8..=16 => {
+            return a.first_chunk::<8>() == b.first_chunk::<8>()
+                && a.last_chunk::<8>() == b.last_chunk::<8>();
+        }
+        _ => {}
+    }
     let word = |w: &[u8]| w.first_chunk::<8>().map(|w| u64::from_ne_bytes(*w));
     match (a.last_chunk::<8>(), b.last_chunk::<8>()) {
         // The last word covers what is left over after the whole ones.
@@ -148,6 +160,14 @@ mod tests {
             "a",
             "b",
             "ab",
+            "abc",
+            "abcd",
+            "abce",
+            "abcde",
+            "abcdf",
+            "tcp.seq",
+            "udp.seq",
+            "tcp.ack",
             "abcdefgh",
             "abcdefgi",
             "bbcdefgh",
@@ -164,6 +184,29 @@ mod tests {
             for b in &all {
                 assert_eq!(same(a, b), a == b, "{a} {b}");
             }
+        }
+    }
+
+    #[test]
+    fn every_byte_matters_even_with_the_same_hash() {
+        for len in 1..=64 {
+            let name = "a".repeat(len);
+            let table = NameTable::new(std::iter::once(name.as_str()));
+            let hash = name_hash(&name);
+            assert_eq!(table.find(hash, &name), Some(0));
+            for at in 0..len {
+                let mut other = name.clone();
+                other.replace_range(at..=at, "b");
+                assert!(!same(&name, &other));
+                // Force the hash to match so the lookup must compare the text.
+                assert_eq!(table.find(hash, &other), None);
+            }
+        }
+        // The first or last word can split a UTF-8 character.
+        for name in ["abcéx", "xéabc", "abcdefgéx", "xéabcdefg"] {
+            let other = name.replace('é', "è");
+            assert!(same(name, name));
+            assert!(!same(name, &other));
         }
     }
 

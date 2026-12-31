@@ -3,7 +3,6 @@
 
 use oxishark_core::capture::RecordInfo;
 use oxishark_core::dissect::UdpPorts;
-use oxishark_core::hierarchy::SsdpConversations;
 use oxishark_core::options::Decoding;
 use oxishark_core::{Compat, Fields, Flows, Frame, Limits, table};
 use oxiwatch::rules::{self, Rules};
@@ -83,25 +82,21 @@ pub(crate) struct Decoder {
     flows: Flows,
     compat: Compat,
     udp_ports: Option<UdpPorts>,
-    ssdp: Option<SsdpConversations>,
     stats: bool,
 }
 
 impl Decoder {
     pub(crate) fn new(settings: &Settings) -> Self {
         let udp_ports = settings.decoding.udp_ports.clone();
-        let ssdp = udp_ports.as_ref().is_some_and(UdpPorts::has_ssdp);
         Self {
             flows: settings.decoding.flows(Limits::default()),
             compat: settings.compat,
             udp_ports,
-            ssdp: ssdp.then(SsdpConversations::default),
-            stats: ssdp,
+            stats: false,
         }
     }
 
-    /// For `summary`: collects the dissection facts that `Hierarchy::add_frame` (`-z io,phs`) uses,
-    /// without turning on SSDP conversation tracking unless `-d <port>,ssdp` was given.
+    /// For `summary`: collects the dissection facts that `Hierarchy::add_frame` (`-z io,phs`) uses.
     pub(crate) fn for_summary(settings: &Settings) -> Self {
         let mut decoder = Self::new(settings);
         decoder.stats = true;
@@ -109,23 +104,10 @@ impl Decoder {
     }
 
     /// The fields of the next frame.
-    ///
-    /// # Errors
-    /// When `-d <port>,ssdp` has to remember too many conversations.
-    pub(crate) fn frame(
-        &mut self,
-        frame: &Frame<'_>,
-        info: &RecordInfo<'_>,
-    ) -> Result<Fields, String> {
+    pub(crate) fn frame(&mut self, frame: &Frame<'_>, info: &RecordInfo<'_>) -> Fields {
         let ports = self.udp_ports.clone();
         let (flows, stats) = (&mut self.flows, self.stats);
-        let mut fields = table::record_fields_with(frame, info, flows, self.compat, ports, stats);
-        if let Some(ssdp) = &mut self.ssdp {
-            if !ssdp.observe(&mut fields, Limits::default().max_flows) {
-                return Err("too many SSDP conversations".into());
-            }
-        }
-        Ok(fields)
+        table::record_fields_with(frame, info, flows, self.compat, ports, stats)
     }
 
     /// How many conversations were forgotten because there were too many.

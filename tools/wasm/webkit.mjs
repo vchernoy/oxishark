@@ -26,6 +26,7 @@ import "./overview-check.mjs";
 import "./overview-wasm-check.mjs";
 import { checkOverview } from "./overview-ui.mjs";
 import { checkColumns, checkSummary } from "./columns.mjs";
+import { checkColumnProfile } from "./column-profile.mjs";
 import { checkRowLabels } from "./row-labels.mjs";
 import { checkRules } from "./rules.mjs";
 import { together } from "./together.mjs";
@@ -224,6 +225,7 @@ try {
       await broken.close();
     },
     () => checkSummary(browser, base),
+    () => checkColumnProfile(browser, root),
     () => checkRowLabels(browser, base, root),
     () => checkExercises(browser, base, root),
     () => checkScope(browser, base),

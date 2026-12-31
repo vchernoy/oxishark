@@ -104,6 +104,80 @@ def conversations():
     print(f"SSDP conversations: {number + 2} exact tables and flow limit")
 
 
+def quote(record):
+    """The IPv4 packet of a record in an ICMP error of its receiver."""
+    packet = record[30:]
+    size = 28 + len(packet)
+    outer = struct.pack(">HHHHBBH", 0x4500, size, 1, 0, 64, 1, 0) + packet[16:20] + packet[12:16]
+    lengths = struct.pack("<4I", 1, 0, 14 + size, 14 + size)
+    return lengths + record[16:30] + outer + struct.pack(">BBHI", 3, 3, 0, 0) + packet
+
+
+def filtered():
+    """What a display filter selects behind each kind of message (#1327)."""
+    env = tshark_table.our_env()
+    starts = [
+        b"M-SEARCH * HTTP/1.1\r\nHost: a\r\n\r\n",
+        b"GET / HTTP/1.1\r\n\r\n",
+        b"GET",
+        b"M-POST / HTTP/1.1\r\n\r\n",
+        b"M-NOTIFY * HTTP/1.1\r\n\r\n",
+        b"M-M-POST / HTTP/1.1\r\n\r\n",
+        b"SSTP_DUPLEX_POST / HTTP/1.1\r\n\r\n",
+        b"NOTIFY * HTTP/1.1\r\n\r\n",
+        b"SUBSCRIBE * HTTP/1.1\r\n\r\n",
+        b"UNSUBSCRIBE * HTTP/1.1\r\n\r\n",
+        b"HTTP/1.1 200 OK\r\n\r\n",
+        b"HTTP/strange\r\n\r\n",
+        b"ICY 200\r\n\r\n",
+        b"Host: a\r\n\r\n",
+        b"a b: c\r\n",
+        b": a",
+        b"hello",
+    ]
+    long = bytes(range(97, 123))
+    later = [(body, None) for body in (b"hello", b"\r\nhello", b"\r\n\x01hello", b"\r\n", b"")]
+    later += [(b"\x01\x02", None), (b"\r\n\r\nhello", None), (b"\r\nh", None), (b"X: a", None)]
+    later += [(front + long, cut) for front in (b"", b"\r\n", b"\r\n\x01") for cut in range(6)]
+    later += [(b"\r\nhello", 3), (b":" + long, 1), (b"hello\r" + long, 6)]
+    data = bytearray(struct.pack("<IHH4I", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
+    port = 50000
+    number = 0
+    for start in starts:
+        for v6, back, quoted in ((False, False, False), (True, True, False), (False, True, True)):
+            port += 1
+            ends = (1900, port) if back else (port, 1900)
+            first = packet(v6, *ends, start)
+            records = [quote(first) if quoted else first]
+            records += [packet(v6, *ends, body, cut) for body, cut in later]
+            if not v6:
+                records += [quote(packet(v6, *ends, b"\r\nhello"))]
+            data.extend(b"".join(records))
+            number += len(records)
+    names = [
+        "frame.number",
+        "ssdp",
+        "http.request.method",
+        "http.request.uri",
+        "http.response.code",
+    ]
+    fields = ["-T", "fields", *(f"-e{name}" for name in names)]
+    runs = [["-Y", expr, *fields] for expr in EXPRESSIONS]
+    runs += [fields, ["-T", "json", "-Y", "ssdp", "-eframe.number"], ["-q", "-z", "io,phs"]]
+    runs += [["-T", "fields", "-eframe.number", "-essdp"]]
+    for run in runs:
+        command = ["-nr", "-", *run]
+        expected = subprocess.check_output(["tshark", *command], input=data)
+        actual = subprocess.check_output([CLI, *command], input=data, env=env)
+        if actual != expected:
+            raise SystemExit(f"SSDP filter differs for {run[:3]} on {env['OXISHARK_COMPAT']}")
+    print(f"SSDP filters: {number} frames, {len(runs)} exact outputs on {env['OXISHARK_COMPAT']}")
+
+
+EXPRESSIONS = ["ssdp", "!ssdp", "_ws.malformed", "_ws.short", "ssdp && _ws.short", "udp.stream < 9"]
+EXPRESSIONS += ["http.request.method", "ssdp && !http.request.method"]
+
+
 def decode_as():
     env = tshark_table.our_env()
     data = bytearray(struct.pack("<IHH4I", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
@@ -156,4 +230,5 @@ def decode_as():
 if __name__ == "__main__":
     check()
     conversations()
+    filtered()
     decode_as()

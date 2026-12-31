@@ -1550,6 +1550,38 @@ mod tests {
         }
     }
 
+    #[test]
+    fn data_behind_an_ssdp_message_survives_indexing() {
+        let mut data = capture();
+        let search = b"M-SEARCH * HTTP/1.1\r\n\r\n";
+        let bodies = [&b"hello"[..], search, b"hello", b"\r\nhello", b"hello"];
+        // The last one has another port, so it is in another conversation.
+        for (body, port) in bodies.into_iter().zip([0x48, 0x48, 0x48, 0x48, 0x49]) {
+            let length = u8::try_from(body.len()).unwrap();
+            data.extend([0; 8]);
+            data.extend((42 + u32::from(length)).to_le_bytes());
+            data.extend((42 + u32::from(length)).to_le_bytes());
+            data.extend([0; 12]);
+            data.extend([8, 0, 0x45, 0, 0, 28 + length, 0, 0, 0, 0, 64, 17]);
+            data.extend([0; 10]);
+            data.extend([0xee, port, 7, 0x6c, 0, 8 + length, 0, 0]);
+            data.extend(body);
+        }
+        let mut session = Session::from_bytes(&data).unwrap();
+        for indexed in [false, true] {
+            session.set_summary(indexed);
+            for (expr, hits) in [
+                ("ssdp", vec![3, 4, 5]),
+                ("_ws.malformed", vec![5]),
+                ("ssdp && !_ws.malformed", vec![3, 4]),
+                ("udp.port == 1900 && !ssdp", vec![2, 6]),
+            ] {
+                assert_eq!(session.apply_filter(expr), r#"{"ok":true}"#);
+                assert_eq!(session.scan_range(0, 7), hits, "{expr}, summary={indexed}");
+            }
+        }
+    }
+
     fn header_cuts(protocol: u8, length: u8, header: &[u8], sizes: [u32; 5]) -> Session {
         let mut data = capture();
         for size in sizes {

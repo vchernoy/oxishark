@@ -248,7 +248,9 @@ Rules found by cross-checking (all in `crates/oxishark-core/src/dissect.rs` with
     reassembly off). A segment with the RST flag is not dissected.
   - Methods (case-sensitive): GET HEAD POST PUT DELETE TRACE CONNECT OPTIONS PATCH COPY LOCK MKCOL MOVE PROPFIND
     PROPPATCH UNLOCK REPORT NOTIFY SUBSCRIBE UNSUBSCRIBE M-SEARCH BCOPY BDELETE BMOVE BPROPFIND BPROPPATCH POLL SEARCH
-    CHECKIN CHECKOUT UNCHECKOUT VERSION-CONTROL LABEL MERGE MKACTIVITY MKWORKSPACE UPDATE BASELINE-CONTROL.
+    CHECKIN CHECKOUT UNCHECKOUT VERSION-CONTROL LABEL MERGE MKACTIVITY MKWORKSPACE UPDATE BASELINE-CONTROL
+    SSTP_DUPLEX_POST. Each of them but M-SEARCH also with one `M-` in front of it (RFC 2774, `M-POST`), which stays in
+    `http.request.method` (#1392).
     The request line is split on the first two spaces; `http.request.uri` and `http.request.version` are always output
     (with a bare `PUT` they are empty, which shows up in the list as `/|`).
   - Response line: starts with `HTTP/` (not `HTTPS/`) or `ICY`; the code is three characters after the first space (spaces
@@ -1846,7 +1848,8 @@ dissection, and the node `_ws.malformed` or `_ws.short` stands at the end of the
   tshark sees no message.
 - **HTTP, two lengths.** A valid `Content-Length` and any `Transfer-Encoding` in one message, in either order. The item belongs to the
   second of the two lines, so a message that is cut behind it has it too.
-- **SSDP.** The same two. A cut datagram is `_ws.short` when nothing or one byte of it was captured, or a first line that ends in CR.
+- **SSDP.** The same two. A cut datagram is `_ws.short` when nothing or one byte of it was captured, or a first line that ends in CR
+  (4.0 takes such a line as it is). Data in a conversation of SSDP can have an item too, see "SSDP conversations" below.
 - **TCP header.** A header length above the size of the segment is an item, however much was captured, but not in a fragment. A SACK option that
   ends inside a block has one when the block has begun, also in a header quoted in an ICMP error. An option that ends behind the segment is
   `_ws.malformed` and not `_ws.short`, also when the capture ends inside it.
@@ -1862,9 +1865,8 @@ dissection, and the node `_ws.malformed` or `_ws.short` stands at the end of the
   too, but a whole first fragment is not (#1274).
 
 Not modelled: certificate options (11) and options 16, 20, 21, 29 and 30, whose rules differ between the releases; the messages of Node
-Information, Inverse Neighbor Discovery, FMIPv6, HMIPv6 and RPL; protocols behind an IPv6 header with a payload length of 0. In a
-UDP conversation that had an SSDP message, tshark shows data that starts no message as SSDP too (#1327). A redirected header (option 4) is not
-dissected. A few cut HTTP segments have another chain in `-z io,phs` (#1328).
+Information, Inverse Neighbor Discovery, FMIPv6, HMIPv6 and RPL; protocols behind an IPv6 header with a payload length of 0. A
+redirected header (option 4) is not dissected. A few cut HTTP segments have another chain in `-z io,phs` (#1328).
 
 ## Capture cuts at a malformed TCP SACK option (#726)
 
@@ -3744,6 +3746,61 @@ The first packet starts at offset 48 after eight extra zero bytes.
 With `-Yipv6`, the file has 140 bytes.
 The comparison also covers empty selections and nanosecond inputs.
 
+### SuSE 6.3 modified pcap: record padding variability (#545)
+
+OxiShark does not currently support `-F suse6_3pcap`. The following
+are previously recorded binary observations on the same 297-byte
+Ethernet fixture, `docs/samples/dns_basic.pcap` (SHA-256
+`79d6d055da8d3bae6542981393ad2292b5f104611ab30cb496ed87e5e6f93227`).
+Five independent runs per reference version used:
+
+```sh
+for n in 1 2 3 4 5; do
+  tshark -nr- -F suse6_3pcap -w - <docs/samples/dns_basic.pcap >"$n.pcap"
+done
+```
+
+- [TShark 4.2.2 (Ubuntu Noble 4.2.2-1.1build3)](https://github.com/vchernoy/oxishark/issues/545#issuecomment-8208019086):
+  five distinct 333-byte outputs. Only zero-based absolute offsets
+  49–51, 150–152 and 238–240 varied between runs. The three bytes
+  were the same across records within each run.
+- [TShark 4.4.19 (Debian)](https://github.com/vchernoy/oxishark/issues/545#issuecomment-8127237819):
+  all five 333-byte outputs were identical (SHA-256
+  `d9819563ef89b121fa890d716b9a9e2ef83b1defc83dc92762b315c26cdc2ca8`).
+  All twelve added record-header bytes were zero.
+
+Both versions used magic `34 cd b2 a1`, the unchanged remainder
+of the 24-byte global header, 28-byte record headers and unchanged
+packet bytes. The first 16 bytes of each record header were identical
+to classic pcap, followed by nine zero bytes and then the three
+bytes described above. Seekable readback returned frame numbers
+1/2/3, epoch seconds 1700000000/1700000001/1700000002 and captured
+lengths 73/60/92. For 4.4.19, reading these same outputs from
+nonseekable stdin failed with exit 3. The classic pcap controls
+were byte-identical to the input.
+
+The [public libpcap file format documentation](https://wiki.wireshark.org/Development/LibpcapFileFormat#modified-pcap)
+describes the SuSE 6.3 record header. Relative to the start of the
+record, offsets 16–19 are the interface index, 20–21 the protocol,
+22 the packet type, 23–24 two CPU fields (whose meaning is not
+specified there), and **25–27 padding**. The varying offsets in
+the 4.2.2 observation are precisely these padding positions.
+
+For a future oracle for this specific 4.2.2 Ethernet case, first
+validate the entire global header and walk both files independently
+using the 28-byte record header and captured length, checking
+bounds and exact end of file. Compare all bytes except record-relative
+offsets 25–27, including the complete global header, the first
+25 bytes of every record header and every payload byte. Require
+matching record boundaries and successful seekable readback.
+Keep strict byte comparison for deterministic formats and for the
+observed 4.4.19 case. The shared modified-pcap magic alone does not
+identify the SuSE variant; do not apply this exception to other
+formats or infer the values of the CPU fields or behavior on other
+link types. Additional cases need independent reference observations
+before extending the rule. This is a proposed comparison rule,
+not an implemented oracle or exporter.
+
 ## Reading modified pcap and Red Hat 6.1 pcap (#629)
 
 Observed with `tshark -r`, `capinfos -t` and `-T fields -e frame.len`
@@ -4026,7 +4083,8 @@ on 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10. Binary messages and unrecognized
 lines on UDP port 1900 stop at UDP. A request, response or header line adds
 `ssdp`. The HTTP/2 preface produces `http2` instead. A final incomplete header
 name after a request line adds `_ws.malformed` on a short datagram or
-`_ws.short` on a snapshot cut. A snapshot with fewer than two bytes of a
+`_ws.short` on a snapshot cut, unless a line before it is no header: there the
+headers end. A snapshot with fewer than two bytes of a
 20-byte binary payload also gives `_ws.short` after UDP. See frames 2612
 and 2632 of `edge_seed1.pcap` for DNS-shaped payloads on this port.
 After a GET or M-SEARCH, later nonempty datagrams on the same address
@@ -4041,6 +4099,33 @@ The hierarchy pass tracks the pairs once per capture, up to
 the bound stops the pass. This state is local to hierarchy statistics.
 See `tools/oracle/ssdp.py` for filtered and unfiltered tests on both
 address families.
+
+## SSDP conversations (#1327)
+
+Display filters, `-e ssdp`, the packet list and the JSON output follow the
+same rule: the conversation table remembers that a UDP conversation had a
+message. Seen on 4.0.17, 4.2.2, 4.4.19, 4.6.4 and 4.6.10, equal on all of them unless
+noted (`filtered()` in `tools/oracle/ssdp.py`):
+
+- **What starts it.** On 4.0 any request. From 4.2 on a request, but not `NOTIFY`,
+  `SUBSCRIBE` or `UNSUBSCRIBE`, with or without `M-` in front, and any first line
+  that starts with `HTTP/` or `ICY`. A message counts from the next datagram on, also
+  when it is quoted in an ICMP error, and in both directions. A header line alone
+  is `ssdp` but starts nothing.
+- **What it changes.** A datagram with data that starts no message is `ssdp`, and so
+  is one that an ICMP error quotes. One without data is not. The list shows
+  `SSDP` and `Continuation`.
+- **Malformed.** One CRLF in front of such data has an item when a printable byte
+  follows, and at least two bytes in all or a cut behind the first.
+- **Cut by the capture.** With nothing, one byte or only a CRLF captured the frame is
+  `_ws.short` without `ssdp`, and so is a first line that ends in CR (not on 4.0).
+  One byte behind the CRLF is `ssdp`, and when it is printable malformed, too, and
+  from 22 bytes of payload on also short.
+- **First line.** On 4.0 any line with a colon that starts with printable ASCII is a
+  header line (`:` or `a b: c`), also on TCP. Later releases want a name of the
+  characters that HTTP allows there.
+
+Not done: tshark hands data behind an HTTP/2 preface on this port to HTTP/2.
 
 ## NTP flags (#292)
 

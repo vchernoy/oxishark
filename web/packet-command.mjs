@@ -30,7 +30,14 @@ const REFERENCE_QUERIES = [
 // A snapshot is eligible only after its complete packet scan has finished.
 export function buildPacketCommand(snapshot) {
   const { scope, complete, layout, columns, availableFields, appliedFilter, time, output, shell, cli, referenceVersion } = snapshot ?? {};
-  if (scope !== "packets") return refused("Only the packet view is supported; connection, alert and log scopes differ.");
+  if (scope !== "packets") {
+    const reason = "Only the packet view is supported; connection, alert and log scopes differ.";
+    if (["connections", "alerts", "filtered-log"].includes(scope)) {
+      return refused(reason + " Use the log's own reproduction guidance when available. " +
+        "A display filter alone does not restrict CLI logs; for matching frames, save the filtered capture first.");
+    }
+    return refused(reason);
+  }
   if (complete !== true) return refused("Wait for the packet scan to finish.");
   if (layout !== "custom") return refused("Choose custom fields; the summary and all-fields layouts are not supported yet.");
   if (!Array.isArray(columns) || columns.length === 0 || columns.length > MAX_COLUMNS ||
@@ -65,7 +72,10 @@ export function buildPacketCommand(snapshot) {
     if (!REFERENCE_QUERIES.some(([filter, fields]) =>
       appliedFilter === filter && fields.length === columns.length &&
       fields.every((field, i) => field === columns[i]))) {
-      return refused("This exact filter and ordered field list are outside the verified TShark reference subset.");
+      const queries = REFERENCE_QUERIES.map(([filter, fields]) => `${filter} → ${fields.join(", ")}`).join("; ");
+      return refused(`This exact filter and ordered field list are outside the verified TShark reference subset. ` +
+        `Use raw TSV with one of these exact filter → ordered fields combinations: ${queries}. ` +
+        "Verified on the committed DNS and split HTTP fixtures only; other captures, settings or versions may differ.");
     }
   }
 
