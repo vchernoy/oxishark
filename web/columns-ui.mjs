@@ -36,16 +36,19 @@ export function setupColumns(host) {
     value: f.value, textContent: f.cli ? `${f.label} (-t ${f.cli})` : f.label,
   })));
 
-  /** Sends `next` ({columns, time}) to the worker; resolves with null once applied, else the message. */
+  /** Sends a layout or evaluates an edit against the last acknowledged preferences at the head
+   * of the queue. A string rejects the edit; null is an already-satisfied edit. */
   function apply(next) {
     if (!connected) return Promise.resolve("open a capture first");
     const source = generation;
     const run = () => new Promise((resolve) => {
       if (source !== generation) return resolve("the capture was closed");
+      const choice = typeof next === "function" ? next() : next;
+      if (choice === null || typeof choice === "string") return resolve(choice);
       const id = ++seq;
       profile.reset();
-      pending = { id, next, resolve };
-      host.send({ type: "layout", id, columns: (next.columns ?? []).join("\n"), time: next.time });
+      pending = { id, next: choice, resolve };
+      host.send({ type: "layout", id, columns: (choice.columns ?? []).join("\n"), time: choice.time });
     });
     const job = queue.then(run, run);
     queue = job.catch(() => {});
@@ -77,11 +80,11 @@ export function setupColumns(host) {
           b.addEventListener("click", on);
           return b;
         };
-        const up = btn("up", "↑", "Move up", () => move(k, -1));
-        const down = btn("down", "↓", "Move down", () => move(k, 1));
+        const up = btn("up", "↑", "Move up", () => move(name, -1));
+        const down = btn("down", "↓", "Move down", () => move(name, 1));
         up.disabled ||= k === 0;
         down.disabled ||= k === prefs.columns.length - 1;
-        const del = btn("del", "Remove", "Remove column", () => remove(k));
+        const del = btn("del", "Remove", "Remove column", () => remove(name));
         del.disabled ||= prefs.columns.length === 1;
         li.append(label, up, down, del);
         list.append(li);
@@ -111,43 +114,60 @@ export function setupColumns(host) {
   }
 
   async function set(next, note) {
+    const source = generation;
     const err = await apply(next);
+    if (source !== generation) return err ?? "the capture was closed";
     if (err) status(err, true);
-    else status(note);
+    else status(typeof note === "function" ? note() : note);
     render();
     return err;
   }
 
-  async function add(name) {
-    if (!available.includes(name)) return status(`${name} is not a field this build can show`, true);
-    // From the full default set the first added column starts the short list (the field is there already).
-    const base = prefs.columns ?? COMPACT.filter((n) => available.includes(n));
-    if (!prefs.columns && base.includes(name)) return set({ ...prefs, columns: base }, "Showing " + name);
-    if (base.includes(name)) return status(`${name} is already a column`);
-    if (base.length >= MAX_COLUMNS) return status(`At most ${MAX_COLUMNS} columns; remove one first`, true);
-    await set({ ...prefs, columns: [...base, name] }, `Added column ${name}`);
+  function add(name) {
+    let note = `Added column ${name}`;
+    return set(() => {
+      if (!available.includes(name)) return `${name} is not a field this build can show`;
+      // From the full default set the first added column starts the short list.
+      const base = prefs.columns ?? COMPACT.filter((n) => available.includes(n));
+      if (!prefs.columns && base.includes(name)) {
+        note = "Showing " + name;
+        return { ...prefs, columns: base };
+      }
+      if (base.includes(name)) {
+        note = `${name} is already a column`;
+        return null;
+      }
+      if (base.length >= MAX_COLUMNS) return `At most ${MAX_COLUMNS} columns; remove one first`;
+      return { ...prefs, columns: [...base, name] };
+    }, () => note);
   }
 
-  const move = (k, by) => {
-    const next = prefs.columns.slice();
+  const move = (name, by) => set(() => {
+    const next = prefs.columns?.slice() ?? [];
+    const k = next.indexOf(name);
+    if (k < 0 || k + by < 0 || k + by >= next.length) return null;
     [next[k], next[k + by]] = [next[k + by], next[k]];
-    return set({ ...prefs, columns: next }, `Moved ${next[k + by]}`);
-  };
-  const remove = (k) => set({ ...prefs, columns: prefs.columns.filter((_, i) => i !== k) }, `Removed ${prefs.columns[k]}`);
+    return { ...prefs, columns: next };
+  }, `Moved ${name}`);
+  const remove = (name) => set(() => {
+    if (!prefs.columns?.includes(name)) return null;
+    if (prefs.columns.length === 1) return "Keep at least one column";
+    return { ...prefs, columns: prefs.columns.filter(n => n !== name) };
+  }, `Removed ${name}`);
 
   $("preset").addEventListener("change", () => {
     const view = $("preset").value;
-    if (view === "custom") set(saved ?? { columns: COMPACT.filter(n => available.includes(n)), time: "raw" }, "Custom columns");
+    if (view === "custom") set(() => saved ?? { columns: COMPACT.filter(n => available.includes(n)), time: "raw" }, "Custom columns");
     else set({ columns: null, time: "raw", summary: view === "summary" }, "View changed");
   });
   $("column-search").addEventListener("input", showResults);
-  $("time-format").addEventListener("change", () => set({ ...prefs, time: $("time-format").value }, "Time format changed"));
-  $("columns-compact").addEventListener("click", () => set({ ...prefs, columns: COMPACT.filter((n) => available.includes(n)) }, "Short list of columns"));
-  $("columns-reset").addEventListener("click", async () => {
-    if (await set({ columns: null, time: "raw" }, "Every field, epoch time")) return;
-    saved = null;
-    try { host.storage.removeItem("oxishark.custom"); } catch { /* session only */ }
+  $("time-format").addEventListener("change", () => {
+    const time = $("time-format").value;
+    set(() => ({ ...prefs, time }), "Time format changed");
   });
+  $("columns-compact").addEventListener("click", () => set(() => ({ ...prefs, columns: COMPACT.filter((n) => available.includes(n)) }), "Short list of columns"));
+  $("columns-reset").addEventListener("click", () => set(
+    { columns: null, time: "raw", clearSaved: true }, "Every field, epoch time"));
   render();
 
   return {
@@ -196,10 +216,12 @@ export function setupColumns(host) {
       if (!m.timeOk) return resolve("the time format is not supported");
       preset = next.columns ? "custom" : next.summary ? "summary" : "all";
       prefs = { columns: next.columns, time: next.time };
-      if (prefs.columns) saved = prefs;
+      if (next.clearSaved) saved = null;
+      else if (prefs.columns) saved = prefs;
       try {
         host.storage.setItem(key, preset);
-        if (saved) host.storage.setItem("oxishark.custom", JSON.stringify(saved));
+        if (next.clearSaved) host.storage.removeItem("oxishark.custom");
+        else if (saved) host.storage.setItem("oxishark.custom", JSON.stringify(saved));
       } catch { /* session only */ }
       save(host.storage, prefs);
       host.changed({ names: m.result.columns, visible: m.result.visible, time: prefs.time });
