@@ -42,7 +42,8 @@ local readers and limits as your own files. Neither example is linked to a captu
   Search for `NXDOMAIN` to find two of four lookups. Select **query** to sort by name.
 - **Suricata · eve.json** is UTF-8 JSON Lines with two alerts and a DNS event.
   Line 3 is deliberately truncated. Choose **Invalid lines** to find it or **Alerts**
-  and sort by **Severity** to see the TLS alert first.
+  and sort by **Severity** to see the TLS alert first. In **Other events**, search for `NXDOMAIN`
+  to find the synthetic DNS response (line 2).
 
 Each **Download original** link saves the complete sample, including the invalid EVE line.
 You can reopen it in the corresponding viewer. Closing the viewer leaves any open capture intact.
@@ -110,9 +111,17 @@ These optional fields may be absent depending on sensor configuration. Missing v
 malformed projected values invalidate the source line. Protocol details are read only from their own
 event type, not from alert metadata. See the [Suricata EVE format](https://docs.suricata.io/en/suricata-7.0.11/output/eve/eve-json-format.html)
 and [extended HTTP/TLS logging](https://docs.suricata.io/en/suricata-7.0.11/output/eve/eve-json-output.html).
-Other event-specific fields are not yet projected. Payloads, HTTP URLs/headers, TLS SNI/certificates,
-flow IDs, file paths in records and packet references are not displayed or searched. Displayed
-metadata can still be sensitive.
+DNS events also show the recorded message type and RCODE (not necessarily a response code:
+Suricata 8 includes RCODE on requests). The **DNS query types** column shows the top-level
+`dns.rrtype` in the Suricata 7/v2 format or the ordered, comma-separated `dns.queries[].rrtype`
+values in the Suricata 8/v3 format. Repetitions are preserved; if any query type is missing,
+the list is unavailable. A legacy answer without an explicit format version has no query-type
+projection because its top-level RR may describe the answer itself. Query/answer and
+request/response labels are left as logged; source/destination values are not reoriented: v3 responses log the responder as source,
+unlike v2 responses. See [DNS logging changes for Suricata 8](https://docs.suricata.io/en/suricata-8.0.9/upgrade/8.0-dns-logging-changes.html).
+Other event-specific fields are not yet projected. DNS query names, answers and grouped data,
+payloads, HTTP URLs/headers, TLS SNI/certificates, flow IDs, file paths in records and packet
+references are not displayed or searched. Displayed metadata can still be sensitive.
 The viewer keeps the selected file in memory only during inspection. Close or choose another file to clear it.
 
 - The entire file is rejected above 8 MiB or 20,000 lines, including invalid lines.

@@ -16,7 +16,8 @@ export const eveLog = [
     src_ip: "198.51.100.5", dest_ip: "198.51.100.53", dest_port: 53, proto: "UDP",
     alert: { signature_id: 1000001, signature: "Example DNS query", severity: 3, action: "allowed" } }),
   JSON.stringify({ timestamp: "2026-02-01T12:00:01Z", event_type: "dns",
-    src_ip: "198.51.100.53", dest_ip: "198.51.100.5", src_port: 53, proto: "UDP" }),
+    src_ip: "198.51.100.53", dest_ip: "198.51.100.5", src_port: 53, proto: "UDP",
+    dns: { version: 3, type: "response", rcode: "NXDOMAIN", queries: [{ rrname: "missing.example.org", rrtype: "AAAA" }] } }),
   '{"event_type":', // Deliberately incomplete. The next alert must still appear.
   JSON.stringify({ timestamp: "2026-02-01T12:00:03Z", event_type: "alert",
     src_ip: "198.51.100.7", dest_ip: "203.0.113.8", dest_port: 443, proto: "TCP",
