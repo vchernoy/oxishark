@@ -42,7 +42,8 @@ local readers and limits as your own files. Neither example is linked to a captu
   Search for `NXDOMAIN` to find two of four lookups. Select **query** to sort by name.
 - **Suricata · eve.json** is UTF-8 JSON Lines with two alerts and a DNS event.
   Line 3 is deliberately truncated. Choose **Invalid lines** to find it or **Alerts**
-  and sort by **Severity** to see the TLS alert first.
+  and sort by **Severity** to see the TLS alert first. In **Other events**, search for `NXDOMAIN`
+  to find the synthetic DNS response (line 2).
 
 Each **Download original** link saves the complete sample, including the invalid EVE line.
 You can reopen it in the corresponding viewer. Closing the viewer leaves any open capture intact.
@@ -103,8 +104,42 @@ then select it again to reverse the order. **Line** returns to source order. Tim
 offset and sort by instant, including up to nine fractional digits. Missing fields sort last.
 Each page shows up to 25 rows.
 
-An alert needs `event_type` set to `alert` and an `alert` object. Other event types show common fields only.
-Payloads, flow IDs, file paths in records and packet references are not displayed or searched.
+An alert needs `event_type` set to `alert` and an `alert` object. Other event types retain common
+fields. HTTP events additionally show the recorded method, numeric status and application protocol
+(`http.http_method`, `http.status`, `http.protocol`); TLS events show the recorded `tls.version`.
+These optional fields may be absent depending on sensor configuration. Missing values display as a dash;
+malformed projected values invalidate the source line. Protocol details are read only from their own
+event type, not from alert metadata. See the [Suricata EVE format](https://docs.suricata.io/en/suricata-7.0.11/output/eve/eve-json-format.html)
+and [extended HTTP/TLS logging](https://docs.suricata.io/en/suricata-7.0.11/output/eve/eve-json-output.html).
+DNS events also show the recorded message type and RCODE (not necessarily a response code:
+Suricata 8 includes RCODE on requests). The **DNS query types** column shows the top-level
+`dns.rrtype` in the Suricata 7/v2 format or the ordered, comma-separated `dns.queries[].rrtype`
+values in the Suricata 8/v3 format. Repetitions are preserved; if any query type is missing,
+the list is unavailable. A legacy answer without an explicit format version has no query-type
+projection because its top-level RR may describe the answer itself. Query/answer and
+request/response labels are left as logged; source/destination values are not reoriented: v3 responses log the responder as source,
+unlike v2 responses. See [DNS logging changes for Suricata 8](https://docs.suricata.io/en/suricata-8.0.9/upgrade/8.0-dns-logging-changes.html).
+Flow events show the recorded state and end reason (`flow.state`, `flow.reason`) and
+directional packet and byte totals (`flow.pkts_toserver`, `flow.pkts_toclient`,
+`flow.bytes_toserver`, `flow.bytes_toclient`). These are sensor-reported totals, not counts
+computed from a capture by the viewer. The directions are Suricata's client/server directions;
+the viewer does not add the separate bypassed subset, or infer totals or direction from other events.
+Counters must be unsigned decimal integer tokens (no fraction or exponent), within the viewer's
+unsigned 64-bit range (0 to 18,446,744,073,709,551,615). Values above JavaScript's safe-integer
+limit (9,007,199,254,740,991) retain their exact decimal text and sort numerically, not lexically.
+A malformed or out-of-range displayed counter invalidates that line instead of showing a rounded
+total. Missing counters remain unavailable, distinct from zero.
+See the [Suricata flow event format](https://docs.suricata.io/en/suricata-7.0.11/output/eve/eve-json-format.html#event-type-flow).
+Anomaly events show the recorded category (`anomaly.type`), event name, detecting layer,
+application protocol (`anomaly.event`, `anomaly.layer`, `anomaly.app_proto`) and optional
+numeric `anomaly.code` (documented for unrecognized event types). The code remains limited to
+unsigned decimal safe integers (0 to 9,007,199,254,740,991). These are external sensor observations, not OxiWatch
+detections or imported signature alerts; no severity, packet reference or code meaning is inferred.
+See the [Suricata anomaly event format](https://docs.suricata.io/en/suricata-7.0.11/output/eve/eve-json-format.html#event-type-anomaly)
+and [EVE index](https://docs.suricata.io/en/suricata-8.0.8/appendix/eve-index.html).
+Other event-specific fields are not yet projected. DNS query names, answers and grouped data,
+payloads, anomaly packet headers, HTTP URLs/headers, TLS SNI/certificates, flow IDs, file paths in records and packet
+references are not displayed or searched. Displayed metadata can still be sensitive.
 The viewer keeps the selected file in memory only during inspection. Close or choose another file to clear it.
 
 - The entire file is rejected above 8 MiB or 20,000 lines, including invalid lines.
@@ -430,6 +465,14 @@ the whole input; each tab keeps its choice. Downloads are made from the scope on
 follows the same read limits as the other tabs. The Wasm spec is `conn,<unix seconds>`, with `,fingerprints` after it for the columns of `oxiwatch --fingerprints` (the box above `ssl.log` and `ssh.log`, or a rule that names one); the seconds
 are the page's clock for the `#open`/`#close` lines.
 
+**Analysis options profile.** In Connections or Alerts, open **Analysis options profile** to preview and
+download a JSON file containing only both scope choices and the fingerprint preference. Import the same
+build's options-only JSON, review the three values and explicitly replace the current options. This
+recomputes the selected view; the destination display filter, rules and capture are not included or changed.
+Rules may require fingerprints even when the preference is off. Changing the capture, tab, filter or
+scope invalidates a pending preview; a new capture resets scope defaults. The temporary Overview evidence
+view does not offer profile transfer.
+
 The CLI hint next to each download uses `CAPTURE.pcap` as a placeholder for the original file. It shows
 `oxiwatch -r CAPTURE.pcap --stdout --log conn` for the full connection log and follows the selected log and its
 fingerprint columns. For Alerts it uses `--rules crates/oxiwatch/rules/builtin.rules` from the same version of OxiShark.
@@ -702,6 +745,10 @@ with a short list. Choosing a different time format in Summary opens All fields.
   `-E separator=,` and `-E quote=d`. Use the default `OXISHARK_COMPAT=4.6` for doubled quotes.
   The CLI escapes backslashes and control characters and writes LF line endings. The separate
   **Download table** choice still produces browser CSV or JSON.
+  The packet command is not a log or alert command: on **Connections** and **Alerts**, it remains
+  disabled for both whole-input and matching-frame scopes. Use the log's own reproduction guidance
+  when available. A display filter alone does not restrict CLI logs; save the filtered capture first
+  to reproduce a matching-frame log.
   **CLI tool** defaults to OxiShark. Selecting **TShark 4.6.4 (verified subset)** offers only
   raw TSV for the exact filter and ordered field lists verified on the committed DNS and split
   HTTP examples, with name resolution disabled. Check your local version with `tshark --version`.

@@ -1,7 +1,6 @@
 # Releasing
 
-Pushing a version tag publishes ready-to-run binaries of both programs, `oxishark` and
-`oxiwatch`, on a GitHub Release. The workflow is
+Starting with 0.3.0, native releases package `oxishark`, `oxiwatch` and `oxishark-mcp`. The workflow is
 [`.github/workflows/release.yml`](../.github/workflows/release.yml).
 
 ## What a release contains
@@ -40,20 +39,19 @@ The text of the release page (`tools/release/notes.sh`) has three parts:
 
 A change of the file after the release does not change the page.
 
-Each archive holds both executables, `oxishark` and `oxiwatch` (same version, one archive per
-platform), both licence files and the README. The installers and the Homebrew formula install
-both. Releases up to 0.0.2 hold only `oxishark`; the installers still accept them through
+Each archive holds all three executables, both licence files and the README. The installers
+and the Homebrew formula install all three. Releases through 0.2.0 lack `oxishark-mcp`.
+Releases up to 0.0.2 hold only `oxishark`. The installers still accept them through
 `OXISHARK_VERSION` and then install that one program. libzstd is
 compiled from the bundled sources and linked statically on every target, and no build needs a
 runtime that is not part of the OS: before packaging, CI checks `file` (static on Linux),
 `otool -L` (system libraries only on macOS) and the PE import table (no `vcruntime`, `ucrtbase`
-or zstd DLL on Windows). Every target builds on a runner with its own CPU, and the unpacked
-archive must print the expected `--version` of both programs, answer the README DNS query and
-write the expected `dns.log` queries on both sample captures with an empty environment. The macOS
+or zstd DLL on Windows). Each unpacked
+archive must report the expected version for all three programs, answer the README DNS query,
+write the expected `dns.log` queries and list the sample captures via MCP. The macOS
 Intel build is compiled on Apple Silicon and smoke-tested there under Rosetta 2.
 
-`oxishark --version` and `oxiwatch --version` print the version and the commit the program was
-built from, for example `oxishark 0.0.3 (7004405f839a)`, and the release notes link that commit.
+All three programs accept `--version` and print their version and build commit, for example `oxishark 0.0.3 (7004405f839a)`, and the release notes link that commit.
 The commit comes from each crate's `build.rs`: from git in a checkout (with `-modified` when the
 sources differ from the commit), from the commit cargo recorded at publishing for
 `cargo install`, and `unknown commit` when neither is there.
@@ -70,7 +68,7 @@ Nobody has to push a tag: the workflow creates the tag itself, in the same run t
 
 On every push to `main` the workflow reads `version` under `[workspace.package]` in `Cargo.toml`.
 If that version has no tag yet (neither `vX.Y.Z` nor any `vX.Y.Z-rc.N`), the run builds and
-tests all six targets, creates `vX.Y.Z-rc.1` on that commit and publishes it as a GitHub
+smoke-tests all six targets, creates `vX.Y.Z-rc.1` on that commit and publishes it as a GitHub
 pre-release. If a tag exists, the run stops after reading the version. So:
 
 - raising the version in `Cargo.toml` (with `docs/release-notes/X.Y.Z.md`, see above) and merging
@@ -127,10 +125,11 @@ checks.
 
 ### Checks on every publish
 
-Before anything is published the run builds and tests all six targets, runs both installers and
-`brew install` against the new archives; after publishing it installs once more from the release
-itself on Linux, macOS and Windows. Pull requests that change the workflow, `tools/release/` or
-`packaging/` run every step except publishing, and so does a manual run with kind **dry-run**.
+Before publication the workflow builds and smoke-tests all six archives and checks both installers
+and `brew install`. After publication it installs from the release on Linux, macOS and Windows.
+Pull requests that change the workflow, `tools/release/` or `packaging/` and manual **dry-run** runs
+check the packages and installers without publishing. They also run the full six-target test suite,
+as do official releases. Pre-releases skip that full suite.
 
 ## Homebrew
 

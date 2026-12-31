@@ -47,6 +47,13 @@ export async function checkLogExamples(browser, base, root) {
           await page.selectOption("#eve-kind", "invalid");
           await wait(id, "1–1 of 1");
           await line(id, 3);
+          await page.fill("#eve-query", "NXDOMAIN");
+          await page.selectOption("#eve-kind", "other");
+          await wait(id, "1–1 of 1");
+          await line(id, 2);
+          assert.deepEqual(await rows.first().locator("td").allTextContents().then(cells => cells.slice(19, 22)),
+            ["response", "AAAA", "NXDOMAIN"]);
+          assert.doesNotMatch(await rows.first().textContent(), /missing\.example\.org/);
         }
         await page.click("#" + id + "-close");
         assert.equal(await page.evaluate(() => document.activeElement.id), id + "-example");
