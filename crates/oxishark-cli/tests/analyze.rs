@@ -126,6 +126,63 @@ fn partial_empty_gzip_and_representative_cap() {
     assert_eq!(e["connections"]["connections"], 0);
 }
 
+/// Connections are counted to the end of a long capture, not to its first 100,000 frames or 64 MiB
+/// (#1419).
+#[test]
+fn a_long_capture_has_connection_counts() {
+    let bytes = fixture("portscan.pcap");
+    let (header, records) = bytes.split_at(24);
+    let mut frames = 0;
+    let mut at = 0;
+    while at < records.len() {
+        let length: [u8; 4] = records[at + 8..at + 12].try_into().unwrap();
+        at += 16 + u32::from_le_bytes(length) as usize;
+        frames += 1;
+    }
+    let short = report(&pipe(&bytes));
+    let copies = 100_000 / frames + 1;
+    let mut long = header.to_vec();
+    for day in 0..copies {
+        // Each copy a day later, so that its connections are new ones.
+        let mut copy = records.to_vec();
+        let mut at = 0;
+        while at < copy.len() {
+            let field = |i: usize| u32::from_le_bytes(copy[at + i..at + i + 4].try_into().unwrap());
+            let (seconds, length) = (field(0), field(8) as usize);
+            let moved = seconds % 86_400 + u32::try_from(day).unwrap() * 86_400;
+            copy[at..at + 4].copy_from_slice(&moved.to_le_bytes());
+            at += 16 + length;
+        }
+        long.extend_from_slice(&copy);
+    }
+    let out = pipe(&long);
+    assert!(out.status.success(), "{out:?}");
+    let long = report(&out);
+    assert!(long["capture"]["frames"].as_u64().unwrap() > 100_000);
+    assert_eq!(long["analysis_complete"], true);
+    assert_eq!(long["connections"]["status"], "complete");
+    for count in ["connections", "tcp_connections", "failed_attempts"] {
+        let one = short["connections"][count].as_u64().unwrap();
+        assert!(one > 0);
+        assert_eq!(
+            long["connections"][count].as_u64().unwrap(),
+            one * copies as u64,
+            "{count}"
+        );
+    }
+}
+
+#[test]
+fn text_has_a_readable_duration() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web/examples/nxdomain.pcap");
+    let out = Command::new(env!("CARGO_BIN_EXE_oxishark"))
+        .args(["analyze", path.to_str().unwrap()])
+        .output()
+        .unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.contains("\nObserved duration: 7.117 s\n"), "{text}");
+}
+
 #[test]
 fn incomplete_state_and_invalid_arguments_are_explicit() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/samples/tcp_eviction.pcap");

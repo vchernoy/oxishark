@@ -991,10 +991,12 @@ select a few more frames, such as those with a damaged header. Malformed and cut
 packets are only among the Problems, not in this list.
 
 Connection counts use OxiWatch's connection rows (same metrics as web Capture
-Overview). The connection pass accepts up to 100,000 records, 64 MiB of
-captured bytes and 20,000 connection rows. Above any limit, the connection counts
-become unavailable, not zero; other streaming facts and Problems continue
-through the whole capture. TCP failed attempts (S0, REJ, RSTOS0) do not prove
+Overview): `oxiwatch -r FILE --stdout --log conn` lists the connections behind them.
+They cover the whole capture whatever its size, because a connection is counted when
+it ends and not kept. Only above 1,000,000 connections open at the same time the
+counts become unavailable, not zero; other streaming facts and Problems continue
+through the whole capture. (Release 0.3.0 stops counting at 100,000 records, 64 MiB of
+captured bytes or 20,000 connections.) TCP failed attempts (S0, REJ, RSTOS0) do not prove
 network loss. Separate OxiWatch rules/notices are not evaluated (null, not zero).
 Problems uses the same named filters and matching-frame catalog as the Web
 Problems view, with five representative frame numbers per group independent of
@@ -1006,7 +1008,7 @@ state is disclosed and the analysis is marked incomplete. Connection counts are
 unavailable if the capture or analysis is incomplete. Diagnostics remain on
 stderr, and exit statuses follow the existing reader/Problems conventions.
 `--ox-strict` returns status 20 only when analysis state was lost and the read
-otherwise succeeded; the input/row budget is separately reported, not state loss.
+otherwise succeeded; too many open connections are reported separately, not as state loss.
 
 ## Problems
 

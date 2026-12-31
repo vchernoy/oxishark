@@ -5077,37 +5077,43 @@ fn udp_app(payload: &[u8], reported: usize, cut: bool, (src, dst): (u16, u16), f
 /// Swept on 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10 (#1416): every value of the first four bytes, the
 /// forms of the length and every cut.
 fn snmp_message(payload: &[u8], reported: usize) -> Option<(usize, usize)> {
-    /// The number of a universal tag and the offset behind it, or no more bytes; `None` for a tag
-    /// of another class.
-    fn tag(payload: &[u8], at: usize) -> Option<Option<(u32, usize)>> {
+    /// A BER tag.
+    enum Tag {
+        /// A universal one: its number, and the offset behind it.
+        Universal(u32, usize),
+        /// One of another class.
+        Other,
+        /// No more bytes.
+        End,
+    }
+    fn tag(payload: &[u8], at: usize) -> Tag {
         let Some(&first) = payload.get(at) else {
-            return Some(None);
+            return Tag::End;
         };
         if first & 0xc0 != 0 {
-            return None;
+            return Tag::Other;
         }
         if first & 0x1f != 0x1f {
-            return Some(Some((u32::from(first & 0x1f), at + 1)));
+            return Tag::Universal(u32::from(first & 0x1f), at + 1);
         }
         let mut number = 0u32;
         for (i, &b) in payload.iter().enumerate().skip(at + 1) {
             number = number << 7 | u32::from(b & 0x7f);
             if b & 0x80 == 0 {
-                return Some(Some((number, i + 1)));
+                return Tag::Universal(number, i + 1);
             }
         }
-        Some(None)
+        Tag::End
     }
     if reported == 0 {
         return None;
     }
     let ends = Some((payload.len() + 1, reported));
-    let Some((sequence, at)) = tag(payload, 0)? else {
-        return ends;
+    let at = match tag(payload, 0) {
+        Tag::Universal(16, at) => at,
+        Tag::End => return ends,
+        _ => return None,
     };
-    if sequence != 16 {
-        return None;
-    }
     let Some(&first) = payload.get(at) else {
         return ends;
     };
@@ -5129,13 +5135,13 @@ fn snmp_message(payload: &[u8], reported: usize) -> Option<(usize, usize)> {
     if end > reported {
         return None;
     }
-    match tag(payload, start)? {
-        Some((2, at)) => {
+    match tag(payload, start) {
+        Tag::Universal(2, at) => {
             let version = payload.get(at).map_or(0, |&n| usize::from(n));
             Some((at + 2, end.max(at + 1 + version)))
         }
-        Some(_) => None,
-        None => ends,
+        Tag::End => ends,
+        _ => None,
     }
 }
 

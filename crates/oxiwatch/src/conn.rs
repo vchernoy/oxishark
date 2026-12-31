@@ -592,7 +592,6 @@ impl Table {
     }
 
     /// The open connections.
-    #[cfg(test)]
     pub(crate) fn open(&self) -> usize {
         self.open.len()
     }
