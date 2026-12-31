@@ -292,6 +292,11 @@ async function checkPacketCommands(page) {
     assert.ok(await page.isDisabled("#copy-command"));
     assert.deepEqual(await page.evaluate(() => window.copies), [expected.command, csv.command, ref.command]);
 
+    // Start with a valid packet command, so entry into a log view must clear it.
+    await page.selectOption("#command-cli", "oxishark");
+    const packet = buildPacketCommand({ ...snapshot, appliedFilter: "frame.number == 1", output: "tsv" });
+    assert.ok(packet.ok);
+    assert.equal(await page.inputValue("#packet-command"), packet.command);
     await page.click("#dismiss-export");
     await page.click("#tab-connections");
     await page.click("#downloads > summary");
@@ -300,9 +305,64 @@ async function checkPacketCommands(page) {
     assert.equal(await page.inputValue("#packet-command"), "");
     await page.selectOption("#command-output", "csv");
     assert.ok(await page.isDisabled("#copy-command"));
-    await page.selectOption("#command-cli", "oxishark");
+    await page.selectOption("#command-cli", "tshark");
     await page.selectOption("#command-output", "tsv");
     assert.ok(await page.isDisabled("#copy-command"));
     assert.equal(await page.inputValue("#packet-command"), "");
+    await page.selectOption("#command-cli", "oxishark");
+    if (file === "nxdomain.pcap") {
+      await checkLogScopePacketCommands(page, packet.command, [expected.command, csv.command, ref.command], url);
+    }
   }
+}
+
+// The packet command is never equivalent to an OxiWatch log command, even
+// when the displayed filter is the same. Exercise both actual scope choices.
+async function checkLogScopePacketCommands(page, packetCommand, copies, url) {
+  await page.click("#dismiss-export");
+  const filter = "frame.number == 1";
+  async function checkLogScope(tab, scope) {
+    await page.selectOption("#stats-scope-choice", scope);
+    await page.waitForFunction(([scope, filter]) => {
+      const text = document.querySelector("#stats-scope").textContent;
+      return scope === "matching" ? text === 'Scope: frames matching "' + filter + '"' :
+        text.startsWith("Scope: whole input");
+    }, [scope, filter]);
+    if (scope === "matching") {
+      await page.waitForSelector("#log-cli:text('save the filtered capture first')");
+      assert.equal(await page.$("#log-cli code"), null);
+    } else {
+      await page.waitForSelector("#log-cli code");
+      assert.match(await page.textContent("#log-cli code"), new RegExp(" --log " + (tab === "connections" ? "conn" : "notice") + "$"));
+    }
+    await page.click("#downloads > summary");
+    if (!(await page.$eval("#packet-cli", e => e.open))) await page.click("#packet-cli > summary");
+    for (const cli of ["oxishark", "tshark"]) {
+      await page.selectOption("#command-cli", cli);
+      await page.waitForSelector("#command-note:text('display filter alone does not restrict CLI logs')");
+      assert.ok(await page.isDisabled("#copy-command"));
+      assert.equal(await page.inputValue("#packet-command"), "");
+      assert.equal(await page.textContent("#command-status"), "");
+    }
+    assert.equal(await page.inputValue("#filter"), filter);
+    assert.deepEqual(await page.evaluate(() => window.copies), copies);
+    await page.selectOption("#command-cli", "oxishark");
+    await page.click("#dismiss-export");
+  }
+  await checkLogScope("connections", "matching");
+  await checkLogScope("connections", "whole");
+  await page.click("#tab-alerts");
+  await checkLogScope("alerts", "whole");
+  await checkLogScope("alerts", "matching");
+  await page.click("#tab-packets");
+  await page.click("#downloads > summary");
+  if (!(await page.$eval("#packet-cli", e => e.open))) await page.click("#packet-cli > summary");
+  await page.waitForSelector("#packet-command");
+  assert.equal(await page.inputValue("#packet-command"), packetCommand);
+  assert.ok(!(await page.isDisabled("#copy-command")));
+  assert.equal(await page.textContent("#command-status"), "");
+  assert.equal(await page.inputValue("#filter"), filter);
+  assert.deepEqual(await page.evaluate(() => window.copies), copies);
+  assert.equal(page.url(), url);
+  console.log("[scope] both log scopes refuse packet commands; return to packets preserves the applied command");
 }

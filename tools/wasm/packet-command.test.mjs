@@ -57,6 +57,24 @@ test("refuse partial/non-packet scans, unsupported fields, layouts, formats and 
   }
 });
 
+test("log scopes refuse both CLI tools and explain the separate matching-frame workflow", () => {
+  for (const scope of ["connections", "alerts", "filtered-log"]) {
+    for (const cli of ["oxishark", "tshark"]) {
+      for (const output of ["tsv", "csv"]) {
+        const result = buildPacketCommand({ ...snapshot, scope, cli, output, referenceVersion: "4.6.4",
+          appliedFilter: 'dns.qry.name == "private-log-sentinel.example"' });
+        assert.equal(result.ok, false);
+        assert.equal("command" in result || "argv" in result, false);
+        assert.match(result.reason, /log's own reproduction guidance/);
+        assert.match(result.reason, /display filter alone does not restrict CLI logs/);
+        assert.match(result.reason, /save the filtered capture first/);
+        assert.doesNotMatch(result.reason, /private-log-sentinel/);
+      }
+    }
+  }
+  assert.doesNotMatch(buildPacketCommand({ ...snapshot, scope: "overview" }).reason, /save the filtered capture/);
+});
+
 test("TShark 4.6.4 raw TSV is restricted to the exact reference queries", () => {
   const cases = [
     ["dns.flags.rcode == 3", ["dns.qry.name", "frame.number"]],
