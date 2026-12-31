@@ -119,6 +119,15 @@ the list is unavailable. A legacy answer without an explicit format version has 
 projection because its top-level RR may describe the answer itself. Query/answer and
 request/response labels are left as logged; source/destination values are not reoriented: v3 responses log the responder as source,
 unlike v2 responses. See [DNS logging changes for Suricata 8](https://docs.suricata.io/en/suricata-8.0.9/upgrade/8.0-dns-logging-changes.html).
+Flow events show the recorded state and end reason (`flow.state`, `flow.reason`) and
+directional packet and byte totals (`flow.pkts_toserver`, `flow.pkts_toclient`,
+`flow.bytes_toserver`, `flow.bytes_toclient`). These are sensor-reported totals, not counts
+computed from a capture by the viewer. The directions are Suricata's client/server directions;
+the viewer does not add the separate bypassed subset, or infer totals or direction from other events.
+Counters must be unsigned decimal integer tokens (no fraction or exponent), no larger than
+9,007,199,254,740,991 (the exact JavaScript safe-integer limit). A malformed or out-of-range
+displayed counter invalidates that line instead of showing a rounded total. Missing counters remain unavailable, distinct from zero.
+See the [Suricata flow event format](https://docs.suricata.io/en/suricata-7.0.11/output/eve/eve-json-format.html#event-type-flow).
 Other event-specific fields are not yet projected. DNS query names, answers and grouped data,
 payloads, HTTP URLs/headers, TLS SNI/certificates, flow IDs, file paths in records and packet
 references are not displayed or searched. Displayed metadata can still be sensitive.
