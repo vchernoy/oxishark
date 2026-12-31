@@ -172,6 +172,8 @@ oracle:
 	@# Statistics (-z conv,* and endpoints,*): the tables byte for byte, tshark vs oxishark (tools/oracle/stats.py).
 	@# IP defragmentation is off on both sides (not implemented, see docs/tshark-behaviour.md).
 	python3 tools/oracle/quoted.py
+	@# UDP datagrams that the capture cuts inside their data: short frames and hierarchy (#1355).
+	python3 tools/oracle/udp_cuts.py
 	python3 tools/oracle/hierarchy.py
 	@# Control characters, quotes and backslashes in text fields: fields, JSON, EK and filters (#1262).
 	python3 tools/oracle/text_values.py

@@ -202,6 +202,23 @@ fn a_missing_output_directory_is_created() {
     ]);
     assert_eq!(code, Some(2));
     assert!(stderr.contains("cannot create the directory"), "{stderr}");
+    // What cannot be written is said before the capture is opened (#942).
+    for dir in [file.clone(), file.join("a").join("b")] {
+        let (code, _, stderr) = oxiwatch(&["-r", "no-such.pcap", "-d", dir.to_str().unwrap()]);
+        assert_eq!(code, Some(2));
+        assert!(stderr.contains("cannot create the directory"), "{stderr}");
+        let args = [
+            "-r",
+            "no-such.pcap",
+            "--stdout",
+            "-d",
+            dir.to_str().unwrap(),
+        ];
+        assert!(oxiwatch(&args).2.contains("no-such.pcap"));
+    }
+    let (code, _, stderr) = oxiwatch(&["-r", "no-such.pcap", "--stdout", "--log", "nope"]);
+    assert_eq!(code, Some(1));
+    assert!(stderr.contains("unknown log: nope"), "{stderr}");
     std::fs::remove_dir_all(top).unwrap();
 }
 

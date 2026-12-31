@@ -44,6 +44,7 @@ SINGLE = {
     "oracle/tls_cuts.py": 26,
     "oracle/udp_fragments.py": 23,
     "oracle/quoted.py": 20,
+    "oracle/udp_cuts.py": 20,
     "oracle/run_all.py compare synthetic": 19,
     "oracle/run_all.py compare synthetic --mode flows": 19,
     "oracle/read_filter.py": 19,
