@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import tarfile
+import tempfile
 import unittest
 import zipfile
 from pathlib import Path
@@ -57,24 +58,27 @@ def fixture(sums=None):
 
 class ReferenceBanner(unittest.TestCase):
     def test_workflow_accepts_only_the_pinned_reference(self):
-        # Execute the actual workflow's version-extraction and comparison lines
-        # with an isolated replacement for tshark; no installation or network.
-        workflow = (
-            Path(__file__).resolve().parents[2] / ".github/workflows/candidate-bench.yml"
-        ).read_text()
-        lines = workflow.splitlines()
-        start = next(
-            i for i, line in enumerate(lines) if "tshark --version >> evidence/tools.txt" in line
-        )
-        end = next(i for i, line in enumerate(lines[start + 1 :], start + 1) if "rustc -vV" in line)
-        script = (
-            'set -euo pipefail\ntshark() { printf "%s\\n" "$BANNER"; return "$BANNER_STATUS"; }\n'
-        )
-        script += "\n".join(line.strip() for line in lines[start + 1 : end])
+        # Run the guard used by both the macOS smoke and the benchmark.
+        workflow = Path(__file__).resolve().parents[2] / ".github/workflows/candidate-bench.yml"
+        text = workflow.read_text()
+        self.assertEqual(text.count("bash tools/bench/check-tshark.sh"), 2)
+        self.assertIn("compare:\n    if: github.event_name == 'workflow_dispatch'", text)
+        guard = Path(__file__).with_name("check-tshark.sh")
+        with tempfile.TemporaryDirectory() as tmp:
+            self.check_banners(guard, Path(tmp))
+
+    def check_banners(self, guard, root):
+        bindir = root / "oxishark-reference/Wireshark.app/Contents/MacOS"
+        bindir.mkdir(parents=True)
+        stub = bindir / "tshark"
+        stub.write_text('#!/bin/sh\necho "$BANNER"\nexit "$BANNER_STATUS"\n')
+        stub.chmod(0o700)
         for banner, expected, status, ok in [
             ("TShark (Wireshark) 4.6.10.", "4.6.10", "0", True),
             ("TShark (Wireshark) 4.2.2 (Git v4.2.2)", "4.2.2", "0", True),
             ("TShark (Wireshark) 4.6.10.\nsecond line", "4.6.10", "0", True),
+            ("TShark (Wireshark) 5.0.0.", "4.6.10", "0", False),
+            ("Wrong program 4.6.10.", "4.6.10", "0", False),
             ("TShark (Wireshark) 4.6.11.", "4.6.10", "0", False),
             ("TShark (Wireshark) 4.6.10-rc0.", "4.6.10", "0", False),
             ("", "4.6.10", "0", False),
@@ -83,9 +87,12 @@ class ReferenceBanner(unittest.TestCase):
         ]:
             with self.subTest(banner=banner, status=status):
                 result = subprocess.run(
-                    ["bash", "-c", script],
+                    ["bash", str(guard)],
                     env={
                         **os.environ,
+                        "PATH": str(bindir) + os.pathsep + os.environ["PATH"],
+                        "RUNNER_OS": "macOS" if expected == "4.6.10" else "Linux",
+                        "RUNNER_TEMP": str(root),
                         "BANNER": banner,
                         "BANNER_STATUS": status,
                         "REFERENCE": expected,
@@ -95,6 +102,26 @@ class ReferenceBanner(unittest.TestCase):
                     check=False,
                 )
                 self.assertEqual(result.returncode == 0, ok, result.stderr.decode())
+                if "5.0.0" in banner:
+                    self.assertIn(b"Expected TShark 4.6.10, got 5.0.0", result.stderr)
+
+        # An unrelated executable of the right version must not replace the signed one.
+        result = subprocess.run(
+            ["bash", str(guard)],
+            env={
+                **os.environ,
+                "PATH": str(bindir) + os.pathsep + os.environ["PATH"],
+                "RUNNER_OS": "macOS",
+                "RUNNER_TEMP": str(root / "different"),
+                "BANNER": "TShark (Wireshark) 4.6.10.",
+                "BANNER_STATUS": "0",
+                "REFERENCE": "4.6.10",
+            },
+            capture_output=True,
+            timeout=5,
+            check=False,
+        )
+        self.assertNotEqual(result.returncode, 0)
 
 
 class Provenance(unittest.TestCase):
