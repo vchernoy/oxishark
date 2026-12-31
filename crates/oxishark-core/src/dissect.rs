@@ -6512,3 +6512,181 @@ mod openvpn_tests {
         assert_eq!(f.chain(), &["openvpn"]);
     }
 }
+
+#[cfg(test)]
+mod udp_ports_tests {
+    use super::{DnsPorts, UdpPorts, UdpProtocol};
+
+    #[test]
+    fn default_has_no_bindings_and_nothing_disabled() {
+        let ports = UdpPorts::default();
+        assert_eq!(ports.lookup(53), None);
+        assert_eq!(ports.selected(53, 5353), None);
+        assert!(!ports.skip_port(5353));
+        assert!(!ports.has_ssdp());
+        assert!(!ports.no_dns_heuristic);
+        assert_eq!(ports.disabled_mask, 0);
+    }
+
+    #[test]
+    fn single_range_is_inclusive_and_allocation_free() {
+        let ports = UdpPorts::new(1000, 1002);
+        assert!(ports.extra.is_none());
+        assert_eq!(ports.lookup(999), None);
+        assert_eq!(ports.lookup(1000), Some(UdpProtocol::Dns));
+        assert_eq!(ports.lookup(1002), Some(UdpProtocol::Dns));
+        assert_eq!(ports.lookup(1003), None);
+        let alias: DnsPorts = ports.clone();
+        assert_eq!(alias, ports);
+    }
+
+    #[test]
+    fn range_endpoints_include_zero_and_max() {
+        let mut ports = UdpPorts::binding(0, 0, UdpProtocol::Data);
+        ports.bind(65535, 65535, UdpProtocol::Ntp);
+        assert_eq!(ports.lookup(0), Some(UdpProtocol::Data));
+        assert_eq!(ports.lookup(1), None);
+        assert_eq!(ports.lookup(65534), None);
+        assert_eq!(ports.lookup(65535), Some(UdpProtocol::Ntp));
+    }
+
+    #[test]
+    fn reversed_first_range_matches_nothing_but_takes_the_first_slot() {
+        let mut ports = UdpPorts::new(20, 10);
+        assert_eq!(ports.lookup(10), None);
+        assert_eq!(ports.lookup(15), None);
+        assert_eq!(ports.lookup(20), None);
+        assert!(ports.first.is_some());
+        ports.include(5, 6);
+        assert!(ports.extra.is_some());
+        assert_eq!(ports.lookup(5), Some(UdpProtocol::Dns));
+    }
+
+    #[test]
+    fn reversed_later_range_has_no_effect() {
+        let mut ports = UdpPorts::new(10, 20);
+        ports.include(40, 30);
+        assert_eq!(ports.lookup(30), None);
+        assert_eq!(ports.lookup(35), None);
+        assert_eq!(ports.lookup(40), None);
+        assert_eq!(ports.lookup(15), Some(UdpProtocol::Dns));
+    }
+
+    #[test]
+    fn later_rule_replaces_earlier_binding_on_overlap() {
+        let mut ports = UdpPorts::binding(100, 200, UdpProtocol::Dns);
+        ports.bind(150, 250, UdpProtocol::Ntp);
+        assert_eq!(ports.lookup(100), Some(UdpProtocol::Dns));
+        assert_eq!(ports.lookup(149), Some(UdpProtocol::Dns));
+        assert_eq!(ports.lookup(150), Some(UdpProtocol::Ntp));
+        assert_eq!(ports.lookup(200), Some(UdpProtocol::Ntp));
+        assert_eq!(ports.lookup(250), Some(UdpProtocol::Ntp));
+        assert_eq!(ports.lookup(251), None);
+        ports.bind(0, 1000, UdpProtocol::Data);
+        assert_eq!(ports.lookup(120), Some(UdpProtocol::Data));
+        assert_eq!(ports.lookup(1000), Some(UdpProtocol::Data));
+    }
+
+    #[test]
+    fn selected_prefers_the_lower_port_and_skips_disabled_protocols() {
+        let mut ports = UdpPorts::binding(10, 10, UdpProtocol::Dns);
+        ports.bind(20, 20, UdpProtocol::Ntp);
+        assert_eq!(ports.selected(20, 10), Some(UdpProtocol::Dns));
+        assert_eq!(ports.selected(10, 20), Some(UdpProtocol::Dns));
+        assert_eq!(ports.selected(30, 20), Some(UdpProtocol::Ntp));
+        assert_eq!(ports.selected(30, 31), None);
+        ports.set_ntp(false);
+        assert_eq!(ports.selected(30, 20), None);
+        assert_eq!(ports.selected(20, 10), Some(UdpProtocol::Dns));
+        ports.set_ntp(true);
+        assert_eq!(ports.selected(30, 20), Some(UdpProtocol::Ntp));
+    }
+
+    #[test]
+    fn default_ports_are_skipped_only_when_their_protocol_is_disabled() {
+        let mut ports = UdpPorts::default();
+        ports.set_dhcp(false);
+        assert!(ports.skip_port(67) && ports.skip_port(68));
+        ports.set_ntp(false);
+        assert!(ports.skip_port(123));
+        ports.set_mdns(false);
+        assert!(ports.skip_port(5353) && !ports.skip_port(5355));
+        ports.set_llmnr(false);
+        assert!(ports.skip_port(5355));
+        ports.set_ssdp(false);
+        assert!(ports.skip_port(1900));
+        ports.set_vxlan(false);
+        assert!(ports.skip_port(4789) && ports.skip_port(8472));
+        assert!(!ports.skip_port(53));
+        ports.set_dhcp(true);
+        assert!(!ports.skip_port(67) && ports.skip_port(123));
+    }
+
+    #[test]
+    fn explicit_binding_overrides_the_default_port_policy() {
+        let mut ports = UdpPorts::binding(67, 67, UdpProtocol::Ntp);
+        ports.set_dhcp(false);
+        assert!(!ports.skip_port(67));
+        assert!(ports.skip_port(68));
+        ports.set_ntp(false);
+        assert!(ports.skip_port(67));
+    }
+
+    #[test]
+    fn has_ssdp_follows_bindings_and_the_disabled_flag() {
+        let mut ports = UdpPorts::new(1, 2);
+        assert!(!ports.has_ssdp());
+        ports.bind(1900, 1900, UdpProtocol::Ssdp);
+        assert!(ports.has_ssdp());
+        ports.set_ssdp(false);
+        assert!(!ports.has_ssdp());
+        ports.set_ssdp(true);
+        assert!(ports.has_ssdp());
+        let first = UdpPorts::binding(5, 6, UdpProtocol::Ssdp);
+        assert!(first.extra.is_none() && first.has_ssdp());
+    }
+
+    #[test]
+    fn dns_heuristic_flag_is_independent_of_the_bindings() {
+        let mut ports = UdpPorts::new(53, 53);
+        ports.disable_dns_heuristic();
+        assert!(ports.no_dns_heuristic);
+        assert_eq!(ports.lookup(53), Some(UdpProtocol::Dns));
+        assert_eq!(ports.disabled_mask, 0);
+    }
+
+    #[test]
+    fn clones_do_not_share_later_changes() {
+        let mut original = UdpPorts::new(10, 10);
+        original.bind(20, 20, UdpProtocol::Ntp);
+        let mut copy = original.clone();
+        copy.bind(30, 30, UdpProtocol::Ssdp);
+        copy.set_ntp(false);
+        copy.disable_dns_heuristic();
+        assert_eq!(original.lookup(30), None);
+        assert_eq!(copy.lookup(30), Some(UdpProtocol::Ssdp));
+        assert_eq!(original.selected(20, 21), Some(UdpProtocol::Ntp));
+        assert_eq!(copy.selected(20, 21), None);
+        assert!(!original.no_dns_heuristic && copy.no_dns_heuristic);
+        assert!(!original.has_ssdp() && copy.has_ssdp());
+    }
+
+    #[test]
+    fn every_protocol_has_its_own_disable_bit() {
+        let all = [
+            UdpProtocol::Data,
+            UdpProtocol::Dns,
+            UdpProtocol::Mdns,
+            UdpProtocol::Llmnr,
+            UdpProtocol::Dhcp,
+            UdpProtocol::Ntp,
+            UdpProtocol::Ssdp,
+            UdpProtocol::Vxlan,
+        ];
+        let mut bits = 0u32;
+        for protocol in all {
+            bits |= 1 << protocol as u32;
+        }
+        assert_eq!(bits.count_ones(), 8);
+    }
+}
