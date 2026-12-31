@@ -240,6 +240,10 @@ fn parse(args: &[String]) -> Result<Command, String> {
             other => return Err(format!("unknown argument: {other}")),
         }
     }
+    let known = |log: &String| log == rules::SPEC.path || save::names().contains(&log.as_str());
+    if let Some(log) = log.as_ref().filter(|log| stdout && !known(log)) {
+        return Err(format!("unknown log: {log}"));
+    }
     if interface.is_none() {
         if let Some(option) = capture.given {
             return Err(format!("{option} needs a live capture (-i <interface>)"));
@@ -355,6 +359,16 @@ fn keep_notices(logs: &Path, o: &Options) -> Result<(), String> {
     Ok(())
 }
 
+/// `Err` when the logs cannot be written because a file has the name of the output directory, or of
+/// one above it. Creates nothing.
+fn check_dir(o: &Options) -> Result<(), String> {
+    let there = o.dir.ancestors().find(|dir| dir.exists());
+    if o.stdout || there.is_none_or(Path::is_dir) {
+        return Ok(());
+    }
+    make_dir(o)
+}
+
 /// Creates the output directory when it is missing.
 fn make_dir(o: &Options) -> Result<(), String> {
     // Nothing to do for a directory that is there, whatever it is reached through.
@@ -464,7 +478,10 @@ fn main() -> ExitCode {
     let outputs = match &o.input {
         Input::Live(_) => return live::run(&o, &rules),
         Input::Capture(_) if o.live => return live::run(&o, &rules),
-        Input::Capture(capture) => from_capture(capture, o.checksums, o.fingerprints),
+        // Reading a large capture takes a while: say first that its logs cannot be written.
+        Input::Capture(capture) => {
+            check_dir(&o).and_then(|()| from_capture(capture, o.checksums, o.fingerprints))
+        }
         Input::Logs(dir) => from_logs(dir, &rules, &o),
     };
     let mut outputs = match outputs {
@@ -500,13 +517,7 @@ fn main() -> ExitCode {
                 &opened,
                 o.json,
             ),
-            // A known log with no rows prints nothing; an unknown name is an error.
-            None if o.log == oxiwatch::rules::SPEC.path => Ok(()),
-            None if save::names().contains(&o.log.as_str()) => Ok(()),
-            None => {
-                eprintln!("oxiwatch: unknown log: {}", o.log);
-                return ExitCode::from(1);
-            }
+            None => Ok(()), // no rows
         }
     } else {
         outputs

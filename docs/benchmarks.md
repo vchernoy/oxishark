@@ -48,8 +48,12 @@ from both actual binaries' `-G fields`: by reference protocol, unique names, amb
 excluded, aliases counted as distinct published names; selected field observations remain separate.
 The summary is an independent scan; its bounded display omissions are reported, not confused with
 discarded state or missing timed TSV rows. A nonzero gate, failed setup or timeout makes the weekly
-job visibly incomplete. The manual (non-strict) benchmark still reports unequal output without
-failing solely on a mismatch.
+job visibly incomplete. Use `--timeout SECONDS` (1–3600, default 1800) to bound each summary,
+warm-up and timed analysis query, including a released binary's summary. On timeout the native
+query and its measuring helper are terminated together, the failed phase is reported, and no result
+tables or ratios are published, even if partial output was identical. This is a per-query limit, not
+a total deadline for build, setup, capture generation, hashing or all repetitions.
+The manual (non-strict) benchmark still reports unequal output without failing solely on a mismatch.
 Without `--oxishark` the script builds the tree first, so the commit it prints is the one measured. Captures:
 
 | name | what | how it is made |
