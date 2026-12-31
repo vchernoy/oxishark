@@ -2771,6 +2771,30 @@ port pairs from `tools/oracle/decode_as.py`, explicit data bindings
 also suppress automatic NTP and mDNS selection. The same range and
 precedence rules apply to all three choices.
 
+### SNMP before VXLAN (#1416)
+
+An SNMP request from client port 4789 to port 161 is SNMP, and there is no inner
+Ethernet header: the lower port is asked first. The same ports with a VXLAN
+payload give a second `eth.src` and `eth.dst`, so port 161 lets go of a
+datagram that does not look like SNMP. Ports 161, 162 and 8161 do this in both
+directions, and 4789 to 8161 is VXLAN whatever the payload is, because 4789 is
+lower. Found by sending one SNMP message to each of the 65,535 ports.
+
+What looks like SNMP on 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10:
+
+- the first tag is a SEQUENCE (0x30, also 0x10) and the next one an INTEGER (0x02, also 0x22);
+  their other bytes can have any value;
+- the length of the SEQUENCE fits in the datagram; bytes behind it are `data`; of a long form
+  only the low 32 bits count (`85 01 00 00 00 05` is 5);
+- a datagram or capture that ends before the second tag is SNMP too (malformed or short).
+
+The flags of a VXLAN header are not looked at: with each of the 256 values of
+the first byte, 40000 to 4789 is VXLAN. RFC 7348 asks for the flag I (0x08).
+
+tshark also remembers who spoke SNMP: in a capture where 4789 to 161 came first,
+a later SNMP message from 4789 to 9999 is SNMP as well. OxiShark shows VXLAN
+there. See `snmp_or_vxlan` in `tools/oracle/decode_as.py`.
+
 ### Field types (#54)
 
 Filtering `tshark -G values` by column two for the declared output fields

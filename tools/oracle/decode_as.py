@@ -92,6 +92,7 @@ def check():
         len(cases)
         + 4 * (len(bindings) + len(mdns))
         + vxlan(env)
+        + snmp_or_vxlan(env)
         + switches(env)
         + ntp_switches(env)
         + ssdp_switches(env)
@@ -127,6 +128,40 @@ def vxlan(env):
         ):
             compare(data, env, columns, ports, expr, fmt)
     return len(rules) * 4
+
+
+def snmp_or_vxlan(env):
+    """Port 4789 with an SNMP port: SNMP only when the datagram looks like it (#1416)."""
+    message = bytes.fromhex(
+        "302902010104067075626c6963a01c02040491c4c5020100020100300e300c06082b060102010101000500"
+    )
+    body = message[2:]
+    messages = [
+        message[:at] + bytes([v]) + message[at + 1 :] for at in range(3) for v in range(256)
+    ]
+    messages += [message[:size] for size in range(len(message))]
+    messages += [message + bytes(3), bytes.fromhex("0800000000002a00") + body, bytes(8) + body]
+    # Long forms of the length: its low 32 bits count. Then the indefinite form.
+    for length in ("8129", "812a", "82002a", "8400000029", "850000000029", "850100000005", "aa"):
+        messages.append(b"\x30" + bytes.fromhex(length) + body)
+    messages += [b"\x30\x80" + body, b"\x30\x80\0\0" + body, b"\x3f\x10" + message[1:]]
+    data = bytearray(struct.pack("<IHH4I", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
+    # Every datagram in a conversation of its own: tshark remembers who spoke SNMP.
+    count = 0
+    for payload in messages:
+        for src, dst in ((4789, 161), (162, 4789), (8161, 4789)):
+            for cut in (len(payload), 1, 6) if len(payload) == len(message) else (len(payload),):
+                count += 1
+                udp = struct.pack("!HHHH", src, dst, 8 + len(payload), 0) + payload
+                ip = struct.pack("!BBHHHBBH", 0x45, 0, 20 + len(udp), 1, 0, 64, 17, 0)
+                ip += struct.pack("!II", 0x0A000000 + count, 0x0B000000 + count)
+                frame = bytes.fromhex("0200000000020200000000010800") + ip + udp
+                size = len(frame) - len(payload) + cut
+                data.extend(struct.pack("<4I", 1, 0, size, len(frame)) + frame[:size])
+    columns = ["frame.number", "eth.src", "eth.dst", "eth.type", "udp.dstport"]
+    for expr, fmt in (("", "fields"), ("eth.type == 0x6963", "json")):
+        compare(data, env, columns, (), expr, fmt)
+    return 2
 
 
 def dns_heuristic(env):

@@ -5018,6 +5018,16 @@ fn udp_app(payload: &[u8], reported: usize, cut: bool, (src, dst): (u16, u16), f
             546 | 547 => return dhcpv6_header(payload, f),
             123 => return ntp_udp(payload, reported, f),
             1900 => return ssdp_udp(payload, cut, (src, dst), f),
+            // Anything else on these ports is left to the other port and the heuristics (#1416).
+            161 | 162 | 8161 => {
+                if let Some((enter, end)) = snmp_message(payload, reported) {
+                    let cap = payload.len();
+                    if f.layer("snmp", (cap, reported), enter, end) && end < reported {
+                        f.unclaimed(cap - end, reported - end);
+                    }
+                    return;
+                }
+            }
             53 | 5353 | 5355 => {
                 let name = match port {
                     5353 => "mdns",
@@ -5055,6 +5065,77 @@ fn udp_app(payload: &[u8], reported: usize, cut: bool, (src, dst): (u16, u16), f
         dns_udp(payload, "dns", false, f);
     } else {
         f.udp_data(payload, reported);
+    }
+}
+
+/// Whether tshark takes a datagram on an SNMP port for SNMP, and then how many bytes it must have to be
+/// counted as SNMP and where the message ends. It is a BER SEQUENCE whose length (its low 32 bits) fits in the
+/// datagram, with an INTEGER first. One that ends before that is SNMP too, on the wire or by the
+/// capture. The bit "constructed" of both tags does not matter. The indefinite form of the length,
+/// which SNMP does not allow, is taken unless the end mark follows at once.
+///
+/// Swept on 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10 (#1416): every value of the first four bytes, the
+/// forms of the length and every cut.
+fn snmp_message(payload: &[u8], reported: usize) -> Option<(usize, usize)> {
+    /// The number of a universal tag and the offset behind it, or no more bytes; `None` for a tag
+    /// of another class.
+    fn tag(payload: &[u8], at: usize) -> Option<Option<(u32, usize)>> {
+        let Some(&first) = payload.get(at) else {
+            return Some(None);
+        };
+        if first & 0xc0 != 0 {
+            return None;
+        }
+        if first & 0x1f != 0x1f {
+            return Some(Some((u32::from(first & 0x1f), at + 1)));
+        }
+        let mut number = 0u32;
+        for (i, &b) in payload.iter().enumerate().skip(at + 1) {
+            number = number << 7 | u32::from(b & 0x7f);
+            if b & 0x80 == 0 {
+                return Some(Some((number, i + 1)));
+            }
+        }
+        Some(None)
+    }
+    if reported == 0 {
+        return None;
+    }
+    let ends = Some((payload.len() + 1, reported));
+    let Some((sequence, at)) = tag(payload, 0)? else {
+        return ends;
+    };
+    if sequence != 16 {
+        return None;
+    }
+    let Some(&first) = payload.get(at) else {
+        return ends;
+    };
+    let mut start = at + 1;
+    let length = match first {
+        0x80 if payload.get(start..start + 2) == Some(&[0, 0]) => return None,
+        0x80 => return ends,
+        0x81.. => {
+            let octets = payload.get(start..start + usize::from(first & 0x7f));
+            let Some(octets) = octets else {
+                return ends;
+            };
+            start += octets.len();
+            octets.iter().fold(0, |n: u32, &b| n << 8 | u32::from(b))
+        }
+        _ => first.into(),
+    };
+    let end = start.saturating_add(usize::try_from(length).ok()?);
+    if end > reported {
+        return None;
+    }
+    match tag(payload, start)? {
+        Some((2, at)) => {
+            let version = payload.get(at).map_or(0, |&n| usize::from(n));
+            Some((at + 2, end.max(at + 1 + version)))
+        }
+        Some(_) => None,
+        None => ends,
     }
 }
 
