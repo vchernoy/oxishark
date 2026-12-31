@@ -38,7 +38,10 @@ jobs:
       - run: tools/wasm/install-cli.sh
       - name: Build the common Wasm once and bundle both applications
         run: |
+          # Select the install with the Wasm target over the checkout's stable channel.
+          export RUSTUP_TOOLCHAIN=1.101.0
           cd "$RUNNER_TEMP/after"
+          rustup target list --installed | grep -Fx wasm32-unknown-unknown
           tools/wasm/build.sh
           cd "$RUNNER_TEMP/before"
           mkdir -p web/pkg
