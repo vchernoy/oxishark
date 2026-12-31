@@ -1,0 +1,64 @@
+name: Frozen gen100 browser storage
+on:
+  push:
+    branches: [dot/rc-1db28f61-storage]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify original CI run and immutable artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = vchernoy/oxishark
+          sha=1db28f6115b61b3bb334ee1866a6ecc0bd3f8441
+          test "$(gh api repos/vchernoy/oxishark/branches/main --jq .commit.sha)" = "$sha"
+          git merge-base --is-ancestor "$sha" HEAD
+          paths=$(git diff --no-renames --name-only "$sha" HEAD -- | LC_ALL=C sort)
+          test "$paths" = "$(printf '%s\n' .github/workflows/rc-storage.yml tools/wasm/rc-storage.mjs)"
+          mkdir -m 700 "$RUNNER_TEMP/holdout"
+          cd "$RUNNER_TEMP/holdout"
+          api=repos/vchernoy/oxishark/actions
+          gh api "$api/runs/52994779035" | jq -e --arg sha "$sha" '
+            .id == 52994779035 and .run_attempt == 1 and .path == ".github/workflows/ci.yml"
+            and .repository.id == 1503908845 and .head_repository.id == 1503908845
+            and .head_sha == $sha and .head_branch == "main" and .event == "push"
+            and .status == "completed" and .conclusion == "success"' >/dev/null
+          digest=ed9f1c075bca2cb239506892e75e60c4bfca313884313a943665f63984f98075
+          gh api "$api/artifacts/18343241795" | jq -e --arg sha "$sha" --arg digest "sha256:$digest" '
+            .id == 18343241795 and .name == "oxishark-standalone" and .expired == false
+            and .size_in_bytes == 2105015 and .digest == $digest and .workflow_run.id == 52994779035
+            and .workflow_run.repository_id == 1503908845 and .workflow_run.head_repository_id == 1503908845
+            and .workflow_run.head_sha == $sha and .workflow_run.head_branch == "main"' >/dev/null
+          gh api "$api/artifacts/18343241795/zip" > ci.zip
+          test "$(stat -c %s ci.zip)" = 2105015
+          echo "$digest  ci.zip" | sha256sum -c --status
+          test "$(unzip -Z1 ci.zip | sort)" = "$(printf 'oxishark.html\noxishark.html.sha256')"
+          unzip -p ci.zip oxishark.html > oxishark.html
+          unzip -p ci.zip oxishark.html.sha256 > checksum
+          grep -Eq '^[a-f0-9]{64} [ *]oxishark\.html$' checksum
+          sha256sum --strict --status -c checksum
+      - name: Install Playwright as in CI
+        run: |
+          cd "$RUNNER_TEMP/holdout"
+          npm install playwright@1.66.1 --no-save --no-audit --no-fund
+          test "$(node -p 'require("playwright/package.json").version')" = 1.66.1
+          npx playwright install --with-deps chromium webkit
+      - name: Measure identical file and loopback HTML with a pinned synthetic input
+        run: |
+          python3 tools/bench/gen_proto.py "$RUNNER_TEMP/holdout/gen100.pcap" 100 1
+          cp tools/wasm/rc-storage.mjs "$RUNNER_TEMP/holdout/"
+          cd "$RUNNER_TEMP/holdout"
+          echo "ba825e29e3e6adf5c5cdc6290ed4d841301f77d4cadbb8fbc4476752709d6e0c  gen100.pcap" | sha256sum -c --status
+          node rc-storage.mjs
+      - if: always()
+        run: rm -rf -- "$RUNNER_TEMP/holdout"
