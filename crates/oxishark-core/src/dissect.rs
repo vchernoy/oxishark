@@ -32,6 +32,8 @@ mod quoted_fragment_tests;
 mod reassembled_extensions_tests;
 #[cfg(test)]
 mod reuse_tests;
+#[cfg(test)]
+mod tcp_tests;
 mod udp_ports;
 
 /// Whether a packet sits inside an ICMP error, and in which IP version.
