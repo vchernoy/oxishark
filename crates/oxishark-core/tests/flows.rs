@@ -679,3 +679,130 @@ fn ssdp_http2_reserves_one_stream_per_udp_conversation() {
         Some("3")
     );
 }
+
+/// A datagram from port 50000 of 10.0.0.1 to port 1900 of 10.0.0.2, or back.
+fn to_1900(back: bool, payload: &[u8]) -> Vec<u8> {
+    let len = (8 + payload.len()) as u16;
+    let mut ends = [([10, 0, 0, 1], 50000u16), ([10, 0, 0, 2], 1900)];
+    if back {
+        ends.reverse();
+    }
+    let mut p = vec![2, 0, 0, 0, 0, 2, 2, 0, 0, 0, 0, 1, 8, 0, 0x45, 0];
+    p.extend((20 + len).to_be_bytes());
+    p.extend([0, 1, 0, 0, 64, 17, 0, 0]);
+    p.extend(ends.iter().flat_map(|(address, _)| *address));
+    p.extend(ends.iter().flat_map(|(_, port)| port.to_be_bytes()));
+    p.extend(len.to_be_bytes());
+    p.extend([0, 0]);
+    p.extend(payload);
+    p
+}
+
+/// For each frame: `S` for `ssdp`, `M` for `_ws.malformed`, `s` for `_ws.short`. A frame can be cut
+/// to so many bytes of its payload.
+fn ssdp_marks(compat: Compat, frames: &[(Vec<u8>, Option<usize>)]) -> Vec<String> {
+    let mut flows = Flows::new(Prefs::default(), Limits::default());
+    let mut number = 0;
+    let mut marks = |(data, cut): &(Vec<u8>, Option<usize>)| {
+        number += 1;
+        let fr = Frame {
+            number,
+            ts_sec: number,
+            ts_nsec: 0,
+            orig_len: data.len() as u32,
+            linktype: 1,
+            data: cut.and_then(|n| data.get(..42 + n)).unwrap_or(data),
+        };
+        let fields = flows.dissect(&fr, compat);
+        let all = [("ssdp", 'S'), ("_ws.malformed", 'M'), ("_ws.short", 's')];
+        // (a thrown exception is in the chain, an expert item is not)
+        let shown = |(name, _): &&(&str, char)| {
+            fields.chain().contains(name) || *name != "ssdp" && fields.fieldless_protocol(name)
+        };
+        all.iter().filter(shown).map(|(_, mark)| mark).collect()
+    };
+    frames.iter().map(&mut marks).collect()
+}
+
+const SSDP_RELEASES: [Compat; 5] = [
+    Compat::V40,
+    Compat::V42,
+    Compat::V44,
+    Compat::V46Early,
+    Compat::V46,
+];
+
+#[test]
+fn data_behind_an_ssdp_message_is_ssdp_in_both_directions() {
+    let search = b"M-SEARCH * HTTP/1.1\r\nHost: a\r\n\r\n";
+    let frames = [
+        (to_1900(false, b"hello"), None),
+        (to_1900(false, search), None),
+        (to_1900(false, b"hello"), None),
+        (to_1900(true, b"\r\nhello"), None),
+        (to_1900(false, b"\r\n\x01hello"), None),
+        (to_1900(false, b""), None),
+        (quoted(&to_1900(false, b"\r\nhello")), None),
+        // The capture ends in it.
+        (to_1900(false, b"hello"), Some(0)),
+        (to_1900(false, b"hello"), Some(1)),
+        (to_1900(false, b"hello"), Some(2)),
+        (to_1900(false, b"\r\nhello"), Some(2)),
+        (to_1900(false, b"\r\nhello, somebody out there"), Some(3)),
+        (to_1900(false, b"\r\nhello"), Some(3)),
+        (
+            to_1900(false, b"\r\n\x01hello, somebody out there"),
+            Some(3),
+        ),
+    ];
+    let want = [
+        "", "S", "S", "SM", "S", "", "SM", "s", "s", "S", "s", "SMs", "SM", "S",
+    ];
+    for compat in SSDP_RELEASES {
+        assert_eq!(ssdp_marks(compat, &frames), want, "{compat:?}");
+    }
+}
+
+#[test]
+fn some_messages_make_no_conversation_ssdp() {
+    use Compat::{V40, V46};
+    for (first, before, after) in [
+        (&b"GET / HTTP/1.1\r\n\r\n"[..], "S", "S"),
+        (b"M-POST / HTTP/1.1\r\n\r\n", "S", "S"),
+        (b"NOTIFY * HTTP/1.1\r\n\r\n", "S", ""),
+        (b"M-NOTIFY * HTTP/1.1\r\n\r\n", "S", ""),
+        (b"SUBSCRIBE * HTTP/1.1\r\n\r\n", "S", ""),
+        (b"HTTP/1.1 200 OK\r\n\r\n", "", "S"),
+        (b"HTTP/strange\r\n\r\n", "", "S"),
+        (b"ICY 200 OK\r\n\r\n", "", "S"),
+        (b"Host: a\r\n\r\n", "", ""),
+    ] {
+        for (compat, later) in [(V40, before), (V46, after)] {
+            // (also when an ICMP error quotes the message)
+            for start in [to_1900(true, first), quoted(&to_1900(true, first))] {
+                let frames = [(start, None), (to_1900(false, b"hello"), None)];
+                let what = String::from_utf8_lossy(first);
+                assert_eq!(
+                    ssdp_marks(compat, &frames),
+                    ["S", later],
+                    "{what} {compat:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_line_with_a_colon_is_a_header_to_4_0() {
+    for (line, later) in [
+        (&b"Host: a"[..], "S"),
+        (b"a b: c", ""),
+        (b":", ""),
+        (b"\x01: a", ""),
+    ] {
+        let frames = [(to_1900(false, line), None)];
+        let early = if line.first() == Some(&1) { "" } else { "S" };
+        assert_eq!(ssdp_marks(Compat::V40, &frames), [early]);
+        assert_eq!(ssdp_marks(Compat::V46, &frames), [later]);
+    }
+}

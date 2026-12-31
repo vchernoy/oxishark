@@ -1,6 +1,7 @@
 //! HTTP messages, and SSDP.
 
 use super::Out;
+use crate::dissect::Ssdp;
 use std::borrow::Cow;
 use std::fmt::Write as _;
 
@@ -145,8 +146,17 @@ pub(super) fn over_tcp(out: &mut Out<'_>) -> bool {
 
 pub(super) fn ssdp(out: &mut Out<'_>) {
     out.protocol = Cow::Borrowed("SSDP");
-    // A start line that is cut or has no version is not SSDP to tshark, or not only.
-    if !lines(out) || !out.info.ends_with(" HTTP/1.1 ") {
-        out.exact = false;
+    let udp = out.fields.5.udp.last();
+    let (carried, ssdp) = udp.map_or((0, Ssdp::No), |udp| (udp.payload_len, udp.ssdp));
+    if !lines(out) {
+        // Data of a conversation that a message made SSDP (#1327). Headers alone are in the list
+        // as UDP in any other.
+        out.info.push_str("Continuation");
+        out.exact &= matches!(ssdp, Ssdp::Data(_));
+        return;
     }
+    // A start line that is cut or has no version is not SSDP to tshark, or not only. One that
+    // ends with the datagram is there for the fields and not for the list.
+    let blank = usize::from(out.fields.fieldless_protocol("_ws.malformed")) * 2;
+    out.exact &= out.info.ends_with(" HTTP/1.1 ") && carried > out.info.len() + blank;
 }

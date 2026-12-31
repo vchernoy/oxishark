@@ -79,12 +79,8 @@ impl Dissector {
     }
 
     /// The fields of the next frame, and its time.
-    fn frame(
-        &mut self,
-        frame: &Frame<'_>,
-        info: RecordInfo<'_>,
-    ) -> Result<(Fields, Option<i128>), String> {
-        let mut fields = self.decoder.frame(frame, &info)?;
+    fn frame(&mut self, frame: &Frame<'_>, info: RecordInfo<'_>) -> (Fields, Option<i128>) {
+        let mut fields = self.decoder.frame(frame, &info);
         info.add_packet_fields(&mut fields);
         let now = info
             .precision
@@ -107,7 +103,7 @@ impl Dissector {
             }
         }
         self.before = known;
-        Ok((fields, known))
+        (fields, known)
     }
 }
 
@@ -302,7 +298,7 @@ pub(super) fn call(root: &Root, settings: &Settings, limits: &Limits, args: &Arg
     let mut table = Table::new(names, limit, bytes.saturating_sub(500), CELL);
     let (mut matched, mut last, mut more) = (0_u64, after, false);
     while let Some((frame, info)) = pass.next_frame()? {
-        let (dissected, time) = dissector.frame(&frame, info)?;
+        let (dissected, time) = dissector.frame(&frame, info);
         if !filter
             .as_ref()
             .is_none_or(|f| f.matches(frame.number, &dissected))
@@ -368,7 +364,7 @@ pub(super) fn one(root: &Root, settings: &Settings, limits: &Limits, args: &Args
     let mut frames = 0;
     while let Some((frame, info)) = pass.next_frame()? {
         frames = frame.number;
-        let (dissected, _) = dissector.frame(&frame, info)?;
+        let (dissected, _) = dissector.frame(&frame, info);
         if frame.number != number {
             continue;
         }

@@ -10,7 +10,7 @@
 //! indented by two spaces per level, padded to 40 columns, and a path deeper than 16 levels keeps
 //! the indentation of the 16th and marks the name with a leading `...`.
 
-use crate::dissect::Compat;
+use crate::dissect::{Compat, Ssdp};
 use crate::flow::Addr;
 use std::collections::HashSet;
 use std::fmt::Write as _;
@@ -23,35 +23,26 @@ pub struct SsdpConversations(HashSet<[(Addr, u16); 2]>);
 impl SsdpConversations {
     /// Returns false if another remembered conversation would exceed the limit.
     pub fn observe(&mut self, fields: &mut crate::Fields, limit: usize) -> bool {
-        let Some(udp) = fields.5.udp.last() else {
+        let Some(&udp) = fields.5.udp.last() else {
             return true;
         };
-        if udp.error || udp.payload_len == 0 || !fields.uses_ssdp(udp.sport, udp.dport) {
-            return true;
-        }
         let mut pair = [(udp.src, udp.sport), (udp.dst, udp.dport)];
         pair.sort_unstable();
-        if fields.chain().last() == Some(&"udp") && self.0.contains(&pair) {
-            fields.proto("ssdp");
-        } else if fields.chain().contains(&"ssdp") && remembers_ssdp(fields) {
-            if self.0.len() >= limit && !self.0.contains(&pair) {
-                return false;
+        match udp.ssdp {
+            // (the table of conversations may have said so already)
+            Ssdp::Data(data) if !fields.chain().contains(&"ssdp") && self.0.contains(&pair) => {
+                data.apply(fields);
             }
-            self.0.insert(pair);
+            Ssdp::Starts if !self.0.contains(&pair) => {
+                if self.0.len() >= limit {
+                    return false;
+                }
+                self.0.insert(pair);
+            }
+            _ => {}
         }
         true
     }
-}
-
-// 4.0 remembers requests including NOTIFY. From 4.2, responses
-// establish the conversation too, but event subscriptions do not.
-fn remembers_ssdp(fields: &crate::Fields) -> bool {
-    let method = fields.get("http.request.method");
-    if fields.compat() == Compat::V40 {
-        return method.is_some();
-    }
-    fields.get("http.response.code").is_some()
-        || method.is_some_and(|m| !matches!(m, "NOTIFY" | "SUBSCRIBE" | "UNSUBSCRIBE"))
 }
 
 /// One node of the tree.

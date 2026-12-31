@@ -218,9 +218,9 @@ fn new_flows(o: &Options, limits: oxishark_core::Limits) -> oxishark_core::Flows
 
 fn needs_flows(o: &Options) -> bool {
     !o.stats.is_empty()
-        || o.fields
-            .iter()
-            .any(|f| matches!(f.as_str(), "tcp" | "http") || oxishark_core::depends_on_flows(f))
+        || o.fields.iter().any(|f| {
+            matches!(f.as_str(), "tcp" | "http" | "ssdp") || oxishark_core::depends_on_flows(f)
+        })
 }
 
 fn uses_interface(f: &oxishark_filter::Filter) -> bool {

@@ -4,8 +4,11 @@
 //! order it first meets them, apart from the TCP ones. A UDP header quoted in an ICMP error looks
 //! the conversation up (and creates it when it is new, with its own time as the start), but neither
 //! shows the times nor moves the clock of the conversation.
+//!
+//! The table also knows which conversations are SSDP: their later datagrams are `ssdp` too, whatever
+//! they carry (#1327).
 
-use crate::dissect::Fields;
+use crate::dissect::{Fields, Ssdp, SsdpData};
 use crate::flow::Addr;
 use std::collections::HashMap;
 
@@ -21,11 +24,14 @@ pub(crate) struct Header {
     pub(crate) quoted: bool,
     /// The datagram carries data: only then the times are shown.
     pub(crate) timed: bool,
+    pub(crate) ssdp: Ssdp,
 }
 
 #[derive(Debug, Clone, Copy)]
 struct Conv {
     index: u32,
+    /// A message in it made it SSDP.
+    ssdp: bool,
     first: i64,
     last: i64,
 }
@@ -47,6 +53,8 @@ pub(crate) struct Note {
     stream: u32,
     /// The times are shown: not for a quoted header, nor for a datagram without data.
     timed: bool,
+    /// The datagram is SSDP because its conversation is.
+    ssdp: Option<SsdpData>,
     /// Relative and delta time in nanoseconds.
     relative: i64,
     delta: i64,
@@ -75,13 +83,20 @@ impl UdpConvs {
             *next = next.wrapping_add(1);
             Conv {
                 index,
+                ssdp: false,
                 first: ts,
                 last: ts,
             }
         });
+        conv.ssdp |= h.ssdp == Ssdp::Starts;
+        let ssdp = match h.ssdp {
+            Ssdp::Data(data) if conv.ssdp => Some(data),
+            _ => None,
+        };
         if h.quoted {
             return Note {
                 stream: conv.index,
+                ssdp,
                 ..Note::default()
             };
         }
@@ -94,6 +109,7 @@ impl UdpConvs {
         Note {
             stream: conv.index,
             timed: h.timed,
+            ssdp,
             relative,
             delta,
         }
@@ -123,6 +139,9 @@ impl Note {
             .filter(|(name, _)| f.wants_field(name))
             .collect();
         f.0.splice(at..at, kept);
+        if let Some(data) = self.ssdp {
+            data.apply(f);
+        }
     }
 }
 
@@ -140,6 +159,7 @@ mod tests {
             dst: (b, 53),
             quoted: false,
             timed: true,
+            ssdp: Ssdp::No,
         };
         let total = u32::try_from(MAX_CONVERSATIONS).unwrap_or(u32::MAX);
         for n in 0..total {
