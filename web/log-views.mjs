@@ -26,12 +26,20 @@ const NOTICE_COLUMNS = [["Time", "ts", true], ["Alert", "note", false], ["Messag
   ["Source", "src", false], ["Destination", "dst", false], ["Port", "p", true], ["Count", "n", true]];
 export const NOTE_COL = NOTICE_COLUMNS.findIndex(([, name]) => name === "note");
 
-/** The table shown for an Alerts result: the chosen notice.log columns and the rows counted. */
-export function noticeView(data) {
+/** Seconds from the start of the capture, as Connections and the packet list show them; without a start, the epoch time. */
+const sinceStart = (ts, origin) => (origin && ts !== "-" ? (Number(ts) - origin).toFixed(6) : ts);
+
+/**
+ * The table shown for an Alerts result: the chosen notice.log columns and the rows counted. The time
+ * counts from `epoch`, the first frame's; the sort keys and the downloaded log keep the epoch time.
+ */
+export function noticeView(data, epoch) {
+  const origin = Number(epoch) || 0;
   const at = NOTICE_COLUMNS.map(([, name]) => data.fields.indexOf(name));
   const rows = data.rows.map((r, i) => [...at.map((c) => r[c]), String(data.triggers[i])]);
   const keys = rows.map((r) => r.map((v, c) => (c === at.length || NOTICE_COLUMNS[c]?.[2] ? (v === "-" ? -Infinity : Number(v)) : null)));
-  return { columns: [...NOTICE_COLUMNS.map(([t]) => t), "Rows"], rows, keys };
+  for (const r of rows) r[0] = sinceStart(r[0], origin);
+  return { columns: [origin ? "Time (s)" : "Time", ...NOTICE_COLUMNS.slice(1).map(([t]) => t), "Rows"], rows, keys };
 }
 
 /** The table shown for a conn result: columns, display rows and sort keys (null: sort as text). */
@@ -44,7 +52,7 @@ export function connectionView(data, epoch) {
     const start = Number(c[F.ts]) - origin;
     const kind = c[F.proto] === "icmp" ? ` (type ${c[F.orig_p]}/${c[F.resp_p]})` : "";
     rows.push([
-      origin ? start.toFixed(6) : c[F.ts],
+      sinceStart(c[F.ts], origin),
       hostPort(c[F.orig_h], c[F.orig_p], c[F.proto]),
       hostPort(c[F.resp_h], c[F.resp_p], c[F.proto]),
       c[F.proto] + kind, c[F.service], c[F.duration], c[F.orig_bytes], c[F.resp_bytes],

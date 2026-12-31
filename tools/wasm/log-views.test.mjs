@@ -31,6 +31,11 @@ import { connectionView, logView, noticeView, HISTORY_COL, NOTE_COL, STATE_COL }
   });
   assert.deepEqual(view.columns, ["Time", "Alert", "Message", "Detail", "Source", "Destination", "Port", "Count", "Rows"]);
   assert.equal(view.columns[NOTE_COL], "Alert");
+  // With the first frame's time, the column counts from it; the sort keys stay epoch times.
+  const since = noticeView({ fields: ["ts", "note", "msg", "sub", "src", "dst", "p", "n"], rows: [["1767268801.250000", "A", "-", "-", "-", "-", "-", "-"], ["-", "B", "-", "-", "-", "-", "-", "-"]], triggers: [1, 1] }, "1767268800.000000000");
+  assert.equal(since.columns[0], "Time (s)");
+  assert.deepEqual(since.rows.map((r) => r[0]), ["1.250000", "-"]);
+  assert.deepEqual(since.keys.map((k) => k[0]), [1767268801.25, -Infinity]);
   assert.deepEqual(view.rows, [
     ["10.5", "DNS", "A", "-", "192.0.2.1", "192.0.2.2", "53", "3", "6"],
     ["2", "Other", "B", "detail", "-", "-", "-", "-", "1"],

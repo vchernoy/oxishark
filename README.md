@@ -21,7 +21,7 @@ This README describes `main`. The hosted analyzer and official releases can be b
 **In the browser** (nothing to install):
 
 1. Save the sample [dns_basic.pcap](https://raw.githubusercontent.com/vchernoy/oxishark/main/docs/samples/dns_basic.pcap).
-2. Open [oxishark.org](https://oxishark.org/), press **Open capture** and choose the file. It stays on your device.
+2. Open [oxishark.org](https://oxishark.org/), press **Open files** and choose the file. It stays on your device.
 3. Type `dns` in the filter. Frame 1 asks for `alpha.example` and frame 3 for `beta.example`.
 
 **In a terminal on Linux or macOS** (no Rust, no root; or install with

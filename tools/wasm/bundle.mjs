@@ -24,7 +24,7 @@ const html = readFileSync("web/index.html", "utf8")
   .replace("script-src 'self'", "script-src " + hash(js))
   .replace("style-src 'self'", "style-src " + hash(css))
   .replace("worker-src 'self' blob:; img-src 'self'; manifest-src 'self'", "worker-src blob:")
-  .replace(/^<link rel="(manifest|icon)".*\n/gm, "")
+  .replace(/^<link rel="(manifest|icon|canonical)".*\n/gm, "")
   .replace(/^ +· <a .*href="pkg\/.*\n/gm, "")
   .replace('<link rel="stylesheet" href="style.css">', () => `<style>${css}</style>`)
   .replace('<script src="pkg/app.js"></script>', () => `<script>${js}</script>`);
