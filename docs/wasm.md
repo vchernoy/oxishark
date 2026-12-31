@@ -103,8 +103,16 @@ then select it again to reverse the order. **Line** returns to source order. Tim
 offset and sort by instant, including up to nine fractional digits. Missing fields sort last.
 Each page shows up to 25 rows.
 
-An alert needs `event_type` set to `alert` and an `alert` object. Other event types show common fields only.
-Payloads, flow IDs, file paths in records and packet references are not displayed or searched.
+An alert needs `event_type` set to `alert` and an `alert` object. Other event types retain common
+fields. HTTP events additionally show the recorded method, numeric status and application protocol
+(`http.http_method`, `http.status`, `http.protocol`); TLS events show the recorded `tls.version`.
+These optional fields may be absent depending on sensor configuration. Missing values display as a dash;
+malformed projected values invalidate the source line. Protocol details are read only from their own
+event type, not from alert metadata. See the [Suricata EVE format](https://docs.suricata.io/en/suricata-7.0.11/output/eve/eve-json-format.html)
+and [extended HTTP/TLS logging](https://docs.suricata.io/en/suricata-7.0.11/output/eve/eve-json-output.html).
+Other event-specific fields are not yet projected. Payloads, HTTP URLs/headers, TLS SNI/certificates,
+flow IDs, file paths in records and packet references are not displayed or searched. Displayed
+metadata can still be sensitive.
 The viewer keeps the selected file in memory only during inspection. Close or choose another file to clear it.
 
 - The entire file is rejected above 8 MiB or 20,000 lines, including invalid lines.

@@ -2,7 +2,8 @@
 // Do not retain payloads, paths or flow_id (which can exceed JS integer precision).
 export const MAX_EVE_BYTES = 8 * 1024 * 1024;
 export const EVE_COLUMNS = ["Line", "Event", "Timestamp", "Severity", "Signature ID", "Signature",
-  "Category", "Action", "Protocol", "Source", "Source port", "Destination", "Destination port", "GID", "Revision"];
+  "Category", "Action", "Protocol", "Source", "Source port", "Destination", "Destination port", "GID", "Revision",
+  "HTTP method", "HTTP status", "HTTP protocol", "TLS version"];
 
 function check(ok) {
   if (!ok) throw new Error("Invalid EVE field");
@@ -59,16 +60,28 @@ function record(text) {
   return event;
 }
 
+// The selected optional fields belong only to their own event type. In
+// particular, nested protocol metadata on an alert does not turn that alert
+// into a transaction. Missing extended fields are normal, not zero or guesses.
+function eventObject(event, kind) {
+  if (event.event_type !== kind || event[kind] == null) return {};
+  const value = event[kind];
+  check(typeof value === "object" && !Array.isArray(value));
+  return value;
+}
+
 function project(line, event) {
   const stamp = string(event.timestamp);
   const time = instant(stamp);
   const alert = event.event_type === "alert";
   const a = alert ? event.alert : {};
   if (alert) check(a && typeof a === "object" && !Array.isArray(a));
+  const http = eventObject(event, "http"), tls = eventObject(event, "tls");
   const cells = [line, event.event_type, stamp, integer(a.severity), integer(a.signature_id),
     string(a.signature), string(a.category), string(a.action), string(event.proto),
     string(event.src_ip), integer(event.src_port, 65535), string(event.dest_ip),
-    integer(event.dest_port, 65535), integer(a.gid), integer(a.rev)];
+    integer(event.dest_port, 65535), integer(a.gid), integer(a.rev),
+    string(http.http_method), integer(http.status, 999), string(http.protocol), string(tls.version)];
   return { cells, time, kind: alert ? "alert" : "other" };
 }
 

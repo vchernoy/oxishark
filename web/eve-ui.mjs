@@ -61,6 +61,9 @@ export function setupEve($, selectExample) {
     th.scope = "col";
     const button = document.createElement("button");
     button.textContent = name;
+    // The CSS sort arrow is visual; keep the button name stable for keyboard
+    // and assistive technology. The column header carries the sort state.
+    button.setAttribute("aria-label", name);
     button.addEventListener("click", () => {
       const view = active.view;
       headers[view.column].removeAttribute("aria-sort");
@@ -84,7 +87,7 @@ export function setupEve($, selectExample) {
       if (data.duplicateLines) reasons.push(`${data.duplicateLines} with duplicate keys`);
       const name = document.createElement("bdi");
       name.textContent = job.name;
-      status.replaceChildren(name, ` · External alerts: ${data.alerts} · Other events (common fields only): ${other} · Invalid lines: ${data.invalid}`,
+      status.replaceChildren(name, ` · External alerts: ${data.alerts} · Other events: ${other} · Invalid lines: ${data.invalid}`,
         reasons.length ? ` (${reasons.join(", ")})` : "",
         data.invalid ? ". Incomplete results. Alert counts exclude invalid lines. Choose Invalid lines to see their positions." : "");
       for (const th of headers) th.removeAttribute("aria-sort");
