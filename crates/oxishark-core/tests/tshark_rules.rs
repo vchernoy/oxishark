@@ -1073,6 +1073,74 @@ fn an_icmp_length_is_read_in_a_cut_frame_too() {
 }
 
 #[test]
+fn a_cut_icmp_extension_is_short_until_its_last_field_is_there() {
+    let label = [0, 8, 1, 1, 0x12, 0x34, 0x5b, 1];
+    // An address, a name of 7 bytes, and four bytes of the object that nothing is read from.
+    let mut interface = vec![0, 24, 2, 6, 0, 1, 0, 0, 10, 0, 0, 9, 8];
+    interface.extend(b"eth0\0\0\0\0\0\0\0");
+    for (sum, compat, needed) in [
+        // Up to 4.2 an object is read as a whole, and a checksum covers the structure.
+        ([0, 0], Compat::V42, 36),
+        ([0, 0], Compat::V44, 32),
+        ([0, 0], Compat::V46, 32),
+        ([0x12, 0x34], Compat::V46, 36),
+    ] {
+        let mut d = icmp_error(11, 0, 92, 128 + 36);
+        let start = 14 + 20 + 8 + 128;
+        let structure = [&[0x20, 0], &sum[..], &label, &interface].concat();
+        d[start..].copy_from_slice(&structure);
+        for cut in 0..=structure.len() {
+            let frame = Frame {
+                number: 1,
+                ts_sec: 1,
+                ts_nsec: 0,
+                orig_len: d.len() as u32,
+                linktype: 1,
+                data: &d[..start + cut],
+            };
+            let f = dissect_as(&frame, compat);
+            let short = thrown(&f) == Some("_ws.short");
+            assert_eq!(short, cut < needed, "{sum:?} {compat:?} {cut}");
+            // The quoted packet stays, whatever is behind it.
+            assert_eq!(all(&f, "udp.dstport"), ["33434"]);
+        }
+        let f = run(&d, compat);
+        assert_eq!(f.get("icmp.mpls.label"), Some("74565"));
+        assert_eq!(f.get("icmp.int_info.ipv4"), Some("10.0.0.9"));
+        assert_eq!(f.get("icmp.int_info.name"), Some("eth0"));
+    }
+}
+
+#[test]
+fn the_fields_of_an_icmp_extension_may_go_on_behind_their_object() {
+    let error = |objects: &[u8]| {
+        let mut d = icmp_error(3, 0, 92, 128 + 4 + objects.len());
+        let start = 14 + 20 + 8 + 128;
+        d[start] = 0x20;
+        d[start + 4..].copy_from_slice(objects);
+        d
+    };
+    // An index in an object of six bytes, with and without two more bytes in the message.
+    let f = run(&error(&[0, 6, 3, 2, 0, 0, 1, 5]), Compat::V46);
+    assert_eq!(f.get("icmp.int_ident.index"), Some("261"));
+    assert_eq!(thrown(&f), None);
+    let f = run(&error(&[0, 6, 3, 2, 0, 0]), Compat::V46);
+    assert_eq!(f.get("icmp.int_ident.index"), None);
+    assert_eq!(thrown(&f), Some("_ws.malformed"));
+    // As many addresses as the length holds.
+    let two = [0, 16, 3, 3, 0, 1, 8, 0, 10, 0, 0, 1, 10, 0, 0, 2];
+    let f = run(&error(&two), Compat::V46);
+    assert_eq!(all(&f, "icmp.int_ident.ipv4"), ["10.0.0.1", "10.0.0.2"]);
+    // An interface name without a length is all the rest, and malformed for 4.6.10.
+    let name = [0, 6, 2, 2, 0, b'a', b'b', b'c'];
+    let f = run(&error(&name), Compat::V46Early);
+    assert_eq!(f.get("icmp.int_info.name"), Some("abc"));
+    let f = run(&error(&name), Compat::V46);
+    assert_eq!(f.get("icmp.int_info.name_length"), None);
+    assert!(f.fieldless_protocol("_ws.malformed"));
+}
+
+#[test]
 fn an_icmp_extension_starts_at_128_bytes_or_later_from_4_4_on() {
     let mut d = icmp_error(11, 5, 92, 140);
     // Version 2 at 20 bytes, where the length points, and version 1 at 128.

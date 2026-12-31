@@ -154,6 +154,70 @@ def short_lengths():
                 yield frame(M2, M1, Raw(body))
 
 
+def extension_errors():
+    """Errors with an extension structure whose objects end inside, at and behind their fields
+    (#1387). For `tools/oracle/icmp.py`, which cuts them at every byte, in no capture of the corpus.
+    Yields the frame and how many bytes of it come before the structure."""
+
+    def item(kind, ctype, data, size=None):
+        return struct.pack(">HBB", 4 + (len(data) if size is None else size), kind, ctype) + data
+
+    index, mtu, last = struct.pack(">I", 0x13B), struct.pack(">I", 1500), item(3, 2, b"\0\0\0\t")
+    ipv4 = struct.pack(">HH", 1, 0) + bytes([10, 0, 0, 9])
+    ipv6 = struct.pack(">HH", 2, 0) + bytes([0x20, 1]) + bytes(13) + b"\7"
+    other, name = struct.pack(">HH", 3, 0) + b"abcdefgh", b"\x08eth0\0\0\0"
+    label = struct.pack(">I", (0x12345 << 12) | (5 << 9) | (1 << 8) | 1)
+    bodies = [b"", last, item(1, 1, b""), item(1, 1, label * 2) + last, item(1, 1, label + b"abc")]
+    bodies += [item(1, 2, b"ab") + last, item(4, 1, b"abcd"), item(0, 0, b"") + last]
+    bodies += [struct.pack(">HBB", n, 1, 1) + label for n in (0, 3, 9, 12)]
+    # Interface information (RFC 5837) with every set of fields, ...
+    for flags in range(16):
+        fields = [(8, index), (4, ipv4), (2, name), (1, mtu)]
+        bodies.append(item(2, flags, b"".join(data for bit, data in fields if flags & bit)) + last)
+    # ... with an object that ends before its fields do, ...
+    whole = [(15, index + ipv4 + name + mtu), (7, ipv6 + name + mtu), (7, other + name + mtu)]
+    whole += [(3, name + mtu), (5, ipv4 + mtu)]
+    for flags, data in whole:
+        bodies += [item(2, flags, data, size) for size in range(len(data) + 3)]
+    bodies += [item(2, 4, ipv4[:size], n) for size in (0, 1, 2, 4) for n in (4, 5, 8)]
+    # ... and with a name whose length does not fit.
+    for length in (0, 1, 2, 7, 8, 9, 12, 200):
+        for size in (1, 2, 8, 9):
+            field = (bytes([length]) + b"abc\0defgh")[:size]
+            bodies += [item(2, 2, field), item(2, 2, field) + last, item(2, 3, field) + mtu]
+            bodies.append(item(2, 2, field, size + 2))
+    # Interface identification: a name, an index, addresses.
+    for data in (b"", b"eth0", b"eth0\0\0\0\0", b"\0abc", b"a\xc3\xa9\xff"):
+        bodies += [item(3, 1, data), item(3, 1, data) + last, item(3, 1, data, len(data) + 1)]
+    bodies += [item(3, 2, index[:n]) + tail for n in (0, 2, 4) for tail in (b"", last)]
+    for family, width in ((1, 4), (2, 16), (3, 6), (0, 4)):
+        for length in (0, width, width + 1, 2 * width, 255):
+            for size in (0, width - 1, width, 2 * width):
+                head = struct.pack(">HBB", family, length, 0)
+                data = item(3, 3, head + bytes(range(1, size + 1)))
+                bodies += [data, data + last]
+    bodies += [item(3, ctype, b"abcd") + last for ctype in (0, 4)]
+    for body in bodies:
+        # (the objects of a structure with a checksum of zero are read before its end is captured)
+        yield frame(M2, M1, with_extension(3, 1, b"\x20\0\0\0" + body)), 14 + 20 + 8 + 128
+    for first in (0x10, 0x20, 0x30):
+        for sum_ in (0, 1, None):
+            body = struct.pack(">BBH", first, 0, sum_ or 0) + item(1, 1, label) + last
+            if sum_ is None:
+                body = body[:2] + struct.pack(">H", csum(body)) + body[4:]
+            for kind in (3, 11, 12):
+                yield frame(M2, M1, with_extension(kind, 1, body)), 14 + 20 + 8 + 128
+    # Behind other quoted packets, of which the protocol hierarchy shows more, less or nothing.
+    head = {"src": B, "dst": A, "ttl": 1}
+    segment = IP(**head) / TCP(sport=40000, dport=80, flags="PA") / Raw(b"GET / HTTP/1.1\r\n\r\n")
+    quotes = [segment, IP(**head) / UDP(sport=40000, dport=33434) / Raw(b"hello")]
+    quotes += [IP(**head) / ICMP(id=1, seq=2) / Raw(b"abcd"), IP(**head, proto=253) / Raw(b"abcd")]
+    quotes += [quoted_first_fragment(17, 0), IP(**head) / TCP(sport=40000, dport=80, flags="S")]
+    body = b"\x20\0\0\0" + item(1, 1, label) + item(2, 6, ipv6 + name) + item(3, 1, b"a", 4)
+    for quote in quotes:
+        yield frame(M2, M1, with_extension(11, 0, body, bytes(quote))), 14 + 20 + 8 + 128
+
+
 def nested_errors(v6=False):
     """Errors that quote errors, two and three deep, ICMP and ICMPv6 mixed (#1273). The outermost
     is ICMPv6 with `v6`, the innermost quotes a DNS query."""

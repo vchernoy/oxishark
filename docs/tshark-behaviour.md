@@ -4973,10 +4973,28 @@ Observed on tshark 4.2.2 and 4.6.10 with `tools/oracle/icmp.py`: every message o
   byte of the quoted packet (its IPv4 total length, whatever the version is) say at most 128 (#1242). Types 4 and 5 can have one too; a redirect
   has the second byte of its gateway where the others have the length. It starts at 4 times the length byte (128 when zero;
   **[4.4, 4.6]** also when less than 128) and the item appears once the capture reaches that offset. `icmp.ext.version` needs 1 captured byte,
-  `.res` 2, and `.checksum`, `.checksum.status` the whole structure (status 3 when the checksum is zero). Objects are shown for
-  versions 1 and 2: length, class and
+  `.res` 2, and `.checksum`, `.checksum.status` the whole structure; a checksum of zero is not verified (status 3) and needs only its own bytes.
+  Objects are shown for versions 1 and 2: length, class and
   type (an unknown type of class 0 or 1 shows the type twice), MPLS label stack entries (class 1, type 1), interface information
   (class 2) and identification (class 3).
+- **How the objects of an extension structure end** (#1387; `check_extensions()` in `tools/oracle/icmp.py`, 4.0.17, 4.2.2, 4.4.19, 4.6.4 and
+  4.6.10, each error whole and cut at every byte of the structure; also 60,000 random structures).
+  - A capture that ends before the structure, or before something that is read of it, is `_ws.short`, in `io,phs` below what is counted of the
+    quoted packet. **[4.0, 4.2]** An object is read when all of it is captured. **[4.4, 4.6]** Each field is read by itself, and a capture that
+    ends in bytes that belong to no field (the padding of a name) is not short.
+  - Interface information and identification are read from the message, not from the object: a field may start or go on behind the end of
+    the object, and only the end of the message makes it `_ws.malformed`. The next object starts where the length says.
+  - Interface information: no address when less than two bytes of the object (and the message) are left for it, and no name when it has none left (an MTU is
+    then read from the last byte of the object on). The first byte of the name counts itself. The name is shown when at least one
+    byte of the object follows it; a length of zero takes all that is left of the message, and what follows the name is read from the
+    length byte on. **[4.6.10]** A length of zero is `_ws.malformed` instead and ends the object.
+  - An address of an unknown family ends an interface information object. **[4.0, 4.2]** It is `_ws.malformed` and shows no family.
+    **[4.4, 4.6.4]** It is malformed when the object goes on for two bytes or more behind the four of its header.
+    **[4.6.10]** It is fine.
+  - Interface identification: as many addresses as the address length and the message hold; of an unknown family all the rest of the
+    message. Without any byte behind the object header nothing is read, and nothing is malformed.
+  - **[4.6.10]** An object length below 4, or beyond the message, matches `_ws.malformed` and has no line in `io,phs`.
+  - A name shows one replacement character for each byte that is not ASCII.
 - **A length of the original datagram that points past the end of the message** (#1242; `check_lengths()` in `tools/oracle/icmp.py`, 4.0.17,
   4.2.2, 4.2.6, 4.4.19, 4.6.4 and 4.6.10 alike). P is what the message reports after its 8-byte header, Q the length in the third and fourth byte
   of the quoted packet, w the length byte. Types 3, 4, 5, 11 and 12 are malformed when P is more than 128, Q at most 128 and 4 * w more
