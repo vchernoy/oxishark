@@ -3215,8 +3215,8 @@ fn ipv4_layer<'a>(
     // A bad UDP length is a Malformed expert item, not a hierarchy exception (#726).
     // Use the reported wire payload, not the snapshot. A fragment or an ICMP
     // quote need not contain the original datagram (`udp` looks at the length
-    // of a quoted one); keep the TSO special case.
-    if proto == 17 && !quoted && !more_fragments && !tso {
+    // of a quoted one). With an IP length of zero (TSO) the frame gives the size.
+    if proto == 17 && !quoted && !more_fragments {
         check_udp_length(payload, reported, false, f);
     }
     let whole = d.len() >= raw_total;
