@@ -3209,7 +3209,8 @@ fn ipv4_layer<'a>(
     let raw_total = usize::from(raw_total?);
     // A bad UDP length is a Malformed expert item, not a hierarchy exception (#726).
     // Use the reported wire payload, not the snapshot. A fragment or an ICMP
-    // quote need not contain the original datagram; keep the TSO special case.
+    // quote need not contain the original datagram (`udp` looks at the length
+    // of a quoted one); keep the TSO special case.
     if proto == 17 && !quoted && !more_fragments && !tso {
         check_udp_length(payload, reported, false, f);
     }
@@ -4449,7 +4450,18 @@ fn check_udp_length(payload: &[u8], reported: Option<usize>, v6: bool, f: &mut F
 fn udp(d: &[u8], on_wire: Option<usize>, (v6, quoted): (bool, bool), f: &mut Fields) {
     let length = be16(d, 4);
     let jumbo = v6 && length == Some(0);
-    if !quoted {
+    if quoted {
+        // Only a length that is too small is odd here: a quote ends early anyway. The mark stands
+        // among the fields, so that it goes with a quoted first fragment that shows as data (#869).
+        let least = if jumbo {
+            on_wire
+        } else {
+            length.map(usize::from)
+        };
+        if least.is_some_and(|n| n < 8) {
+            f.malformed_item();
+        }
+    } else {
         // First read the length. A bad length ends dissection before the
         // checksum. For IPv6 zero the enclosing length takes its place.
         let reported = on_wire.unwrap_or(d.len());
@@ -4472,12 +4484,12 @@ fn udp(d: &[u8], on_wire: Option<usize>, (v6, quoted): (bool, bool), f: &mut Fie
     }
     if let Some(v) = be16(d, 6) {
         f.set_text("udp.checksum", || hex_number(v, 4));
-        // 3 is "Not present" (a zero checksum over IPv4), 4 "Illegal" (zero over IPv6).
+        // 3 is "Not present" (a zero checksum over IPv4 or in a quote), 4 "Illegal" (over IPv6).
         f.set(
             "udp.checksum.status",
             if v != 0 {
                 2
-            } else if v6 {
+            } else if v6 && !quoted {
                 4
             } else {
                 3

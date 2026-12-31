@@ -176,13 +176,16 @@ mod tests {
         let mut file = vec![0xd4, 0xc3, 0xb2, 0xa1, 2, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0];
         file.extend([0xff, 0xff, 0, 0, 228, 0, 0, 0]);
         let lengths = [0, 35, 36, 255];
-        for (kind, length) in [3, 5, 11, 12, 8]
+        // The UDP header in the quote, whose length can be bad itself (#869).
+        let frames = [3, 5, 11, 12, 8]
             .iter()
-            .flat_map(|k| lengths.map(|l| (*k, l)))
-        {
+            .flat_map(|k| lengths.map(|l| (*k, l, 72)))
+            .chain([(3, 0, 7), (3, 0, 8), (8, 0, 7), (3, 0, 200)]);
+        for (kind, length, udp) in frames {
             let mut packet = vec![0x45, 0, 0, 168, 0, 1, 0, 0, 64, 1, 0, 0, 192, 0, 2, 1];
             packet.extend([192, 0, 2, 2, kind, 0, 0, 0, 0, length, 0, 0]);
             packet.extend([0x45, 0, 0, 92, 0, 1, 0, 0, 1, 17, 0, 0, 192, 0, 2, 2]);
+            packet.extend([192, 0, 2, 1, 0xef, 0x32, 0xea, 0x60, 0, udp]);
             packet.resize(168, 0);
             file.extend([1, 0, 0, 0, 0, 0, 0, 0, 168, 0, 0, 0, 168, 0, 0, 0]);
             file.extend(packet);
@@ -191,11 +194,11 @@ mod tests {
         for indexed in [true, false] {
             s.set_summary(indexed);
             assert!(s.set_filter("_ws.malformed").contains("\"ok\":true"));
-            assert_eq!(s.scan(0, s.frames()), [2, 3, 6, 7, 10, 11, 14, 15]);
+            assert_eq!(s.scan(0, s.frames()), [2, 3, 6, 7, 10, 11, 14, 15, 20]);
             assert!(s.set_filter("!_ws.malformed").contains("\"ok\":true"));
-            assert_eq!(s.scan(0, s.frames()).len(), 12);
+            assert_eq!(s.scan(0, s.frames()).len(), 15);
         }
-        assert!(problems(&mut s, "").contains("\"filter\":\"_ws.malformed\",\"count\":8}"));
+        assert!(problems(&mut s, "").contains("\"filter\":\"_ws.malformed\",\"count\":9}"));
     }
 
     #[test]

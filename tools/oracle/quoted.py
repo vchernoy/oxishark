@@ -1,5 +1,6 @@
 """Statistics of ICMP and ICMPv6 errors that quote a packet: `io,stat` per frame for partial quotes
-(#176, #1345), `io,phs`, and the conversation and endpoint tables (#649, #731)."""
+(#176, #1345), `io,phs`, and the conversation and endpoint tables (#649, #731). The header of a
+quoted UDP datagram: lengths that cannot be, a zero checksum (#869)."""
 
 import os
 import random
@@ -236,10 +237,63 @@ def cut_transports():
         print(f"Cut TCP and UDP in {len(frames)} errors over IPv{6 if v6 else 4}")
 
 
+def udp_headers(v6):
+    """Quoted UDP headers with every kind of length and checksum: complete ones in packets whose
+    own length is right, too large or too small, cut ones, and those in fragments."""
+
+    def quote(body, claim, fragment=None):
+        content = body
+        if v6 and fragment is not None:
+            content = struct.pack(">BBHI", 17, 0, fragment, 77) + body
+        inner = bytearray(packet(v6, 2, 1, 44 if v6 and fragment is not None else 17, content))
+        if v6:
+            struct.pack_into(">H", inner, 4, len(content) + claim)
+        else:
+            struct.pack_into(">H", inner, 2, len(inner) + claim)
+            struct.pack_into(">H", inner, 6, fragment or 0)
+        return bytes(inner)
+
+    for size in (0, 1, 7, 8, 9, 12, 16, 20, 21, 100, 65535):
+        for checksum in (0, 0x1234):
+            for data in (0, 4, 12):
+                for port in (53, 60000):
+                    ports = struct.pack(">HHHH", 61234, port, size, checksum)
+                    for claim in (0, 40, -2):
+                        yield quote(ports + bytes(range(1, data + 1)), claim)
+        for cut in range(8):
+            yield quote(struct.pack(">HHHH", 61234, 60000, size, 0)[:cut], 20 - cut)
+        # The first fragment: whole (it shows as data), and with an end that the quote lacks.
+        for claim in (0, 40):
+            yield quote(struct.pack(">HHHH", 61234, 60000, size, 0), claim, 1 if v6 else 0x2000)
+
+
+def quoted_datagrams():
+    """The UDP fields and the marks of the frames (#869)."""
+    names = ("srcport", "length", "checksum", "checksum.status", "stream", "payload")
+    for inner in (False, True):
+        quotes = list(udp_headers(inner))
+        data = capture(
+            (second, error(outer, 1, 2, body, 3 if not outer else 1), None)
+            for second, (outer, body) in enumerate((o, q) for o in (False, True) for q in quotes)
+        )
+        for what in (
+            [word for name in names for word in ("-e", f"udp.{name}")],
+            ["-Y_ws.short"],
+            ["-Y_ws.malformed"],
+        ):
+            args = ["-n", "-r", "-", "-Tfields", "-eframe.number", *what]
+            want = subprocess.check_output(["tshark", *args], input=data)
+            got = subprocess.check_output([CLI, *args], input=data, env=tshark_table.our_env())
+            if want != got:
+                raise SystemExit(f"quoted UDP headers differ: IPv6 {inner}, {what}")
+        print(f"UDP headers in {2 * len(quotes)} quoted IPv{6 if inner else 4} packets")
+
+
 def check():
     hierarchy()
     conversations()
     cut_transports()
+    quoted_datagrams()
     data = bytearray(struct.pack("<IHHIIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
     for second, (quoted, count) in enumerate(samples(), 1):
         outer = bytes(12) + b"\x86\xdd" + header(8 + len(quoted), 58) + b"\x02" + bytes(7)

@@ -6086,6 +6086,65 @@ mod presence_tests {
         }
     }
 
+    /// A UDP length below eight is malformed in the quote of an ICMP error too, one beyond the
+    /// packet is not (#869); `tools/oracle/quoted.py` compares more of them.
+    #[test]
+    fn quoted_udp_length() {
+        let udp = |len: u8| [0xef, 0x32, 0xea, 0x60, 0, len, 0, 0, 1, 2, 3, 4];
+        let v4 = |protocol: u8, content: &[u8]| {
+            let mut data = vec![
+                0x45,
+                0,
+                0,
+                20 + content.len() as u8,
+                0,
+                1,
+                0,
+                0,
+                64,
+                protocol,
+            ];
+            data.extend([0, 0, 192, 0, 2, 1, 192, 0, 2, 2]);
+            data.extend(content);
+            data
+        };
+        let v6 = |protocol: u8, content: &[u8]| {
+            let mut data = vec![0x60, 0, 0, 0, 0, content.len() as u8, protocol, 64];
+            data.extend([0; 32]);
+            data.extend(content);
+            data
+        };
+        let mut fields = Fields::default();
+        for (len, malformed) in [(0, true), (7, true), (8, false), (12, false), (200, false)] {
+            for inner6 in [false, true] {
+                let quote = if inner6 { v6 } else { v4 }(17, &udp(len));
+                let over4 = v4(1, &[&[3, 3, 0, 0, 0, 0, 0, 0], &quote[..]].concat());
+                let over6 = v6(58, &[&[1, 4, 0, 0, 0, 0, 0, 0], &quote[..]].concat());
+                // (An ICMPv6 error quotes no IPv4 packet.)
+                for data in [over4, over6].iter().take(1 + usize::from(inner6)) {
+                    let frame = Frame {
+                        number: 1,
+                        ts_sec: 0,
+                        ts_nsec: 0,
+                        orig_len: data.len() as u32,
+                        linktype: 101,
+                        data,
+                    };
+                    dissect_into(&frame, Compat::V42, &mut fields, false);
+                    // Zero is a jumbogram over IPv6.
+                    let malformed = malformed && !(inner6 && len == 0);
+                    assert_eq!(
+                        protocol_present("_ws.malformed", &fields),
+                        malformed,
+                        "{len}"
+                    );
+                    let status = (!malformed).then_some("3");
+                    assert_eq!(fields.get("udp.checksum.status"), status, "{len}");
+                }
+            }
+        }
+    }
+
     /// Routing headers whose length is wrong for their type (#892) or whose contents take more
     /// than they have, by captured bytes; `tools/oracle/ipv6_extensions.py` has all of them.
     #[test]
