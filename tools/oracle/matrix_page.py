@@ -363,6 +363,11 @@ def render(data):
     json_table, json_text = json_section(releases)
     known = "\n".join(f"- {text} ({issues(numbers)})." for text, numbers in KNOWN)
     notice = coverage_notice(releases)
+    identity = ""
+    if "paths_sha256" in inputs:
+        identity += f"\nSHA-256 of the canonical path-to-hash map: `{inputs['paths_sha256']}`.\n"
+    if "manifest_sha256" in inputs:
+        identity += f"Prepared corpus manifest SHA-256: `{inputs['manifest_sha256']}`.\n"
     return f"""# Compatibility matrix
 
 How closely oxishark follows tshark, measured on {data["date"]} at
@@ -457,7 +462,7 @@ refreshed for a release and not on every change. What CI checks on every
 change is in [testing.md](testing.md); older counts per field are in
 [tshark-versions.md](tshark-versions.md). SHA-256 of the captures, in order:
 `{inputs["sha256"]}`.
-
+{identity}
 ## Differing values by field
 
 {difference_table(releases)}
