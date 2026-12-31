@@ -61,6 +61,9 @@ export function setupEve($, selectExample) {
     th.scope = "col";
     const button = document.createElement("button");
     button.textContent = name;
+    // The CSS sort arrow is visual; keep the button name stable for keyboard
+    // and assistive technology. The column header carries the sort state.
+    button.setAttribute("aria-label", name);
     button.addEventListener("click", () => {
       const view = active.view;
       headers[view.column].removeAttribute("aria-sort");

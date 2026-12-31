@@ -114,10 +114,15 @@ export async function checkEve(browser, base, root) {
       const statusHeading = page.getByRole("button", { name: "HTTP status", exact: true });
       const waitOrder = order => page.waitForFunction(want =>
         Array.from(document.querySelectorAll("#eve-body tr td:first-child"), c => c.textContent).join(",") === want, order);
+      const sortState = () => statusHeading.evaluate(button => button.parentElement.getAttribute("aria-sort"));
+      assert.equal(await sortState(), null);
       await statusHeading.press("Enter");
       await waitOrder("3,1,2,4,5,6");
+      assert.equal(await sortState(), "ascending");
+      // The exact accessible name must still work after the CSS arrow appears.
       await statusHeading.press("Enter");
       await waitOrder("1,3,2,4,5,6");
+      assert.equal(await sortState(), "descending");
       await page.fill("#eve-query", "tls 1.3");
       await page.selectOption("#eve-kind", "other");
       await wait("1–1 of 1");
@@ -143,6 +148,7 @@ export async function checkEve(browser, base, root) {
       assert.match(await page.textContent("#displayed"), /^16 of 16/);
       assert.deepEqual(errors, []);
       assert.deepEqual(requests, []);
+      console.log("[eve] " + (url === base ? "hosted" : "standalone") + ": HTTP/TLS metadata and stable keyboard sorting, offline and capture isolation");
     } finally {
       await page.close();
     }
