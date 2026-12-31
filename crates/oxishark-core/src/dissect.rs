@@ -3492,7 +3492,7 @@ fn ipv4_upper<'a>(
             if proto == 58 && !quoted && payload.is_empty() && reported.is_some_and(|n| n > 0) {
                 f.9.mark(HeaderPresence::ICMPV6);
             }
-            let context = (quoted, more_fragments);
+            let context = (quoted, more_fragments, whole_fragment);
             icmp(payload, reported, context, f, proto == 58);
         }
         2 if reported.is_some_and(|n| n > 0) => {
@@ -4154,9 +4154,13 @@ fn ipv6_upper<'a>(
             if icmp_presence || (outer == 51 && payload.is_empty()) {
                 f.9.mark(HeaderPresence::ICMPV6);
             }
-            icmp(payload, reported, (quoted, fragmented), f, true);
+            let context = (quoted, fragmented, fragmented);
+            icmp(payload, reported, context, f, true);
         }
-        1 => icmp(payload, reported, (quoted, fragmented), f, false),
+        1 => {
+            let context = (quoted, fragmented, fragmented);
+            icmp(payload, reported, context, f, false);
+        }
         33 => dccp_header(payload, quoted, f),
         89 => ospf_header(payload, quoted, f),
         112 => vrrp_header(payload, quoted, f),
@@ -4211,9 +4215,10 @@ fn icmp_reads(d: &[u8], v6: bool) -> usize {
     }
 }
 
-/// `context`: the message is quoted in an error, and it is the first piece of a fragmented packet.
-fn icmp(d: &[u8], reported: Option<usize>, context: (bool, bool), f: &mut Fields, v6: bool) {
-    let (quoted, fragmented) = context;
+/// `context`: the message is quoted in an error, it is the first piece of a fragmented packet, and
+/// all of that piece is there.
+fn icmp(d: &[u8], reported: Option<usize>, context: (bool, bool, bool), f: &mut Fields, v6: bool) {
+    let (quoted, fragmented, _) = context;
     // tshark: ICMP shorter than 6 bytes is Malformed with no fields at all; ICMPv6 starts
     // yielding the type with the first byte (verified by truncating every length).
     if !quoted {
@@ -4295,19 +4300,15 @@ fn icmp(d: &[u8], reported: Option<usize>, context: (bool, bool), f: &mut Fields
     if v6 && carries_packet && !quoted && reported == Some(8) {
         f.exception(false); // (an error without a quote)
     }
-    if quoted && carries_packet && !v6 && d.len() >= 8 && !f.compat().follows_nested_errors() {
-        // "ICMP error message nested inside an ICMP error message": an expert item.
+    if quoted && carries_packet && !v6 && nested_error_item(d, reported, context, f.compat()) {
         f.9.mark(HeaderPresence::MALFORMED);
     }
     if carries_packet && (!quoted || v6 || f.compat().follows_nested_errors()) {
         if let Some(inner) = d.get(8..).filter(|i| !i.is_empty()) {
             let mut rem = reported.map_or(0, |r| r.saturating_sub(8));
             let mut inner = inner;
-            if !v6 && kind == Some(5) {
-                // A redirect quotes only "header + 8 bytes": tshark cuts the quoted packet at
-                // 4 * (low nibble of its first byte) + 8, whatever the IP version really is.
-                let cut = inner.first().map_or(0, |b| usize::from(b & 0x0f) * 4 + 8);
-                inner = inner.get(..cut.min(inner.len())).unwrap_or(inner);
+            if let Some(cut) = quote_shown(inner, kind, byte(d, 5)).filter(|_| !v6) {
+                inner = inner.get(..cut).unwrap_or(inner);
                 rem = rem.min(cut);
             }
             quoted_packet(inner, rem, v6, f);
@@ -4329,6 +4330,44 @@ fn icmp(d: &[u8], reported: Option<usize>, context: (bool, bool), f: &mut Fields
         // the packet list then names no message.
         f.note_line("(odd)", String::new);
     }
+}
+
+/// Whether an ICMP error quoted in an ICMP error has the expert item "ICMP error message nested
+/// inside an ICMP error message". A redirect needs something quoted for it. Behind a length the
+/// total length of the quote is read first: malformed as well when the message ends before it, but
+/// not when the capture does or a whole first fragment. `context`: see [`icmp`].
+fn nested_error_item(
+    d: &[u8],
+    reported: Option<usize>,
+    (_, fragmented, whole_fragment): (bool, bool, bool),
+    compat: Compat,
+) -> bool {
+    if compat.follows_nested_errors() {
+        return false;
+    }
+    let ended = if fragmented {
+        !whole_fragment
+    } else {
+        reported.is_none_or(|n| d.len() >= n)
+    };
+    match (byte(d, 0), byte(d, 5)) {
+        _ if d.len() < 8 => false,
+        (Some(5), _) => d.len() > 8,
+        (_, length) => length == Some(0) || d.len() >= 12 || ended,
+    }
+}
+
+/// How many bytes of the packet quoted in an ICMP error tshark shows, if not all. A redirect quotes
+/// a header and 8 bytes. For the others `words` is the length of the quote (RFC 4884), which counts
+/// from behind the header here, and matters when it is less than the total length that the quoted
+/// packet states (#1274). Both read an IPv4 header, whatever the version really is.
+fn quote_shown(quote: &[u8], kind: Option<u8>, words: Option<u8>) -> Option<usize> {
+    let header = usize::from(quote.first()? & 0x0f) * 4;
+    if kind == Some(5) {
+        return Some(header + 8);
+    }
+    let end = header + usize::from(words.filter(|&n| n > 0)?) * 4;
+    (usize::from(be16(quote, 2)?) > end).then_some(end)
 }
 
 /// Whether the capture ended inside the packet an ICMP error quotes, in a place where tshark's

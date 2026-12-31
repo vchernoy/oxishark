@@ -1857,7 +1857,9 @@ dissection, and the node `_ws.malformed` or `_ws.short` stands at the end of the
   Lists of addresses (9, 10, 25) are read in steps of 16 bytes: one that ends inside an address is an exception when the message ends there
   too.
 - **UDP.** Over IPv6 a length of 0 is an item when fewer than eight bytes are there.
-- **ICMP errors in ICMP errors** have an item on 4.6.10 only; the releases before it dissect the inner one.
+- **ICMP errors in ICMP errors** have an item on 4.6.10 only; the releases before it dissect the inner one. A redirect has the item only when
+  it quotes something. The other types with a length byte need four bytes of their quote for it; a message that ends before them is malformed
+  too, but a whole first fragment is not (#1274).
 
 Not modelled: certificate options (11) and options 16, 20, 21, 29 and 30, whose rules differ between the releases; the messages of Node
 Information, Inverse Neighbor Discovery, FMIPv6, HMIPv6 and RPL; protocols behind an IPv6 header with a payload length of 0. In a
@@ -4960,6 +4962,13 @@ Observed on tshark 4.2.2 and 4.6.10 with `tools/oracle/icmp.py`: every message o
 - Types 3, 11 and 12 (RFC 4884): a non-zero byte 5 is `icmp.length` (words) with `icmp.length.original_datagram` (bytes), and the
   `icmp.unused` bytes around it are split in two. Type 3 code 4 shows `icmp.mtu`, type 12 `icmp.pointer`. Router advertisements
   show addresses and preferences only when the entry size is 2.
+- **A length of the original datagram that ends inside the quoted packet** (#1274; `check_short_lengths()` in `tools/oracle/icmp.py`, 4.0.17,
+  4.2.2, 4.4.19, 4.6.4 and 4.6.10 alike). In types 3, 4, 11 and 12 with a length byte w that is not zero, tshark shows 4 * w bytes behind the quoted
+  header, although the length counts the header too. The size of the header is 4 times the low half of its first byte. With w=1 a quoted UDP
+  datagram has its ports and no `udp.length`, and a TCP segment has `tcp.seq` from w=2 on and `tcp.flags` from w=4 on; the frame is not malformed for
+  that. All is shown when the third and fourth byte of the quoted packet (the total length of IPv4, the end of the flow label of IPv6)
+  say no more than the header and 4 * w bytes, so nearly always for a quoted IPv6 packet. A redirect always shows the header and 8 bytes. ICMPv6
+  has no such limit.
 - An extension structure (`icmp.ext`) exists when the message reports more than 128 bytes after its header and the third and fourth
   byte of the quoted packet (its IPv4 total length, whatever the version is) say at most 128 (#1242). Types 4 and 5 can have one too; a redirect
   has the second byte of its gateway where the others have the length. It starts at 4 times the length byte (128 when zero;

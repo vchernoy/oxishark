@@ -184,6 +184,23 @@ NESTED = [
     "dns.id",
     "dns.qry.name",
 ]
+QUOTED = [
+    "ip.src",
+    "ipv6.src",
+    "udp.srcport",
+    "udp.length",
+    "udp.checksum",
+    "tcp.srcport",
+    "tcp.seq",
+    "tcp.ack",
+    "tcp.flags",
+    "tcp.window_size_value",
+    "tcp.checksum",
+    "icmp.type",
+    "icmp.ident",
+    "icmp.length",
+    "sctp.srcport",
+]
 FILTERS = ["icmp", "icmpv6", "icmp.type == 8", "icmp.ext", "icmp.checksum_bad"]
 
 
@@ -300,6 +317,30 @@ def check_lengths(v6):
     print(f"{label}: {count} frames, {found} malformed like tshark's, {equal} equal list lines")
 
 
+def check_short_lengths():
+    """A length of the original datagram that ends inside the quoted packet (#1274): how much of
+    the packet is shown, the marks and the protocol hierarchy."""
+    env = tshark_table.our_env()
+    frames = list(gen_icmp.short_lengths())
+    data = bytearray(struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
+    for frame in frames:
+        data += struct.pack("<IIII", 1700000000, 0, len(frame), len(frame)) + frame
+
+    def run(cmd, args):
+        return subprocess.check_output([*cmd, "-nr-", *args], input=bytes(data), env=env)
+
+    fields = ["-Eaggregator=|", "-Eoccurrence=a", *(f"-e{n}" for n in known(QUOTED))]
+    marks = [["-Y", m, "-Tfields", "-eframe.number"] for m in ("_ws.malformed", "_ws.short")]
+    for args in (["-Tfields", *fields], *marks, ["-q", "-z", "io,phs"]):
+        ref = run(["tshark"], args)
+        for cmd in ([CLI], [CLI, "--reference"]):
+            if (got := run(cmd, args)) != ref:
+                pairs = enumerate(zip(ref.split(b"\n"), got.split(b"\n"), strict=False), 1)
+                first = next((f"{n}: {a!r} {b!r}" for n, (a, b) in pairs if a != b), "length")
+                sys.exit(f"ICMP short lengths: {cmd} differs from tshark for {args}, line {first}")
+    print(f"ICMP short lengths: {len(frames)} frames with the fields and marks of tshark")
+
+
 def first_fragment(frame, v6, number):
     """The frame as the first fragment of a longer datagram."""
     if not v6:
@@ -362,6 +403,7 @@ def other_version(frames, v6):
 
 if __name__ == "__main__":
     check_short_quotes()
+    check_short_lengths()
     for v6 in (False, True):
         check_lengths(v6)
         check_first_fragments(v6)
