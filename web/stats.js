@@ -12,6 +12,7 @@
 import { MORE_STATS, drawMore, moreSpec } from "./more-stats.mjs";
 import { drawProblems } from "./problems.mjs";
 import { drawOverview } from "./overview.mjs";
+import { setupWatchOptionsProfile } from "./watch-options-profile.mjs";
 import { connectionView, logView, noticeView, HISTORY_COL, NOTE_COL, STATE_COL } from "./log-views.mjs";
 
 export { connectionView, logView, noticeView };
@@ -191,6 +192,29 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
   });
 
   const note = $("stats-note");
+  const watchOptionsProfile = setupWatchOptionsProfile($, {
+    snapshot: () => ({ ...scopes, fingerprints }),
+    replace(next) {
+      if (!open || !scoped() || overviewReturn) return;
+      scopes.connections = next.connections;
+      scopes.alerts = next.alerts;
+      fingerprints = next.fingerprints;
+      $("stats-scope-choice").value = scopes[tab];
+      overviewCache = null;
+      if (tab === "alerts") retireAlerts();
+      else {
+        shown = null;
+        body.replaceChildren();
+        delete body.dataset.key;
+        $("stats-scope").textContent = "";
+      }
+      refreshWatchOptionsProfile();
+      start();
+    },
+  });
+  function refreshWatchOptionsProfile() {
+    watchOptionsProfile.reset(open && scoped() && !overviewReturn);
+  }
 
   // Controls
   const type = $("stats-type");
@@ -231,6 +255,7 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
     $("stats-more-label").hidden = name !== "more";
     $("stats-scope-label").hidden = !scoped();
     if (scoped()) $("stats-scope-choice").value = scopes[tab];
+    refreshWatchOptionsProfile();
     // The Connections and Alerts tabs say what they do next to their own buttons.
     $("stats-hint").hidden = name === "connections" || name === "alerts" || name === "more" || name === "problems" || name === "overview";
     $("stats-metric-label").hidden = name !== "io";
@@ -316,6 +341,7 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
 
   /** Called when the display filter text changes. */
   function filterChanged() {
+    if (scoped()) refreshWatchOptionsProfile();
     if (range && filterText() !== range.expression) {
       range = null;
       resetRange.hidden = true;
@@ -363,6 +389,7 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
     scopes.connections = "matching";
     scopes.alerts = "whole";
     if (scoped()) $("stats-scope-choice").value = scopes[tab];
+    refreshWatchOptionsProfile();
     shown = null;
     delete body.dataset.key;
     stale = true;
@@ -382,7 +409,9 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
       // The worker dropped the pass (another tab ran, or the packet list was shown): count again.
       // Or a rule names a fingerprint column, which this pass does not have.
       if (!result.ok && /no finished/.test(result.message)) {
+        const before = fingerprints;
         fingerprints ||= /with fingerprints/.test(result.message);
+        if (fingerprints !== before) refreshWatchOptionsProfile();
         start();
         return;
       }
@@ -695,6 +724,7 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
       const box = el("input", { type: "checkbox", id: "conn-fingerprints", checked: fingerprints });
       box.addEventListener("change", () => {
         fingerprints = box.checked;
+        refreshWatchOptionsProfile();
         start();
       });
       bar.append(el("label", { title: "Adds the columns that oxiwatch --fingerprints adds; the capture is read again" }, box, name === "ssl" ? " JA3, JA3S and JA4" : " HASSH"), " ");
@@ -1183,6 +1213,7 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
   $("stats-scope-choice").addEventListener("change", (e) => {
     if (!scoped()) return;
     scopes[tab] = e.target.value;
+    refreshWatchOptionsProfile();
     start();
   });
   moreKind.addEventListener("change", () => start());

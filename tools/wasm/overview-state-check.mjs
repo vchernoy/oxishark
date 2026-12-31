@@ -48,11 +48,15 @@ export async function checkOverviewState(assert, bindSetup) {
     connections: { ok: true, connections: 8, tcp_connections: 0, failed_attempts: 0 },
     notices: { ok: true, count, builtin: [], remark: count ? "" : "My rules wait for overview-list.txt" } });
   const drain = () => new Promise((resolve) => setTimeout(resolve, 0));
-  function harness() {
+  const engine = { version: "0.3.0", revision: "a".repeat(40) };
+  function harness(stamped = false) {
     const ids = Object.fromEntries(["stats", "stats-body", "reset-range", "overview-return", "stats-note",
       "stats-type", "stats-interval", "stats-more-kind", "capture-name", "grid", "details", "stats-type-label",
       "stats-interval-label", "stats-more-label", "stats-scope-label", "stats-scope-choice", "stats-hint",
-      "stats-metric-label", "stats-progress", "stats-cancel", "stats-scope"].map((id) => [id, new Element("div")]));
+      "stats-metric-label", "stats-progress", "stats-cancel", "stats-scope",
+      "watch-options-profile", "watch-options-file", "watch-options-note", "watch-options-confirm",
+      "watch-options-download", "watch-options-apply", "watch-options-export", "watch-options-import",
+      "watch-options-cancel"].map((id) => [id, new Element("div")]));
     const tabs = ["packets", "overview", "connections", "alerts", "protocols"].map((name) => {
       const tab = new Element("button");
       tab.dataset.tab = name;
@@ -62,6 +66,7 @@ export async function checkOverviewState(assert, bindSetup) {
       body: new Element("body"),
       createElement: (tag) => new Element(tag),
       getElementById: (id) => ids[id] ?? ids["stats-body"].find((e) => e.id === id),
+      querySelector: (query) => query === ".build[data-revision]" && stamped ? { dataset: engine } : null,
       querySelectorAll: (query) => query === "#tabs [role=tab]" ? tabs : [],
     };
     const persisted = new Map([["oxishark.alerts.custom", listed]]);
@@ -99,6 +104,75 @@ export async function checkOverviewState(assert, bindSetup) {
     }
     const metric = (id) => ids["stats-body"].find((node) => node.dataset.metric === id);
     return { stats, ids, sent, latest, result, overviewRequests, noticesRequests, alerts, pick, openOverview, metric };
+  }
+
+  // The stamped profile controller is part of setupStats too. Test actual
+  // integration with the state machine rather than bypassing it in this DOM double.
+  {
+    const h = harness(true);
+    const area = h.ids["watch-options-profile"], input = h.ids["watch-options-file"];
+    const confirm = h.ids["watch-options-confirm"], apply = h.ids["watch-options-apply"];
+    const scope = h.ids["stats-scope-choice"];
+    const bytes = new TextEncoder().encode(JSON.stringify({
+      kind: "oxishark-profile", version: 1, engine,
+      sections: { watchOptions: { connections: "whole", alerts: "matching", fingerprints: true } },
+    }));
+    async function stage() {
+      input.files = [{ size: bytes.length, arrayBuffer: async () => bytes }];
+      input.dispatch("change");
+      await drain();
+      assert.equal(confirm.hidden, false);
+      assert.equal(apply.hidden, false);
+    }
+
+    assert.equal(area.hidden, true);
+    h.stats.show("connections");
+    assert.equal(area.hidden, false);
+    assert.equal(scope.value, "matching");
+    const old = h.latest("stats");
+    await stage();
+    apply.dispatch("click");
+    assert.equal(confirm.hidden, true);
+    assert.equal(scope.value, "whole");
+    const next = h.latest("stats");
+    assert.notEqual(next.id, old.id);
+    assert.match(next.spec, /^conn,\d+,fingerprints$/);
+    assert.equal(next.filter, "");
+    h.result(old.id, { kind: "conn", rows: [] });
+    assert.equal(h.ids["stats-body"].dataset.key, undefined, "retired result must not replace the new pass");
+    h.stats.show("alerts");
+    assert.equal(scope.value, "matching");
+    assert.equal(h.latest("stats").filter, "dns.flags.rcode == 2");
+
+    for (const invalidate of [
+      () => h.stats.filterChanged(),
+      () => { scope.value = "whole"; scope.dispatch("change"); },
+      () => h.stats.show("packets"),
+    ]) {
+      h.stats.show("alerts");
+      await stage();
+      invalidate();
+      assert.equal(confirm.hidden, true);
+      const before = h.sent.length;
+      apply.dispatch("click");
+      assert.equal(h.sent.length, before, "invalidated preview cannot restart a pass");
+    }
+
+    // A read begun on the old capture must not stage options on its replacement.
+    h.stats.show("connections");
+    let finish;
+    input.files = [{ size: bytes.length, arrayBuffer: () => new Promise(resolve => { finish = resolve; }) }];
+    input.dispatch("change");
+    h.stats.reset(false);
+    h.stats.reset(true, false, facts);
+    h.stats.show("connections");
+    finish(bytes);
+    await drain();
+    assert.equal(confirm.hidden, true);
+    assert.equal(scope.value, "matching");
+    h.stats.show("alerts");
+    assert.equal(scope.value, "whole");
+    h.stats.show("packets");
   }
 
   // The old implementation emits a notices request against the wrong shared native pass and

@@ -489,6 +489,19 @@
       <span id="stats-scope"></span>
       <span id="stats-note" role="status"></span>
     </div>
+    <details id="watch-options-profile" hidden>
+      <summary>Analysis options profile</summary>
+      <p class="hint">Transfer analysis scopes and fingerprint preference only, not filters, rules, or results. New captures reset scopes to their defaults.</p>
+      <button type="button" id="watch-options-export">Preview options JSON download</button>
+      <button type="button" id="watch-options-import">Preview options JSON import</button>
+      <input type="file" id="watch-options-file" accept=".json" hidden>
+      <p role="status" id="watch-options-note"></p>
+      <div id="watch-options-confirm" hidden>
+        <button type="button" id="watch-options-download" hidden>Download options JSON</button>
+        <button type="button" id="watch-options-apply" hidden>Replace analysis options</button>
+        <button type="button" id="watch-options-cancel">Cancel</button>
+      </div>
+    </details>
     <p class="hint" id="stats-hint">Counts the frames that pass the display filter above, like <code>-z conv,tcp,&lt;filter&gt;</code> in the CLI. Click a conversation or endpoint to show its packets.</p>
     <div id="stats-body"></div>
   </section>
