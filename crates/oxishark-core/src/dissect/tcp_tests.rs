@@ -2778,6 +2778,19 @@ fn tapped(linktype: u32, orig_len: u32, data: &[u8], compat: Compat) -> String {
     format!("{};{}", render(&fields), segment_text(&fields))
 }
 
+/// With NTP switched off, as `--disable-protocol=ntp` does.
+fn ntp_off(linktype: u32, orig_len: u32, data: &[u8], compat: Compat) -> String {
+    let mut ports = super::UdpPorts::default();
+    ports.set_ntp(false);
+    let mut fields = Fields::scratch(compat);
+    fields.10 = Some(super::UdpBinding {
+        ports,
+        matched: None,
+    });
+    fill(&frame(linktype, orig_len, data), &mut fields, 0, true);
+    render(&fields)
+}
+
 fn report() -> String {
     let mut out = String::new();
     for (name, linktype, orig_len, hex) in CASES {
@@ -2800,11 +2813,12 @@ fn report() -> String {
                 fnv(&mut lengths, &plain(*linktype, reported, &data, compat));
                 fnv(&mut lengths, &tapped(*linktype, reported, &data, compat));
             }
+            let off = hashed(&ntp_off(*linktype, *orig_len, &data, compat));
             let full = plain(*linktype, *orig_len, &data, compat);
             let chain = full.split(';').next().unwrap_or_default();
             let _ = writeln!(
                 out,
-                "{name} {compat:?} {chain} fields={:016x} taps={:016x} cuts={cuts:016x} lengths={lengths:016x}",
+                "{name} {compat:?} {chain} fields={:016x} taps={:016x} ntp_off={off:016x} cuts={cuts:016x} lengths={lengths:016x}",
                 hashed(&full),
                 hashed(&tapped(*linktype, *orig_len, &data, compat)),
             );
@@ -2859,6 +2873,7 @@ fn sweep() -> String {
                     segment[2..4].copy_from_slice(&total.to_be_bytes());
                     let orig = u32::from(total);
                     fnv(&mut hash, &plain(101, orig, &segment, compat));
+                    fnv(&mut hash, &ntp_off(101, orig, &segment, compat));
                 }
                 let _ = writeln!(
                     out,
