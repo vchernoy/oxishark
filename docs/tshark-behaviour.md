@@ -3746,6 +3746,61 @@ The first packet starts at offset 48 after eight extra zero bytes.
 With `-Yipv6`, the file has 140 bytes.
 The comparison also covers empty selections and nanosecond inputs.
 
+### SuSE 6.3 modified pcap: record padding variability (#545)
+
+OxiShark does not currently support `-F suse6_3pcap`. The following
+are previously recorded binary observations on the same 297-byte
+Ethernet fixture, `docs/samples/dns_basic.pcap` (SHA-256
+`79d6d055da8d3bae6542981393ad2292b5f104611ab30cb496ed87e5e6f93227`).
+Five independent runs per reference version used:
+
+```sh
+for n in 1 2 3 4 5; do
+  tshark -nr- -F suse6_3pcap -w - <docs/samples/dns_basic.pcap >"$n.pcap"
+done
+```
+
+- [TShark 4.2.2 (Ubuntu Noble 4.2.2-1.1build3)](https://github.com/vchernoy/oxishark/issues/545#issuecomment-8208019086):
+  five distinct 333-byte outputs. Only zero-based absolute offsets
+  49–51, 150–152 and 238–240 varied between runs. The three bytes
+  were the same across records within each run.
+- [TShark 4.4.19 (Debian)](https://github.com/vchernoy/oxishark/issues/545#issuecomment-8127237819):
+  all five 333-byte outputs were identical (SHA-256
+  `d9819563ef89b121fa890d716b9a9e2ef83b1defc83dc92762b315c26cdc2ca8`).
+  All twelve added record-header bytes were zero.
+
+Both versions used magic `34 cd b2 a1`, the unchanged remainder
+of the 24-byte global header, 28-byte record headers and unchanged
+packet bytes. The first 16 bytes of each record header were identical
+to classic pcap, followed by nine zero bytes and then the three
+bytes described above. Seekable readback returned frame numbers
+1/2/3, epoch seconds 1700000000/1700000001/1700000002 and captured
+lengths 73/60/92. For 4.4.19, reading these same outputs from
+nonseekable stdin failed with exit 3. The classic pcap controls
+were byte-identical to the input.
+
+The [public libpcap file format documentation](https://wiki.wireshark.org/Development/LibpcapFileFormat#modified-pcap)
+describes the SuSE 6.3 record header. Relative to the start of the
+record, offsets 16–19 are the interface index, 20–21 the protocol,
+22 the packet type, 23–24 two CPU fields (whose meaning is not
+specified there), and **25–27 padding**. The varying offsets in
+the 4.2.2 observation are precisely these padding positions.
+
+For a future oracle for this specific 4.2.2 Ethernet case, first
+validate the entire global header and walk both files independently
+using the 28-byte record header and captured length, checking
+bounds and exact end of file. Compare all bytes except record-relative
+offsets 25–27, including the complete global header, the first
+25 bytes of every record header and every payload byte. Require
+matching record boundaries and successful seekable readback.
+Keep strict byte comparison for deterministic formats and for the
+observed 4.4.19 case. The shared modified-pcap magic alone does not
+identify the SuSE variant; do not apply this exception to other
+formats or infer the values of the CPU fields or behavior on other
+link types. Additional cases need independent reference observations
+before extending the rule. This is a proposed comparison rule,
+not an implemented oracle or exporter.
+
 ## Reading modified pcap and Red Hat 6.1 pcap (#629)
 
 Observed with `tshark -r`, `capinfos -t` and `-T fields -e frame.len`
