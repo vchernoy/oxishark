@@ -98,6 +98,28 @@ test("TShark rejects unverified profiles, options and query shapes", () => {
   }
 });
 
+test("unverified TShark queries explain the exact allowlist without echoing private values", () => {
+  const result = buildPacketCommand({ ...snapshot, cli: "tshark", referenceVersion: "4.6.4",
+    appliedFilter: 'dns.qry.name == "private-sentinel.example"' });
+  assert.equal(result.ok, false);
+  assert.equal("argv" in result || "command" in result, false);
+  const guide = [
+    "dns.flags.rcode == 3 → dns.qry.name, frame.number",
+    "http.request.method → http.request.uri, frame.number, http.request.method",
+    "http.request.method → frame.number, tcp.segment, http.request.method",
+  ];
+  assert.ok(result.reason.includes(guide.join("; ")));
+  assert.match(result.reason, /raw TSV/);
+  assert.match(result.reason, /fixtures only/);
+  assert.doesNotMatch(result.reason, /private-sentinel/);
+  for (const shape of guide) {
+    const [appliedFilter, list] = shape.split(" → ");
+    const columns = list.split(", ");
+    assert.ok(buildPacketCommand({ ...snapshot, cli: "tshark", referenceVersion: "4.6.4",
+      appliedFilter, columns, availableFields: [...snapshot.availableFields, "tcp.segment"] }).ok);
+  }
+});
+
 test("POSIX quoting survives spaces, shell punctuation and Unicode as literal argv", () => {
   const filters = [
     "http.host == \"a b\"", "dns.qry.name == \"a'b\"", "tcp contains '; | & > < * ? [x] \\'",

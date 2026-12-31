@@ -65,7 +65,10 @@ export function buildPacketCommand(snapshot) {
     if (!REFERENCE_QUERIES.some(([filter, fields]) =>
       appliedFilter === filter && fields.length === columns.length &&
       fields.every((field, i) => field === columns[i]))) {
-      return refused("This exact filter and ordered field list are outside the verified TShark reference subset.");
+      const queries = REFERENCE_QUERIES.map(([filter, fields]) => `${filter} → ${fields.join(", ")}`).join("; ");
+      return refused(`This exact filter and ordered field list are outside the verified TShark reference subset. ` +
+        `Use raw TSV with one of these exact filter → ordered fields combinations: ${queries}. ` +
+        "Verified on the committed DNS and split HTTP fixtures only; other captures, settings or versions may differ.");
     }
   }
 

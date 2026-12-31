@@ -97,6 +97,92 @@ export async function checkScope(browser, base) {
   } finally {
     await page.close();
   }
+  await checkStandalonePacketCommand(browser);
+}
+
+// Exercise the real standalone application in both engines, with no host
+// clipboard access even if a browser happens to support it in file://.
+async function checkStandalonePacketCommand(browser) {
+  const context = await browser.newContext({ offline: true });
+  try {
+    const requests = [];
+    const errors = [];
+    context.on("request", request => {
+      if (/^https?:/.test(request.url())) requests.push(request.url());
+    });
+    const page = await context.newPage();
+    page.on("pageerror", err => errors.push(err.message));
+    const columns = ["dns.qry.name", "frame.number"];
+    const filter = "dns.flags.rcode == 3";
+    await page.addInitScript(fields => {
+      localStorage.setItem("oxishark.columns", JSON.stringify({ columns: fields, time: "raw" }));
+      window.copyAttempts = [];
+      Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: { writeText: async text => {
+          window.copyAttempts.push(text);
+          throw new Error("Clipboard denied in test");
+        } },
+      });
+    }, columns);
+    const url = new URL("../../web/pkg/oxishark.html", import.meta.url).href;
+    await page.goto(url);
+    await page.click('[data-example="nxdomain.pcap"]');
+    await page.waitForFunction(list => document.querySelector("#export-list").textContent === list, columns.join(", "));
+    await page.fill("#filter", filter);
+    await page.waitForFunction(() => document.querySelector("#progress").textContent.includes("3 found") &&
+      document.querySelector("#scanbar").hidden);
+    await page.fill("#filter", filter + " &&");
+    await page.waitForSelector("#filter-msg");
+    await page.click("#downloads > summary");
+    await page.click("#packet-cli > summary");
+    await page.waitForSelector("#packet-command");
+    const snapshot = {
+      scope: "packets", complete: true, layout: "custom", columns, availableFields: columns,
+      appliedFilter: filter, time: "raw", output: "tsv", shell: "posix",
+    };
+    const oxi = buildPacketCommand({ ...snapshot, cli: "oxishark" });
+    const ref = buildPacketCommand({ ...snapshot, cli: "tshark", referenceVersion: TSHARK_REFERENCE_VERSION });
+    assert.ok(oxi.ok && ref.ok);
+    assert.equal(await page.inputValue("#packet-command"), oxi.command);
+    await page.selectOption("#command-cli", "tshark");
+    assert.equal(await page.inputValue("#packet-command"), ref.command);
+    assert.deepEqual(await page.evaluate(() => window.copyAttempts), []);
+
+    async function manualCopy(command) {
+      await page.click("#copy-command");
+      await page.waitForSelector("#command-status:text('Clipboard unavailable')");
+      const selection = await page.$eval("#packet-command", e => ({
+        focused: document.activeElement === e, start: e.selectionStart, end: e.selectionEnd,
+        text: e.value.slice(e.selectionStart, e.selectionEnd),
+      }));
+      assert.deepEqual(selection, { focused: true, start: 0, end: command.length, text: command });
+    }
+    await manualCopy(ref.command);
+    assert.deepEqual(await page.evaluate(() => window.copyAttempts), [ref.command]);
+
+    // An absent Clipboard API follows the same manual fallback. Changing the
+    // tool must first clear the previous status and must never copy implicitly.
+    await page.selectOption("#command-cli", "oxishark");
+    assert.equal(await page.inputValue("#packet-command"), oxi.command);
+    assert.equal(await page.textContent("#command-status"), "");
+    await page.evaluate(() => { Object.defineProperty(navigator, "clipboard", { value: undefined }); });
+    await manualCopy(oxi.command);
+    assert.deepEqual(await page.evaluate(() => window.copyAttempts), [ref.command]);
+
+    await page.selectOption("#command-cli", "tshark");
+    await page.selectOption("#command-output", "csv");
+    assert.ok(await page.isDisabled("#copy-command"));
+    assert.equal(await page.inputValue("#packet-command"), "");
+    assert.equal(await page.textContent("#command-status"), "");
+    assert.deepEqual(await page.evaluate(() => window.copyAttempts), [ref.command]);
+    assert.equal(page.url(), url);
+    assert.deepEqual(errors, []);
+    assert.deepEqual(requests, []);
+    console.log("[scope] standalone packet command denial and missing clipboard select manual copy; zero HTTP requests");
+  } finally {
+    await context.close();
+  }
 }
 
 // Compare the preview and clipboard to the model, then pass its argv directly
@@ -191,6 +277,12 @@ async function checkPacketCommands(page) {
     if (!(await page.$eval("#downloads", e => e.open))) await page.click("#downloads > summary");
     if (!(await page.$eval("#packet-cli", e => e.open))) await page.click("#packet-cli > summary");
     await page.waitForSelector("#command-note:text('outside the verified TShark reference subset')");
+    const guide = await page.textContent("#command-note");
+    for (const shape of [
+      "dns.flags.rcode == 3 → dns.qry.name, frame.number",
+      "http.request.method → http.request.uri, frame.number, http.request.method",
+      "http.request.method → frame.number, tcp.segment, http.request.method",
+    ]) assert.ok(guide.includes(shape), shape);
     assert.equal(await page.inputValue("#packet-command"), "");
     assert.ok(await page.isDisabled("#copy-command"));
     await page.selectOption("#command-cli", "oxishark");
