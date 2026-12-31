@@ -672,6 +672,15 @@ BAD = [
     "ip.ttl == }",
     "ip.ttl { 64 }",
     "ip.ttl == 99999999999",
+    # Fields without a value (#1108; a test of the CLI has all of them).
+    "tcp.analysis.retransmission == 1",
+    "tcp.analysis.retransmission == 0",
+    "!(tcp.analysis.flags eq true)",
+    "tcp.analysis.flags != tcp.analysis.window_update",
+    "udp or tls.resumed in {1}",
+    "icmp.no_resp == 1",
+    "icmpv6.no_resp > 0",
+    "arp.isprobe == icmp.no_resp",
 ]
 
 # Wireshark syntax we do not implement: exit 2 ("not supported yet"); tshark accepts it.

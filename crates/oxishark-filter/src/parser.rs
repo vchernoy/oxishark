@@ -520,6 +520,9 @@ impl Parser {
             }
             lhs = Operand::Masked(def, mask);
         }
+        if def.has_no_value() {
+            self.no_comparison(def, pos)?;
+        }
         if let Some(op) = self.cmp_op() {
             self.i += 1;
             return self.comparison(def, lhs, op);
@@ -554,6 +557,36 @@ impl Parser {
             }
             _ => Ok(Expr::Test(Test::Present(def))),
         }
+    }
+
+    /// The error for an operator behind the field `def` at `pos`, which has no value (#1108).
+    fn no_comparison(&self, def: &FieldDef, pos: usize) -> Result<(), FilterError> {
+        let op = match self.peek() {
+            Some(Tok::Word(w)) if matches!(w.as_str(), "in" | "contains" | "matches") => w.clone(),
+            Some(Tok::Word(w)) if self.cmp_op_token().is_some() => w.clone(),
+            Some(Tok::Tilde) => "~".to_owned(),
+            Some(t) if self.cmp_op_token().is_some() => describe(t).replace('"', ""),
+            _ => return Ok(()),
+        };
+        let bytes = matches!(
+            self.compat,
+            oxishark_core::Compat::V46 | oxishark_core::Compat::V46Early
+        );
+        if bytes && def.name == "tls.handshake.verify_data" {
+            return err(
+                ErrorKind::Unsupported,
+                pos,
+                format!("comparing the bytes of {} is not supported yet", def.name),
+            );
+        }
+        err(
+            ErrorKind::Type,
+            pos,
+            format!(
+                "{} cannot participate in {op} comparison: it has no value, its name alone tells whether it is there",
+                def.name
+            ),
+        )
     }
 
     /// Reads one literal token as a value of type `ty`.
@@ -598,7 +631,7 @@ impl Parser {
                 self.i += 1;
                 let same = other.ty == def.ty
                     || matches!((other.ty, def.ty), (FieldType::Uint(_), FieldType::Uint(_)));
-                if !same {
+                if !same || other.has_no_value() {
                     return err(
                         ErrorKind::Type,
                         rpos,

@@ -8,7 +8,7 @@ import { join } from "node:path";
 const legacy = "tls.handshake.legacy_version";
 const uint = "== != < <= > >= in &";
 const completion = [
-  [legacy, "boolean", "== !="],
+  [legacy, "presence", ""],
   ["vlan.trailer", "string", "== != < <= > >= in contains matches"],
   ["vlan.priority", "integer", uint],
   ["vlan.dei", "boolean", "== !="],

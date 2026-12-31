@@ -141,6 +141,15 @@ async function checkRetransmission(page, file, setFilter, total) {
     }
   }
   await setFilter(page, "", total);
+  // A field without a value filters by its name: a comparison with it is an error (#1108).
+  await page.locator('#rows [data-row="13"] .c').first().click();
+  const flag = page.locator("#fields button", { hasText: /^tcp\.analysis\.fast_retransmission$/ });
+  assert.equal(await flag.getAttribute("title"), "Filter on tcp.analysis.fast_retransmission");
+  await flag.click();
+  assert.equal(await page.inputValue("#filter"), "tcp.analysis.fast_retransmission");
+  await page.waitForFunction(() => document.getElementById("range").textContent === "rows 1-1 of 1" &&
+    document.querySelector("#rows .r .c")?.textContent === "14");
+  await setFilter(page, "", total);
 }
 
 /** The DNS error example: the response codes of the eight answers (3 x NXDOMAIN, SERVFAIL, REFUSED, 3 without error). */

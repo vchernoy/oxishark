@@ -213,6 +213,7 @@ fn atoms(pool: &BTreeMap<&'static str, Vec<String>>) -> Vec<String> {
             .flat_map(|n| pool.get(n).cloned().unwrap_or_default())
             .collect();
         let lits: Vec<String> = match d.ty {
+            _ if d.has_no_value() => Vec::new(),
             FieldType::Str => values
                 .iter()
                 .take(3)
@@ -291,6 +292,7 @@ fn atoms(pool: &BTreeMap<&'static str, Vec<String>>) -> Vec<String> {
         for e in all
             .iter()
             .filter(|e| e.ty == d.ty && e.name != d.name)
+            .filter(|e| !d.has_no_value() && !e.has_no_value())
             .take(2)
         {
             for op in ["==", "!=", "!==", "<", ">="] {
