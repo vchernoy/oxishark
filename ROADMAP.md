@@ -30,7 +30,7 @@ and gives another analyst a way to reproduce it without receiving the original c
 4. **Measure the same workflow (P2).** Compare shipped binaries with matching source
    ([#975](../../issues/975)), exercise large captures ([#976](../../issues/976))
    and repeat the investigation on independent inputs ([#1029](../../issues/1029)).
-   The [read-only MCP server](docs/mcp.md) runs from source. Verify its frame citations
+   The [read-only MCP server](docs/mcp.md) is in the release archives since 0.3.0. Verify its frame citations
    against the CLI ([#984](../../issues/984)) and track distribution in [#782](../../issues/782).
 
 For protocol work, see [parsing coverage](#next-parsing-coverage) and the

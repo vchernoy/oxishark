@@ -317,6 +317,75 @@ the branch of #904 against `v0.0.3`, 20,000 frames, 1,000 conversations):
 The web page needs 26.5 MB after opening the test capture, 35.3 MB in 0.0.3. The 4% on TCP analysis are the sum of the
 changes since 0.0.3 that follow tshark in more cases (lost and late segments, chunked bodies, ICMP quotes, TLS in segments).
 
+### Linux and macOS, 2026-12-31
+
+Release 0.3.0 and the sources of `main` at `fdb4d59f`. Manual `Benchmark (manual)` workflow
+([run](https://github.com/vchernoy/oxishark/actions/runs/53038833668)):
+`python3 tools/bench/repro.py --captures gen100,gen500,bigflows --no-trimmed --released PATH`, the median of 5 runs (3 over 200 MB).
+
+| | Linux | macOS |
+|---|---|---|
+| machine | GitHub `ubuntu-24.04`: AMD EPYC 9V45, 4 logical CPUs, 16 GB | GitHub `macos-15`: Apple M1 (virtual), 3 logical CPUs, 7 GB, macOS 15.8.3 |
+| tshark | 4.2.2 (Ubuntu package) | 5.0.0 |
+| oxishark, source build | `cargo build --release`, rustc 1.101.0, x86_64-unknown-linux-gnu | the same, aarch64-apple-darwin |
+| oxishark, released | 0.3.0 (`1db28f6115b6`), x86_64-unknown-linux-musl | 0.3.0, aarch64-apple-darwin |
+
+Wall time, median s (min-max).
+
+| system | capture | MB | mode | tshark | oxishark, source build | speedup | released 0.3.0 | speedup |
+|---|---|---:|---|---|---|---:|---|---:|
+| Linux | gen100 | 100 | sessions-on | 2.72 (2.70-2.75) | 0.21 (0.21-0.22) | 12.7x | 0.23 (0.23-0.24) | 11.6x |
+| Linux | gen100 | 100 | sessions-off | 2.68 (2.68-2.71) | 0.18 (0.17-0.18) | 15.0x | 0.19 (0.19-0.19) | 14.1x |
+| Linux | gen500 | 500 | sessions-on | 13.27 (13.16-13.30) | 1.05 (1.03-1.05) | 12.6x | 1.13 (1.13-1.13) | 11.7x |
+| Linux | gen500 | 500 | sessions-off | 13.02 (12.96-13.08) | 0.85 (0.83-0.85) | 15.4x | 0.92 (0.92-0.94) | 14.1x |
+| Linux | bigflows | 107 | sessions-on | 4.62 (4.53-4.69) | 0.29 (0.29-0.30) | 15.8x | 0.34 (0.34-0.38) | 13.6x |
+| Linux | bigflows | 107 | sessions-off | 3.46 (3.43-3.49) | 0.22 (0.21-0.22) | 16.1x | 0.23 (0.23-0.24) | 14.9x |
+| macOS | gen100 | 100 | sessions-on | 4.38 (3.47-4.48) | 0.32 (0.25-0.32) | 13.8x | 0.31 (0.24-0.40) | 14.3x |
+| macOS | gen100 | 100 | sessions-off | 3.31 (3.25-3.57) | 0.19 (0.16-0.21) | 17.1x | 0.16 (0.15-0.17) | 20.3x |
+| macOS | gen500 | 500 | sessions-on | 23.15 (17.59-23.95) | 1.50 (1.41-1.74) | 15.5x | 1.24 (1.12-1.43) | 18.6x |
+| macOS | gen500 | 500 | sessions-off | 14.27 (11.68-14.48) | 0.81 (0.76-0.91) | 17.6x | 0.81 (0.80-0.91) | 17.7x |
+| macOS | bigflows | 107 | sessions-on | 4.28 (4.09-4.54) | 0.26 (0.26-0.27) | - | 0.27 (0.26-0.28) | - |
+| macOS | bigflows | 107 | sessions-off | 3.39 (3.27-3.43) | 0.20 (0.19-0.24) | - | 0.21 (0.20-0.22) | - |
+
+Peak RSS, MiB, tshark / source build / released 0.3.0, including the measuring helper (about 10 MiB on Linux). No
+conversation was evicted.
+
+| capture | mode | Linux | macOS |
+|---|---|---:|---:|
+| gen100 | sessions-on | 303 / 11.9 / 11.9 | 299 / 7.6 / 7.4 |
+| gen100 | sessions-off | 167 / 11.8 / 11.9 | 152 / 6.6 / 6.5 |
+| gen500 | sessions-on | 929 / 19.7 / 18.5 | 826 / 20.7 / 21.0 |
+| gen500 | sessions-off | 254 / 16.4 / 15.6 | 355 / 17.6 / 17.8 |
+| bigflows | sessions-on | 330 / 11.8 / 11.9 | 404 / 9.8 / 9.8 |
+| bigflows | sessions-off | 175 / 11.8 / 11.9 | 181 / 8.5 / 8.5 |
+
+- **Output:** on Linux both builds are byte-identical to tshark 4.2.2 in all six cells. On macOS gen100 and gen500 are
+  identical to tshark 5.0.0; `bigflows` is not (15,641 of 2,906,447 populated cells with sessions on, nearly all
+  `tcp.analysis.bytes_in_flight`, [#822](https://github.com/vchernoy/oxishark/issues/822)), so it has no speedup.
+- **Noise:** the spread of a cell reaches 51% on macOS and 12% on Linux. Differences between the two builds on macOS mean nothing.
+- **Against 2026-12-25** the released Linux binary takes 1.13 s instead of 1.59 s on gen500 with sessions on (0.0.3).
+
+#### The whole bigFlows.pcap
+
+`bigflows` above is a selection: whole HTTP, DNS, ICMP and ARP conversations, 152,957 of 791,615 frames. The complete public
+file (368 MB) has protocols that oxishark does not read, and there the output is **not** identical. One timed run after a
+warm-up on 2026-12-31, tshark 4.2.2, Intel Xeon 2.1 GHz, 4 virtual CPUs, shared container; source build `479261b2`:
+
+| mode | tshark | source build | released 0.3.0 | peak RSS: tshark / source / released | equal populated cells, source build |
+|---|---:|---:|---:|---:|---:|
+| sessions-on, 38 fields | 28.59 s | 1.67 s | 2.41 s | 742 / 28.5 / 29.0 MiB | 13,456,513 of 14,078,796 (95.58%) |
+| sessions-off, 29 fields | 25.01 s | 1.27 s | 1.57 s | 279 / 20.6 / 20.4 MiB | 10,879,874 of 10,895,017 (99.86%) |
+
+Almost all of it has one cause: 1,113 sFlow datagrams that carry copies of other packets
+([#591](https://github.com/vchernoy/oxishark/issues/591)). tshark reads the copies too, so those frames show more values and
+the conversations they mention get numbers of their own: every later `tcp.stream` is shifted, 602,725 cells. With
+`--disable-protocol sflow` in tshark 2,022 of 14,862,247 cells differ (99.99%, `frame.number` included): the
+`tcp.reassembled.length` and `tcp.segment.count` of 1,011 frames, 979 of them DCE/RPC, which oxishark does not read.
+
+```sh
+python3 tools/bench/repro.py --captures file:bigFlows.pcap --no-trimmed --repeats 1
+```
+
 ### 516 fields, before and after #790
 
 The table above asks for 38 fields. This one asks for 516 fields that `0b496a3` and tshark 4.2.2 both know, sessions on, on
