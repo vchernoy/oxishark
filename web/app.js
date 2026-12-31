@@ -555,8 +555,9 @@ function renderDetails(data) {
       const line = document.createElement("div");
       const button = document.createElement("button");
       button.textContent = name;
-      const literal = types.get(name) === "string" ? filterString(value) : value;
-      const expression = name + " == " + literal;
+      const type = types.get(name);
+      const literal = type === "string" ? filterString(value) : value;
+      const expression = type === "presence" ? name : name + " == " + literal;
       button.title = "Filter on " + expression;
       button.addEventListener("click", () => $("filter").value ? preview() : insertFilter(expression));
       const addColumn = Object.assign(document.createElement("button"), { type: "button", className: "addcol", textContent: "+ column" });

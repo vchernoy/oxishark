@@ -2184,6 +2184,7 @@ mod tests {
             // Bits and unions: the values of the dependencies are not values of the field; the
             // plain numbers 0 and 1 and a few common ones cover them.
             let lits: Vec<String> = match d.ty {
+                _ if d.has_no_value() => Vec::new(),
                 FieldType::Str => values.iter().take(3).map(|v| format!("\"{v}\"")).collect(),
                 FieldType::Bool => vec!["1".into(), "0".into()],
                 FieldType::Time => Vec::new(),

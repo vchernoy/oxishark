@@ -358,6 +358,20 @@ fn unsupported_syntax_is_reported_as_such() {
         kind("tcp.flags.syn == 9223372036854775808"),
         ErrorKind::Type
     );
+    for e in [
+        "tcp.analysis.retransmission == 0",
+        "not tcp.analysis.flags eq true",
+        "any tls.resumed != 1",
+        "icmp.no_resp in {1}",
+        "icmp.no_resp ~ \"a\"",
+        "arp.isprobe == icmpv6.no_resp",
+    ] {
+        assert_eq!(kind(e), ErrorKind::Type, "{e}");
+    }
+    let refused = Filter::parse("udp or icmp.no_resp >= 1").expect_err("no value");
+    assert_eq!(refused.offset, 7);
+    let text = refused.to_string();
+    assert!(text.contains("icmp.no_resp cannot participate in >= comparison: it has no value"));
     assert_eq!(kind("all tcp.port in {80}"), ErrorKind::Unsupported);
     assert_eq!(kind("any tcp.port"), ErrorKind::Syntax);
     assert_eq!(kind("ip.ttl =="), ErrorKind::Syntax);
