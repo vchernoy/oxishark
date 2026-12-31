@@ -337,7 +337,8 @@ pub(crate) fn micros(cell: &str) -> Option<i64> {
     }
     let f: i64 = f.parse().ok()?;
     let secs = secs.checked_mul(1_000_000)?;
-    secs.checked_add(if secs < 0 { -f } else { f })
+    // (`-0.5` has no negative seconds.)
+    secs.checked_add(if cell.starts_with('-') { -f } else { f })
 }
 
 /// The time cell of [`micros`].
@@ -998,6 +999,9 @@ mod tests {
         assert_eq!(micros("12.5"), Some(12_500_000));
         assert_eq!(micros("12"), Some(12_000_000));
         assert_eq!(micros("-"), None);
+        for before_1970 in ["-1.500000", "-0.500000", "-0.000001"] {
+            assert_eq!(micros(before_1970).map(time).as_deref(), Some(before_1970));
+        }
     }
 
     const SCAN: &str = "rule Scan::Port_Scan {
