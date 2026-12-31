@@ -12,6 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          fetch-depth: 0
           persist-credentials: false
       - name: Verify original CI run and immutable artifact
         env:
@@ -20,7 +21,9 @@ jobs:
           set -euo pipefail
           test "$GITHUB_REPOSITORY" = vchernoy/oxishark
           sha=1db28f6115b61b3bb334ee1866a6ecc0bd3f8441
-          test "$(git rev-parse HEAD^)" = "$sha"
+          git merge-base --is-ancestor "$sha" HEAD
+          paths=$(git diff --no-renames --name-only "$sha" HEAD -- | LC_ALL=C sort)
+          test "$paths" = "$(printf '%s\n' .github/workflows/rc-evidence.yml tools/wasm/rc-evidence.mjs)"
           mkdir -m 700 "$RUNNER_TEMP/holdout"
           cd "$RUNNER_TEMP/holdout"
           api=repos/vchernoy/oxishark/actions
