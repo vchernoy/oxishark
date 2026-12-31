@@ -277,8 +277,11 @@ export async function checkWorkspace(browser, server, root, shotDir) {
           assert.ok(await page.isVisible("#stored-list .open-stored"));
           await page.keyboard.press("Escape");
           assert.ok(await page.isHidden("#stored"));
+          // Closing reads the list again. It has not changed, so its buttons and the focus on them stay.
+          await page.$eval("#stored-list .open-stored", button => { button.before = true; });
           await page.locator("#close").press("Enter");
-          await page.waitForSelector("#stored-list .open-stored");
+          await page.waitForSelector("#reopen-last");
+          assert.ok(await page.$eval("#stored-list .open-stored", button => button.before));
           await page.locator("#stored-list .open-stored").press("Enter");
           await page.waitForFunction(() => document.getElementById("status").textContent.includes("frames restored"));
           assert.ok(await page.isHidden("#stored"));

@@ -1335,6 +1335,7 @@ function showStorage(st) {
 
 const when = (ms) => new Date(ms).toLocaleString();
 
+let storedShown = null;
 /** Lists the captures kept in this browser, each with "open" and "forget". */
 async function refreshStored() {
   const box = $("stored-list");
@@ -1351,6 +1352,10 @@ async function refreshStored() {
     btn.addEventListener("click", () => openStored(last.id, last.backend, last.name));
     reopen.append(`Kept from your last visit: ${last.name} (${last.frames.toLocaleString()} frames, saved ${when(last.saved)}). `, btn);
   }
+  // An unchanged list stays as it is: a new button would lose the focus and the key press on the old one.
+  const shown = JSON.stringify(items.map((c) => [c.id, c.backend, c.name, c.frames, c.fileBytes, c.saved, c.usable, c.format]));
+  if (shown === storedShown) return;
+  storedShown = shown;
   box.replaceChildren(...items.map((c) => {
     const li = document.createElement("li");
     li.dataset.id = c.id;
