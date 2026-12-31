@@ -3,7 +3,7 @@
 //! A field is shown once every byte it covers is captured, in the order of the message, whatever
 //! the reported length says; behaviour observed on tshark 4.2.2 (see `docs/tshark-behaviour.md`).
 
-use super::{Compat, Fields, be16, be32, byte, ipv4_addr, ipv6_addr, mac, slice};
+use super::{Compat, Fields, HeaderPresence, be16, be32, byte, ipv4_addr, ipv6_addr, mac, slice};
 
 /// Lowercase hexadecimal digits of `bytes`, as `-T fields` prints a byte string.
 fn hex(bytes: &[u8]) -> String {
@@ -88,9 +88,6 @@ pub(super) fn message(d: &[u8], reported: usize, context: (bool, bool), f: &mut 
         9 => router_advertisement(d, f),
         3 | 11 | 12 => error_header(d, kind, code, f),
         _ => {}
-    }
-    if !quoted {
-        extension(d, reported, f);
     }
 }
 
@@ -232,13 +229,16 @@ fn error_header(d: &[u8], kind: u8, code: u8, f: &mut Fields) {
 }
 
 /// RFC 4884: the extension structure after the original datagram of an error message, if there is
-/// one (see [`extension_start`]).
-fn extension(d: &[u8], reported: usize, f: &mut Fields) {
-    let Some(start) = extension_start(d, reported, f.compat())
-        .filter(|&start| start <= d.len() && start <= reported)
+/// one (see [`extension_start`]). A capture that ends before all that tshark reads of it is short.
+pub(super) fn extension(d: &[u8], reported: usize, f: &mut Fields) {
+    let Some(start) = extension_start(d, reported, f.compat()).filter(|&start| start <= reported)
     else {
         return;
     };
+    if start > d.len() {
+        f.exception(true);
+        return;
+    }
     f.set("icmp.ext", 1);
     if reported - start < 4 {
         return;
@@ -250,8 +250,11 @@ fn extension(d: &[u8], reported: usize, f: &mut Fields) {
     if let Some(word) = be16(d, start) {
         f.set_text("icmp.ext.res", || format!("0x{:04x}", word & 0x0fff));
     }
-    // The checksum covers the whole structure: without the end of it there is no item.
-    let (Some(sum), true) = (be16(d, start + 2), d.len() == reported) else {
+    // The checksum covers the whole structure: without the end of it there is no item, but a zero
+    // is not verified.
+    let sum = be16(d, start + 2).filter(|&sum| sum == 0 || d.len() >= reported);
+    let Some(sum) = sum else {
+        f.exception(true);
         return;
     };
     f.set_text("icmp.ext.checksum", || format!("0x{sum:04x}"));
@@ -265,168 +268,274 @@ fn extension(d: &[u8], reported: usize, f: &mut Fields) {
         f.set("icmp.ext.checksum_bad", 1);
     }
     // The objects of an unknown version are not read.
-    if !matches!(version, Some(1 | 2)) {
-        return;
+    if matches!(version, Some(1 | 2)) {
+        if let Err(stop) = extension_objects(d, start + 4, reported, f) {
+            f.exception(matches!(stop, Stop::Short));
+        }
     }
-    let mut at = start + 4;
-    while let Some(object) = slice(d, at, 4) {
-        let &[l1, l2, class, ctype] = object else {
-            break;
-        };
-        let length = usize::from(u16::from_be_bytes([l1, l2]));
+}
+
+/// Why tshark stops reading the objects of an extension structure.
+#[derive(Clone, Copy)]
+enum Stop {
+    /// The capture ends inside a field.
+    Short,
+    /// The message does, or a value makes no sense.
+    Malformed,
+}
+
+/// The fields of an object in their order. They may go on behind the end of the object: only the
+/// message ends them.
+struct Reader<'a> {
+    d: &'a [u8],
+    reported: usize,
+    at: usize,
+}
+
+impl<'a> Reader<'a> {
+    fn take(&mut self, n: usize) -> Result<&'a [u8], Stop> {
+        if self.at + n > self.reported {
+            return Err(Stop::Malformed);
+        }
+        let bytes = slice(self.d, self.at, n).ok_or(Stop::Short)?;
+        self.at += n;
+        Ok(bytes)
+    }
+
+    fn number(&mut self, n: usize) -> Result<u32, Stop> {
+        Ok(self.take(n)?.iter().fold(0, |v, &b| v << 8 | u32::from(b)))
+    }
+}
+
+/// The objects of an extension structure from `at` on. Up to 4.2 one is shown when all of it is
+/// captured, later on each of its fields.
+fn extension_objects(d: &[u8], mut at: usize, reported: usize, f: &mut Fields) -> Result<(), Stop> {
+    let whole_objects = f.compat().is_40_or_42();
+    while at + 4 <= reported {
+        if whole_objects {
+            Reader { d, reported, at }.take(4)?;
+            let length = be16(d, at).map_or(0, usize::from);
+            Reader { d, reported, at }.take(length.min(reported - at))?;
+        }
+        let mut object = Reader { d, reported, at };
+        let length = object.number(2)? as usize;
         f.set("icmp.ext.length", length);
+        let class = object.number(1)?;
         f.set("icmp.ext.class", class);
+        let ctype = object.number(1)?;
+        // A length that leaves out the header, or does not fit, is an expert item on 4.6.10.
+        if (length < 4 || at + length > reported) && !f.compat().follows_nested_errors() {
+            f.9.mark(HeaderPresence::MALFORMED);
+        }
         if length < 4 {
-            return;
+            return Ok(());
         }
         f.set("icmp.ext.ctype", ctype);
         // An unknown type of the first two classes shows the type a second time.
         if class < 2 && ctype != 1 {
             f.set("icmp.ext.ctype", ctype);
         }
-        let end = (at + length).min(d.len());
-        let data = d.get(at + 4..end).unwrap_or_default();
-        if class == 1 && ctype == 1 {
-            mpls_stack(data, f);
-        } else if class == 2 {
-            interface_information(ctype, data, f);
-        } else if class == 3 {
-            interface_identification(ctype, data, f);
-        } else if !data.is_empty() {
-            f.set_text("icmp.ext.data", || hex(data));
+        let size = (length - 4).min(reported - object.at);
+        match class {
+            1 if ctype == 1 => mpls_stack(object, size, f)?,
+            2 => interface_information(ctype, object, (at + length).min(reported), f)?,
+            3 => interface_identification(ctype, object, length - 4, f)?,
+            _ if size > 0 => {
+                let data = object.take(size)?;
+                f.set_text("icmp.ext.data", || hex(data));
+            }
+            _ => {}
         }
         at += length;
+        // The capture ends in a part of the object that no field needed: it is not short.
+        if at > d.len() {
+            return Ok(());
+        }
     }
+    Ok(())
 }
 
 /// RFC 4950: label stack entries of four bytes, and a rest shorter than that as data.
-fn mpls_stack(data: &[u8], f: &mut Fields) {
-    for entry in data.chunks_exact(4) {
-        let Ok(entry) = <[u8; 4]>::try_from(entry) else {
-            continue;
-        };
-        let word = u32::from_be_bytes(entry);
-        f.set("icmp.mpls.label", word >> 12);
-        f.set("icmp.mpls.exp", (word >> 9) & 7);
-        f.set("icmp.mpls.s", boolean(f, word & 0x100 != 0));
-        f.set("icmp.mpls.ttl", word & 0xff);
+fn mpls_stack(mut data: Reader<'_>, size: usize, f: &mut Fields) -> Result<(), Stop> {
+    for _ in 0..size / 4 {
+        let word = data.number(3)?;
+        f.set("icmp.mpls.label", word >> 4);
+        f.set("icmp.mpls.exp", (word >> 1) & 7);
+        f.set("icmp.mpls.s", boolean(f, word & 1 != 0));
+        f.set("icmp.mpls.ttl", data.number(1)?);
     }
-    let rest = data.chunks_exact(4).remainder();
-    if !rest.is_empty() {
+    if size % 4 != 0 {
+        let rest = data.take(size % 4)?;
         f.set_text("icmp.mpls.data", || hex(rest));
     }
+    Ok(())
 }
 
-/// A name as `-T fields` prints it: the bytes up to the first NUL (nothing at all if they are not ASCII).
-fn text(bytes: &[u8]) -> Option<String> {
-    let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
-    let bytes = bytes.get(..end).unwrap_or_default();
-    (bytes.is_ascii() && !bytes.is_empty())
-        .then(|| bytes.iter().map(|&b| char::from(b)).collect::<String>())
+/// A name as tshark shows it: up to the first NUL, with a replacement character for each byte that
+/// is not ASCII.
+fn text(bytes: &[u8]) -> String {
+    let name = bytes.iter().take_while(|&&b| b != 0);
+    name.map(|&b| {
+        if b < 0x80 {
+            char::from(b)
+        } else {
+            char::REPLACEMENT_CHARACTER
+        }
+    })
+    .collect()
 }
 
 /// RFC 5837 interface information: the type byte holds the role and four presence flags, the data
-/// the index, address, name and MTU that they announce, in this order.
-fn interface_information(ctype: u8, data: &[u8], f: &mut Fields) {
+/// the index, address, name and MTU that they announce, in this order. `end`: of the object, or of
+/// the message if that is first.
+fn interface_information(
+    ctype: u32,
+    mut data: Reader<'_>,
+    end: usize,
+    f: &mut Fields,
+) -> Result<(), Stop> {
     f.set("icmp.int_info.role", ctype >> 6);
     f.set("icmp.int_info.reserved", (ctype >> 4) & 3);
     f.set("icmp.int_info.ifindex", boolean(f, ctype & 8 != 0));
     f.set("icmp.int_info.ipaddr", boolean(f, ctype & 4 != 0));
     f.set("icmp.int_info.name_present", boolean(f, ctype & 2 != 0));
     f.set("icmp.int_info.mtu_present", boolean(f, ctype & 1 != 0));
-    let mut at = 0;
+    let whole_fields = f.compat().is_40_or_42();
     if ctype & 8 != 0 {
-        let Some(index) = be32(data, at) else { return };
-        f.set("icmp.int_info.index", index);
-        at += 4;
+        f.set("icmp.int_info.index", data.number(4)?);
     }
-    if ctype & 4 != 0 {
-        let size = match be16(data, at) {
-            Some(1) => 4,
-            Some(2) => 16,
-            _ => return,
-        };
-        let Some(address) = slice(data, at + 4, size) else {
-            return;
-        };
-        f.set("icmp.int_info.afi", if size == 4 { 1 } else { 2 });
-        if size == 4 {
-            f.set_text("icmp.int_info.ipv4", || ipv4_addr(address));
-        } else {
-            f.set_text("icmp.int_info.ipv6", || ipv6_addr(address));
+    if ctype & 4 != 0 && data.at + 2 <= end {
+        if whole_fields {
+            let size = if be16(data.d, data.at) == Some(1) {
+                4
+            } else {
+                16
+            };
+            Reader { ..data }.take(4 + size)?;
         }
-        at += 4 + size;
+        let afi = data.number(2)?;
+        f.set("icmp.int_info.afi", afi);
+        match afi {
+            1 => {
+                data.take(2)?; // (reserved)
+                let address = data.take(4)?;
+                f.set_text("icmp.int_info.ipv4", || ipv4_addr(address));
+            }
+            2 => {
+                data.take(2)?;
+                let address = data.take(16)?;
+                f.set_text("icmp.int_info.ipv6", || ipv6_addr(address));
+            }
+            _ => {
+                data.take(2)?;
+                return unknown_family(data, end, f);
+            }
+        }
     }
-    if ctype & 2 != 0 {
-        let Some(length) = byte(data, at) else { return };
-        f.set("icmp.int_info.name_length", length);
-        let length = usize::from(length);
-        // The name is shown once the whole padded field (the length byte excluded) is there.
-        let Some(name) = slice(data, at + 1, length) else {
-            return;
-        };
-        let name = if length == 0 {
-            data.get(at + 1..).unwrap_or_default()
-        } else {
-            name.get(..length - 1).unwrap_or_default()
-        };
-        if let Some(name) = text(name) {
-            f.set("icmp.int_info.name", name);
-        }
-        if length == 0 {
-            return;
-        }
-        at += length;
+    if ctype & 2 != 0 && !interface_name(&mut data, end, f)? {
+        return Ok(());
     }
     if ctype & 1 != 0 {
-        if let Some(mtu) = be32(data, at) {
-            f.set("icmp.int_info.mtu", mtu);
-        }
+        f.set("icmp.int_info.mtu", data.number(4)?);
     }
+    Ok(())
+}
+
+/// What tshark reads of an interface information object behind the header of an address whose family
+/// is not known. Nothing of it is shown.
+fn unknown_family(mut data: Reader<'_>, end: usize, f: &Fields) -> Result<(), Stop> {
+    // One byte too many or too few is read behind the header, two are malformed: up to 4.6.9 when the
+    // object goes on, later when it ended before.
+    let rest = end.abs_diff(data.at);
+    if rest > 1 && f.compat().follows_nested_errors() == (end > data.at) {
+        return Err(Stop::Malformed);
+    }
+    data.take(rest).map(|_| ())
+}
+
+/// The name in an interface information object: a length that counts itself, and the name padded
+/// with zeros. False when the rest of the object is not read.
+fn interface_name(data: &mut Reader<'_>, end: usize, f: &mut Fields) -> Result<bool, Stop> {
+    let start = data.at;
+    let length = data.number(1)? as usize;
+    if start >= end {
+        // (what follows is read from the last byte of the object on)
+        data.at = if start == end { start - 1 } else { start };
+        return Ok(true);
+    }
+    if length == 0 && !f.compat().follows_nested_errors() {
+        // (an expert item, and the end of the object)
+        f.9.mark(HeaderPresence::MALFORMED);
+        return Ok(false);
+    }
+    if f.compat().is_40_or_42() {
+        Reader { at: start, ..*data }.take(length)?;
+    }
+    f.set("icmp.int_info.name_length", length);
+    // Without a length it is all that is left of the message, and is read again as what follows.
+    // A length that leaves no byte of the object behind the name shows no name.
+    let size = match length {
+        0 => data.d.len().saturating_sub(data.at).max(1),
+        _ if start + length < end => length - 1,
+        _ => return Ok(true),
+    };
+    f.set("icmp.int_info.name", text(data.take(size)?));
+    if length == 0 {
+        data.at = start;
+    }
+    Ok(true)
 }
 
 /// RFC 5837 interface identification: a name, an index or an address with its family.
-fn interface_identification(ctype: u8, data: &[u8], f: &mut Fields) {
+fn interface_identification(
+    ctype: u32,
+    mut data: Reader<'_>,
+    size: usize,
+    f: &mut Fields,
+) -> Result<(), Stop> {
+    if data.at >= data.reported {
+        return Ok(());
+    }
     match ctype {
         1 => {
-            if let Some(name) = text(data) {
-                f.set("icmp.int_ident.name", name);
-            }
+            f.set("icmp.int_ident.name", text(data.take(size)?));
         }
-        2 => {
-            if let Some(index) = be32(data, 0) {
-                f.set("icmp.int_ident.index", index);
-            }
-        }
+        2 => f.set("icmp.int_ident.index", data.number(4)?),
         3 => {
-            let (Some(afi), Some(length), Some(reserved)) =
-                (be16(data, 0), byte(data, 2), byte(data, 3))
-            else {
-                return;
-            };
+            let afi = data.number(2)?;
             f.set("icmp.int_ident.afi", afi);
+            let length = data.number(1)? as usize;
             f.set("icmp.int_ident.addr_length", length);
-            f.set_text("icmp.int_ident.reserved", || hex(&[reserved]));
+            let reserved = data.take(1)?;
+            f.set_text("icmp.int_ident.reserved", || hex(reserved));
+            // As many addresses as the length holds, and the message.
+            let rest = data.reported - data.at;
             match afi {
                 1 => {
-                    if let Some(a) = slice(data, 4, 4) {
-                        f.set_text("icmp.int_ident.ipv4", || ipv4_addr(a));
+                    for _ in 0..length.min(rest) / 4 {
+                        let address = data.take(4)?;
+                        f.set_text("icmp.int_ident.ipv4", || ipv4_addr(address));
                     }
                 }
                 2 => {
-                    if let Some(a) = slice(data, 4, 16) {
-                        f.set_text("icmp.int_ident.ipv6", || ipv6_addr(a));
+                    for _ in 0..length.min(rest) / 16 {
+                        let address = data.take(16)?;
+                        f.set_text("icmp.int_ident.ipv6", || ipv6_addr(address));
                     }
                 }
                 _ => {
-                    if let Some(a) = slice(data, 4, usize::from(length)) {
-                        f.set_text("icmp.int_ident.address", || hex(a));
-                    }
+                    // (all the rest of the message)
+                    let address = data.take(rest)?;
+                    f.set_text("icmp.int_ident.address", || match address {
+                        [] => "<MISSING>".to_string(),
+                        _ => hex(address),
+                    });
                 }
             }
         }
         _ => {}
     }
+    Ok(())
 }
 
 /// `ICMPv6` (RFC 4443): the checksum, which covers a pseudo-header of the addresses, and the
@@ -1081,7 +1190,12 @@ mod tests {
     fn extension_object_booleans_print_as_one_and_zero_on_4_0() {
         let flags = |compat| {
             let mut f = Fields::scratch(compat);
-            interface_information(0b0100_1010, &[0; 16], &mut f);
+            let data = Reader {
+                d: &[0; 16],
+                reported: 16,
+                at: 0,
+            };
+            assert!(interface_information(0b0100_1010, data, 16, &mut f).is_ok());
             f.get_all("icmp.int_info.ifindex")
                 .chain(f.get_all("icmp.int_info.ipaddr"))
                 .map(ToString::to_string)

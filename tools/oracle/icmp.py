@@ -317,19 +317,34 @@ def check_lengths(v6):
     print(f"{label}: {count} frames, {found} malformed like tshark's, {equal} equal list lines")
 
 
+def check_extensions():
+    """Errors with an extension structure, whole and with the capture cut at every byte of the
+    structure (#1387)."""
+    frames = []
+    for frame, start in gen_icmp.extension_errors():
+        frames += [(frame, size) for size in range(start - 1, len(frame) + 1)]
+    fields = [n for n in V4 if n.startswith(("icmp.ext", "icmp.mpls", "icmp.int_"))]
+    check_marks("ICMP extensions", frames, fields)
+
+
 def check_short_lengths():
     """A length of the original datagram that ends inside the quoted packet (#1274): how much of
     the packet is shown, the marks and the protocol hierarchy."""
+    check_marks("ICMP short lengths", [(f, len(f)) for f in gen_icmp.short_lengths()], QUOTED)
+
+
+def check_marks(label, frames, names):
+    """Compare fields, marks and the protocol hierarchy of `frames`, each with how many bytes of
+    it are captured."""
     env = tshark_table.our_env()
-    frames = list(gen_icmp.short_lengths())
     data = bytearray(struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
-    for frame in frames:
-        data += struct.pack("<IIII", 1700000000, 0, len(frame), len(frame)) + frame
+    for frame, size in frames:
+        data += struct.pack("<IIII", 1700000000, 0, size, len(frame)) + frame[:size]
 
     def run(cmd, args):
         return subprocess.check_output([*cmd, "-nr-", *args], input=bytes(data), env=env)
 
-    fields = ["-Eaggregator=|", "-Eoccurrence=a", *(f"-e{n}" for n in known(QUOTED))]
+    fields = ["-Eaggregator=|", "-Eoccurrence=a", *(f"-e{n}" for n in known(names))]
     marks = [["-Y", m, "-Tfields", "-eframe.number"] for m in ("_ws.malformed", "_ws.short")]
     for args in (["-Tfields", *fields], *marks, ["-q", "-z", "io,phs"]):
         ref = run(["tshark"], args)
@@ -337,8 +352,8 @@ def check_short_lengths():
             if (got := run(cmd, args)) != ref:
                 pairs = enumerate(zip(ref.split(b"\n"), got.split(b"\n"), strict=False), 1)
                 first = next((f"{n}: {a!r} {b!r}" for n, (a, b) in pairs if a != b), "length")
-                sys.exit(f"ICMP short lengths: {cmd} differs from tshark for {args}, line {first}")
-    print(f"ICMP short lengths: {len(frames)} frames with the fields and marks of tshark")
+                sys.exit(f"{label}: {cmd} differs from tshark for {args}, line {first}")
+    print(f"{label}: {len(frames)} frames with the fields and marks of tshark")
 
 
 def first_fragment(frame, v6, number):
@@ -404,6 +419,7 @@ def other_version(frames, v6):
 if __name__ == "__main__":
     check_short_quotes()
     check_short_lengths()
+    check_extensions()
     for v6 in (False, True):
         check_lengths(v6)
         check_first_fragments(v6)

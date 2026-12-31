@@ -4314,22 +4314,39 @@ fn icmp(d: &[u8], reported: Option<usize>, context: (bool, bool, bool), f: &mut 
             quoted_packet(inner, rem, v6, f);
         }
     }
+    if !quoted && !v6 {
+        icmp_extension(d, reported.unwrap_or(d.len()), f);
+    }
     if past_end {
         // (quoted DNS over TCP leaves an exception for each of its messages)
         while matches!(f.11.last(), Some(&("_ws.malformed" | "_ws.unreassembled"))) {
             f.11.pop();
         }
-        // This one is behind a quoted fragment, no part of it.
-        if let Some((_, end)) = &mut f.5.quoted_fragment {
-            end.1 = end.1.min(f.11.len());
-        }
+        behind_quote(f.11.len(), f);
         f.exception(false);
-        f.5.past_end = true;
     } else if v6 && !quoted && matches!(kind, Some(1 | 3)) && d.get(4).is_some_and(|&n| n > 127) {
         // tshark takes such a length for a negative one and goes on in the wrong place: the line of
         // the packet list then names no message.
         f.note_line("(odd)", String::new);
     }
+}
+
+/// The extension structure of an ICMP error, which comes behind the quoted packet.
+fn icmp_extension(d: &[u8], reported: usize, f: &mut Fields) {
+    let quote_ends = f.11.len();
+    icmp::extension(d, reported, f);
+    if f.11.len() > quote_ends {
+        behind_quote(quote_ends, f);
+    }
+}
+
+/// Notes that the exception of an ICMP error is behind its quote, which ends at `end` in the chain:
+/// it is no part of a quoted fragment, and stays in the hierarchy when the quote goes.
+fn behind_quote(end: usize, f: &mut Fields) {
+    if let Some((_, fragment)) = &mut f.5.quoted_fragment {
+        fragment.1 = fragment.1.min(end);
+    }
+    f.5.past_end = true;
 }
 
 /// Whether an ICMP error quoted in an ICMP error has the expert item "ICMP error message nested
