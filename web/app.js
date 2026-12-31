@@ -773,11 +773,13 @@ let commandFields = null;
 let customLayout = false;
 function packetCommand() {
   if (!worker || !commandFields) return { ok: false, reason: "A complete capture without analysis warnings is required." };
+  const cli = $("command-cli");
   return buildPacketCommand({
     scope: stats.active(), complete: $("scanbar").hidden && !filterTexts.has(filterSeq),
     layout: customLayout ? "custom" : "default", columns: columns.slice(0, visible),
     availableFields: commandFields, appliedFilter, time: timeMode,
-    output: $("command-output").value, shell: "posix", cli: "oxishark",
+    output: $("command-output").value, shell: "posix", cli: cli.value,
+    referenceVersion: cli.selectedOptions[0]?.dataset.referenceVersion,
   });
 }
 
@@ -792,6 +794,7 @@ function refreshCommand() {
 }
 $("packet-cli").addEventListener("toggle", refreshCommand);
 $("command-output").addEventListener("change", refreshCommand);
+$("command-cli").addEventListener("change", refreshCommand);
 new MutationObserver(refreshCommand).observe($("tab-packets"), { attributes: true, attributeFilter: ["aria-selected"] });
 $("copy-command").addEventListener("click", async () => {
   const preview = $("packet-command");

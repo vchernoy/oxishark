@@ -248,7 +248,13 @@
     <span id="export-progress" role="status"></span>
     </fieldset>
     <details id="packet-cli">
-      <summary>Packet command · oxishark (POSIX shell)</summary>
+      <summary>Packet command (POSIX shell)</summary>
+      <label>CLI tool
+        <select id="command-cli">
+          <option value="oxishark">OxiShark</option>
+          <option value="tshark" data-reference-version="4.6.4">TShark 4.6.4 (verified subset)</option>
+        </select>
+      </label>
       <label>Command output
         <select id="command-output">
           <option value="tsv">TSV</option>

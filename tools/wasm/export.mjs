@@ -1,4 +1,4 @@
-import { buildPacketCommand } from "../../web/packet-command.mjs";
+import { buildPacketCommand, TSHARK_REFERENCE_VERSION } from "../../web/packet-command.mjs";
 import { fileURLToPath } from "node:url";
 import { csvLine } from "../../web/csv.mjs";
 import { clickDownload } from "./download.mjs";
@@ -129,6 +129,7 @@ async function checkPacketCommands(page) {
       appliedFilter: filter, time: "raw", shell: "posix", cli: "oxishark",
     };
     assert.equal(await page.inputValue("#command-output"), "tsv");
+    assert.equal(await page.inputValue("#command-cli"), "oxishark");
     const expected = buildPacketCommand({ ...snapshot, output: "tsv" });
     assert.ok(expected.ok);
     assert.equal(await page.inputValue("#packet-command"), expected.command);
@@ -147,6 +148,27 @@ async function checkPacketCommands(page) {
     assert.deepEqual(await page.evaluate(() => window.copies), [expected.command, csv.command]);
     assert.equal(page.url(), url);
 
+    // Choosing the reference is explicit and cannot silently change formats,
+    // field order, the last valid filter, or the regular browser download.
+    const ref = buildPacketCommand({ ...snapshot, output: "tsv", cli: "tshark", referenceVersion: TSHARK_REFERENCE_VERSION });
+    assert.ok(ref.ok);
+    assert.match(await page.textContent('#command-cli option[value="tshark"]'), new RegExp(TSHARK_REFERENCE_VERSION.replaceAll(".", "\\.")));
+    await page.selectOption("#command-cli", "tshark");
+    assert.equal(await page.inputValue("#command-output"), "csv");
+    assert.equal(await page.inputValue("#export-format"), format);
+    assert.match(await page.textContent("#command-note"), /only supports raw TSV/);
+    assert.ok(await page.isHidden("#packet-command"));
+    assert.ok(await page.isDisabled("#copy-command"));
+    assert.equal(await page.inputValue("#packet-command"), "");
+    assert.equal(await page.textContent("#command-status"), "");
+    await page.selectOption("#command-output", "tsv");
+    assert.equal(await page.inputValue("#packet-command"), ref.command);
+    assert.match(await page.textContent("#command-note"), /Only the exact query shapes on the committed DNS and split HTTP fixtures were verified/);
+    assert.deepEqual(await page.evaluate(() => window.copies), [expected.command, csv.command]);
+    await page.click("#copy-command");
+    assert.deepEqual(await page.evaluate(() => window.copies), [expected.command, csv.command, ref.command]);
+    assert.equal(page.url(), url);
+
     const rows = JSON.parse(await download(page, "json"));
     assert.equal(rows.length, count);
     const args = expected.argv.slice(1);
@@ -162,11 +184,31 @@ async function checkPacketCommands(page) {
     const lines = rows.map(row => columns.map(name => '"' + row[name].replaceAll('"', '""') + '"').join(","));
     assert.equal(quoted, [columns.join(","), ...lines].join("\n") + "\n");
 
+    // A valid but different applied query must not get a reference command.
+    await page.fill("#filter", "frame.number == 1");
+    await page.waitForFunction(() => document.getElementById("export-filter").textContent === "frame.number == 1" &&
+      document.getElementById("scanbar").hidden);
+    if (!(await page.$eval("#downloads", e => e.open))) await page.click("#downloads > summary");
+    if (!(await page.$eval("#packet-cli", e => e.open))) await page.click("#packet-cli > summary");
+    await page.waitForSelector("#command-note:text('outside the verified TShark reference subset')");
+    assert.equal(await page.inputValue("#packet-command"), "");
+    assert.ok(await page.isDisabled("#copy-command"));
+    await page.selectOption("#command-cli", "oxishark");
+    assert.equal(await page.inputValue("#packet-command"), buildPacketCommand({ ...snapshot, appliedFilter: "frame.number == 1", output: "tsv" }).command);
+    assert.ok(!(await page.isDisabled("#copy-command")));
+    await page.selectOption("#command-cli", "tshark");
+    assert.ok(await page.isDisabled("#copy-command"));
+    assert.deepEqual(await page.evaluate(() => window.copies), [expected.command, csv.command, ref.command]);
+
+    await page.click("#dismiss-export");
     await page.click("#tab-connections");
     await page.click("#downloads > summary");
     await page.waitForSelector("#command-note:text('Only the packet view')");
     assert.ok(await page.isDisabled("#copy-command"));
     assert.equal(await page.inputValue("#packet-command"), "");
+    await page.selectOption("#command-output", "csv");
+    assert.ok(await page.isDisabled("#copy-command"));
+    await page.selectOption("#command-cli", "oxishark");
     await page.selectOption("#command-output", "tsv");
     assert.ok(await page.isDisabled("#copy-command"));
     assert.equal(await page.inputValue("#packet-command"), "");

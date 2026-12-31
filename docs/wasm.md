@@ -702,6 +702,11 @@ with a short list. Choosing a different time format in Summary opens All fields.
   `-E separator=,` and `-E quote=d`. Use the default `OXISHARK_COMPAT=4.6` for doubled quotes.
   The CLI escapes backslashes and control characters and writes LF line endings. The separate
   **Download table** choice still produces browser CSV or JSON.
+  **CLI tool** defaults to OxiShark. Selecting **TShark 4.6.4 (verified subset)** offers only
+  raw TSV for the exact filter and ordered field lists verified on the committed DNS and split
+  HTTP examples, with name resolution disabled. Check your local version with `tshark --version`.
+  Other captures, settings and versions may differ; unverified combinations leave the preview
+  empty and copying disabled. Switching tools does not change the applied filter or download format.
 - **Storage: local only.** The preset, current columns and last custom list use `oxishark.preset`, `oxishark.columns` and
   `oxishark.custom` in localStorage. Reset clears the list. Clearing site data also resets the preset. See [privacy](privacy.md).
 - **Phone layout:** the controls are at least 44 x 44 px and nothing overflows (`tools/wasm/mobile.mjs`).
