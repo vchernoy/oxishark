@@ -1,7 +1,7 @@
 // Portable display profiles (#882). Run from check.mjs against the current Wasm build.
 import assert from "node:assert/strict";
 import { MAX_COLUMNS, TIME_FORMATS } from "../../web/columns.mjs";
-import { encodeProfile, makeWatchCustomChecker, MAX_FILTER_PROFILE_BYTES, MAX_PROFILE_BYTES, stageProfile, stageProfileForApply } from "../../web/profile.mjs";
+import { encodeColoringProfile, stageColoringProfile, encodeProfile, makeWatchCustomChecker, MAX_FILTER_PROFILE_BYTES, MAX_PROFILE_BYTES, stageProfile, stageProfileForApply } from "../../web/profile.mjs";
 import { MAX_FILTER, MAX_NAME, MAX_RULES, PALETTE, toWorker } from "../../web/rules.mjs";
 
 // Synthetic metadata: the codec checks exact agreement, not the current release number.
@@ -668,4 +668,52 @@ function checkEffectiveWatchCodec(context, baseText) {
     err => /Invalid or incomplete/.test(err.message) && !err.message.includes("PRIVATE_RETAINED_SENTINEL"));
   assert.deepEqual(target, oldTarget);
   assert.deepEqual(stageProfileForApply(customText, checked, { watchRuleSwitches: defaults }).sections, customOnly);
+}
+
+// Exercise the async UI adapter with the real rule parser. Invalid disabled
+// rules and incomplete parser answers are not accepted as an empty success.
+export async function checkColoringProfile(Session, checkFilters, bytes) {
+  const active = Session.streaming();
+  try {
+    active.push(bytes);
+    active.finish();
+    const ids = Uint32Array.from({ length: active.frames() }, (_, i) => i);
+    const before = Array.from(active.rule_colors(ids));
+    const check = async rules => {
+      return JSON.parse(checkFilters(toWorker(rules).text));
+    };
+    const rules = [
+      { name: "<private>&", filter: "frame.number == 4", color: 1, on: true },
+      { name: "Disabled", filter: "frame.number == 8", color: 2, on: false },
+      { name: "Fallback", filter: "dns", color: 3, on: true },
+    ];
+    const encoded = await encodeColoringProfile(rules, engine, check);
+    assert.deepEqual(JSON.parse(encoded.text).sections, { coloringRules: rules });
+    const staged = await stageColoringProfile(encoded.text, engine, check);
+    assert.deepEqual(staged, rules);
+    assert.deepEqual(Array.from(active.rule_colors(ids)), before);
+    const { text, enabled } = toWorker(staged);
+    assert.ok(JSON.parse(active.set_rules(text, enabled)).every(r => r.ok));
+    assert.equal(active.rule_colors(ids)[3], 0);
+    assert.equal(active.rule_colors(ids)[7], 2);
+    const extra = JSON.parse(encoded.text);
+    extra.sections.appearance = appearance;
+    const bad = [
+      encoded.text.replace("frame.number == 8", "unknown.field"),
+      encoded.text.replace(engine.revision, "b".repeat(40)),
+      JSON.stringify(extra), "{", " ".repeat(MAX_FILTER_PROFILE_BYTES + 1),
+      encoded.text.replace('"on": false', '"on":false,"on":true'),
+    ];
+    for (const input of bad) await assert.rejects(stageColoringProfile(input, engine, check));
+    for (const test of [async () => null, async () => [], async () => [{ ok: true }],
+      async () => rules.map((_, i) => ({ ok: i !== 1 }))]) {
+      await assert.rejects(stageColoringProfile(encoded.text, engine, test));
+    }
+    const cleared = await encodeColoringProfile([], engine, () => assert.fail("empty list needs no parser"));
+    assert.deepEqual(await stageColoringProfile(cleared.text, engine), []);
+    assert.equal(active.rule_colors(ids)[3], 0, "rejected imports must not mutate the active session");
+    console.log("Coloring profiles: actual async Wasm validation, ordered rule colors and 10 rejection controls");
+  } finally {
+    active.free();
+  }
 }

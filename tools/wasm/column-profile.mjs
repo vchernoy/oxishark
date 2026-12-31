@@ -126,6 +126,73 @@ export async function checkColumnProfile(browser, root) {
     await dest.click("#columns-reset");
     await dest.waitForFunction(() => document.getElementById("preset").value === "all");
     assert.ok(await dest.isHidden("#profile-apply"), "layout change must clear a staged replacement");
+    // Coloring-only transfer: real served -> standalone, both offline.
+    // Markup-like rule names must render as text, never as HTML.
+    for (const page of [source, dest]) {
+      await page.evaluate(() => { document.getElementById("rules").open = true; });
+      await page.waitForSelector("#rules-profile-export");
+    }
+    await source.fill("#filter", "dns");
+    await source.click("#highlight");
+    await source.waitForSelector("#rules-list .rule");
+    await source.fill("#rules-list .rule .name", "<private>&");
+    await source.press("#rules-list .rule .name", "Tab");
+    await source.waitForFunction(() => JSON.parse(localStorage.getItem("oxishark.rules")).rules[0].name === "<private>&");
+    await source.fill("#filter", "frame.number == 4");
+    await source.click("#highlight");
+    await source.waitForFunction(() => document.querySelectorAll("#rules-list .rule").length === 2);
+    await source.uncheck("#rules-list .rule:nth-child(2) .on");
+    await source.waitForFunction(() => JSON.parse(localStorage.getItem("oxishark.rules")).rules[1].on === false);
+    await source.click("#rules-profile-export");
+    await source.waitForSelector("#rules-profile-download:not([hidden])");
+    assert.match(await source.textContent("#rules-profile-preview"), /<private>&/);
+    assert.equal(await source.locator("#rules-profile-preview private").count(), 0);
+    const [ruleDownload] = await Promise.all([source.waitForEvent("download"), source.click("#rules-profile-download")]);
+    const ruleText = readFileSync(await ruleDownload.path(), "utf8");
+    const ruleDoc = JSON.parse(ruleText);
+    assert.deepEqual(Object.keys(ruleDoc.sections), ["coloringRules"]);
+    assert.deepEqual(ruleDoc.sections.coloringRules.map(r => [r.filter, r.on]), [["frame.number == 4", true], ["dns", false]]);
+    assert.doesNotMatch(ruleText, /PRIVATE_MARKER|nxdomain\.pcap|www\.example\.com/);
+    const rulePreview = async data => {
+      const [chooser] = await Promise.all([dest.waitForEvent("filechooser"), dest.click("#rules-profile-import")]);
+      await chooser.setFiles({ name: "rules.json", mimeType: "application/json", buffer: Buffer.from(data) });
+      await dest.waitForFunction(() => {
+        const note = document.getElementById("rules-profile-note").textContent;
+        return note && !note.startsWith("Checking");
+      });
+    };
+    await dest.fill("#filter", "frame.number == 2");
+    await dest.click("#highlight");
+    await dest.waitForSelector("#rules-list .rule");
+    const shownRules = page => page.$$eval("#rules-list .rule", rows => rows.map(row => ({
+      name: row.querySelector(".name").value, filter: row.querySelector(".expr").value,
+      color: Number(row.querySelector(".color").value), on: row.querySelector(".on").checked,
+    })));
+    const savedRules = await shownRules(dest);
+    await rulePreview(ruleText);
+    assert.ok(await dest.isVisible("#rules-profile-apply"));
+    await dest.click("#rules-profile-cancel");
+    assert.deepEqual(await shownRules(dest), savedRules);
+    for (const bad of [ruleText.replace('"dns"', '"unknown.field"'), ruleText.replace(revision, "b".repeat(40)),
+      text, "{", Buffer.from([0xff]), " ".repeat(262145)]) {
+      await rulePreview(bad);
+      assert.ok(await dest.isHidden("#rules-profile-apply"));
+      assert.deepEqual(await shownRules(dest), savedRules);
+    }
+    await rulePreview(ruleText);
+    // Editing the current rule invalidates the detached preview.
+    await dest.uncheck("#rules-list .rule .on");
+    await dest.waitForSelector("#rules-profile-export");
+    assert.ok(await dest.isHidden("#rules-profile-apply"));
+    await rulePreview(ruleText);
+    await dest.click("#rules-profile-apply");
+    await dest.waitForFunction(() => document.querySelectorAll("#rules-list .rule").length === 2);
+    assert.deepEqual(await shownRules(dest), ruleDoc.sections.coloringRules);
+    assert.equal(await dest.inputValue("#filter"), "frame.number == 2", "coloring import must not change the display filter");
+    await dest.fill("#filter", "");
+    await dest.waitForFunction(() => [...document.querySelectorAll("#rows .r")].some(r =>
+      r.children[0]?.textContent === "4" && [...r.classList].some(c => /^u[0-9]$/.test(c))));
+    assert.equal(await dest.locator("#legend .chip.rule").count(), 1);
     assert.deepEqual(errors, []);
     assert.deepEqual(requests, []);
   } finally {
