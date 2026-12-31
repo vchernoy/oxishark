@@ -504,15 +504,16 @@ repeats, tiny segments) agrees on 100% of the cells on 4.2.2, 4.4.7 and 4.6.4; `
 `tcp.reassembled.length` (the bytes of the message), `tcp.segment.count`, `tcp.segment` (the frame numbers, one value
 each) and `tcp.segments` (present). The earlier frames of the message carry no `http.*` field at all.
 `tcp.reassembled_in` (shown on the earlier frames, naming the completing one) comes only with `-2`: tshark without it
-shows nothing, and so does oxishark. With `-2` and no `-R` (#89), the first pass runs the conversation table over every
+shows nothing on them, and so does oxishark. (A segment that comes when the message is finished shows it in one pass, too:
+see "A late segment" below.) With `-2` and no `-R` (#89), the first pass runs the conversation table over every
 frame and remembers, for each segment listed in `tcp.segment` of the frame that ends a message, that frame (a `u32` pair,
 at most 4,000,000, shared with `ip.reassembled_in`; beyond that the run stops with the "exceeds memory budget" error). The
 second pass adds the field to the earlier segments, where `-Y` sees it too. With `-R` oxishark refuses the field (tshark
 numbers the frames differently there). Observed with tshark 4.0.17, 4.2.2, 4.2.6, 4.4.19, 4.6.4 and 4.6.10 on the corpus and
 on generated TLS conversations (`tools/oracle/tcp_reassembled_in.py`): the same rows on every capture in order and on all but
 about 1 frame in 3,000 of damaged ones. What differs: tshark names the last segment of a message that the capture ends before
-it is whole (`tcp_back_fast.pcap`, `tcp_back_fast_fwd.pcap`, a TLS record header cut in two segments at the end; with `-c N` the same happens at the cut: `-2 -c 5` on `http_reassembly.pcap` shows frame 4 as `4 5`, the last frame read, 4.2.2, while oxishark shows nothing). `tcp_retransmission.pcap` is no unfinished message but a retransmission: tshark names a frame on the retransmitted copy (`19 17`) and the oracle skips it, as it skips `dns_tcp_retrans.pcap` and `edge_seed100.pcap` on 4.0.x, a frame that belongs to two messages
-shows both frames in tshark (`120,119`) and one here, and the messages with lost, late or repeated segments differ as
+it is whole (`tcp_back_fast.pcap`, `tcp_back_fast_fwd.pcap`, a TLS record header cut in two segments at the end; with `-c N` the same happens at the cut: `-2 -c 5` on `http_reassembly.pcap` shows frame 4 as `4 5`, the last frame read, 4.2.2, while oxishark shows nothing). The oracle skips `dns_tcp_retrans.pcap` and `edge_seed100.pcap` on 4.0.x, a frame that belongs to two messages in the making
+shows both frames in tshark (`120,119`) and one here, a segment whose bytes conflict with those of its message shows the frame in tshark although `tcp.segment` does not list it, and the messages with lost, late or repeated segments differ as
 `tcp.segment` does. On 4.0.17 tshark shows no segments for some damaged TLS messages that the other releases do. A message in
 one segment is not reassembly: no field.
 
@@ -699,6 +700,14 @@ observed, not necessarily its intent.
   message (see "Lost, late and repeated segments"). With reassembly off the
   same frame shows them on 4.2.2 and 4.4.19; **[4.6]** (4.6.4 and 4.6.10) shows none there either. Seen for responses and requests, in one segment or several, and in the middle of a message in the
   making.
+- **A late segment** (4.2.2, 4.4.19 and 4.6.10; 4.0.17 shows nothing): a segment that starts inside a message that several
+  segments made up and that is finished shows `tcp.reassembled_in`, the frame that completed the message, whether the
+  analysis flags the segment or not and also without `-2`. One that starts with the first byte of the message shows it only
+  when it goes past the end of the message. With `-2` a retransmission that goes past the end shows it only when a
+  message that waits for more starts there; a segment that is also part of the next message shows both frames. The same for
+  HTTP, DNS and TLS. oxishark knows the last finished message of each direction only: a segment that starts in an earlier
+  one shows nothing. (`tools/oracle/tcp_reassembled_in.py`: every row of 103 captures in one pass; about 1 frame in 1,000
+  of the damaged TLS conversations differs.)
 - **A segment that overlaps the end of a finished message by one byte** (issue #202; identical on 4.2.2, 4.4.19 and 4.6.10; probe
   captures: a message of two or three segments, then a segment whose first byte is the last byte of the message). A message
   that was put together from several segments (cut headers, a body with `Content-Length`, a first line completed by the next
@@ -727,7 +736,7 @@ the offsets and the list of frame numbers (at most 65,536 listed, the count keep
 conversations are limited by `Limits::max_reasm_bytes` (64 MiB, `OXISHARK_MAX_REASM_BYTES`, 0 = no bound): past it the
 conversations seen longest ago are dropped. Numbers in `docs/benchmarks.md`.
 
-**Known differences**: `tcp.reassembled_in` with `-R` and for the cases listed above (#89); the rules for lost, late and repeated segments were not checked on 4.6.10, which is
+**Known differences**: `tcp.reassembled_in` with `-R`, for segments of messages before the last finished one and for the cases listed above (#89); the rules for lost, late and repeated segments were not checked on 4.6.10, which is
 taken to be like 4.6.4; `Transfer-Encoding: gzip, chunked` together with a `Content-Length` that ends inside a chunk (tshark: malformed,
 no `tcp.reassembled.*`). 
 A second chunked message that starts in the segment that ends a chunked one, when that one had taken more than one segment and at least

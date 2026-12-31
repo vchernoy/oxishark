@@ -1,6 +1,7 @@
-"""tcp.reassembled_in on the earlier segments of a message with -2 (#89).
+"""tcp.reassembled_in: the segments of a message with -2 (#89), the late ones in one pass too.
 
-Two passes over a file: the frame that ends a message is known only after the first pass. Compared
+The frame that ends a message is known on the earlier segments only after a first pass over the
+file, on a segment that comes when the message is finished also without one. Compared
 with tshark frame by frame on generated TLS conversations (in order, damaged) and on every
 capture of the corpus that is a plain file, through `-T fields -e tcp.reassembled_in`. Also
 check filter-only selection on a known HTTP capture in fields, JSON and EK.
@@ -24,18 +25,23 @@ ROOT = Path(__file__).resolve().parents[2]
 CLI = os.getenv("OXISHARK", ROOT / "target/release/oxishark")
 TSHARK = os.getenv("TSHARK", "tshark")
 FIELDS = ["frame.number", "tcp.reassembled_in"]
+TWO = ["-2"]
+PASSES = (TWO, [])
 MODES = (
     # What differs: a message that ends the capture unfinished (tshark names its last segment)
     # and the segments of a message that arrive out of order or twice (as in tls_segments.py).
-    ("in order", [], 99.9),
-    ("in order", tls_segments.NO_REASSEMBLY, 100.0),
-    ("clean", [], 98.0),
-    ("garbage", [], 98.0),
+    ("in order", TWO, 99.9),
+    ("in order", [*TWO, *tls_segments.NO_REASSEMBLY], 100.0),
+    ("clean", TWO, 98.5),
+    ("garbage", TWO, 98.5),
+    ("in order", [], 100.0),
+    ("clean", [], 99.0),
+    ("garbage", [], 99.0),
 )
 
 
 def run(tool, path, options, env, filters=()):
-    command = [tool, "-n", "-2", "-r", str(path), *options, *filters, "-T", "fields"]
+    command = [tool, "-n", "-r", str(path), *options, *filters, "-T", "fields"]
     for name in FIELDS:
         command += ["-e", name]
     result = subprocess.run(command, capture_output=True, env=env, check=False)
@@ -131,6 +137,56 @@ def filter_only_projections(folder, env):
     )
 
 
+def corpus_agrees(folder, env, options, old):
+    """Plain files of the corpus: the same rows."""
+    two = "-2" in options
+    folders = ["synthetic", "loopback", "tls_reasm"]
+    if not two:
+        # (in two passes tshark names a frame on a segment whose bytes conflict, too)
+        folders += ["overlap", "http_header", "reasm_edge"]
+    corpus = sorted(p for sub in folders for p in (ROOT / "corpus" / sub).glob("*.pcap"))
+    known = set()
+    if two:
+        known = {"tcp_back_fast.pcap", "tcp_back_fast_fwd.pcap"}
+        known |= {"dns_tcp_retrans.pcap", "edge_seed100.pcap"} if old else set()
+    passes = "two passes" if two else "one pass"
+    same = 0
+    for path in corpus:
+        if path.name in known:
+            print(f"tcp.reassembled_in: skipped {path.name} (known difference, see the docs)")
+            same += 1
+            continue
+        # Ubuntu's AppArmor profile for tshark denies files outside a few locations (see
+        # tshark_table.run, which pipes them); `-2` cannot read a pipe, so, as ip_defrag.py
+        # does, both programs read a copy in a temporary directory.
+        copy = Path(folder) / path.name
+        shutil.copyfile(path, copy)
+        (tcode, want, terror), (code, got, error) = (
+            run(TSHARK, copy, options, None),
+            run(CLI, copy, options, env),
+        )
+        if tcode != 0:
+            print(
+                f"tcp.reassembled_in: tshark failed on {path.name} (exit {tcode}): "
+                f"{terror.strip()[-300:]}"
+            )
+        elif code != 0:
+            print(
+                f"tcp.reassembled_in: oxishark failed on {path.name} (exit {code}): "
+                f"{error.strip()[-300:]}"
+            )
+        elif want == got:
+            same += 1
+        else:
+            rows = [k for k, (a, b) in enumerate(zip(want, got, strict=False)) if a != b][:3]
+            print(f"tcp.reassembled_in differs on {path.name}, {passes}: {error.strip()}")
+            print(f"  tshark: {len(want)} rows, {[want[k] for k in rows]}")
+            print(f"  ours:   {len(got)} rows, {[got[k] for k in rows]}")
+    agree = same - sum(p.name in known for p in corpus)
+    print(f"tcp.reassembled_in: {agree} corpus captures agree, {passes}")
+    return same == len(corpus)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     ap.add_argument("--show", type=int, default=0)
@@ -160,7 +216,8 @@ def main():
             share = 100 * (1 - len(differ) / len(want))
             ok = share >= (96.0 if old and least < 99 else least)
             failed |= not ok
-            name = f"{mode}{', no reassembly' if options else ''}"
+            name = f"{mode}, {'two passes' if '-2' in options else 'one pass'}"
+            name += ", no reassembly" if len(options) > 1 else ""
             print(
                 f"tcp.reassembled_in, {name}: {len(differ)} of {len(want)} frames differ"
                 f"{'' if ok else f' (at least {least}% must agree)'}"
@@ -171,52 +228,8 @@ def main():
                     if own == number and want[k] != got[k]:
                         print("    tshark:", want[k].replace("\t", " | "))
                         print("    ours:  ", got[k].replace("\t", " | "))
-        # Plain files of the corpus: the same rows.
-        corpus = sorted(
-            p
-            for sub in ("synthetic", "loopback", "tls_reasm")
-            for p in (ROOT / "corpus" / sub).glob("*.pcap")
-        )
-        known = {"dns_tcp_retrans.pcap", "edge_seed100.pcap"} if old else set()
-        known |= {
-            "tcp_back_fast.pcap",
-            "tcp_back_fast_fwd.pcap",
-            "tcp_retransmission.pcap",
-        }
-        same = 0
-        for path in corpus:
-            if path.name in known:
-                print(f"tcp.reassembled_in: skipped {path.name} (known difference, see the docs)")
-                continue
-            # Ubuntu's AppArmor profile for tshark denies files outside a few locations (see
-            # tshark_table.run, which pipes them); `-2` cannot read a pipe, so, as ip_defrag.py
-            # does, both programs read a copy in a temporary directory.
-            copy = Path(folder) / path.name
-            shutil.copyfile(path, copy)
-            (tcode, want, terror), (code, got, error) = (
-                run(TSHARK, copy, [], None),
-                run(CLI, copy, [], env),
-            )
-            if tcode != 0:
-                failed = True
-                print(
-                    f"tcp.reassembled_in: tshark failed on {path.name} (exit {tcode}): "
-                    f"{terror.strip()[-300:]}"
-                )
-            elif code != 0:
-                failed = True
-                print(
-                    f"tcp.reassembled_in: oxishark failed on {path.name} (exit {code}): "
-                    f"{error.strip()[-300:]}"
-                )
-            elif want == got:
-                same += 1
-            else:
-                failed = True
-                print(f"tcp.reassembled_in differs on {path.name} (exit {code}): {error.strip()}")
-                print(f"  tshark (exit {tcode}): {want[:3]} {terror.strip()[-300:]}")
-                print(f"  ours:   {got[:3]}")
-        print(f"tcp.reassembled_in: {same} corpus captures agree")
+        for options in PASSES:
+            failed |= not corpus_agrees(folder, env, options, old)
         filter_only_projections(folder, env)
     if failed:
         raise SystemExit("tcp.reassembled_in differs")

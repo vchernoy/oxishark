@@ -77,7 +77,7 @@ The GET request is cut into frames 4, 5 and 7. As in tshark, its HTTP fields app
 one that completes it. In the browser, the same capture is the sample **Split HTTP messages**.
 
 Limits of reassembly: earlier segments point forward to the completing frame via
-`tcp.reassembled_in` only with `-2` and without `-R` ([#89](../../issues/89)), and at most 64 MiB of waiting data is held
+`tcp.reassembled_in` only with `-2`, as in tshark, and without `-R` ([#89](../../issues/89)), and at most 64 MiB of waiting data is held
 ([details](docs/tshark-behaviour.md#tcp-reassembly-of-http-issue-31-step-3)). In a very large capture
 old conversations are forgotten: [how to notice it](docs/tcp-history.md).
 
