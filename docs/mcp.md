@@ -8,7 +8,7 @@ An agent **with** a shell does not need it: [agents.md](agents.md) shows how to 
 
 ## Connect it
 
-It is not in the release archives yet. Build it with Rust:
+Starting with 0.3.0, the native release archives include `oxishark-mcp`. You can also build it from source.
 
 ```bash
 cargo install --locked --git https://github.com/vchernoy/oxishark oxishark-mcp
