@@ -1054,6 +1054,50 @@ fn a_short_icmp_length_hides_the_rest_of_the_quoted_packet() {
 }
 
 #[test]
+fn a_cut_icmp_message_is_short_until_all_that_is_read_of_it_is_there() {
+    // How many bytes tshark reads of a message of 24, and whether it reads more than there are.
+    for (kind, word, needed, more) in [
+        (8, [0, 0, 0, 0], 8, false),
+        (10, [0, 0, 0, 0], 6, false),
+        (200, [0, 0, 0, 0], 6, false),
+        (13, [0, 0, 0, 0], 20, false),
+        // Router advertisements: a list with entries of two words, and one of unknown entries.
+        (9, [2, 2, 0, 0], 24, false),
+        (9, [2, 3, 0, 0], 8, false),
+        (9, [3, 2, 0, 0], 24, true),
+    ] {
+        let mut message = vec![kind, 0, 0, 0];
+        message.extend(word);
+        message.extend([1; 16]);
+        let whole = eth([8, 0], &ipv4(1, &[], &message));
+        for cut in 1..=message.len() {
+            let what = format!("{kind} {word:?} {cut}");
+            let on_wire = eth([8, 0], &ipv4(1, &[], &message[..cut]));
+            let malformed = thrown(&run(&on_wire, Compat::V46)) == Some("_ws.malformed");
+            assert_eq!(malformed, cut < needed || more, "{what}");
+            let frame = Frame {
+                number: 1,
+                ts_sec: 1,
+                ts_nsec: 0,
+                orig_len: whole.len() as u32,
+                linktype: 1,
+                data: &whole[..34 + cut],
+            };
+            let short = thrown(&dissect_as(&frame, Compat::V46)) == Some("_ws.short");
+            assert_eq!(short, cut < needed, "{what}");
+        }
+    }
+    // A redirect has to quote something.
+    for (kind, malformed) in [(3, false), (4, false), (5, true), (11, false), (12, false)] {
+        let f = run(
+            &eth([8, 0], &ipv4(1, &[], &[kind, 0, 0, 0, 0, 0, 0, 0])),
+            Compat::V46,
+        );
+        assert_eq!(thrown(&f).is_some(), malformed, "{kind}");
+    }
+}
+
+#[test]
 fn an_icmp_length_is_read_in_a_cut_frame_too() {
     let d = icmp_error(11, 36, 92, 140);
     for cut in 0..d.len() {

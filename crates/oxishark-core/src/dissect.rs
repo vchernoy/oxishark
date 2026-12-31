@@ -4231,6 +4231,8 @@ fn icmp_reads(d: &[u8], v6: bool) -> usize {
         // (three times of four bytes, one after the other)
         (false, Some(13 | 14)) => (d.len() / 4 * 4 + 4).clamp(12, 20),
         (false, Some(17 | 18)) => 12,
+        // (nothing behind the header is read of a type without a body)
+        (false, Some(1 | 2 | 6 | 7 | 10 | 19..=41 | 44..=255)) => 6,
         (true, Some(130..=132)) => 24,
         // (what tshark has no dissector for needs one byte)
         (true, Some(0 | 5..=127 | 162..=255)) => 5,
@@ -4284,13 +4286,10 @@ fn icmp(d: &[u8], reported: Option<usize>, context: (bool, bool, bool), f: &mut 
     if let (true, Some(kind @ 133..=137), false) = (v6, kind, f.thrown()) {
         icmp::neighbor_options(d, reported.unwrap_or(d.len()), kind, f);
     }
-    let carries_packet = kind.is_some_and(|t| {
-        if v6 {
-            (1..=4).contains(&t)
-        } else {
-            matches!(t, 3 | 4 | 5 | 11 | 12)
-        }
-    });
+    let carries_packet = matches!(
+        (v6, kind),
+        (true, Some(1..=4)) | (false, Some(3 | 4 | 5 | 11 | 12))
+    );
     let quote = d.get(8..).unwrap_or_default();
     // The length of the quote (RFC 4884) is used once the quote is dissected, so a capture that cuts
     // the quote is short. Which cuts of it tshark notices is not known for every protocol: only a
@@ -4301,6 +4300,10 @@ fn icmp(d: &[u8], reported: Option<usize>, context: (bool, bool, bool), f: &mut 
             icmp::length_past_end(d, n, v6, f.compat())
                 && (d.len() >= n || icmp::quote_is_whole(quote, v6))
         });
+    // The statistics do not see a source quench of six or seven bytes.
+    if !quoted && !v6 && kind == Some(4) && d.len() < 8 && !f.5.disabled {
+        f.5.io_skipped = true;
+    }
     // An error quoted inside an error is unpacked too, to any depth. From 4.6.10 on that is so for
     // ICMPv6 only: in ICMP the rest is data.
     if carries_packet && !quoted && d.len() >= 8 {
@@ -4321,7 +4324,7 @@ fn icmp(d: &[u8], reported: Option<usize>, context: (bool, bool, bool), f: &mut 
             f.9.mark(HeaderPresence::SHORT);
         }
     }
-    if v6 && carries_packet && !quoted && reported == Some(8) {
+    if (v6 || kind == Some(5)) && carries_packet && !quoted && reported == Some(8) {
         f.exception(false); // (an error without a quote)
     }
     if quoted && carries_packet && !v6 && nested_error_item(d, reported, context, f.compat()) {
