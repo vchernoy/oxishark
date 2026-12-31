@@ -1,5 +1,11 @@
 name: Frozen package comparison
 on:
+  pull_request:
+    paths:
+      - .github/workflows/candidate-bench.yml
+      - tools/bench/macos-tshark.sh
+      - tools/bench/check-tshark.sh
+      - tools/bench/test_release_candidate.py
   workflow_dispatch:
     inputs:
       release_run:
@@ -16,7 +22,35 @@ permissions:
   contents: read
 
 jobs:
+  macos-reference:
+    if: github.event_name == 'pull_request'
+    runs-on: macos-15
+    concurrency:
+      group: >-
+        ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' &&
+        'dependabot-runner-1' || format('unlimited-candidate-bench-macos-reference-{0}-{1}', github.run_id, github.run_attempt) }}
+      queue: max
+    timeout-minutes: 12
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: bash tools/bench/macos-tshark.sh install
+      - name: Verify signed TShark and read the synthetic DNS example
+        shell: bash
+        run: |
+          bash tools/bench/check-tshark.sh
+          frames=$(tshark -n -r docs/samples/dns_basic.pcap -Y dns -T fields -e frame.number)
+          test "$frames" = $'1\n3'
+        env:
+          REFERENCE: '4.6.10'
+      - if: always()
+        run: bash tools/bench/macos-tshark.sh cleanup
+
   compare:
+    if: github.event_name == 'workflow_dispatch'
     strategy:
       fail-fast: false
       matrix:
@@ -52,6 +86,10 @@ jobs:
           mkdir evidence
           python3 -I tools/bench/release_candidate.py fetch > evidence/provenance.json
       - uses: dtolnay/rust-toolchain@stable
+      - name: Mount the signed macOS reference
+        if: runner.os == 'macOS'
+        timeout-minutes: 10
+        run: bash tools/bench/macos-tshark.sh install | tee evidence/tools.txt
       - name: Build matching source and verify reference
         timeout-minutes: 40
         id: prepare
@@ -62,13 +100,8 @@ jobs:
             sudo apt-get update
             sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends tshark time
             dpkg-query -W tshark time > evidence/tools.txt
-          else
-            brew install --force-bottle wireshark
-            brew list --versions wireshark > evidence/tools.txt
           fi
-          tshark --version >> evidence/tools.txt
-          actual=$(tshark --version | awk 'NR==1 {sub(/[.]$/, "", $3); print $3}')
-          test "$actual" = "$REFERENCE"
+          bash tools/bench/check-tshark.sh | tee -a evidence/tools.txt
           rustc -vV >> evidence/tools.txt
           cargo build --release --locked -p oxishark
           mkdir "$RUNNER_TEMP/clean-home"
@@ -120,6 +153,9 @@ jobs:
           done
           if [[ "$status" != 0 ]]; then exit 1; fi
           python3 -I tools/bench/release_candidate.py gzip "$RUNNER_TEMP" "$reference" "$ref_package"
+      - name: Unmount the macOS reference
+        if: always() && runner.os == 'macOS'
+        run: bash tools/bench/macos-tshark.sh cleanup
       - name: Record outcome even on failure
         if: always()
         env:
