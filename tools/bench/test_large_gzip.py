@@ -4,11 +4,15 @@ import gzip
 import hashlib
 import json
 import os
+import select
+import signal
 import struct
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
+from contextlib import ExitStack, suppress
 from pathlib import Path
 
 import large_gzip as bench
@@ -229,6 +233,79 @@ class LargeGzipTests(unittest.TestCase):
         archive.unlink()
         with self.assertRaisesRegex(RuntimeError, "identity unavailable"):
             bench.capture_identity(archive, fixture)
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux gzip harness")
+    def test_outer_timeout_reaps_measurement(self):
+        # A real timing wrapper and a separate, sleeping query in its new session.
+        tool = self.executable(
+            self.root / "tool",
+            r"""import os, pathlib, subprocess, sys, time
+args = sys.argv[1:]
+if args == ["--version"]:
+    print("TShark (Wireshark) 4.2.2")
+elif args == ["-G", "fields"]:
+    for field in ("frame.number", "frame.len", "ip.proto", "tcp.stream"):
+        print(f"F\tlabel\t{field}\tFT_UINT32\t{field.split('.')[0]}")
+elif "--" in args:
+    sys.exit(subprocess.call(args[args.index("--") + 1:]))
+else:
+    root = pathlib.Path(__file__).parent
+    (root / "pids").write_text(f"{os.getpgrp()} {os.getpid()}")
+    (root / "ready").touch()
+    time.sleep(15)
+""",
+        )
+        command = [
+            sys.executable,
+            bench.__file__,
+            "--time-bin",
+            tool,
+            "--oxishark",
+            tool,
+            "--tshark",
+            tool,
+            "--out",
+            self.root,
+            "--timeout",
+            "30",
+        ]
+        with subprocess.Popen(command, stdout=subprocess.DEVNULL) as proc, ExitStack() as stack:
+            cleanup = None
+            try:
+                deadline = time.monotonic() + 5
+                while not (self.root / "ready").exists() and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                group, child = map(int, (self.root / "pids").read_text().split())
+                self.assertEqual(os.getpgid(child), group)
+                self.assertNotEqual(group, os.getpgrp())
+                cleanup = group
+                poll = select.poll()
+                for pid in (group, child):
+                    fd = os.pidfd_open(pid)
+                    stack.callback(os.close, fd)
+                    poll.register(fd, select.POLLIN)
+                proc.terminate()
+                code = proc.wait(timeout=5)
+                # Both pidfds must become readable, even if PID 1 delays zombie collection.
+                for _ in range(100):
+                    if len(poll.poll(0)) == 2:
+                        break
+                    time.sleep(0.01)
+                self.assertEqual(len(poll.poll(0)), 2, "measurement survived cancellation")
+                cleanup = None
+                self.assertEqual(code, 143)
+                report = json.loads((self.root / "report.json").read_text())
+                self.assertEqual(report["status"], "incomplete")
+                self.assertEqual([f["size"] for f in report["fixtures"]], ["smoke"])
+                self.assertEqual(len(report["measurements"]), 1)
+                self.assertEqual(report["measurements"][0]["runs"], {})
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait()
+                if cleanup is not None:
+                    with suppress(ProcessLookupError):
+                        os.killpg(cleanup, signal.SIGKILL)
 
     @unittest.skipUnless(sys.platform == "linux", "compressed harness is Linux-only")
     def test_report_identity_with_real_subprocesses(self):

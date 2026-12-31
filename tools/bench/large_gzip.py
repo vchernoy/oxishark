@@ -188,14 +188,33 @@ def measure(command, out, err, seconds, memory_mib, time_bin):
     start = time.monotonic()
     timed_out = False
     with out.open("wb") as stdout, err.open("wb") as stderr:
-        proc = subprocess.Popen(wrapped, stdout=stdout, stderr=stderr, start_new_session=True)
+        # Delay CLI cancellation until we own the new session's PID. Do not
+        # block SIGTERM in the child, which would inherit the signal mask.
+        pending = []
+        cli = signal.getsignal(signal.SIGTERM) is terminate
+        if cli:
+            signal.signal(signal.SIGTERM, lambda signum, frame: pending.append(signum))
+        proc = None
         try:
+            try:
+                proc = subprocess.Popen(
+                    wrapped, stdout=stdout, stderr=stderr, start_new_session=True
+                )
+            finally:
+                if cli:
+                    signal.signal(signal.SIGTERM, terminate)
+                if pending:
+                    terminate(pending[0], None)
             proc.wait(timeout=seconds)
-        except subprocess.TimeoutExpired:
+        except BaseException as exc:
+            # GNU time and its query do not receive the outer timeout's signal.
+            if proc is not None:
+                with suppress(ProcessLookupError):
+                    os.killpg(proc.pid, signal.SIGKILL)
+                proc.wait()
+            if not isinstance(exc, subprocess.TimeoutExpired):
+                raise
             timed_out = True
-            with suppress(ProcessLookupError):
-                os.killpg(proc.pid, signal.SIGKILL)
-            proc.wait()
     elapsed = time.monotonic() - start
     rss = None
     if rss_path.exists():
@@ -732,5 +751,12 @@ def main():
         save()
 
 
+def terminate(signum, _frame):
+    # Unwind through measure() and the atomic partial-report save in main().
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    raise SystemExit(128 + signum)
+
+
 if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, terminate)
     main()

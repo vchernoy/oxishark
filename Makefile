@@ -91,6 +91,7 @@ oracle:
 	python3 -m unittest discover -s tools/oracle -p 'test_private_holdout.py'
 	python3 -m unittest discover -s tools -p 'test_compare_capture.py'
 	python3 -m unittest discover -s tools/bench -p 'test_repro.py'
+	python3 -m unittest discover -s tools/bench -p 'test_release_candidate.py'
 	python3 tools/oracle/versions.py --check-metrics
 	python3 tools/oracle/run_all.py compare synthetic --min 100
 	python3 tools/oracle/run_all.py compare loopback --min 100
