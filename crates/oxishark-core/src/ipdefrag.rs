@@ -638,6 +638,7 @@ impl StatsFragments {
                 sport: u.src.1,
                 dport: u.dst.1,
                 error: false,
+                ssdp: u.ssdp,
             });
         }
     }

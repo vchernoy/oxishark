@@ -174,7 +174,7 @@ pub(super) fn call(root: &Root, settings: &Settings, limits: &Limits, args: &Arg
     let mut totals = Totals::default();
     while let Some((frame, info)) = pass.next_frame()? {
         logs.frame(&frame);
-        let fields = decoder.frame(&frame, &info)?;
+        let fields = decoder.frame(&frame, &info);
         hierarchy.add_frame(&fields, frame.orig_len, compat);
         for (count, name) in totals.problems.iter_mut().zip(PROBLEMS) {
             *count += u64::from(fields.get(name).is_some());

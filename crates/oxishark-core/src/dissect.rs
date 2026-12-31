@@ -859,6 +859,44 @@ pub(crate) struct TapUdp {
     pub(crate) sport: u16,
     pub(crate) dport: u16,
     pub(crate) error: bool,
+    pub(crate) ssdp: Ssdp,
+}
+
+/// What a datagram means for SSDP in its conversation (#1327).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Ssdp {
+    #[default]
+    No,
+    /// It has a message that makes the conversation SSDP from the next datagram on.
+    Starts,
+    /// It starts no message, and is SSDP in such a conversation only.
+    Data(SsdpData),
+}
+
+/// What tshark objects to in such data.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct SsdpData {
+    /// The blank line in front of it.
+    blank: bool,
+    /// That the capture ends in it.
+    short: bool,
+}
+
+impl SsdpData {
+    /// The datagram is in a conversation of SSDP.
+    pub(crate) fn apply(self, f: &mut Fields) {
+        // (without the conversation the dissection can have ended here)
+        if f.11.last() == Some(&"_ws.short") {
+            f.11.pop();
+        }
+        f.proto("ssdp");
+        if self.blank {
+            f.malformed_item();
+        }
+        if self.short {
+            f.exception(true);
+        }
+    }
 }
 
 /// A stretch of a dissection: the lengths of its fields, chain and labels where it begins or ends.
@@ -954,20 +992,6 @@ impl Fields {
             if let Some(from) = from {
                 labels.0.extend_from_slice(&from.0);
             }
-        }
-    }
-
-    pub(crate) fn uses_ssdp(&self, a: u16, b: u16) -> bool {
-        if self
-            .10
-            .as_ref()
-            .is_some_and(|bnd| bnd.ports.disabled(UdpProtocol::Ssdp))
-        {
-            return false;
-        }
-        match self.10.as_ref().and_then(|bnd| bnd.ports.selected(a, b)) {
-            Some(protocol) => protocol == UdpProtocol::Ssdp,
-            None => a == 1900 || b == 1900,
         }
     }
 
@@ -4660,6 +4684,7 @@ fn udp(d: &[u8], on_wire: Option<usize>, (v6, quoted): (bool, bool), f: &mut Fie
                 sport: src,
                 dport: dst,
                 error: quoted,
+                ssdp: Ssdp::No,
             });
         }
     }
@@ -4673,6 +4698,7 @@ fn udp(d: &[u8], on_wire: Option<usize>, (v6, quoted): (bool, bool), f: &mut Fie
             quoted,
             // 4.0 to 4.2 leave the times off a datagram that says it has no data.
             timed: length != Some(8) || !f.compat().is_40_or_42(),
+            ssdp: Ssdp::No,
         });
     }
     if let Some(p) = shown {
@@ -4872,20 +4898,6 @@ fn ntp_header(payload: &[u8], f: &mut Fields) {
     }
 }
 
-// A final header name without its colon or line ending runs off
-// the datagram. Stop at the blank line, before any message body.
-fn incomplete_ssdp_header(payload: &[u8]) -> bool {
-    for line in payload.split_inclusive(|b| *b == b'\n').skip(1) {
-        if matches!(line, b"\r\n" | b"\n") {
-            break;
-        }
-        if !line.ends_with(b"\n") && !line.ends_with(b"\r") && !line.contains(&b':') {
-            return true;
-        }
-    }
-    false
-}
-
 // The hierarchy sees the first octet even if the rest of the header
 // is missing. Control and private NTP messages have shorter headers.
 fn ntp_udp(payload: &[u8], reported: usize, f: &mut Fields) {
@@ -4908,9 +4920,19 @@ fn ssdp_udp(payload: &[u8], cut: bool, ports: (u16, u16), f: &mut Fields) {
     // status line or header contributes the HTTP layer here.
     let recognized = f.11.get(at) == Some(&"http");
     f.11.truncate(at);
+    let mut data = SsdpData {
+        blank: f.7.read.blank,
+        short: false,
+    };
+    let mut ssdp = Ssdp::Data(data);
     if recognized {
+        ssdp = if f.7.read.begins {
+            Ssdp::Starts
+        } else {
+            Ssdp::No
+        };
         f.proto("ssdp");
-        if f.7.broken || incomplete_ssdp_header(message) {
+        if f.7.broken {
             f.exception(cut);
         }
     } else if cut {
@@ -4918,13 +4940,27 @@ fn ssdp_udp(payload: &[u8], cut: bool, ports: (u16, u16), f: &mut Fields) {
         let (blank, reported) = (message.len() < payload.len(), f.12);
         let throws = match message {
             [] => !blank || reported >= 4,
-            [_] => reported >= if blank { 22 } else { 4 },
-            [0x20..0x7f, ..] => crate::http::ends_in_first_line(message),
+            [b] if blank => matches!(b, 0x20..0x7f) && reported >= 22,
+            [_] => reported >= 4,
+            [0x20..0x7f, ..] => crate::http::ends_in_first_line(message, f.compat()),
             _ => false,
         };
         if throws {
             f.exception(true);
+            // One byte behind a blank line is enough in a conversation of SSDP.
+            data.short = true;
+            ssdp = if blank && message.len() == 1 {
+                Ssdp::Data(data)
+            } else {
+                Ssdp::No
+            };
         }
+    }
+    if let Some(header) = &mut f.5.udp_hdr {
+        header.ssdp = ssdp;
+    }
+    if let Some(tap) = f.5.udp.last_mut() {
+        tap.ssdp = ssdp;
     }
 }
 

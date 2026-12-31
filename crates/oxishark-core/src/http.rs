@@ -441,6 +441,9 @@ pub(crate) struct Read {
     pub(crate) ok: bool,
     /// The last request read.
     pub(crate) asked: Asked,
+    /// A message was read that makes a UDP conversation SSDP. 4.0 takes requests for that, the later
+    /// releases also responses, whatever follows `HTTP/`, but not NOTIFY or a subscription.
+    pub(crate) begins: bool,
     /// The payload goes on with data that starts no message.
     pub(crate) rest: bool,
     /// There is a blank line in front of that data that tshark objects to (see [`MALFORMED`]).
@@ -533,7 +536,7 @@ impl Reply {
     }
 }
 
-/// Request methods tshark recognises (identical on 4.2 and 4.6).
+/// Request methods tshark recognises (identical on 4.2 and 4.6), see also [`method`].
 const METHODS: &[&str] = &[
     "GET",
     "HEAD",
@@ -578,6 +581,7 @@ const METHODS: &[&str] = &[
     "RPC_IN_DATA",
     "RPC_OUT_DATA",
     "CCM_POST",
+    "SSTP_DUPLEX_POST",
 ];
 
 /// Sets a field to the text of an ASCII string.
@@ -699,7 +703,10 @@ pub(crate) fn method(l: &[u8]) -> Option<&[u8]> {
         None if l.len() <= LONGEST_METHOD => l,
         None => return None,
     };
-    METHODS.iter().any(|k| k.as_bytes() == m).then_some(m)
+    let known = |m: &[u8]| METHODS.iter().any(|k| k.as_bytes() == m);
+    // (a mandatory request of RFC 2774 has `M-` in front of its method)
+    let mandatory = |m: &[u8]| m != b"M-SEARCH" && known(m);
+    (known(m) || m.strip_prefix(b"M-").is_some_and(mandatory)).then_some(m)
 }
 
 /// Whether a line opens a new message (request or status line).
@@ -790,11 +797,15 @@ fn status_code(l: &[u8]) -> Option<Option<u32>> {
 }
 
 /// The first line of a message with no request or status line: `name:` with a non-empty name of
-/// the characters tshark accepts in header names.
-fn valid_header_start(l: &[u8]) -> bool {
+/// the characters tshark accepts in header names. 4.0 takes any line with a colon that starts with
+/// printable ASCII.
+fn valid_header_start(l: &[u8], compat: Compat) -> bool {
     let Some(colon) = memchr::memchr(b':', l) else {
         return false;
     };
+    if compat == Compat::V40 {
+        return l.first().is_some_and(|b| (0x20..0x7f).contains(b));
+    }
     colon > 0
         && l.get(..colon).is_some_and(|n| {
             n.iter()
@@ -1457,9 +1468,12 @@ pub(crate) enum Need {
     Nothing,
 }
 
-/// Whether the first line of `d` is all there is and ends in a CR, so that the LF may be missing.
-pub(crate) fn ends_in_first_line(d: &[u8]) -> bool {
-    d.ends_with(b"\r") && line(d, 0).is_some_and(|(_, next)| next == d.len())
+/// Whether the first line of `d` is all there is and ends in a CR, so that the LF may be missing
+/// (4.0 takes the line as it is).
+pub(crate) fn ends_in_first_line(d: &[u8], compat: Compat) -> bool {
+    compat != Compat::V40
+        && d.ends_with(b"\r")
+        && line(d, 0).is_some_and(|(_, next)| next == d.len())
 }
 
 /// One message starting at `pos`: its fields go to `f`.
@@ -1474,7 +1488,7 @@ fn message(
     let Some((first, after_first)) = line(d, pos) else {
         return Step::NotMessage;
     };
-    if cut && d.get(pos..).is_some_and(ends_in_first_line) {
+    if cut && ends_in_first_line(d.get(pos..).unwrap_or_default(), f.compat()) {
         return Step::Incomplete(Need::OneMore); // the line may go on with the missing LF
     }
     if desegment && !terminated(d, pos, first, after_first) {
@@ -1517,7 +1531,14 @@ fn message(
     let head_reply = kind_response && reply.no_body(code);
     let no_body = code.is_some_and(no_body);
     let notify = kind_request && untracked(first);
-    if !(kind_request || kind_response || valid_header_start(first)) {
+    f.7.read.begins |= if f.compat() == Compat::V40 {
+        kind_request
+    } else {
+        kind_request && !notify || kind_response || first.starts_with(b"HTTP/")
+    };
+    // (a single captured byte is not looked at)
+    let header = !(cut && d.len() == 1) && valid_header_start(first, f.compat());
+    if !(kind_request || kind_response || header) {
         // Observed: any first line that starts with `HTTP/` is taken for a reply, whatever
         // follows, but yields no field.
         if first.starts_with(b"HTTP/") {
@@ -1550,7 +1571,7 @@ fn message(
     // or in a header line with no colon yet gets no flag.
     let in_method =
         pos + first.len() == d.len() && method(first).is_some_and(|m| first.len() <= m.len() + 1);
-    f.7.broken |= in_method;
+    f.7.broken |= in_method && f.compat() != Compat::V40;
     let cut_short = matches!(end, End::Cut) || in_method;
     let whole = !cut_short && !matches!(end, End::Next(_));
     name_kind(f, (kind_request && !notify, kind_response), whole, code);
@@ -1714,7 +1735,7 @@ fn look_into(
 
 /// Whether the method is one of the event notifications, whose requests no response takes.
 fn untracked(first: &[u8]) -> bool {
-    let method = method(first);
+    let method = method(first).map(|m| m.strip_prefix(b"M-").unwrap_or(m));
     matches!(method, Some(b"NOTIFY" | b"SUBSCRIBE" | b"UNSUBSCRIBE"))
 }
 
