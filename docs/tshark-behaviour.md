@@ -70,6 +70,8 @@ Rules found by cross-checking (all in `crates/oxishark-core/src/dissect.rs` with
 - **UDP** (`udp`, `udp_app`):
   - `udp.length` less than 8 ("Bad length"): nothing after the field, neither `udp.checksum` nor any protocol above. Exception: IPv6 with length 0
     is a jumbogram (the length is taken from the packet and dissection continues).
+    `-Y _ws.malformed` finds the frame, also when an ICMP error quotes the datagram (#869). A length
+    beyond the packet is malformed as well, but not in a quote.
   - The protocol above sees only `udp.length - 8` bytes, but no more than is actually in the packet (`ip.len`, `ipv6.plen`,
     the frame length); "truncated" for HTTP is counted the same way.
   - Dissector selection (`udp_app`): first the **lower** port, then the higher, then heuristics. 53, 5353, 5355 are DNS, 1900 is HTTP (SSDP).
@@ -4880,6 +4882,7 @@ Compared with `-T fields` on `corpus/synthetic/ip_fields.pcap` and the generated
 
 - `ip.dsfield` prints as `0x%02x` and `ip.dsfield.dscp` and `.ecn` as decimal numbers. `ipv6.tclass` prints as eight hex digits (`0x000000b9`), `ipv6.flow` as six (`0x012345`), `ipv6.tclass.dscp` and `.ecn` as decimal.
 - `ip.checksum.status` and `udp.checksum.status` are `2` (Unverified) while checksum verification is off, which is the default.
+  A zero UDP checksum is `3` (Not present) over IPv4 and `4` (Illegal) over IPv6; in the quote of an ICMP error it is `3` for both (#869).
 - IPv4 protocols 0, 43, 44 and 60 (extension headers carried directly in IPv4) produce the same `ipv6.hopopts.*`, `ipv6.routing.*`, `ipv6.dstopts.*` and `ipv6.fraghdr.*` fields as IPv6, including inside an ICMP-quoted packet.
 - The extension header's `nxt`, `len` and `len_oct` appear together and only when both the first and second byte are captured. The option fields (`ipv6.opt.type` and, except for Pad1, `.action`, `.change`, `.rest`, `.length`) appear as long as the option's type and length bytes are captured, even if the option data is cut. `ipv6.opt.router_alert` and `ipv6.opt.jumbo` read two and four bytes at the option start whatever the declared option length is.
 - Booleans (`ipv6.fraghdr.more`, `ipv6.opt.type.change`) print as `1` and `0` on 4.0.17 and as `True` and `False` on later releases.

@@ -117,6 +117,10 @@ TYPES = {
     "http.cookie": "s",
     "http.set_cookie": "s",
     "http.location": "s",
+    "http.content_encoding": "s",
+    "http.date": "s",
+    "http.authorization": "s",
+    "http.x_forwarded_for": "s",
 }
 BOOLS = [
     "tcp.flags.syn",
