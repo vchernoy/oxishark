@@ -108,7 +108,7 @@
           </div>
           <div>
             <strong>Suricata EVE events</strong>
-            <span id="eve-formats">Uncompressed UTF-8 JSON Lines (eve.json). External alerts; other events show common fields and selected HTTP/TLS metadata. No capture required; events stay in memory.</span>
+            <span id="eve-formats">Uncompressed UTF-8 JSON Lines (eve.json). External alerts; other events show common fields and selected HTTP/TLS/DNS metadata. No capture required; events stay in memory.</span>
             <span id="eve-limits">One file · 8 MiB · 20,000 lines · 64 KiB per line. Longer lines are marked invalid.</span>
           </div>
         </div>
@@ -137,7 +137,7 @@
           <div>
             <button id="eve-example" aria-haspopup="dialog">
               <strong>Suricata · eve.json</strong>
-              <span>Compare two alerts and find a deliberately invalid line.</span>
+              <span>Compare two alerts, find a DNS response and a deliberately invalid line.</span>
             </button>
             <a id="eve-original">Download original eve.json</a>
           </div>
@@ -541,7 +541,7 @@
     <button id="eve-close">Close</button>
   </div>
   <p>External events, not OxiWatch detections. No packet links, uploads or saved copy.
-    Missing fields appear as —. No alerts does not mean the traffic is safe.</p>
+    Missing fields appear as —. Endpoints are shown as logged by the sensor. No alerts does not mean the traffic is safe.</p>
   <div class="bar">
     <button id="eve-choose" autofocus>Choose EVE file</button>
     <input id="eve-file" type="file" hidden>

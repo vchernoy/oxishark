@@ -13,7 +13,7 @@ test("only projected EVE fields survive, without packet or flow identity", () =>
   const { rows, alerts, invalid } = read([alert(null), '{"event_type":"dns"}', '{"event_type":"new_type"}']);
   assert.deepEqual([alerts, invalid, rows.length], [1, 0, 3]);
   assert.deepEqual(rows[0].cells, [1, "alert", null, 2, 4294967295, "Example", "Test", "allowed",
-    "TCP", "2001:db8::1", null, "192.0.2.1", 0, 1, 3, null, null, null, null]);
+    "TCP", "2001:db8::1", null, "192.0.2.1", 0, 1, 3, null, null, null, null, null, null, null]);
   assert.equal(rows[2].cells[1], "new_type");
   assert.equal(rows[0].cells.length, EVE_COLUMNS.length);
   assert.doesNotMatch(JSON.stringify(rows), /PRIVATE|135|123/);
@@ -127,7 +127,7 @@ test("HTTP and TLS metadata is optional, typed, and limited to the event's own p
     '{"event_type":"http","http":{"status":0}}',
   ]);
   assert.deepEqual([alerts, invalid], [1, 0]);
-  assert.deepEqual(rows.map(row => row.cells.slice(-4)), [
+  assert.deepEqual(rows.map(row => row.cells.slice(EVE_COLUMNS.indexOf("HTTP method"), EVE_COLUMNS.indexOf("DNS message"))), [
     ["GET", 503, "HTTP/1.1", null], ["POST", 204, "HTTP/2", null], [null, null, null, "TLS 1.3"],
     [null, null, null, null], [null, null, null, null], [null, null, null, null],
     [null, null, null, null], [null, 0, null, null],
@@ -155,5 +155,77 @@ test("malformed projected HTTP/TLS values retain invalid line provenance, not ra
   assert.ok(rows.slice(0, -1).every((row, i) =>
     row.cells[0] === i + 1 && row.kind === "invalid" && row.cells.slice(2).every(c => c === null)));
   assert.equal(rows.at(-1).kind, "alert");
+  assert.doesNotMatch(JSON.stringify(rows), /PRIVATE/);
+});
+
+test("DNS v2/v3 message and query metadata retain recorded values and source endpoints", () => {
+  const lines = [
+    { event_type: "dns", dns: { type: "query", rrname: "PRIVATE_NAME", rrtype: "A" } },
+    { event_type: "dns", src_ip: "192.0.2.10", dest_ip: "192.0.2.53", dns: {
+      version: 2, type: "answer", rrtype: "AAAA", rcode: "NXDOMAIN",
+      answers: [{ rrname: "PRIVATE_NAME", rrtype: "CNAME", rdata: "PRIVATE_ANSWER" }],
+    } },
+    { event_type: "dns", dns: {
+      version: 3, type: "request", rcode: "NOERROR",
+      queries: [{ rrname: "PRIVATE_NAME", rrtype: "MX" }, { rrtype: "A" }, { rrtype: "MX" }],
+    } },
+    { event_type: "dns", src_ip: "192.0.2.53", dest_ip: "192.0.2.10", dns: {
+      version: 3, type: "response", queries: [{ rrtype: "AAAA" }], rcode: "NXDOMAIN",
+    } },
+    { event_type: "dns", dns: { version: 3, type: "response", rrtype: "PRIVATE_OLD_FIELD",
+      answers: [{ rrtype: "PRIVATE_ANSWER" }] } },
+    { event_type: "dns", dns: { version: 3, type: "request", queries: [{ rrtype: "A" }, {}] } },
+    { event_type: "dns", dns: { version: 3, queries: [] } },
+    { event_type: "dns" },
+    { event_type: "alert", alert: { signature: "External alert" }, dns: { type: "PRIVATE_WRONG_TYPE", queries: false } },
+    { event_type: "http", http: { status: 204 }, dns: { type: "PRIVATE_WRONG_TYPE" } },
+  ];
+  const { rows, alerts, invalid } = read(lines.map(event => JSON.stringify(event)));
+  assert.deepEqual([alerts, invalid], [1, 0]);
+  assert.deepEqual(EVE_COLUMNS.slice(-3), ["DNS message", "DNS query types", "DNS RCODE"]);
+  assert.deepEqual(rows.map(row => row.cells.slice(-3)), [
+    ["query", "A", null], ["answer", "AAAA", "NXDOMAIN"], ["request", "MX, A, MX", "NOERROR"],
+    ["response", "AAAA", "NXDOMAIN"], ["response", null, null], ["request", null, null],
+    [null, null, null], [null, null, null], [null, null, null], [null, null, null],
+  ]);
+  assert.deepEqual([rows[1], rows[3]].map(row => [row.cells[9], row.cells[11]]),
+    [["192.0.2.10", "192.0.2.53"], ["192.0.2.53", "192.0.2.10"]]);
+  const order = (query, column, direction = 1, kind = "") =>
+    selectEve(rows, { query, column: EVE_COLUMNS.indexOf(column), direction, kind }).map(row => row.cells[0]);
+  assert.deepEqual(order("nxdomain", "Line", 1, "other"), [2, 4]);
+  assert.deepEqual(order("mx, a, mx", "Line"), [3]);
+  assert.deepEqual(order("", "DNS RCODE"), [3, 2, 4, 1, 5, 6, 7, 8, 9, 10]);
+  assert.deepEqual(order("", "DNS RCODE", -1), [2, 4, 3, 1, 5, 6, 7, 8, 9, 10]);
+  assert.deepEqual(order("PRIVATE", "Line"), []);
+  assert.doesNotMatch(JSON.stringify(rows), /PRIVATE/);
+});
+
+test("malformed DNS projections are invalid, retain source lines and never echo raw records", () => {
+  const bad = [
+    { dns: [] }, { dns: { type: 2 } }, { dns: { rcode: ["PRIVATE"] } }, { dns: { type: "query", rrtype: {} } },
+    { dns: { version: 3, queries: "PRIVATE" } }, { dns: { type: "response", queries: [null] } },
+    { dns: { type: "request", queries: [[]] } }, { dns: { version: 3, queries: [{}, { rrtype: 3 }] } },
+    { dns: { version: 3, queries: [{ rrtype: "x".repeat(512) }, { rrtype: "x".repeat(512) }] } },
+    { dns: { type: "PRIVATE".padEnd(1025, "x") } },
+  ].map(event => JSON.stringify({ event_type: "dns", ...event }));
+  const { rows, invalid } = read([...bad, '{"event_type":"dns"}', alert(null)]);
+  assert.equal(invalid, bad.length);
+  assert.ok(rows.slice(0, -2).every((row, i) =>
+    row.cells[0] === i + 1 && row.kind === "invalid" && row.cells.slice(2).every(c => c === null)));
+  assert.deepEqual(rows.slice(-2).map(row => row.kind), ["other", "alert"]);
+  assert.doesNotMatch(JSON.stringify(rows), /PRIVATE/);
+});
+
+test("legacy answers and unsupported versions do not guess query types from answer data", () => {
+  const { rows, invalid } = read([
+    { type: "answer", rrtype: "CNAME", rdata: "PRIVATE_RDATA", rcode: "NOERROR" },
+    { version: 2, type: "answer", answers: [{ rrtype: "CNAME" }] },
+    { version: 4, type: "response", queries: [{ rrtype: "A" }], rrtype: "A" },
+    { type: "request", queries: [{ rrtype: "TXT" }] },
+  ].map(dns => JSON.stringify({ event_type: "dns", dns })));
+  assert.equal(invalid, 0);
+  assert.deepEqual(rows.map(row => row.cells.slice(-3)), [
+    ["answer", null, "NOERROR"], ["answer", null, null], ["response", null, null], ["request", "TXT", null],
+  ]);
   assert.doesNotMatch(JSON.stringify(rows), /PRIVATE/);
 });
