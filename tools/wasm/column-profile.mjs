@@ -320,6 +320,7 @@ export async function checkColumnProfile(browser, root) {
 
     assert.deepEqual(errors, []);
     assert.deepEqual(requests, []);
+    console.log("[profile] columns, analysis options and coloring transferred offline (served to standalone)");
   } finally {
     for (const page of pages) await page.close();
     server?.close();
