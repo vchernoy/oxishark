@@ -357,6 +357,7 @@ fn unsupported_syntax_is_reported_as_such() {
         assert_eq!(kind(e), ErrorKind::Unsupported, "{e}");
     }
     assert_eq!(kind("nosuchfield"), ErrorKind::UnknownField);
+    assert_eq!(kind("len(nosuch.field) > 1"), ErrorKind::UnknownField);
     assert_eq!(kind("ip.ttl == 256"), ErrorKind::Type);
     assert_eq!(kind("tcp.flags.syn == -1"), ErrorKind::Type);
     assert_eq!(kind("tcp.flags.syn == \"yes\""), ErrorKind::Type);
@@ -372,6 +373,13 @@ fn unsupported_syntax_is_reported_as_such() {
         "icmp.no_resp in {1}",
         "icmp.no_resp ~ \"a\"",
         "arp.isprobe == icmpv6.no_resp",
+        "1 == icmp.no_resp",
+        "1 < ip.ttl < icmp.no_resp",
+        "icmp.no_resp not in {1}",
+        "icmp.no_resp !in {1}",
+        "len(icmp.no_resp) == 1",
+        "lower(icmp.no_resp) == 1",
+        "tcp.srcport in {icmp.no_resp}",
     ] {
         assert_eq!(kind(e), ErrorKind::Type, "{e}");
     }

@@ -781,6 +781,8 @@ BAD = [
     "http.host matches www",
     "ip.ttl == 64 == 64",
     "all ip.ttl",
+    "1 == icmp.no_resp",
+    "icmp.no_resp not in {1}",
 ]
 
 # Wireshark syntax we do not implement: exit 2 ("not supported yet"); tshark accepts it.

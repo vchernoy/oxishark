@@ -8,7 +8,7 @@
 //!
 //! An operand is a field or `len(..)`, `count(..)`, `upper(..)`, `lower(..)`, followed by any
 //! number of slices `[0:3]`, and `& mask`. Literals take the type of the operand they are
-//! compared with; what a word means differs between tshark releases ([`literal_as`]).
+//! compared with; what a word means differs between tshark releases (`literal_as`).
 //!
 //! Wireshark syntax that is valid but not implemented here (arithmetic, the bytes and the
 //! occurrence of a protocol, negative numbers on unsigned fields, date strings) fails with
@@ -279,6 +279,18 @@ fn no_value(a: &Operand) -> bool {
     matches!(a, Operand::Field(d) if d.has_no_value())
 }
 
+fn looks_like_name(word: &str) -> bool {
+    !word.contains(':') && !word.starts_with(|c: char| c.is_ascii_digit())
+}
+
+fn unknown_name<T>(word: &str, pos: usize) -> Result<T, FilterError> {
+    err(
+        ErrorKind::UnknownField,
+        pos,
+        format!("\"{word}\" is neither a field nor a protocol name (or not supported yet)."),
+    )
+}
+
 struct Parser {
     capture: CaptureFields,
     compat: Compat,
@@ -450,14 +462,8 @@ impl Parser {
             _ => None,
         };
         // Up to 4.2 every word can be a literal here, later one that no name looks like.
-        let named = |w: &String| !w.contains(':') && !w.starts_with(|c: char| c.is_ascii_digit());
-        let unknown = |w: &str| {
-            err(
-                ErrorKind::UnknownField,
-                pos,
-                format!("\"{w}\" is neither a field nor a protocol name (or not supported yet)."),
-            )
-        };
+        let named = |w: &String| looks_like_name(w);
+        let unknown = |w: &str| unknown_name(w, pos);
         self.i += 1;
         if matches!(self.peek(), Some(Tok::Amp)) {
             return err(
@@ -491,7 +497,13 @@ impl Parser {
 
     /// The literal at token `at` and the operand at the next one, whose type it takes.
     fn literal_and_operand(&mut self, at: usize) -> Result<(Operand, Operand), FilterError> {
+        let pos = self.pos();
         let rhs = self.operand()?;
+        if let Operand::Field(def) = rhs {
+            if def.has_no_value() {
+                return self.valueless(def, "this", pos);
+            }
+        }
         let end = std::mem::replace(&mut self.i, at);
         let lhs = Operand::Const(self.literal_operand(rhs.ty())?);
         self.i = end;
@@ -724,11 +736,14 @@ impl Parser {
             self.i += 1;
             Operand::Field(def)
         } else {
-            return err(
-                ErrorKind::Type,
-                apos,
-                format!("Only fields can be used as parameter for {f}()"),
-            );
+            return match self.peek() {
+                Some(Tok::Word(w)) if looks_like_name(w) => unknown_name(w, apos),
+                _ => err(
+                    ErrorKind::Type,
+                    apos,
+                    format!("Only fields can be used as parameter for {f}()"),
+                ),
+            };
         };
         if !matches!(self.peek(), Some(Tok::RParen)) {
             return match self.peek() {
@@ -747,6 +762,9 @@ impl Parser {
         }
         self.i += 1;
         let ty = arg.ty();
+        if let (true, Operand::Field(def)) = (f != "count" && no_value(&arg), &arg) {
+            return self.valueless(def, &format!("{f}()"), apos);
+        }
         match (f.as_str(), arg) {
             ("count", Operand::Field(def)) => Ok(Operand::Count(def)),
             ("upper", arg) if ty == FieldType::Str => Ok(Operand::Upper(Box::new(arg))),
@@ -896,13 +914,22 @@ impl Parser {
 
     /// The error for an operator behind the field `def` at `pos`, which has no value (#1108).
     fn no_comparison(&self, def: &FieldDef, pos: usize) -> Result<(), FilterError> {
+        let next = self.toks.get(self.i + 1).map(|(t, _)| t);
+        let in_next = matches!(next, Some(Tok::Word(w)) if w == "in");
         let op = match self.peek() {
             Some(Tok::Word(w)) if matches!(w.as_str(), "in" | "contains" | "matches") => w.clone(),
+            Some(Tok::Word(w)) if w == "not" && in_next => "not in".to_owned(),
+            Some(Tok::Not) if in_next => "not in".to_owned(),
             Some(Tok::Word(w)) if self.cmp_op_token().is_some() => w.clone(),
             Some(Tok::Tilde) => "~".to_owned(),
             Some(t) if self.cmp_op_token().is_some() => describe(t).replace('"', ""),
             _ => return Ok(()),
         };
+        self.valueless(def, &op, pos)
+    }
+
+    /// The error for a field without a value in a comparison.
+    fn valueless<T>(&self, def: &FieldDef, op: &str, pos: usize) -> Result<T, FilterError> {
         let bytes = matches!(self.compat, Compat::V46 | Compat::V46Early);
         if bytes && def.name == "tls.handshake.verify_data" {
             return err(
