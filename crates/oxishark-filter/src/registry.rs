@@ -6373,6 +6373,61 @@ mod presence_tests {
         }
     }
 
+    /// `tools/oracle/malformed_items.py` has all sizes ("802.3" and "Ethernet trailers").
+    #[test]
+    fn marks_of_802_3_frames_and_ethernet_trailers() {
+        fn frame(tags: &[u8], kind: u16, payload: &[u8]) -> Vec<u8> {
+            let mut data = vec![2u8; 12];
+            data.extend(tags);
+            data.extend(kind.to_be_bytes());
+            data.extend(payload);
+            data
+        }
+        let mut stp = vec![0x42, 0x42, 3];
+        stp.resize(60, 0);
+        let mut udp = [0u8; 42];
+        udp[0] = 0x45;
+        udp[3] = 28;
+        udp[9] = 17;
+        udp[20..26].copy_from_slice(&[0xc0, 1, 0xc0, 2, 0, 8]);
+        udp[28..].fill(1);
+        let (vlan, service) = ([0x81, 0, 0, 5], [0x88, 0xa8, 0, 5]);
+        // The frame, how many bytes behind the length or type are captured, malformed on 4.2 and
+        // on 4.6, short.
+        let cases = [
+            (frame(&[], 38, &stp[..38]), 38, false, false, false),
+            (frame(&[], 37, &stp[..37]), 37, true, true, false),
+            (frame(&vlan, 37, &stp[..37]), 37, true, true, false),
+            (frame(&service, 37, &stp[..37]), 37, false, false, false),
+            (frame(&[], 39, &stp[..38]), 38, true, false, false),
+            (frame(&[], 38, &stp[..38]), 37, false, false, true),
+            (frame(&[], 38, &stp[..45]), 40, false, false, false),
+            (frame(&[], 38, &stp[..55]), 54, false, false, true),
+            (frame(&[], 0x800, &udp[..30]), 30, false, false, false),
+            (frame(&[], 0x800, &udp[..31]), 31, false, true, false),
+            (frame(&[], 0x800, &udp[..31]), 30, false, false, false),
+            (frame(&[], 0x800, &udp[..36]), 36, false, false, false),
+            (frame(&[], 0x800, &udp[..36]), 35, false, false, true),
+        ];
+        let mut fields = Fields::default();
+        for (number, (data, captured, old, new, short)) in cases.into_iter().enumerate() {
+            let header = if data[12] > 0x80 { 18 } else { 14 };
+            let frame = Frame {
+                number: number as u64 + 1,
+                ts_sec: 0,
+                ts_nsec: 0,
+                orig_len: data.len() as u32,
+                linktype: 1,
+                data: &data[..header + captured],
+            };
+            for (compat, malformed) in [(Compat::V42, old), (Compat::V46, new)] {
+                dissect_into(&frame, compat, &mut fields, false);
+                let marks = ["_ws.malformed", "_ws.short"].map(|m| protocol_present(m, &fields));
+                assert_eq!(marks, [malformed, short], "case {number} {compat:?}");
+            }
+        }
+    }
+
     #[test]
     fn udp_length_uses_the_ipv4_payload_not_the_snapshot_or_fragment() {
         let mut fields = Fields::default();

@@ -1453,6 +1453,7 @@ async function selectFiles(files, opener) {
 function retireCurrent(forget = false) {
   shareReview.reset();
   columnsUi.detach(); // Invalidate profile previews and pending layout replies before retiring the worker.
+  rulesUi.detach(); // Invalidate pending rules checks before replacing the worker.
   if (worker) {
     retiring = retire(worker, forget);
     worker = null;

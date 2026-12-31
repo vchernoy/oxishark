@@ -662,6 +662,9 @@ fn feed(
     matched: &mut Vec<bool>,
     max_flows: usize,
 ) -> Result<(), &'static str> {
+    if tables.is_empty() {
+        return Ok(());
+    }
     let own = fr;
     let moved = clock.frame(own, timed);
     let fr = moved.as_ref().unwrap_or(own);

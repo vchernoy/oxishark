@@ -30,6 +30,7 @@ pub mod investigation_report;
 pub mod iostat;
 mod ipdefrag;
 pub mod lengths;
+mod llc;
 pub mod names;
 pub mod nametable;
 mod note;

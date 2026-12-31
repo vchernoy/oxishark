@@ -123,6 +123,37 @@ def length_errors(v6=False):
                     yield frame(M2, M1, message), 14 + 20 + 8 + len(quote)
 
 
+def short_lengths():
+    """Errors whose length of the original datagram (RFC 4884) ends inside the quoted packet, around
+    the total length that this packet states (#1274). For `tools/oracle/icmp.py`, in no capture of
+    the corpus."""
+
+    def ipv4(protocol, body, options=b"", total=None):
+        size = 20 + len(options) + len(body) if total is None else total
+        head = struct.pack(">BBHHHBBH", 0x45 + len(options) // 4, 0, size, 1, 0, 64, protocol, 0)
+        return head + bytes([10, 0, 0, 2, 10, 0, 0, 1]) + options + body
+
+    def ipv6(protocol, body, flow=0):
+        ends = bytes(15) + b"\1" + bytes(15) + b"\2"
+        return struct.pack(">IHBB", (6 << 28) + flow, len(body), protocol, 64) + ends + body
+
+    udp = struct.pack(">HHHH", 40000, 33434, 12, 0) + b"abcd"
+    tcp = struct.pack(">HHIIBBHHH", 40000, 80, 1, 7, 0x50, 2, 100, 0x1234, 0) + b"abcd"
+    echo = struct.pack(">BBHHH", 8, 0, 0, 1, 1) + b"abcd"
+    quotes = [ipv4(17, udp), ipv4(17, udp, b"\1" * 4), ipv4(6, tcp), ipv4(6, tcp, b"\1" * 20)]
+    quotes += [ipv4(1, echo), ipv4(132, struct.pack(">HHII", 1, 2, 3, 4))]
+    quotes += [ipv4(6, tcp, total=n) for n in (0, 23, 24, 25, 28, 29, 1000)]
+    # (IPv6 has the end of the flow label where the total length is)
+    quotes += [ipv6(17, udp), *(ipv6(6, tcp, flow) for flow in (0, 4, 5, 12, 13, 44, 45))]
+    quotes += [ipv4(1, struct.pack(">BBHBBH", 3, 1, 0, 0, n, 0) + ipv4(17, udp)) for n in (0, 1)]
+    quotes.append(ipv4(1, struct.pack(">BBHI", 5, 1, 0, 0) + ipv4(17, udp)))
+    for quote in quotes:
+        for kind in (3, 4, 5, 11, 12):
+            for words in range(1, 13):
+                body = struct.pack(">BBHBBH", kind, 0, 0, 0, words, 0) + quote
+                yield frame(M2, M1, Raw(body))
+
+
 def nested_errors(v6=False):
     """Errors that quote errors, two and three deep, ICMP and ICMPv6 mixed (#1273). The outermost
     is ICMPv6 with `v6`, the innermost quotes a DNS query."""
