@@ -1849,12 +1849,11 @@ fn eth_trailer(
     }
     let seen = d.get(end..rem.min(d.len())).unwrap_or(&[]);
     let lengthy = be16(d, 12 + 4 * tags).is_some_and(|t| t <= 1500);
-    if lengthy && tag == Tag::Ad {
-        return;
-    }
+    // It does not follow a length behind an 802.1ad tag; a declared FCS is not measured.
+    let silent = declared || (lengthy && tag == Tag::Ad);
     // tshark looks behind the payload once the capture reaches a byte there, and behind an 802.3
     // length always.
-    let looks = !declared && d.len() < rem && (lengthy || !seen.is_empty());
+    let looks = !silent && d.len() < rem && (lengthy || !seen.is_empty());
     // The minimum frame: 60 bytes, and from 4.4 on four more for every VLAN tag.
     let minimum = 60 + if legacy { 0 } else { 4 * tags };
     let need = minimum.saturating_sub(end);
@@ -1900,7 +1899,7 @@ fn eth_trailer(
     // The last four bytes are an FCS when declared, or on a plain frame of 64 bytes or more;
     // a VLAN tag moves everything after the payload to its trailer.
     let carve = declared || (tag == Tag::None && rem >= 64 && left >= 4);
-    if !declared {
+    if !silent {
         let trailer = (seen.get(padding..).unwrap_or(&[]), left);
         behind_payload(trailer, carve, looks, lengthy, f);
     }
