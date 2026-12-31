@@ -2194,6 +2194,30 @@ dissected frame; `-Y` runs an optimized evaluator that must give the same answer
   side of a Boolean field (4.2.2, 4.4.19, 4.6.4 and 4.6.10, #1108). oxishark refuses the same 126 fields; `arp.isgratuitous`,
   `arp.isprobe`, `arp.isannouncement` and `dns.retransmission` are Boolean fields and can be compared.
   `tls.handshake.verify_data` holds bytes from 4.6 on, and comparing them is not supported yet.
+- **Slices** (#1397, measured like all the rules on computed values below on 4.0.17, 4.2.2, 4.4.19, 4.6.4 and 4.6.10): `eth.src[0:3]`
+  (offset and length), `[1-2]` (first and last), `[:2]`, `[3:]`, `[5]`, and lists of these (`[1-2,5]`). A negative offset counts
+  from the end. They work on MAC, IPv4 and IPv6 addresses, texts and byte fields; on a number they are an error, as are a length
+  of 0, `[3-1]`, `[1-1]` and `[]`. A part that is not wholly inside the value gives nothing, and the empty rest still
+  compares: `eth.src[4:3] != 00` is true. Alone, a slice is true if it is not empty (zero bytes count).
+  A text is cut by characters and stays a text; 4.0 cuts it by bytes and gives a byte string. 4.0 also orders byte strings by
+  their length first, later releases by the first byte that differs.
+- **Functions:** `len()` (bytes of an address or byte field; characters of a text, bytes on 4.0), `count()` (values of a field;
+  0 if there is none, but on 4.0 nothing, so every test is false), `upper()` and `lower()` (ASCII letters of a text).
+  4.0 and 4.2 take only a plain field as the argument, and a test needs an operator; from 4.4 on arguments can be computed
+  (`len(http.host[1:])`) and `len(http.host)` alone means "not 0". From 4.2 on, `upper` or `lower` of a field
+  that is not in the frame is an empty list, not a missing value. So a test of every value holds:
+  `lower(http.cookie) != "a"` selects frames without a cookie. On 4.0 it does not.
+- **Masks:** `ip.src & 255.255.255.0 == 10.0.0.0` and `eth.dst[0] & 1` work on addresses and bytes as on numbers.
+  With a mask on an IPv6 address tshark also selects frames that cannot match: `ipv6.src & ::ff == 2001:db8::1` is never true,
+  but of the 276 IPv6 frames of `dns_seed1.pcap` 4.0.17 selects 79, 4.2.2 185, 4.4.19 36 and 4.6.10 275, and other numbers when the
+  filter has one more test. oxishark selects none, and the oracle does not generate such masks.
+- **Bytes in a filter:** pairs with `:` or `-` between them, a text in quotes, or a character constant. Up to 4.2 a bare word is hexadecimal
+  (`eth.src[0] == 10` is 0x10). From 4.4 on a number is one byte of that value (10 is 0x0a, 256 is an error); write `10:`
+  for the byte 0x10. A word that is also a protocol name (`ff`, `fc`) is the protocol; write `0xff`.
+- **Texts in a filter:** from 4.4 on a bare number (`http.host == 10`) is an error, it needs quotes. `r"..."` keeps
+  backslashes: `matches r"^\d+$"`. In a normal string `"\d"` is an unknown escape and an error. `contains ""` is false for a text.
+- **A literal on the left and chains:** `80 == tcp.port` and `10 < ip.ttl < 100` work from 4.2 on; 4.0 takes chains of fields
+  only. `a < b < c` means `a < b and b < c`.
 - **A bare field** (`dns.a`) is true if the frame has it; **a bare boolean sub-field** (`tcp.flags.syn`) exists on every
   TCP frame (`tcp.flags.syn == 1` tests the value); **a bare protocol** (`dns`) is true if the protocol was
   dissected. On 4.2.2, 4.4.19 and 4.6.10, varying captured payload lengths after Ethernet,
@@ -2207,6 +2231,9 @@ dissected frame; `-Y` runs an optimized evaluator that must give the same answer
   5353 `mdns`, 5355 `llmnr`; when a datagram has two known ports the lower one wins. `llmnr` has no
   `dns.flags.recdesired/authoritative/recavail`; `rcode`, `authoritative`, `recavail` exist only in responses
   (top bit of the flags). HTTP over UDP 1900 is `ssdp`, not `http`.
+- **`not in`** (also `!in`) is true if the field is there and none of its values is in the set; 4.0 does not ask for the field.
+  `all f not in {...}` is true if at least one value is not in the set, but on 4.0 it is the same as `f not in {...}`.
+  `all f in {a, b}` is true on 4.0 only if all values equal the same element. The left side of `in` must be a field; an element can also be a field (`tcp.srcport in {tcp.dstport}`).
 - **Sets** need commas (`{80, 443}`; without a comma it is an error, as in 4.0+); ranges `{60..70}`; `ip.src == 10.0.0.0/8` and
   `ip.src in {a, 10.0.0.0/8}` take subnets, `ip.src == 10.0.0.5/24` compares under the mask.
 - **`matches` is case-insensitive** by default (`(?-i)` turns that off); `contains` is case-sensitive. A bare word for a string
@@ -2222,7 +2249,8 @@ dissected frame; `-Y` runs an optimized evaluator that must give the same answer
   not test it). `in {1}`, `in {"True"}` and `in {0..1}` work; `http.request != 2` is false on a request (2 means true).
 - **`any` and `all` in front of a comparison** (#857): `any f == x` is `f == x`, `any f != x` is `f !== x` (some value
   differs), `all f == x` is `f === x`, `all f != x` is `f != x`; `all f > x` holds if the field is present and every
-  value is greater. A bare `any f` is "Unexpected end of filter expression". `f#1` and `count(f)` stay unsupported.
+  value is greater. They also work with `contains`, `matches` and `in`.
+  A bare `any f` is "Unexpected end of filter expression".
 - **Extension header protocols** (#797): `ipv6.hopopts`, `ipv6.routing`, `ipv6.fraghdr` and `ipv6.dstopts` are true on a
   frame with that header (checked by hand on one frame of each kind built with scapy; the oracle corpus has no
   hopopts, routing or dstopts frames, so the oracle only proves that the filters are accepted).
@@ -2231,8 +2259,10 @@ dissected frame; `-Y` runs an optimized evaluator that must give the same answer
 - **tshark 4.2.2 crashes:** nested `xor` sometimes kills tshark (SIGSEGV/SIGABRT), so the oracle does not generate it.
   `frame.time_epoch < 4000000000` gives an empty result on 4.2.2 (not checked on other versions) and is not in the oracle.
 - **tshark 4.4 and later:** `http.request.uri` is also set on the response frame, the URI of the request it answers, so `-Y http.request.uri` matches responses too ("The URI on a response", #64).
-- **Not supported (exit code 2, "not supported yet"):** arithmetic (`ip.ttl + 1`), slices (`ip.src[0:1]`), functions
-  (`len()`, `lower()`), `not in`, negative numbers, date strings, `contains`/`matches` on a protocol, `any`/`all`. `matches` uses
+- **Not supported (exit code 2, "not supported yet"):** arithmetic (`ip.ttl + 1`, also `{...}` and a minus in front of an
+  unsigned number), the bytes of a protocol (`tcp[0:2]`, `tcp contains "x"`, `len(tcp)`, `count(tcp)`) and of the frame, one
+  occurrence of a layer (`ip.src#1`), raw bytes of a field (`@ip.src`), `max()`, `min()`, `abs()`, `string()` and other functions, a
+  field on the right of `&`, and date strings (#1397). `matches` uses
   our own matcher (a PCRE subset: classes, groups, `|`, `* + ? {n,m}`, lazy quantifiers, `\d \w \s \b`, `(?i)`; no back-references or
   look-ahead); group repetitions give up after about a thousand nested steps instead of overflowing the stack.
 - Text values of HTTP and DHCP fields keep their control characters, so `http.host == "a\tb"` finds a tab as in tshark (#1262); each output

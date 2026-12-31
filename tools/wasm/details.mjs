@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { filterString } from "../../web/literal.mjs";
+import { filterLiteral, filterString } from "../../web/literal.mjs";
 
 export async function checkDetails(page, cli, file, [columns, ...rows], setFilter) {
   const viewport = page.locator("#viewport");
@@ -52,3 +52,8 @@ export async function checkDetails(page, cli, file, [columns, ...rows], setFilte
 }
 
 assert.equal(filterString('é\x01f"\\u0001\n'), '"é\\x01f\\"\\\\u0001\\x0a"');
+assert.equal(filterLiteral("string", "a"), '"a"');
+assert.equal(filterLiteral("mac", "00:11:22:33:44:55"), "00:11:22:33:44:55");
+assert.equal(filterLiteral("bytes", "00000a"), "00:00:0a");
+assert.equal(filterLiteral("bytes", "10"), "10:");
+assert.equal(filterLiteral("bytes", "<MISSING>"), '""');

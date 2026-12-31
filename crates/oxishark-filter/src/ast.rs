@@ -2,7 +2,9 @@
 
 use crate::regex::Regex;
 use crate::registry::FieldDef;
-use crate::value::Value;
+use crate::slice::SliceRange;
+use crate::value::{FieldType, Value};
+use std::cmp::Ordering;
 
 /// Comparison operators between two operands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -15,7 +17,7 @@ pub enum CmpOp {
     AnyNe,
     /// `!=` / `ne` / `all_ne`: the field is present and no value is equal.
     AllNe,
-    /// `>` / `gt`.
+    /// `>` / `gt`: some pair of values is in that order.
     Gt,
     /// `>=` / `ge`.
     Ge,
@@ -23,26 +25,132 @@ pub enum CmpOp {
     Lt,
     /// `<=` / `le`.
     Le,
+    /// `all a > b`: the values are present and every pair is in that order.
+    AllGt,
+    /// `all a >= b`.
+    AllGe,
+    /// `all a < b`.
+    AllLt,
+    /// `all a <= b`.
+    AllLe,
 }
 
-/// One side of a comparison.
+impl CmpOp {
+    /// Whether every pair of values has to pass, not just one.
+    #[must_use]
+    pub fn every(self) -> bool {
+        matches!(
+            self,
+            Self::AllEq | Self::AllNe | Self::AllGt | Self::AllGe | Self::AllLt | Self::AllLe
+        )
+    }
+
+    /// Whether one pair passes that is `equal` or not and has this order (`None`: values without
+    /// an order, such as flags).
+    pub(crate) fn passes(
+        self,
+        equal: impl FnOnce() -> bool,
+        order: impl FnOnce() -> Option<Ordering>,
+    ) -> bool {
+        match self {
+            Self::AnyEq | Self::AllEq => equal(),
+            Self::AnyNe | Self::AllNe => !equal(),
+            Self::Gt | Self::AllGt => order() == Some(Ordering::Greater),
+            Self::Ge | Self::AllGe => order().is_some_and(|o| o != Ordering::Less),
+            Self::Lt | Self::AllLt => order() == Some(Ordering::Less),
+            Self::Le | Self::AllLe => order().is_some_and(|o| o != Ordering::Greater),
+        }
+    }
+}
+
+/// How many of the values on the two sides have to pass a test.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Quant {
+    /// One pair is enough (the default, and `any`).
+    Any,
+    /// Every pair, and there is one (`all`).
+    All,
+}
+
+/// What a text is measured in. tshark 4.0 counts the bytes of its UTF-8 form, later releases
+/// count characters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unit {
+    /// Bytes: a slice of a text is a byte string.
+    Bytes,
+    /// Characters: a slice of a text is a text.
+    Chars,
+}
+
+/// A value to test or to compare with: a field, a literal or something computed from them.
 #[derive(Debug, Clone)]
 pub enum Operand {
     /// A field (any of its values).
     Field(&'static FieldDef),
-    /// `field & mask`.
-    Masked(&'static FieldDef, u64),
     /// A literal.
     Const(Value),
+    /// `a & mask`.
+    And(Box<Operand>, Value),
+    /// `a[0:3]`: the ranges one after the other.
+    Slice(Box<Operand>, Vec<SliceRange>, Unit),
+    /// `len(a)`.
+    Len(Box<Operand>, Unit),
+    /// `count(field)`: how many values the frame has.
+    Count(&'static FieldDef),
+    /// `upper(a)`.
+    Upper(Box<Operand>),
+    /// `lower(a)`.
+    Lower(Box<Operand>),
+}
+
+impl Operand {
+    /// The type of the values, which decides literals and operators.
+    #[must_use]
+    pub fn ty(&self) -> FieldType {
+        match self {
+            Self::Field(d) => d.ty,
+            Self::Const(v) => v.ty(),
+            Self::And(a, _) => match a.ty() {
+                FieldType::Uint(_) => FieldType::Uint(64),
+                ty => ty,
+            },
+            Self::Slice(a, _, Unit::Chars) if a.ty() == FieldType::Str => FieldType::Str,
+            Self::Slice(..) => FieldType::Bytes,
+            Self::Len(..) | Self::Count(_) => FieldType::Uint(32),
+            Self::Upper(_) | Self::Lower(_) => FieldType::Str,
+        }
+    }
+
+    /// How many times the bytes of a field may be in the value: slices of slices multiply.
+    pub(crate) fn copies(&self) -> usize {
+        match self {
+            Self::Slice(a, ranges, _) => a.copies().saturating_mul(ranges.len()),
+            Self::And(a, _) | Self::Upper(a) | Self::Lower(a) => a.copies(),
+            Self::Field(_) | Self::Const(_) | Self::Len(..) | Self::Count(_) => 1,
+        }
+    }
+
+    /// Calls `f` on every field the operand reads.
+    pub fn each_field(&self, f: &mut impl FnMut(&'static FieldDef)) {
+        match self {
+            Self::Field(d) | Self::Count(d) => f(d),
+            Self::Const(_) => {}
+            Self::And(a, _)
+            | Self::Slice(a, ..)
+            | Self::Len(a, _)
+            | Self::Upper(a)
+            | Self::Lower(a) => a.each_field(f),
+        }
+    }
 }
 
 /// An element of an `in { }` set.
 #[derive(Debug, Clone)]
 pub enum SetItem {
     /// A single value.
-    One(Value),
+    One(Operand),
     /// An inclusive range `lo..hi`.
-    Range(Value, Value),
+    Range(Operand, Operand),
 }
 
 /// A leaf of the expression.
@@ -50,16 +158,43 @@ pub enum SetItem {
 pub enum Test {
     /// A field on its own: it is present in the frame.
     Present(&'static FieldDef),
-    /// `field & mask` on its own: some value has any of the bits set.
-    BitAnd(&'static FieldDef, u64),
+    /// Something computed on its own (`tcp.flags & 2`, `http.host[0:3]`, `len(http.host)`): some
+    /// value of it is not zero or, for a slice and a text, not empty.
+    NonZero(Operand),
     /// `a <op> b`.
     Cmp(Operand, CmpOp, Operand),
-    /// `field contains needle`.
-    Contains(&'static FieldDef, Vec<u8>),
-    /// `field matches "regex"`.
-    Matches(&'static FieldDef, Regex),
-    /// `field in { items }`.
-    In(&'static FieldDef, Vec<SetItem>),
+    /// `a contains b`.
+    Contains(Operand, Operand, Quant),
+    /// `a matches "regex"`.
+    Matches(Operand, Regex, Quant),
+    /// `a in { items }`.
+    In(Operand, Vec<SetItem>, Quant),
+}
+
+impl Test {
+    /// Calls `f` on every field the test reads.
+    pub fn each_field(&self, f: &mut impl FnMut(&'static FieldDef)) {
+        match self {
+            Self::Present(d) => f(d),
+            Self::NonZero(a) | Self::Matches(a, ..) => a.each_field(f),
+            Self::Cmp(a, _, b) | Self::Contains(a, b, _) => {
+                a.each_field(f);
+                b.each_field(f);
+            }
+            Self::In(a, items, _) => {
+                a.each_field(f);
+                for item in items {
+                    match item {
+                        SetItem::One(x) => x.each_field(f),
+                        SetItem::Range(lo, hi) => {
+                            lo.each_field(f);
+                            hi.each_field(f);
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// A filter expression.

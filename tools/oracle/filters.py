@@ -7,6 +7,7 @@ expression instead of one per file and expression); both tools read the same fil
 
   fixed        ~230 expressions on supported fields (plus some invalid ones: both must refuse)
   fuzz         seeded random expressions against tshark: the reference evaluator vs the real thing
+  computed     (part of fixed) slices, functions, masks, negated sets and literals of #1397
   unsupported  Wireshark syntax we do not implement yet must exit with code 2 ("not supported yet")
   all          everything above with threshold 100 (what `make oracle` runs)
 
@@ -18,6 +19,7 @@ below with an issue number, left out of the count explicitly and printed in the 
 
 import concurrent.futures
 import glob
+import ipaddress
 import json
 import os
 import random
@@ -643,6 +645,83 @@ def legend_chip_filters() -> list[str]:
 
 FIXED += legend_chip_filters()
 
+# What a filter computes, and forms that releases read differently (#1397). Run on the synthetic
+# and the generated HTTP and DNS files; a release that refuses one must be refused by us too.
+COMPUTED = [
+    # slices
+    "eth.src[0:3] == 00:00:00",
+    "eth.src[0:3]",
+    "eth.addr[-1] == 01",
+    "eth.dst[0] == ff:",
+    "eth.dst[3:] == eth.src[3:]",
+    "eth.dst[1-2,5] == 00:00:02",
+    "eth.src[4:3]",
+    "eth.src[:2] > 00:00",
+    "ip.src[0] == 10",
+    "ip.src[0] == 0a",
+    "ip.src[0:2] == 0a00",
+    "ip.addr[3] == 1",
+    "ip.src[0:3] == ip.dst[0:3]",
+    "ipv6.src[0:2] == fe80",
+    'http.host[0:3] == "www"',
+    'http.host[-3:] == "com"',
+    "http.host[1:]",
+    "not http.host[4]",
+    'http.host[0:2] > "b"',
+    'http.host[0] == "e"',
+    "http.host[0] == 65",
+    'dns.qry.name[0:3] == "www"',
+    'dns.qry.name[0:3] matches "^w+$"',
+    'dns.qry.name[4:] contains "m"',
+    'http.host[1:2,50:9] == "ww"',
+    # functions
+    "len(dns.qry.name) > 11",
+    "len(http.host) == 0",
+    "len(http.host)",
+    "len(ip.src) == 4 and len(eth.src) == 6",
+    "len(http.request.uri[1:]) > 3",
+    "len(http.host) == len(http.request.uri)",
+    "count(ip.addr) > 2",
+    "count(dns.a) == 0",
+    "count(dns.a) in {1}",
+    "count(tcp.port) == count(ip.addr)",
+    'lower(dns.qry.name) contains "example"',
+    "lower(http.host) != http.host",
+    'upper(http.request.method) == "GET"',
+    'upper(lower(http.host)) == "A"',
+    # masks
+    "eth.dst[0] & 1",
+    "ip.src & 255.255.255.0 == 10.0.0.0",
+    "ip.addr & 0.0.0.1",
+    "tcp.flags & 0x12 & 0x02 == 2",
+    # sets
+    "ip.ttl not in {64}",
+    "tcp.port not in {80, 443}",
+    "ip.ttl !in {60 .. 70}",
+    "all tcp.port in {80}",
+    "any tcp.port not in {80}",
+    "tcp.srcport in {tcp.dstport}",
+    "ip.ttl in {1 ..64, 128}",
+    'http.host in {"a".."m"}',
+    # any and all
+    'all http.host contains "a"',
+    "all ip.addr > 10.0.0.0",
+    "any ip.addr !== 10.0.0.1",
+    # literals and strings
+    "80 == tcp.dstport",
+    "1024 <= tcp.srcport <= 50000",
+    "10 < ip.ttl < 100 < tcp.port",
+    'http.host contains r"."',
+    r'http.host matches r"^\w+\.\w+$"',
+    'eth.src matches "^\\x00"',
+    "http.host == 10",
+    "http.host == 'a'",
+    'http.host contains ""',
+    "http.host contains http.request.method",
+]
+# The units of [`COMPUTED`].
+COMPUTED_UNITS = ("synthetic", "http_seed1", "dns_seed1")
+
 # Invalid expressions: tshark refuses (exit 4) and so do we (exit 4).
 BAD = [
     "ip.ttl ==",
@@ -685,21 +764,40 @@ BAD = [
     "icmp.no_resp == 1",
     "icmpv6.no_resp > 0",
     "arp.isprobe == icmp.no_resp",
+    "ip.ttl[0:1] == 40",
+    "eth.src[0:0]",
+    "eth.src[3-1]",
+    "eth.src[1:2:3]",
+    "eth.src[0:3",
+    "len(ip.src, ip.dst) == 4",
+    "len() == 4",
+    "nosuch(ip.src) == 4",
+    "lower(eth.src) == 1",
+    "count(eth.src[0]) == 1",
+    "len(ip.src) in {4}",
+    "ip.ttl & 1.5",
+    "http.host & 1",
+    r'http.host matches "\d"',
+    "http.host matches www",
+    "ip.ttl == 64 == 64",
+    "all ip.ttl",
 ]
 
 # Wireshark syntax we do not implement: exit 2 ("not supported yet"); tshark accepts it.
 UNSUPPORTED = [
     "ip.ttl + 1 == 65",
-    "ip.src[0:1] == 0a",
-    "ip.ttl not in {64}",
     "ip.ttl == -1",
     'frame.time_epoch > "Jan  1, 2020 00:00:00"',
-    "len(dns.qry.name) > 3",
-    'lower(dns.qry.name) == "a"',
     "ip.ttl * 2 == 128",
     "ip.ttl % 2 == 0",
     'tcp matches "x"',
     'tcp contains "x"',
+    "tcp[0:2] == 00:50",
+    "count(tcp) == 1",
+    "max(tcp.srcport, tcp.dstport) == 80",
+    "{ip.ttl} == 64",
+    "tcp.port#1 == 80",
+    "tcp.flags & tcp.flags",
 ]
 
 
@@ -812,7 +910,8 @@ def cmd_fixed(sub, minimum):
     with tempfile.TemporaryDirectory() as tmp:
         results = []
         for name, path in units(sub, tmp):
-            results += [(f"{e} @{name}", *r) for e, *r in run_cases(name, path, FIXED + BAD)]
+            exprs = FIXED + BAD + (COMPUTED if name in COMPUTED_UNITS else [])
+            results += [(f"{e} @{name}", *r) for e, *r in run_cases(name, path, exprs)]
     report(f"filters/{sub}", results, minimum)
 
 
@@ -1210,10 +1309,67 @@ def lit(rng, ty, field, pool):
     return v
 
 
+def hex_of(ty, value):
+    """The bytes of an address as hexadecimal pairs."""
+    if ty == "mac":
+        return value.split(":")
+    return [f"{b:02x}" for b in ipaddress.ip_address(value).packed]
+
+
+def computed(rng, pool):  # noqa: PLR0911
+    """A test of something that the filter computes (#1397)."""
+    f = rng.choice([n for n, ty in TYPES.items() if ty in ("s", "s", "v4", "v6", "mac")])
+    ty = TYPES[f]
+    at, n = rng.randint(-4, 5), rng.randint(1, 3)
+    cut = rng.choice([f"{at}:{n}", f"{at}", f":{n}", f"{at}:", f"{abs(at)}-{abs(at) + n}"])
+    op = rng.choice(["==", "==", "!=", ">", "<", "<="])
+    kind = rng.random()
+    if kind < 0.15:
+        return f"{f}[{cut}]"
+    if kind < 0.3:
+        return f"len({f}) {op} {rng.choice([0, 1, 4, 5, 6, 11, 16])}"
+    if kind < 0.4:
+        return f"count({rng.choice([f, 'ip.addr', 'tcp.port'])}) {op} {rng.randint(0, 3)}"
+    if kind < 0.5:
+        g = rng.choice([n for n, t in TYPES.items() if t == ty])
+        return f"{f}[{cut}] {op} {g}[{cut}]"
+    value = lit(rng, ty, f, pool)
+    if kind < 0.6:
+        some = rng.choice(["", "any ", "all "])
+        return f"{some}{f} {rng.choice(['in', 'not in'])} {{{value}, {lit(rng, ty, f, pool)}}}"
+    if ty == "s":
+        text = value.strip('"')
+        part = text[at:][:n] if at < 0 else text[at : at + n]
+        case = rng.choice(["upper", "lower"])
+        return rng.choice(
+            [
+                f'{f}[{at}:{n}] {op} "{part}"',
+                f'{f}[{cut}] contains "{part or "a"}"',
+                f'{case}({f}) {op} "{getattr(text, case)()}"',
+                f'{case}({f}) contains "{getattr(text[:4], case)() or "a"}"',
+            ]
+        )
+    pairs = hex_of(ty, value)
+    part = rng.choice([":", "-"]).join(pairs[at:][:n] if at < 0 else pairs[at : at + n]) or "00"
+    # (no mask of an IPv6 address: tshark then also selects frames that cannot match)
+    if ty == "v4" and kind < 0.7:
+        mask = rng.choice(["255.255.0.0", "0.0.0.255"])
+        return f"{f} & {mask} {rng.choice(['==', '!='])} {value}"
+    return rng.choice(
+        [
+            f"{f}[{at}:{n}] {op} {part}",
+            f"{f}[{at}:{n}] & {part.replace('-', ':')}",
+            f"{f}[{cut}] contains {part}",
+        ]
+    )
+
+
 def atom(rng, pool):  # noqa: PLR0911, PLR0912
     k = rng.random()
     if k < 0.12:
         return rng.choice(PROTOS)
+    if k < 0.35:
+        return computed(rng, pool)
     names = list(TYPES) + BOOLS + DERIVED_UINT + list(MULTI)
     f = rng.choice([n for n in names if n != "frame.number"] + ["frame.number"] * 2)
     if f in BOOLS:
@@ -1306,7 +1462,7 @@ def main():
     elif (
         cmd == "list"
     ):  # the fixed expressions, one per line (tools/wasm/check.mjs runs them through Wasm)
-        print("\n".join(FIXED))
+        print("\n".join(FIXED + COMPUTED))
     elif cmd == "all":  # everything, threshold 100: what `make oracle` calls
         fieldless_headers()
         link_exceptions()

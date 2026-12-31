@@ -359,8 +359,17 @@ impl Regex {
     /// [`RegexError`] for a malformed pattern, syntax outside the supported subset, or a pattern
     /// that expands to more than [`MAX_PROGRAM`] instructions (large counted repeats).
     pub fn new(pattern: &str) -> Result<Self, RegexError> {
+        Self::from_bytes(pattern.as_bytes())
+    }
+
+    /// [`Self::new`] for a pattern that is not UTF-8 (`"\xff"` in a filter is that byte).
+    ///
+    /// # Errors
+    ///
+    /// [`RegexError`] as for [`Self::new`].
+    pub fn from_bytes(pattern: &[u8]) -> Result<Self, RegexError> {
         let mut p = Parser {
-            s: pattern.as_bytes(),
+            s: pattern,
             pos: 0,
             depth: 0,
         };

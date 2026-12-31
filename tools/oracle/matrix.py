@@ -412,6 +412,7 @@ def main():
             "inputs": identity,
             "registry": registry(),
             "filter_expressions": len(filters.FIXED) + len(filters.BAD),
+            "computed_expressions": len(filters.COMPUTED),
             "unfiltered": unfiltered(),
             "protocols": registry("P"),
             "releases": {},
@@ -432,7 +433,8 @@ def main():
 
 def unfiltered():
     """Fields that no fixed filter expression names."""
-    used = set(re.findall(r"[a-z0-9_]+(?:\.[a-z0-9_]+)+", " ".join(filters.FIXED).lower()))
+    text = " ".join(filters.FIXED + filters.COMPUTED).lower()
+    used = set(re.findall(r"[a-z0-9_]+(?:\.[a-z0-9_]+)+", text))
     return [n for n in registry() if n.lower() not in used]
 
 

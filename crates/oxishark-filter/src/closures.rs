@@ -5,11 +5,12 @@
 use crate::ast::CmpOp;
 use crate::compiled::{self as c, Ctx, Leaf, Node};
 use crate::value::{Val, val_eq};
+use oxishark_core::Compat;
 
 type Fun = Box<dyn Fn(&Ctx<'_>) -> bool + Send + Sync>;
 
-/// A filter compiled to closures.
-pub struct Closure(Fun);
+/// A filter compiled to closures, for a release.
+pub struct Closure(Fun, Compat);
 
 impl std::fmt::Debug for Closure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -18,14 +19,18 @@ impl std::fmt::Debug for Closure {
 }
 
 impl Closure {
-    pub(crate) fn new(n: &Node) -> Self {
-        Self(build(n))
+    pub(crate) fn new(n: &Node, compat: Compat) -> Self {
+        Self(build(n), compat)
     }
 
     /// Evaluates the filter on the frame with this number and these fields.
     #[must_use]
     pub fn matches(&self, number: u64, fields: &oxishark_core::Fields) -> bool {
-        (self.0)(&Ctx { number, fields })
+        (self.0)(&Ctx {
+            number,
+            fields,
+            compat: self.1,
+        })
     }
 }
 
@@ -78,10 +83,11 @@ fn leaf(l: &Leaf) -> Fun {
         Leaf::CmpConst { def, mask, op, rhs } => {
             Box::new(move |cx| c::cmp_const(def, mask, op, &rhs, cx))
         }
-        Leaf::CmpGeneric(a, op, b) => Box::new(move |cx| c::cmp_generic(&a, op, &b, cx)),
+        Leaf::CmpFields(a, op, b) => Box::new(move |cx| c::cmp_fields(a, op, b, cx)),
         Leaf::Contains(d, n) => Box::new(move |cx| c::contains(d, &n, cx)),
         Leaf::Matches(d, re) => Box::new(move |cx| c::matches_re(d, &re, cx)),
         Leaf::InUint(d, s) => Box::new(move |cx| c::in_uint(d, &s, cx)),
         Leaf::In(d, items) => Box::new(move |cx| c::in_items(d, &items, cx)),
+        Leaf::Other(t) => Box::new(move |cx| c::other(&t, cx)),
     }
 }

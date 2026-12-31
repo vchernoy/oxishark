@@ -1,5 +1,6 @@
 //! Typed values: what a field yields for one frame and what a literal in an expression means.
 
+use oxishark_core::Compat;
 use std::cmp::Ordering;
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::str::FromStr;
@@ -23,6 +24,8 @@ pub enum FieldType {
     Mac,
     /// Text.
     Str,
+    /// Bytes: a field such as `eth.padding`, or a slice of an address (`eth.src[0:3]`).
+    Bytes,
 }
 
 /// A value of a field or a literal.
@@ -44,6 +47,44 @@ pub enum Value {
     Mac([u8; 6]),
     /// Text (bytes, usually UTF-8).
     Str(Vec<u8>),
+    /// Bytes.
+    Bytes(Vec<u8>),
+}
+
+impl Value {
+    /// The type of the value.
+    #[must_use]
+    pub fn ty(&self) -> FieldType {
+        match self {
+            Value::Uint(_) => FieldType::Uint(64),
+            Value::Int8(_) => FieldType::Int8,
+            Value::Bool(_) => FieldType::Bool,
+            Value::Time(_) => FieldType::Time,
+            Value::V4(..) => FieldType::Ipv4,
+            Value::V6(..) => FieldType::Ipv6,
+            Value::Mac(_) => FieldType::Mac,
+            Value::Str(_) => FieldType::Str,
+            Value::Bytes(_) => FieldType::Bytes,
+        }
+    }
+
+    /// The bytes of an address, a text or bytes; `None` for a value that is not made of bytes.
+    #[must_use]
+    pub fn bytes(&self) -> Option<Vec<u8>> {
+        match self {
+            Value::V4(a, _) => Some(a.to_be_bytes().to_vec()),
+            Value::V6(a, _) => Some(a.to_be_bytes().to_vec()),
+            Value::Mac(m) => Some(m.to_vec()),
+            Value::Str(b) | Value::Bytes(b) => Some(b.clone()),
+            _ => None,
+        }
+    }
+}
+
+/// Bytes compared with an address or a text, or with other bytes.
+fn as_bytes(a: &Value, b: &Value) -> Option<(Vec<u8>, Vec<u8>)> {
+    matches!((a, b), (Value::Bytes(_), _) | (_, Value::Bytes(_)))
+        .then(|| Some((a.bytes()?, b.bytes()?)))?
 }
 
 /// Equality as `==` sees it: addresses compare under the common netmask.
@@ -52,7 +93,7 @@ pub fn values_eq(a: &Value, b: &Value) -> bool {
     match (a, b) {
         (Value::V4(x, mx), Value::V4(y, my)) => (x ^ y) & mx & my == 0,
         (Value::V6(x, mx), Value::V6(y, my)) => (x ^ y) & mx & my == 0,
-        _ => a == b,
+        _ => as_bytes(a, b).map_or_else(|| a == b, |(x, y)| x == y),
     }
 }
 
@@ -68,12 +109,12 @@ pub fn values_cmp(a: &Value, b: &Value) -> Option<Ordering> {
         (Value::Bool(x), Value::Bool(y)) => Some(x.cmp(y)),
         (Value::Mac(x), Value::Mac(y)) => Some(x.cmp(y)),
         (Value::Str(x), Value::Str(y)) => Some(x.cmp(y)),
-        _ => None,
+        _ => as_bytes(a, b).map(|(x, y)| x.cmp(&y)),
     }
 }
 
 /// A value borrowed from the frame's field text: [`Value`] without the allocation for text.
-/// The optimized evaluators compare these; the comparison functions below mirror
+/// Bytes have no variant of their own: only the reference evaluator reads them. The optimized evaluators compare these; the comparison functions below mirror
 /// [`values_eq`] and [`values_cmp`] exactly (the differential tests hold them to it).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Val<'a> {
@@ -98,7 +139,7 @@ impl<'a> From<&'a Value> for Val<'a> {
             Value::V4(a, m) => Val::V4(*a, *m),
             Value::V6(a, m) => Val::V6(*a, *m),
             Value::Mac(m) => Val::Mac(*m),
-            Value::Str(s) => Val::Str(s),
+            Value::Str(s) | Value::Bytes(s) => Val::Str(s),
         }
     }
 }
@@ -141,7 +182,7 @@ fn bad<T>(m: impl Into<String>) -> Result<T, LiteralError> {
 }
 
 /// Integer with tshark's notation: `0x` hex, leading-zero octal, decimal.
-fn parse_uint_text(t: &str) -> Option<u64> {
+pub(crate) fn parse_uint_text(t: &str) -> Option<u64> {
     if let Some(h) = t.strip_prefix("0x").or_else(|| t.strip_prefix("0X")) {
         return u64::from_str_radix(h, 16).ok();
     }
@@ -200,17 +241,77 @@ fn parse_mac(t: &str) -> Option<[u8; 6]> {
     parts.next().is_none().then_some(out)
 }
 
-/// Bytes written as hex groups of one or two digits (`00:0a`, `de-ad`), for `contains`.
-#[must_use]
-pub fn parse_hex_bytes(t: &str) -> Option<Vec<u8>> {
-    let mut out = Vec::new();
-    for p in t.split([':', '-', '.']) {
-        if p.is_empty() || p.len() > 2 {
-            return None;
-        }
-        out.push(u8::from_str_radix(p, 16).ok()?);
+/// Whether tshark 4.4 and later read a bare word as a number: decimal, `0x`, `0b`, octal with a
+/// leading zero, or with a decimal point or an exponent.
+pub(crate) fn is_number(t: &str) -> bool {
+    let t = t.strip_prefix(['-', '+']).unwrap_or(t);
+    let digits = |t: &str| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit());
+    if parse_uint_text(t).is_some() || parse_binary(t).is_some() {
+        return true;
     }
-    Some(out)
+    let (mantissa, exponent) = t
+        .split_once(['e', 'E'])
+        .map_or((t, None), |(m, e)| (m, Some(e)));
+    let (whole, part) = mantissa
+        .split_once('.')
+        .map_or((mantissa, None), |(w, p)| (w, Some(p)));
+    digits(whole)
+        && (part.is_some() || exponent.is_some())
+        && part.is_none_or(digits)
+        && exponent.is_none_or(|e| digits(e.strip_prefix(['-', '+']).unwrap_or(e)))
+}
+
+fn parse_binary(t: &str) -> Option<u64> {
+    let digits = t.strip_prefix("0b").or_else(|| t.strip_prefix("0B"))?;
+    u64::from_str_radix(digits, 2).ok()
+}
+
+/// A bare word as bytes: hexadecimal digits, optionally in groups separated by `:`, `-` or `.`
+/// (`0a0b`, `0a:0b`, `0a0b.0c0d`, `a`). What releases disagree on (see `docs/tshark-behaviour.md`):
+/// a word that is a number is one byte of that value from 4.4 on (`10` is `0a`) and hexadecimal
+/// before (`10`), and an odd number of digits is an error from 4.4 on.
+pub(crate) fn parse_bytes(compat: Compat, t: &str) -> Result<Vec<u8>, String> {
+    let old = compat.is_40_or_42();
+    let invalid = || format!("\"{t}\" is not a valid byte string.");
+    if t.starts_with('-') {
+        return Err("a byte string cannot be negated".to_owned());
+    }
+    if !old && is_number(t) {
+        return match parse_uint_text(t).or_else(|| parse_binary(t)) {
+            Some(n) => u8::try_from(n)
+                .map(|b| vec![b])
+                .map_err(|_| format!("{t} is too large for a byte value")),
+            None => Err(format!("{t} cannot be converted to a byte string")),
+        };
+    }
+    if let (true, Some(h)) = (old, t.strip_prefix("0x").or_else(|| t.strip_prefix("0X"))) {
+        return match u8::from_str_radix(h, 16) {
+            Ok(b) if h.len() == 2 => Ok(vec![b]),
+            _ => Err(invalid()),
+        };
+    }
+    let body = t.strip_prefix(':').unwrap_or(t);
+    let body = if compat == Compat::V40 {
+        body
+    } else {
+        body.strip_suffix(':').unwrap_or(body)
+    };
+    // 4.0 reads a colon only between pairs of digits.
+    let pairs = compat == Compat::V40 && body.contains(':');
+    let mut out = Vec::new();
+    for group in body.split(|c| c == ':' || !pairs && matches!(c, '-' | '.')) {
+        let hex = !group.is_empty() && group.bytes().all(|b| b.is_ascii_hexdigit());
+        if !hex || pairs && group.len() != 2 || !old && group.len() > 1 && group.len() % 2 == 1 {
+            return Err(invalid());
+        }
+        for pair in group.as_bytes().chunks(2) {
+            let byte = std::str::from_utf8(pair)
+                .ok()
+                .and_then(|p| u8::from_str_radix(p, 16).ok());
+            out.push(byte.ok_or_else(invalid)?);
+        }
+    }
+    Ok(out)
 }
 
 fn parse_time(t: &str) -> Option<i128> {
@@ -330,6 +431,32 @@ pub fn parse_literal(ty: FieldType, text: &str, quoted: bool) -> Result<Value, L
             Ok,
         ),
         FieldType::Str => Ok(Value::Str(text.as_bytes().to_vec())),
+        FieldType::Bytes if quoted => Ok(Value::Bytes(text.as_bytes().to_vec())),
+        FieldType::Bytes => parse_bytes(Compat::default(), text)
+            .map(Value::Bytes)
+            .map_err(LiteralError::Bad),
+    }
+}
+
+/// Reads an unquoted word as a literal of type `ty`, as the release `compat` does: from 4.4 on a
+/// number is no text, and see [`parse_bytes`].
+pub(crate) fn literal_as(compat: Compat, ty: FieldType, word: &str) -> Result<Value, LiteralError> {
+    match ty {
+        FieldType::Bytes => parse_bytes(compat, word)
+            .map(Value::Bytes)
+            .map_err(LiteralError::Bad),
+        FieldType::Str if word.starts_with('-') => bad("a text cannot be negated"),
+        FieldType::Str if !compat.is_40_or_42() && is_number(word) => bad(format!(
+            "The number {word} cannot be converted to a text: write \"{word}\""
+        )),
+        FieldType::Mac if compat.is_40_or_42() || !is_number(word) => {
+            let mac = parse_bytes(compat, word).ok().map(<[u8; 6]>::try_from);
+            mac.and_then(Result::ok).map(Value::Mac).map_or_else(
+                || bad(format!("\"{word}\" is not a valid Ethernet address")),
+                Ok,
+            )
+        }
+        _ => parse_literal(ty, word, false),
     }
 }
 
@@ -360,10 +487,23 @@ pub fn parse_field_text(ty: FieldType, text: &str) -> Option<Value> {
             .map(|a| Value::V6(u128::from(a), u128::MAX)),
         FieldType::Mac => parse_mac(text).map(Value::Mac),
         FieldType::Str => Some(Value::Str(text.as_bytes().to_vec())),
+        FieldType::Bytes => bytes_of_hex(text).map(Value::Bytes),
     }
 }
 
-/// [`parse_field_text`] without allocating: text stays borrowed from the frame.
+/// The bytes of a field, which the frame holds as hexadecimal digits (`<MISSING>` for none).
+fn bytes_of_hex(text: &str) -> Option<Vec<u8>> {
+    if text == "<MISSING>" {
+        return Some(Vec::new());
+    }
+    text.as_bytes()
+        .chunks(2)
+        .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok())
+        .collect()
+}
+
+/// [`parse_field_text`] without allocating: text stays borrowed from the frame. `None` for bytes,
+/// which the optimized evaluators leave to the reference.
 pub(crate) fn parse_field_val(ty: FieldType, text: &str) -> Option<Val<'_>> {
     match ty {
         FieldType::Int8 => text.parse().ok().map(Val::Int8),
@@ -388,6 +528,7 @@ pub(crate) fn parse_field_val(ty: FieldType, text: &str) -> Option<Val<'_>> {
             .map(|a| Val::V6(u128::from(a), u128::MAX)),
         FieldType::Mac => parse_mac(text).map(Val::Mac),
         FieldType::Str => Some(Val::Str(text.as_bytes())),
+        FieldType::Bytes => None,
     }
 }
 
@@ -431,7 +572,6 @@ mod tests {
             Ok(Value::Time(1_500_000_000))
         );
         assert!(parse_literal(FieldType::Mac, "aa:bb", false).is_err());
-        assert_eq!(parse_hex_bytes("00:0"), Some(vec![0, 0]));
     }
 
     #[test]
