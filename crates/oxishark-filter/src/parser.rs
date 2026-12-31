@@ -1,20 +1,26 @@
 //! Lexer and parser: filter text to [`Expr`].
 //!
 //! Grammar (precedence from loosest): `or`/`||`, `xor`/`^^`, `and`/`&&`, `not`/`!`, then a
-//! parenthesised expression, a bare protocol or field name, or a test
-//! `operand (== != === !== > >= < <= eq ne gt ge lt le any_eq all_eq any_ne all_ne) operand`,
-//! `field contains literal`, `field matches "regex"` (or `~`), `field in {a, b, lo..hi}`,
-//! `field & mask`. Literals take the type of the field they are compared with.
+//! parenthesised expression, a bare protocol or operand, or a test
+//! `operand (== != === !== > >= < <= eq ne gt ge lt le any_eq all_eq any_ne all_ne) operand`
+//! (also chained, `1 < a < 5`), `operand contains operand`, `operand matches "regex"` (or `~`),
+//! `field [not] in {a, b, lo..hi}`; `any` or `all` can stand in front of a test.
 //!
-//! Wireshark syntax that is valid but not implemented here (arithmetic, slices `f[0:2]`,
-//! functions, `not in`, negative numbers on unsigned fields, date strings) fails with
+//! An operand is a field or `len(..)`, `count(..)`, `upper(..)`, `lower(..)`, followed by any
+//! number of slices `[0:3]`, and `& mask`. Literals take the type of the operand they are
+//! compared with; what a word means differs between tshark releases (`literal_as`).
+//!
+//! Wireshark syntax that is valid but not implemented here (arithmetic, the bytes and the
+//! occurrence of a protocol, negative numbers on unsigned fields, date strings) fails with
 //! [`ErrorKind::Unsupported`], never silently.
 
-use crate::ast::{CmpOp, Expr, Operand, SetItem, Test};
+use crate::ast::{CmpOp, Expr, Operand, Quant, SetItem, Test, Unit};
 use crate::error::{ErrorKind, FilterError};
 use crate::regex::Regex;
 use crate::registry::{CaptureFields, FieldDef, PROTOCOLS, lookup_as};
-use crate::value::{FieldType, LiteralError, Value, parse_hex_bytes, parse_literal};
+use crate::slice::{self, SliceRange};
+use crate::value::{FieldType, LiteralError, Value, is_number, literal_as, parse_bytes};
+use oxishark_core::Compat;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Tok {
@@ -37,8 +43,12 @@ enum Tok {
     Not,
     Amp,
     Tilde,
+    /// `..` between the ends of a range in a set.
+    DotDot,
+    /// `[0:3]`: brackets with everything between them.
+    Slice(Vec<SliceRange>),
     Word(String),
-    Str(String),
+    Str(Vec<u8>),
     Char(u8),
 }
 
@@ -55,7 +65,7 @@ pub(crate) fn is_word_char(c: char) -> bool {
 }
 
 /// Escapes in a quoted string: `\\ \" \' \a \b \f \n \r \t \v`, `\xHH`, `\ooo`.
-fn unescape(body: &str, at: usize) -> Result<String, FilterError> {
+fn unescape(body: &str, at: usize) -> Result<Vec<u8>, FilterError> {
     let mut bytes = Vec::new();
     let mut it = body.chars().peekable();
     while let Some(c) = it.next() {
@@ -97,12 +107,83 @@ fn unescape(body: &str, at: usize) -> Result<String, FilterError> {
                 }
             }
             '\\' | '"' | '\'' => e as u8,
-            _ => return err(ErrorKind::Syntax, at, format!("unknown escape \\{e}")),
+            _ => {
+                return err(
+                    ErrorKind::Syntax,
+                    at,
+                    format!(
+                        "\\{e} is not a valid character escape sequence: write \\\\{e}, or r\"..\" for a text without escapes"
+                    ),
+                );
+            }
         };
         bytes.push(b);
     }
-    // Escapes may produce arbitrary bytes; text is carried as (lossy) UTF-8 internally.
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
+    Ok(bytes)
+}
+
+/// The end of a quoted string that starts behind `start`: the index of the closing quote.
+fn closing_quote(chars: &[(usize, char)], start: usize) -> Option<usize> {
+    let mut j = start;
+    loop {
+        match chars.get(j)?.1 {
+            '\\' => j += 2,
+            '"' => return Some(j),
+            _ => j += 1,
+        }
+    }
+}
+
+/// The slice that starts at character `i` (byte `pos`), and its length in characters.
+fn brackets(
+    src: &str,
+    chars: &[(usize, char)],
+    i: usize,
+    pos: usize,
+) -> Result<(Tok, usize), FilterError> {
+    let Some(n) = src.get(pos + 1..).and_then(|rest| rest.find(']')) else {
+        return err(
+            ErrorKind::Syntax,
+            pos,
+            "The right bracket was missing from a slice.",
+        );
+    };
+    let ranges = slice::parse(src.get(pos + 1..pos + 1 + n).unwrap_or(""));
+    let ranges = ranges.map_err(|message| FilterError {
+        kind: ErrorKind::Syntax,
+        offset: pos,
+        message,
+    })?;
+    let end = chars.partition_point(|&(p, _)| p <= pos + 1 + n);
+    Ok((Tok::Slice(ranges), end - i))
+}
+
+/// The text in quotes, normal or raw (`r"..."`), that starts at character `i` (byte `pos`), and
+/// its length in characters.
+fn quoted(
+    src: &str,
+    chars: &[(usize, char)],
+    i: usize,
+    pos: usize,
+) -> Result<(Tok, usize), FilterError> {
+    let raw = chars.get(i).is_some_and(|&(_, c)| c != '"');
+    let first = i + 1 + usize::from(raw);
+    let Some(j) = closing_quote(chars, first) else {
+        return err(
+            ErrorKind::Syntax,
+            pos,
+            "The final quote was missing from a quoted string.",
+        );
+    };
+    let start = chars.get(first).map_or(src.len(), |&(p, _)| p);
+    let end = chars.get(j).map_or(src.len(), |&(p, _)| p);
+    let body = src.get(start..end).unwrap_or("");
+    let text = if raw {
+        body.as_bytes().to_vec()
+    } else {
+        unescape(body, pos)?
+    };
+    Ok((Tok::Str(text), j + 1 - i))
 }
 
 fn lex(src: &str) -> Result<Vec<(Tok, usize)>, FilterError> {
@@ -135,34 +216,19 @@ fn lex(src: &str) -> Result<Vec<(Tok, usize)>, FilterError> {
             ('|', Some('|'), _) => (Tok::OrOr, 2),
             ('^', Some('^'), _) => (Tok::XorXor, 2),
             ('~', ..) => (Tok::Tilde, 1),
-            ('+' | '*' | '%' | '[' | ']', ..) => {
+            ('.', Some('.'), _) => (Tok::DotDot, 2),
+            ('+' | '*' | '%', ..) => {
+                return err(ErrorKind::Unsupported, pos, ARITHMETIC);
+            }
+            ('#' | '@', ..) => {
                 return err(
                     ErrorKind::Unsupported,
                     pos,
-                    "arithmetic, slices and functions are not supported yet",
+                    "the occurrence of a protocol (`#`) and raw values (`@`) are not supported yet",
                 );
             }
-            ('"', ..) => {
-                let mut j = i + 1;
-                loop {
-                    match at(j) {
-                        None => {
-                            return err(
-                                ErrorKind::Syntax,
-                                pos,
-                                "The final quote was missing from a quoted string.",
-                            );
-                        }
-                        Some('\\') => j += 2,
-                        Some('"') => break,
-                        Some(_) => j += 1,
-                    }
-                }
-                let start = chars.get(i + 1).map_or(src.len(), |&(p, _)| p);
-                let end = chars.get(j).map_or(src.len(), |&(p, _)| p);
-                let body = src.get(start..end).unwrap_or("");
-                (Tok::Str(unescape(body, pos)?), j + 1 - i)
-            }
+            ('[', ..) => brackets(src, &chars, i, pos)?,
+            ('"', ..) | ('r' | 'R', Some('"'), _) => quoted(src, &chars, i, pos)?,
             ('\'', ..) => {
                 // A character literal: 'a' or '\n'.
                 let mut j = i + 1;
@@ -175,14 +241,16 @@ fn lex(src: &str) -> Result<Vec<(Tok, usize)>, FilterError> {
                 let start = chars.get(i + 1).map_or(src.len(), |&(p, _)| p);
                 let end = chars.get(j).map_or(src.len(), |&(p, _)| p);
                 let body = unescape(src.get(start..end).unwrap_or(""), pos)?;
-                match body.as_bytes() {
+                match body.as_slice() {
                     [b] => (Tok::Char(*b), j + 1 - i),
                     _ => return err(ErrorKind::Syntax, pos, "invalid character constant"),
                 }
             }
             (c, ..) if is_word_char(c) => {
                 let mut j = i;
-                while at(j).is_some_and(is_word_char) {
+                while at(j).is_some_and(is_word_char)
+                    && (at(j), at(j + 1)) != (Some('.'), Some('.'))
+                {
                     j += 1;
                 }
                 let start = pos;
@@ -206,27 +274,42 @@ fn lex(src: &str) -> Result<Vec<(Tok, usize)>, FilterError> {
     Ok(out)
 }
 
+/// Whether `a` is a field without a value (or with one that is not read yet).
+fn no_value(a: &Operand) -> bool {
+    matches!(a, Operand::Field(d) if d.has_no_value())
+}
+
+fn looks_like_name(word: &str) -> bool {
+    !word.contains(':') && !word.starts_with(|c: char| c.is_ascii_digit())
+}
+
+fn unknown_name<T>(word: &str, pos: usize) -> Result<T, FilterError> {
+    err(
+        ErrorKind::UnknownField,
+        pos,
+        format!("\"{word}\" is neither a field nor a protocol name (or not supported yet)."),
+    )
+}
+
 struct Parser {
     capture: CaptureFields,
-    compat: oxishark_core::Compat,
+    compat: Compat,
     toks: Vec<(Tok, usize)>,
     i: usize,
     end: usize,
     depth: usize,
     /// Boolean operators built so far; a long chain makes a deep tree for the evaluator.
     ops: usize,
-    /// The `any` / `all` quantifier in front of the field test being parsed.
+    /// Slices, functions and masks of the operand being parsed.
+    nested: usize,
+    /// The `any` / `all` in front of the test being parsed.
     quant: Option<Quant>,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Quant {
-    Any,
-    All,
 }
 
 const MAX_DEPTH: usize = 200;
 const MAX_OPS: usize = 5000;
+/// The most ranges of a slice, and of slices of slices: how much longer than the field it may get.
+const MAX_RANGES: usize = 100;
 
 impl Parser {
     fn peek(&self) -> Option<&Tok> {
@@ -336,137 +419,134 @@ impl Parser {
                 }
             }
             Some(Tok::Word(w)) => {
-                if (w == "any" || w == "all")
-                    && matches!(self.toks.get(self.i + 1), Some((Tok::Word(f), _))
-                        if lookup_as(f, self.compat, self.capture).is_some())
+                if let ("any" | "all", Some((Tok::Word(_) | Tok::Str(_) | Tok::Char(_), _))) =
+                    (w.as_str(), self.toks.get(self.i + 1))
                 {
                     return self.quantified(w == "all");
                 }
-                if let Some(def) = lookup_as(&w, self.compat, self.capture) {
-                    self.i += 1;
-                    return self.field_test(def, pos);
+                if self.starts_operand() {
+                    return self.test();
                 }
                 if let Some(p) = PROTOCOLS.iter().find(|p| **p == w) {
                     self.i += 1;
-                    if matches!(self.peek(), Some(Tok::LParen)) {
-                        return err(
-                            ErrorKind::Unsupported,
-                            pos,
-                            "functions are not supported yet",
-                        );
-                    }
-                    // tshark compares the bytes of a protocol with `contains` / `matches`.
-                    if self.word_is("contains") || self.word_is("matches") {
-                        return err(
-                            ErrorKind::Unsupported,
-                            self.pos(),
-                            "comparing the bytes of a protocol is not supported yet",
-                        );
+                    // tshark reads the bytes of a protocol in all of these.
+                    if matches!(self.peek(), Some(Tok::Slice(_)))
+                        || self.word_is("contains")
+                        || self.word_is("matches")
+                        || self.cmp_op_token().is_some()
+                    {
+                        return err(ErrorKind::Unsupported, pos, PROTOCOL_BYTES);
                     }
                     return Ok(Expr::Proto(p));
                 }
                 // Accepted before tshark 4.6.4, where it is not a protocol any more.
                 if w == crate::registry::PKCS_1
-                    && !matches!(
-                        self.compat,
-                        oxishark_core::Compat::V46 | oxishark_core::Compat::V46Early
-                    )
+                    && !matches!(self.compat, Compat::V46 | Compat::V46Early)
                 {
                     self.i += 1;
                     return Ok(Expr::Proto(crate::registry::PKCS_1));
                 }
-                if matches!(self.toks.get(self.i + 1), Some((Tok::LParen, _))) {
-                    return err(
-                        ErrorKind::Unsupported,
-                        pos,
-                        "functions are not supported yet",
-                    );
-                }
-                if w.starts_with(|c: char| c.is_ascii_digit() || c == '-') {
-                    return err(ErrorKind::Syntax, pos, "Constant expression is invalid.");
-                }
-                err(
-                    ErrorKind::UnknownField,
-                    pos,
-                    format!(
-                        "\"{w}\" is neither a field nor a protocol name (or not supported yet)."
-                    ),
-                )
+                self.literal_first()
             }
-            Some(Tok::Str(_) | Tok::Char(_)) => {
-                err(ErrorKind::Syntax, pos, "Constant expression is invalid.")
-            }
+            Some(Tok::Str(_) | Tok::Char(_)) => self.literal_first(),
+            Some(Tok::LBrace) => err(ErrorKind::Unsupported, pos, ARITHMETIC),
             _ => self.unexpected(),
         }
     }
 
-    /// `any field <op> value` and `all field <op> value`. `any` is the default meaning of `==`,
-    /// `>` and the like, and makes `!=` mean "some value differs"; `all` makes `==` mean "every
-    /// value is equal" and `!=` "no value is equal".
-    fn quantified(&mut self, all: bool) -> Result<Expr, FilterError> {
-        let pos = self.pos();
-        self.i += 1;
-        let fpos = self.pos();
-        let Some(Tok::Word(name)) = self.peek().cloned() else {
-            return self.unexpected();
+    /// `80 == tcp.port`: a literal on the left (from tshark 4.2 on), or a word that is nothing.
+    fn literal_first(&mut self) -> Result<Expr, FilterError> {
+        let (at, pos) = (self.i, self.pos());
+        let word = match self.peek() {
+            Some(Tok::Word(w)) => Some(w.clone()),
+            _ => None,
         };
-        let def = lookup_as(&name, self.compat, self.capture).ok_or_else(|| FilterError {
-            kind: ErrorKind::UnknownField,
-            offset: fpos,
-            message: String::new(),
-        })?;
+        // Up to 4.2 every word can be a literal here, later one that no name looks like.
+        let named = |w: &String| looks_like_name(w);
+        let unknown = |w: &str| unknown_name(w, pos);
+        self.i += 1;
+        if matches!(self.peek(), Some(Tok::Amp)) {
+            return err(
+                ErrorKind::Unsupported,
+                self.pos(),
+                "a constant on the left side of & is not supported yet",
+            );
+        }
+        let op = self.cmp_op();
+        self.i += usize::from(op.is_some());
+        let (Some(op), true) = (op, self.starts_operand()) else {
+            return match &word {
+                Some(w) if named(w) && !w.starts_with('-') => unknown(w),
+                _ => err(ErrorKind::Syntax, pos, "Constant expression is invalid."),
+            };
+        };
+        match &word {
+            _ if self.compat == Compat::V40 => {
+                return err(
+                    ErrorKind::Syntax,
+                    pos,
+                    "Left side of a comparison must be a field or function.",
+                );
+            }
+            Some(w) if self.compat != Compat::V42 && named(w) => return unknown(w),
+            _ => {}
+        }
+        let (lhs, rhs) = self.literal_and_operand(at)?;
+        self.chain(Expr::Test(Test::Cmp(lhs, op, rhs.clone())), rhs)
+    }
+
+    /// The literal at token `at` and the operand at the next one, whose type it takes.
+    fn literal_and_operand(&mut self, at: usize) -> Result<(Operand, Operand), FilterError> {
+        let pos = self.pos();
+        let rhs = self.operand()?;
+        if let Operand::Field(def) = rhs {
+            if def.has_no_value() {
+                return self.valueless(def, "this", pos);
+            }
+        }
+        let end = std::mem::replace(&mut self.i, at);
+        let lhs = Operand::Const(self.literal_operand(rhs.ty())?);
+        self.i = end;
+        Ok((lhs, rhs))
+    }
+
+    /// `any <test>` and `all <test>`. `any` is the default meaning of `==`, `>` and the like, and
+    /// makes `!=` mean "some value differs"; `all` makes `==` mean "every value is equal" and `!=`
+    /// "no value is equal".
+    fn quantified(&mut self, all: bool) -> Result<Expr, FilterError> {
         self.i += 1;
         self.quant = Some(if all { Quant::All } else { Quant::Any });
-        let r = self.field_test(def, fpos);
+        let r = if self.starts_operand() {
+            self.test()
+        } else {
+            self.literal_first()
+        };
         self.quant = None;
-        let e = r?;
-        match e {
-            Expr::Test(Test::Cmp(lhs, op, rhs)) if all => match op {
-                CmpOp::AnyEq | CmpOp::AllEq | CmpOp::AllNe | CmpOp::AnyNe => {
-                    Ok(Expr::Test(Test::Cmp(lhs, op, rhs)))
-                }
-                CmpOp::Gt | CmpOp::Ge | CmpOp::Lt | CmpOp::Le => {
-                    if !matches!(rhs, Operand::Const(_)) {
-                        return err(
-                            ErrorKind::Unsupported,
-                            pos,
-                            "`all` with a field on the right side is not supported yet",
-                        );
-                    }
-                    let inverse = match op {
-                        CmpOp::Gt => CmpOp::Le,
-                        CmpOp::Ge => CmpOp::Lt,
-                        CmpOp::Lt => CmpOp::Ge,
-                        _ => CmpOp::Gt,
-                    };
-                    Ok(Expr::And(
-                        Box::new(Expr::Test(Test::Present(def))),
-                        Box::new(Expr::Not(Box::new(Expr::Test(Test::Cmp(
-                            lhs, inverse, rhs,
-                        ))))),
-                    ))
-                }
-            },
-            Expr::Test(Test::Cmp(..)) => Ok(e),
-            Expr::Test(Test::Present(_)) => err(
+        match r? {
+            Expr::Test(Test::Present(_) | Test::NonZero(_)) => err(
                 ErrorKind::Syntax,
                 self.end,
                 "Unexpected end of filter expression.",
             ),
-            _ if all => err(
-                ErrorKind::Unsupported,
-                pos,
-                "`all` is supported only with comparison operators for now",
-            ),
-            _ => Ok(e),
+            e => Ok(e),
         }
+    }
+
+    fn quant(&self) -> Quant {
+        self.quant.unwrap_or(Quant::Any)
     }
 
     fn cmp_op(&self) -> Option<CmpOp> {
         let op = self.cmp_op_token()?;
         Some(match (self.quant, op) {
             (Some(Quant::Any), CmpOp::AllNe) => CmpOp::AnyNe,
+            (Some(Quant::Any), CmpOp::AllEq) => CmpOp::AnyEq,
             (Some(Quant::All), CmpOp::AnyEq) => CmpOp::AllEq,
+            (Some(Quant::All), CmpOp::AnyNe) => CmpOp::AllNe,
+            (Some(Quant::All), CmpOp::Gt) => CmpOp::AllGt,
+            (Some(Quant::All), CmpOp::Ge) => CmpOp::AllGe,
+            (Some(Quant::All), CmpOp::Lt) => CmpOp::AllLt,
+            (Some(Quant::All), CmpOp::Le) => CmpOp::AllLe,
             _ => op,
         })
     }
@@ -496,82 +576,361 @@ impl Parser {
         })
     }
 
-    /// After a field name: bare field, `& mask`, or a comparison.
-    fn field_test(&mut self, def: &'static FieldDef, pos: usize) -> Result<Expr, FilterError> {
-        let mut lhs = Operand::Field(def);
-        if matches!(self.peek(), Some(Tok::Amp)) {
+    /// The field at the next token.
+    fn field(&self) -> Option<&'static FieldDef> {
+        match self.peek() {
+            Some(Tok::Word(w)) => lookup_as(w, self.compat, self.capture),
+            _ => None,
+        }
+    }
+
+    /// Whether a field or a function call comes next.
+    fn starts_operand(&self) -> bool {
+        self.field().is_some()
+            || matches!(self.peek(), Some(Tok::Word(w)) if !PROTOCOLS.contains(&w.as_str()))
+                && matches!(self.toks.get(self.i + 1), Some((Tok::LParen, _)))
+    }
+
+    /// One more slice, function or `&`: the evaluator walks them recursively.
+    fn deeper(&mut self) -> Result<(), FilterError> {
+        self.nested += 1;
+        if self.nested > MAX_DEPTH {
+            return err(
+                ErrorKind::Syntax,
+                self.pos(),
+                "expression nested too deeply",
+            );
+        }
+        Ok(())
+    }
+
+    /// A field or function call with its slices and masks.
+    fn operand(&mut self) -> Result<Operand, FilterError> {
+        self.nested = 0;
+        self.masked()
+    }
+
+    fn masked(&mut self) -> Result<Operand, FilterError> {
+        let pos = self.pos();
+        let mut a = self.sliced()?;
+        while matches!(self.peek(), Some(Tok::Amp)) {
             self.i += 1;
-            if !matches!(def.ty, FieldType::Uint(_)) {
+            self.deeper()?;
+            let ty = a.ty();
+            if !matches!(
+                ty,
+                FieldType::Uint(_)
+                    | FieldType::Ipv4
+                    | FieldType::Ipv6
+                    | FieldType::Mac
+                    | FieldType::Bytes
+            ) || no_value(&a)
+            {
                 return err(
                     ErrorKind::Type,
                     pos,
-                    format!("{} cannot participate in a bitwise AND", def.name),
+                    format!("{} cannot participate in a bitwise AND", name(&a)),
                 );
             }
-            let FieldType::Uint(bits) = def.ty else {
-                return self.unexpected();
-            };
-            let mask = self.literal_operand(FieldType::Uint(bits))?;
-            let Value::Uint(mask) = mask else {
-                return self.unexpected();
-            };
-            if self.cmp_op().is_none() {
-                return Ok(Expr::Test(Test::BitAnd(def, mask)));
+            if self.starts_operand() {
+                return err(
+                    ErrorKind::Unsupported,
+                    self.pos(),
+                    "a field on the right side of & is not supported yet",
+                );
             }
-            lhs = Operand::Masked(def, mask);
+            // (the field's own width limits the mask, not what the result is compared with)
+            let ty = match &a {
+                Operand::And(b, _) => b.ty(),
+                _ => ty,
+            };
+            a = Operand::And(Box::new(a), self.literal_operand(ty)?);
         }
-        if def.has_no_value() {
-            self.no_comparison(def, pos)?;
+        Ok(a)
+    }
+
+    fn sliced(&mut self) -> Result<Operand, FilterError> {
+        let pos = self.pos();
+        let mut a = match self.field() {
+            Some(def) => {
+                self.i += 1;
+                Operand::Field(def)
+            }
+            None => self.function()?,
+        };
+        while let Some(Tok::Slice(ranges)) = self.peek().cloned() {
+            self.deeper()?;
+            if !is_sequence(a.ty()) {
+                return err(
+                    ErrorKind::Type,
+                    pos,
+                    format!("{} cannot be sliced into a sequence of bytes.", name(&a)),
+                );
+            }
+            if a.copies().saturating_mul(ranges.len()) > MAX_RANGES {
+                return err(
+                    ErrorKind::Syntax,
+                    self.pos(),
+                    "a slice with too many ranges",
+                );
+            }
+            self.i += 1;
+            a = Operand::Slice(Box::new(a), ranges, self.unit());
+        }
+        Ok(a)
+    }
+
+    /// tshark 4.0 measures a text in bytes.
+    fn unit(&self) -> Unit {
+        if self.compat == Compat::V40 {
+            Unit::Bytes
+        } else {
+            Unit::Chars
+        }
+    }
+
+    fn function(&mut self) -> Result<Operand, FilterError> {
+        let pos = self.pos();
+        let Some(Tok::Word(f)) = self.peek().cloned() else {
+            return self.unexpected();
+        };
+        if matches!(
+            f.as_str(),
+            "max" | "min" | "abs" | "string" | "float" | "double"
+        ) {
+            return err(
+                ErrorKind::Unsupported,
+                pos,
+                format!("the function {f}() is not supported yet"),
+            );
+        }
+        if !matches!(f.as_str(), "len" | "count" | "upper" | "lower") {
+            return err(
+                ErrorKind::Syntax,
+                pos,
+                format!("Function '{f}' does not exist"),
+            );
+        }
+        self.i += 2;
+        self.deeper()?;
+        let apos = self.pos();
+        if matches!(self.peek(), Some(Tok::RParen)) {
+            return err(
+                ErrorKind::Syntax,
+                apos,
+                format!("Function {f} needs at least 1 arguments."),
+            );
+        }
+        if matches!(self.peek(), Some(Tok::Word(w)) if PROTOCOLS.contains(&w.as_str())) {
+            return err(
+                ErrorKind::Unsupported,
+                apos,
+                format!("{f}() of a protocol is not supported yet"),
+            );
+        }
+        // Up to 4.2 a function takes a field alone, `count` does in every release.
+        let nested = f != "count" && !self.compat.is_40_or_42();
+        let arg = if nested && self.starts_operand() {
+            self.masked()?
+        } else if let Some(def) = self.field() {
+            self.i += 1;
+            Operand::Field(def)
+        } else {
+            return match self.peek() {
+                Some(Tok::Word(w)) if looks_like_name(w) => unknown_name(w, apos),
+                _ => err(
+                    ErrorKind::Type,
+                    apos,
+                    format!("Only fields can be used as parameter for {f}()"),
+                ),
+            };
+        };
+        if !matches!(self.peek(), Some(Tok::RParen)) {
+            return match self.peek() {
+                Some(Tok::Comma) => err(
+                    ErrorKind::Syntax,
+                    self.pos(),
+                    format!("Function {f} can only accept 1 arguments."),
+                ),
+                Some(Tok::Slice(_) | Tok::Amp) => err(
+                    ErrorKind::Type,
+                    apos,
+                    format!("Only fields can be used as parameter for {f}()"),
+                ),
+                _ => self.unexpected(),
+            };
+        }
+        self.i += 1;
+        let ty = arg.ty();
+        if let (true, Operand::Field(def)) = (f != "count" && no_value(&arg), &arg) {
+            return self.valueless(def, &format!("{f}()"), apos);
+        }
+        match (f.as_str(), arg) {
+            ("count", Operand::Field(def)) => Ok(Operand::Count(def)),
+            ("upper", arg) if ty == FieldType::Str => Ok(Operand::Upper(Box::new(arg))),
+            ("lower", arg) if ty == FieldType::Str => Ok(Operand::Lower(Box::new(arg))),
+            ("len", arg) if is_sequence(ty) => Ok(Operand::Len(Box::new(arg), self.unit())),
+            // tshark 4.0 gives a number that has nothing to do with the value.
+            ("len", arg) if self.compat == Compat::V40 => err(
+                ErrorKind::Unsupported,
+                apos,
+                format!("len() of {} is not supported", name(&arg)),
+            ),
+            (_, arg) => err(
+                ErrorKind::Type,
+                apos,
+                format!("{} does not support the {f}() function", name(&arg)),
+            ),
+        }
+    }
+
+    /// A field or something computed, on its own or in a test.
+    fn test(&mut self) -> Result<Expr, FilterError> {
+        let pos = self.pos();
+        let lhs = self.operand()?;
+        if let Operand::Field(def) = lhs {
+            if def.has_no_value() {
+                self.no_comparison(def, pos)?;
+            }
         }
         if let Some(op) = self.cmp_op() {
             self.i += 1;
-            return self.comparison(def, lhs, op);
+            let rhs = self.right(&lhs)?;
+            return self.chain(Expr::Test(Test::Cmp(lhs, op, rhs.clone())), rhs);
         }
         let op_pos = self.pos();
+        let next = self.toks.get(self.i + 1).map(|(t, _)| t);
+        let in_next = matches!(next, Some(Tok::Word(w)) if w == "in");
         match self.peek().cloned() {
             Some(Tok::Word(w)) if w == "contains" => {
                 self.i += 1;
-                self.contains(def, op_pos)
+                self.contains(lhs, op_pos)
             }
             Some(Tok::Word(w)) if w == "matches" => {
                 self.i += 1;
-                self.matches(def, op_pos)
+                self.matches(lhs, op_pos)
             }
             Some(Tok::Tilde) => {
                 self.i += 1;
-                self.matches(def, op_pos)
+                self.matches(lhs, op_pos)
             }
             Some(Tok::Word(w)) if w == "in" => {
                 self.i += 1;
-                self.set(def)
+                self.set(&lhs, false)
             }
-            Some(Tok::Word(w)) if w == "not" => {
-                if matches!(self.toks.get(self.i + 1), Some((Tok::Word(i), _)) if i == "in") {
+            Some(Tok::Word(w)) if w == "not" && in_next => {
+                self.i += 2;
+                self.set(&lhs, true)
+            }
+            Some(Tok::Not) if in_next => {
+                self.i += 2;
+                self.set(&lhs, true)
+            }
+            _ => self.alone(lhs, pos),
+        }
+    }
+
+    /// An operand that no operator follows.
+    fn alone(&self, a: Operand, pos: usize) -> Result<Expr, FilterError> {
+        match a {
+            Operand::Field(def) => Ok(Expr::Test(Test::Present(def))),
+            Operand::Len(..) | Operand::Count(_) | Operand::Upper(_) | Operand::Lower(_)
+                if self.compat.is_40_or_42() =>
+            {
+                err(
+                    ErrorKind::Syntax,
+                    pos,
+                    "You cannot test whether a function is present: compare it with a value.",
+                )
+            }
+            a => Ok(Expr::Test(Test::NonZero(a))),
+        }
+    }
+
+    /// `a < b < c` is `a < b and b < c`.
+    fn chain(&mut self, first: Expr, middle: Operand) -> Result<Expr, FilterError> {
+        let (mut e, mut lhs) = (first, middle);
+        while let Some(op) = self.cmp_op() {
+            // (a literal is one token, the one before the operator)
+            let literal = matches!(lhs, Operand::Const(_)).then(|| self.i.saturating_sub(1));
+            self.i += 1;
+            self.count_op()?;
+            let rhs = match literal {
+                None => self.right(&lhs)?,
+                Some(at) if self.starts_operand() && self.compat != Compat::V40 => {
+                    let rhs;
+                    (lhs, rhs) = self.literal_and_operand(at)?;
+                    rhs
+                }
+                Some(_) => {
                     return err(
-                        ErrorKind::Unsupported,
-                        op_pos,
-                        "`not in` is not supported yet",
+                        ErrorKind::Syntax,
+                        self.pos(),
+                        "Constant expression is invalid.",
                     );
                 }
-                Ok(Expr::Test(Test::Present(def)))
-            }
-            _ => Ok(Expr::Test(Test::Present(def))),
+            };
+            let next = Expr::Test(Test::Cmp(lhs, op, rhs.clone()));
+            e = Expr::And(Box::new(e), Box::new(next));
+            lhs = rhs;
+        }
+        Ok(e)
+    }
+
+    /// The right side of a comparison with `lhs`: an operand, or a literal of its type.
+    fn right(&mut self, lhs: &Operand) -> Result<Operand, FilterError> {
+        if matches!(self.peek(), Some(Tok::LBrace)) {
+            return err(ErrorKind::Unsupported, self.pos(), ARITHMETIC);
+        }
+        if !self.starts_operand() {
+            return self.literal_operand(lhs.ty()).map(Operand::Const);
+        }
+        let pos = self.pos();
+        let rhs = self.operand()?;
+        if !self.comparable(lhs.ty(), rhs.ty()) || no_value(&rhs) {
+            return err(
+                ErrorKind::Type,
+                pos,
+                format!(
+                    "{} and {} are not of compatible types.",
+                    name(lhs),
+                    name(&rhs)
+                ),
+            );
+        }
+        Ok(rhs)
+    }
+
+    /// Whether values of these types can be compared: bytes with an address made of bytes on the
+    /// right, on 4.0 also with a text and on either side.
+    fn comparable(&self, l: FieldType, r: FieldType) -> bool {
+        use FieldType::{Bytes, Ipv4, Ipv6, Mac, Str, Uint};
+        match (l, r) {
+            (Uint(_), Uint(_)) | (Bytes | Mac, Bytes | Mac) | (Bytes, Ipv4 | Ipv6) => true,
+            (Bytes, Str) | (Str | Ipv4 | Ipv6, Bytes) => self.compat == Compat::V40,
+            _ => l == r,
         }
     }
 
     /// The error for an operator behind the field `def` at `pos`, which has no value (#1108).
     fn no_comparison(&self, def: &FieldDef, pos: usize) -> Result<(), FilterError> {
+        let next = self.toks.get(self.i + 1).map(|(t, _)| t);
+        let in_next = matches!(next, Some(Tok::Word(w)) if w == "in");
         let op = match self.peek() {
             Some(Tok::Word(w)) if matches!(w.as_str(), "in" | "contains" | "matches") => w.clone(),
+            Some(Tok::Word(w)) if w == "not" && in_next => "not in".to_owned(),
+            Some(Tok::Not) if in_next => "not in".to_owned(),
             Some(Tok::Word(w)) if self.cmp_op_token().is_some() => w.clone(),
             Some(Tok::Tilde) => "~".to_owned(),
             Some(t) if self.cmp_op_token().is_some() => describe(t).replace('"', ""),
             _ => return Ok(()),
         };
-        let bytes = matches!(
-            self.compat,
-            oxishark_core::Compat::V46 | oxishark_core::Compat::V46Early
-        );
+        self.valueless(def, &op, pos)
+    }
+
+    /// The error for a field without a value in a comparison.
+    fn valueless<T>(&self, def: &FieldDef, op: &str, pos: usize) -> Result<T, FilterError> {
+        let bytes = matches!(self.compat, Compat::V46 | Compat::V46Early);
         if bytes && def.name == "tls.handshake.verify_data" {
             return err(
                 ErrorKind::Unsupported,
@@ -592,116 +951,113 @@ impl Parser {
     /// Reads one literal token as a value of type `ty`.
     fn literal_operand(&mut self, ty: FieldType) -> Result<Value, FilterError> {
         let pos = self.pos();
-        let (text, quoted) = match self.peek().cloned() {
-            Some(Tok::Word(w)) => (w, false),
-            Some(Tok::Str(s)) => (s, true),
-            Some(Tok::Char(c)) => {
-                self.i += 1;
-                return match ty {
-                    FieldType::Uint(_) => Ok(Value::Uint(u64::from(c))),
-                    FieldType::Bool => Ok(Value::Bool(c != 0)),
-                    _ => err(
+        let value = match self.peek() {
+            Some(Tok::Word(w))
+                if PROTOCOLS.contains(&w.as_str())
+                    || ty != FieldType::Bytes && HEX_PROTOCOLS.contains(&w.as_str()) =>
+            {
+                return if ty == FieldType::Bytes {
+                    err(ErrorKind::Unsupported, pos, PROTOCOL_BYTES)
+                } else {
+                    err(
                         ErrorKind::Type,
                         pos,
-                        "character constants need an integer field",
-                    ),
+                        format!("{w} is a protocol and not of a compatible type."),
+                    )
                 };
             }
+            Some(Tok::Word(w)) if ty == FieldType::Bytes && HEX_PROTOCOLS.contains(&w.as_str()) => {
+                let bytes = if w.len() == 2 {
+                    format!("0x{w}")
+                } else {
+                    "\"\\x..\"".to_owned()
+                };
+                return err(
+                    ErrorKind::Unsupported,
+                    pos,
+                    format!("{w} is the name of a protocol in tshark: write the bytes as {bytes}"),
+                );
+            }
+            Some(Tok::Word(w)) => literal_as(self.compat, ty, w),
+            Some(Tok::Str(s)) => match ty {
+                FieldType::Str => Ok(Value::Str(s.clone())),
+                FieldType::Bytes => Ok(Value::Bytes(s.clone())),
+                _ => crate::value::parse_literal(ty, &String::from_utf8_lossy(s), true),
+            },
+            Some(Tok::Char(c)) => match ty {
+                FieldType::Uint(_) => Ok(Value::Uint(u64::from(*c))),
+                FieldType::Bool => Ok(Value::Bool(*c != 0)),
+                FieldType::Str => Ok(Value::Str(vec![*c])),
+                FieldType::Bytes => Ok(Value::Bytes(vec![*c])),
+                _ => Err(LiteralError::Bad(
+                    "a character constant does not fit this field".to_owned(),
+                )),
+            },
             _ => return self.unexpected(),
         };
         self.i += 1;
-        literal(ty, &text, quoted, pos)
+        match value {
+            Ok(v) => Ok(v),
+            Err(LiteralError::Bad(m)) => err(ErrorKind::Type, pos, m),
+            Err(LiteralError::Unsupported(m)) => err(ErrorKind::Unsupported, pos, m),
+        }
     }
 
-    fn comparison(
-        &mut self,
-        def: &'static FieldDef,
-        lhs: Operand,
-        op: CmpOp,
-    ) -> Result<Expr, FilterError> {
-        let rpos = self.pos();
-        // The right side is a field if its name is one, otherwise a literal of the left type.
-        let rhs = match self.peek() {
-            Some(Tok::Word(w)) if lookup_as(w, self.compat, self.capture).is_some() => {
-                let other = lookup_as(w, self.compat, self.capture).ok_or_else(|| FilterError {
-                    kind: ErrorKind::UnknownField,
-                    offset: rpos,
-                    message: String::new(),
-                })?;
-                self.i += 1;
-                let same = other.ty == def.ty
-                    || matches!((other.ty, def.ty), (FieldType::Uint(_), FieldType::Uint(_)));
-                if !same || other.has_no_value() {
-                    return err(
-                        ErrorKind::Type,
-                        rpos,
-                        format!("{} and {} are not comparable", def.name, other.name),
-                    );
-                }
-                Operand::Field(other)
-            }
-            _ => {
-                let ty = match lhs {
-                    Operand::Masked(..) => FieldType::Uint(64),
-                    _ => def.ty,
-                };
-                Operand::Const(self.literal_operand(ty)?)
-            }
-        };
-        Ok(Expr::Test(Test::Cmp(lhs, op, rhs)))
-    }
-
-    fn contains(&mut self, def: &'static FieldDef, op_pos: usize) -> Result<Expr, FilterError> {
+    fn contains(&mut self, lhs: Operand, op_pos: usize) -> Result<Expr, FilterError> {
         let pos = self.pos();
-        let needle = match def.ty {
-            FieldType::Str => match self.literal_operand(FieldType::Str)? {
-                Value::Str(s) => s,
-                _ => return self.unexpected(),
-            },
-            FieldType::Mac => {
-                let (text, _) = match self.peek().cloned() {
-                    Some(Tok::Word(w)) => (w, false),
-                    Some(Tok::Str(s)) => (s, true),
-                    _ => return self.unexpected(),
-                };
-                self.i += 1;
-                match parse_hex_bytes(&text) {
-                    Some(b) => b,
-                    None => {
-                        return err(
-                            ErrorKind::Type,
-                            pos,
-                            format!("\"{text}\" cannot be converted to a byte string"),
-                        );
-                    }
-                }
-            }
-            _ => {
-                return err(
-                    ErrorKind::Type,
-                    op_pos,
-                    format!("{} cannot participate in contains comparison", def.name),
-                );
-            }
-        };
-        Ok(Expr::Test(Test::Contains(def, needle)))
-    }
-
-    fn matches(&mut self, def: &'static FieldDef, op_pos: usize) -> Result<Expr, FilterError> {
-        if def.ty != FieldType::Str {
+        if !matches!(lhs.ty(), FieldType::Str | FieldType::Bytes | FieldType::Mac) {
             return err(
                 ErrorKind::Type,
                 op_pos,
-                format!("{} cannot participate in matches comparison", def.name),
+                format!("{} cannot participate in contains comparison", name(&lhs)),
+            );
+        }
+        let needle = match (lhs.ty(), self.peek()) {
+            // Some bytes of the address, not a whole one.
+            (FieldType::Mac, Some(Tok::Word(w))) if !self.starts_operand() => {
+                let bytes = if !self.compat.is_40_or_42() && is_number(w) {
+                    Err(format!("{w} cannot be converted to an Ethernet address"))
+                } else {
+                    parse_bytes(self.compat, w)
+                };
+                self.i += 1;
+                match bytes {
+                    Ok(b) => Operand::Const(Value::Bytes(b)),
+                    Err(m) => return err(ErrorKind::Type, pos, m),
+                }
+            }
+            (FieldType::Mac, Some(Tok::Str(_))) => {
+                return err(
+                    ErrorKind::Type,
+                    pos,
+                    "a text cannot be converted to an Ethernet address",
+                );
+            }
+            _ => self.right(&lhs)?,
+        };
+        Ok(Expr::Test(Test::Contains(lhs, needle, self.quant())))
+    }
+
+    fn matches(&mut self, lhs: Operand, op_pos: usize) -> Result<Expr, FilterError> {
+        if !matches!(lhs.ty(), FieldType::Str | FieldType::Bytes | FieldType::Mac) {
+            return err(
+                ErrorKind::Type,
+                op_pos,
+                format!("{} cannot participate in matches comparison", name(&lhs)),
             );
         }
         let pos = self.pos();
-        let Value::Str(text) = self.literal_operand(FieldType::Str)? else {
-            return self.unexpected();
+        let Some(Tok::Str(pattern)) = self.peek() else {
+            return err(
+                ErrorKind::Syntax,
+                pos,
+                "Matches requires a double quoted string on the right side.",
+            );
         };
-        let pattern = String::from_utf8_lossy(&text).into_owned();
-        match Regex::new(&pattern) {
-            Ok(re) => Ok(Expr::Test(Test::Matches(def, re))),
+        let re = Regex::from_bytes(pattern);
+        self.i += 1;
+        match re {
+            Ok(re) => Ok(Expr::Test(Test::Matches(lhs, re, self.quant()))),
             Err(e) => err(
                 ErrorKind::Type,
                 pos,
@@ -710,47 +1066,86 @@ impl Parser {
         }
     }
 
-    fn set(&mut self, def: &'static FieldDef) -> Result<Expr, FilterError> {
+    /// `lhs in { items }`, or `not in`.
+    fn set(&mut self, lhs: &Operand, negated: bool) -> Result<Expr, FilterError> {
+        let Operand::Field(def) = lhs else {
+            return err(
+                ErrorKind::Syntax,
+                self.pos(),
+                "Only a field may be tested for membership in a set.",
+            );
+        };
         if !matches!(self.peek(), Some(Tok::LBrace)) {
             return self.unexpected();
         }
-        self.i += 1;
         let mut items = Vec::new();
         loop {
-            let pos = self.pos();
-            // `lo..hi` is a single word; look at it before reading it as a literal.
-            let range = match self.peek() {
-                Some(Tok::Word(w)) if w.contains("..") && w.find("..").is_some_and(|k| k > 0) => w
-                    .split_once("..")
-                    .map(|(a, b)| (a.to_string(), b.to_string())),
-                _ => None,
-            };
-            if let Some((lo, hi)) = range {
+            self.i += 1;
+            let lo = self.right(lhs)?;
+            items.push(if matches!(self.peek(), Some(Tok::DotDot)) {
                 self.i += 1;
-                let lo = literal(def.ty, &lo, false, pos)?;
-                let hi = literal(def.ty, &hi, false, pos)?;
-                items.push(SetItem::Range(lo, hi));
+                SetItem::Range(lo, self.right(lhs)?)
             } else {
-                items.push(SetItem::One(self.literal_operand(def.ty)?));
-            }
+                SetItem::One(lo)
+            });
             match self.peek() {
-                Some(Tok::Comma) => self.i += 1,
-                Some(Tok::RBrace) => {
-                    self.i += 1;
-                    break;
-                }
+                Some(Tok::Comma) => {}
+                Some(Tok::RBrace) => break,
                 _ => return self.unexpected(),
             }
         }
-        Ok(Expr::Test(Test::In(def, items)))
+        self.i += 1;
+        // Up to 4.0 `not in` is true without the field, and `all f in {a, b}` asks whether every
+        // value is `a` or every value is `b`.
+        let old = self.compat == Compat::V40;
+        let all = self.quant() == Quant::All;
+        let test = |items, q| Expr::Test(Test::In(lhs.clone(), items, q));
+        Ok(match (negated, old) {
+            (true, true) => Expr::Not(Box::new(test(items, Quant::Any))),
+            (true, false) => Expr::And(
+                Box::new(Expr::Test(Test::Present(def))),
+                Box::new(Expr::Not(Box::new(test(items, self.quant())))),
+            ),
+            (false, true) if all => {
+                let mut each = items.into_iter().map(|item| test(vec![item], Quant::All));
+                let first = each.next().unwrap_or(Expr::Always);
+                each.try_fold(first, |a, b| {
+                    self.count_op()?;
+                    Ok(Expr::Or(Box::new(a), Box::new(b)))
+                })?
+            }
+            (false, _) => test(items, self.quant()),
+        })
     }
 }
 
-fn literal(ty: FieldType, text: &str, quoted: bool, pos: usize) -> Result<Value, FilterError> {
-    match parse_literal(ty, text, quoted) {
-        Ok(v) => Ok(v),
-        Err(LiteralError::Bad(m)) => err(ErrorKind::Type, pos, m),
-        Err(LiteralError::Unsupported(m)) => err(ErrorKind::Unsupported, pos, m),
+const ARITHMETIC: &str = "arithmetic is not supported yet";
+const PROTOCOL_BYTES: &str = "the bytes of a protocol are not supported yet";
+
+/// Protocol names of tshark that read like bytes. `eth.src[0] == ff` compares with the bytes of
+/// that protocol there and finds nothing.
+const HEX_PROTOCOLS: &[&str] = &[
+    "a11", "a21", "a615a", "aaf", "acf", "adb", "bfd", "c1222", "c15", "dc", "dcc", "e100", "e164",
+    "e212", "fc", "fc00", "fefd", "ff",
+];
+
+/// Whether values of the type are made of bytes or characters.
+fn is_sequence(ty: FieldType) -> bool {
+    use FieldType::{Bytes, Ipv4, Ipv6, Mac, Str};
+    matches!(ty, Str | Bytes | Mac | Ipv4 | Ipv6)
+}
+
+/// What an error calls an operand.
+fn name(a: &Operand) -> String {
+    match a {
+        Operand::Field(d) => d.name.to_owned(),
+        Operand::Const(_) => "a constant".to_owned(),
+        Operand::And(a, _) => format!("{} & ..", name(a)),
+        Operand::Slice(a, ..) => format!("{}[..]", name(a)),
+        Operand::Len(a, _) => format!("len({})", name(a)),
+        Operand::Count(d) => format!("count({})", d.name),
+        Operand::Upper(a) => format!("upper({})", name(a)),
+        Operand::Lower(a) => format!("lower({})", name(a)),
     }
 }
 
@@ -775,7 +1170,10 @@ fn describe(t: &Tok) -> String {
         Tok::Not => "!",
         Tok::Amp => "&",
         Tok::Tilde => "~",
-        Tok::Word(w) | Tok::Str(w) => return format!("\"{w}\""),
+        Tok::DotDot => "..",
+        Tok::Slice(_) => "[",
+        Tok::Word(w) => return format!("\"{w}\""),
+        Tok::Str(s) => return format!("\"{}\"", String::from_utf8_lossy(s)),
         Tok::Char(c) => return format!("'{}'", *c as char),
     };
     format!("\"{s}\"")
@@ -788,12 +1186,12 @@ fn describe(t: &Tok) -> String {
 /// [`FilterError`] for bad syntax, an unknown field, a type mismatch, or Wireshark syntax this
 /// implementation does not support yet ([`ErrorKind::Unsupported`]).
 pub fn parse(src: &str) -> Result<Expr, FilterError> {
-    parse_as(src, oxishark_core::Compat::default(), CaptureFields::None)
+    parse_as(src, Compat::default(), CaptureFields::None)
 }
 
 pub(crate) fn parse_as(
     src: &str,
-    compat: oxishark_core::Compat,
+    compat: Compat,
     capture: CaptureFields,
 ) -> Result<Expr, FilterError> {
     let toks = lex(src)?;
@@ -808,6 +1206,7 @@ pub(crate) fn parse_as(
         end: src.len(),
         depth: 0,
         ops: 0,
+        nested: 0,
         quant: None,
     };
     let e = p.expr()?;

@@ -339,17 +339,25 @@ fn kind_or_ok(e: &str) -> Option<ErrorKind> {
 fn unsupported_syntax_is_reported_as_such() {
     for e in [
         "ip.ttl + 1 == 65",
-        "ip.src[0:1] == 0a",
-        "ip.ttl not in {64}",
         "ip.ttl == -1",
-        "len(dns.qry.name) > 3",
         "ip.ttl * 2 == 128",
+        "{ip.ttl} == 64",
+        "ip.ttl == {64}",
         "tcp contains \"x\"",
         "tcp matches \"x\"",
+        "tcp[0:2] == 00:50",
+        "ip.src[0:1] == ip",
+        "eth.src[0] == ff",
+        "count(tcp) == 1",
+        "max(tcp.port) == 80",
+        "tcp.port#1 == 80",
+        "tcp.flags & tcp.flags",
+        "2 & tcp.flags",
     ] {
         assert_eq!(kind(e), ErrorKind::Unsupported, "{e}");
     }
     assert_eq!(kind("nosuchfield"), ErrorKind::UnknownField);
+    assert_eq!(kind("len(nosuch.field) > 1"), ErrorKind::UnknownField);
     assert_eq!(kind("ip.ttl == 256"), ErrorKind::Type);
     assert_eq!(kind("tcp.flags.syn == -1"), ErrorKind::Type);
     assert_eq!(kind("tcp.flags.syn == \"yes\""), ErrorKind::Type);
@@ -365,6 +373,13 @@ fn unsupported_syntax_is_reported_as_such() {
         "icmp.no_resp in {1}",
         "icmp.no_resp ~ \"a\"",
         "arp.isprobe == icmpv6.no_resp",
+        "1 == icmp.no_resp",
+        "1 < ip.ttl < icmp.no_resp",
+        "icmp.no_resp not in {1}",
+        "icmp.no_resp !in {1}",
+        "len(icmp.no_resp) == 1",
+        "lower(icmp.no_resp) == 1",
+        "tcp.srcport in {icmp.no_resp}",
     ] {
         assert_eq!(kind(e), ErrorKind::Type, "{e}");
     }
@@ -372,7 +387,6 @@ fn unsupported_syntax_is_reported_as_such() {
     assert_eq!(refused.offset, 7);
     let text = refused.to_string();
     assert!(text.contains("icmp.no_resp cannot participate in >= comparison: it has no value"));
-    assert_eq!(kind("all tcp.port in {80}"), ErrorKind::Unsupported);
     assert_eq!(kind("any tcp.port"), ErrorKind::Syntax);
     assert_eq!(kind("ip.ttl =="), ErrorKind::Syntax);
 }
@@ -509,5 +523,246 @@ fn pkcs_1_is_a_protocol_before_4_6_4() {
     }
     for compat in [Compat::V46Early, Compat::V46] {
         assert!(Filter::parse_as("pkcs-1", compat).is_err(), "{compat:?}");
+    }
+}
+
+/// A release of tshark and the answer of a filter there (`None`: refused with exit code 4).
+fn answer(compat: oxishark_core::Compat, expr: &str, f: &[(&'static str, &str)]) -> Option<bool> {
+    let frame = fields(f);
+    match Filter::parse_as(expr, compat) {
+        Ok(filter) => {
+            let want = filter.matches_reference(1, &frame);
+            assert_eq!(filter.matches(1, &frame), want, "{expr}");
+            assert_eq!(filter.matches_enum(1, &frame), want, "{expr}");
+            Some(want)
+        }
+        Err(e) => {
+            assert_ne!(e.kind, ErrorKind::Unsupported, "{expr}: {e}");
+            None
+        }
+    }
+}
+
+const RELEASES: [oxishark_core::Compat; 5] = {
+    use oxishark_core::Compat::{V40, V42, V44, V46, V46Early};
+    [V40, V42, V44, V46Early, V46]
+};
+
+/// Checks the answers on 4.0, 4.2 and from 4.4 on.
+fn by_release(f: &[(&'static str, &str)], cases: &[(&str, [Option<bool>; 3])]) {
+    for (expr, want) in cases {
+        for (compat, want) in RELEASES
+            .iter()
+            .zip([want[0], want[1], want[2], want[2], want[2]])
+        {
+            assert_eq!(answer(*compat, expr, f), want, "{expr} on {compat:?}");
+        }
+    }
+}
+
+const YES: Option<bool> = Some(true);
+const NO: Option<bool> = Some(false);
+
+const HTTP: &[(&str, &str)] = &[
+    ("eth.src", "02:00:00:00:00:0a"),
+    ("eth.dst", "03:00:00:00:00:0a"),
+    ("ip.src", "10.0.0.1"),
+    ("ip.dst", "10.0.0.2"),
+    ("ip.ttl", "64"),
+    ("tcp.srcport", "1000"),
+    ("tcp.dstport", "80"),
+    ("tcp.flags", "0x0018"),
+    ("http.host", "caf\u{e9}.example"),
+    ("http.request.uri", "/a/www"),
+];
+
+#[test]
+fn slices_of_addresses_and_texts() {
+    by_release(
+        HTTP,
+        &[
+            ("eth.src[0:3] == 02:00:00", [YES; 3]),
+            ("eth.src[-1] == eth.dst[5]", [YES; 3]),
+            ("eth.src[1-2,5] == 00:00:0a", [YES; 3]),
+            ("eth.src[4:3]", [NO; 3]),
+            ("eth.src[4:3] != 00", [YES; 3]),
+            ("eth.src[3]", [YES; 3]),
+            ("eth.src[0:3][0] == 02", [YES; 3]),
+            ("ip.src[0:4] == ip.src", [YES; 3]),
+            ("ip.src == ip.src[0:4]", [YES, None, None]),
+            ("http.host[0:3] == \"caf\"", [YES; 3]),
+            ("http.host[0:3] == 63:61:66", [YES, NO, NO]),
+            ("http.host[4] == \".\"", [NO, YES, YES]),
+            ("http.host[-7:] == \"example\"", [YES; 3]),
+            ("http.host[0:3] == eth.src[0:3]", [NO, None, None]),
+            ("ip.ttl[0] == 40", [None; 3]),
+            ("eth.src[0:0]", [None; 3]),
+            ("eth.src[0:3", [None; 3]),
+            ("eth.src[0]] == 02", [None; 3]),
+            // 4.0 orders byte strings by their length first.
+            ("eth.src[0:2] > 05", [YES, NO, NO]),
+            ("eth.src[0:2] > 01:ff", [YES; 3]),
+        ],
+    );
+}
+
+#[test]
+fn words_that_stand_for_bytes() {
+    let ten = &[("eth.src", "0a:10:00:00:0c:09")][..];
+    by_release(
+        ten,
+        &[
+            ("eth.src[0] == 0a", [YES; 3]),
+            ("eth.src[0] == a", [YES; 3]),
+            ("eth.src[0] == 0x0a", [YES; 3]),
+            ("eth.src[0] == '\\n'", [YES; 3]),
+            ("eth.src[0] == \"\\x0a\"", [YES; 3]),
+            // A number is decimal from 4.4 on, and one byte.
+            ("eth.src[0] == 10", [NO, NO, YES]),
+            ("eth.src[1] == 10", [YES, YES, NO]),
+            ("eth.src[0:2] == 0a10", [YES; 3]),
+            ("eth.src[1:2] == 1000", [YES, YES, None]),
+            ("eth.src[1:2] == 10.00", [YES, YES, None]),
+            ("eth.src[4:2] == c9", [NO; 3]),
+            ("eth.src[4:2] == c:9", [None, YES, YES]),
+            ("eth.src[3:3] == 000c9", [YES, YES, None]),
+            ("eth.src[0] == true", [None; 3]),
+            ("eth.src[0] == -1", [None; 3]),
+            ("eth.src contains 10:00", [YES; 3]),
+            ("eth.src contains 10", [YES, YES, None]),
+            ("eth.src contains \"\\x10\"", [None; 3]),
+            ("eth.src matches \"^\\n\"", [YES; 3]),
+            ("eth.src == 0a10.0000.0c09", [YES; 3]),
+        ],
+    );
+    by_release(
+        &[("eth.src", "ff:00:00:00:0c:09")],
+        &[
+            ("eth.src matches \"\\xff\"", [YES; 3]),
+            ("eth.src[0] == 0xff", [YES; 3]),
+            ("eth.src[0] == 255", [NO, NO, YES]),
+            ("eth.src[0] == 256", [NO, NO, None]),
+        ],
+    );
+}
+
+#[test]
+fn functions_and_masks() {
+    let bare = "len(http.host)";
+    by_release(
+        HTTP,
+        &[
+            ("len(http.host) == 12", [NO, YES, YES]),
+            ("len(http.host) == 13", [YES, NO, NO]),
+            ("len(eth.src) == 6 and len(ip.src) == 4", [YES; 3]),
+            ("len(ip.addr) & 4 == 4", [YES; 3]),
+            (bare, [None, None, YES]),
+            ("count(ip.addr) == 2", [YES; 3]),
+            // The count of a field that is not there.
+            ("count(udp.port) == 0", [NO, YES, YES]),
+            ("count(udp.port)", [None, None, NO]),
+            ("upper(http.request.uri) == \"/A/WWW\"", [YES; 3]),
+            ("lower(http.request.uri) == http.request.uri", [YES; 3]),
+            ("upper(http.request.uri)[1] == \"A\"", [YES; 3]),
+            ("len(http.request.uri[1:]) == 5", [None, None, YES]),
+            ("len(len(http.host)) == 1", [None; 3]),
+            // `upper` and `lower` of a field that is not there are an empty list from 4.2 on.
+            ("lower(http.cookie) != \"a\"", [NO, YES, YES]),
+            ("lower(http.cookie)[0:1] === \"a\"", [NO, YES, YES]),
+            ("len(lower(http.cookie)) != 5", [None, None, YES]),
+            ("lower(http.cookie[0:1]) != \"a\"", [None, None, NO]),
+            ("lower(http.cookie) == \"a\"", [NO; 3]),
+            ("lower(http.cookie) != http.referer", [NO; 3]),
+            ("all lower(http.cookie) contains \"a\"", [NO, YES, YES]),
+            ("len(http.cookie) != 5", [NO; 3]),
+            ("lower(eth.src) == \"a\"", [None; 3]),
+            ("count(ip.src[0]) == 1", [None; 3]),
+            ("len(ip.src, ip.dst) == 4", [None; 3]),
+            ("LEN(ip.src) == 4", [None; 3]),
+            ("eth.dst[0] & 1", [YES; 3]),
+            ("eth.src[0] & 1", [NO; 3]),
+            ("eth.src[0:2] & 02 == 02", [YES; 3]),
+            ("ip.src & 255.0.0.0 == 10.0.0.0", [YES; 3]),
+            ("tcp.flags & 0x18 & 0x08 == 8", [YES; 3]),
+            ("http.host & 1", [None; 3]),
+        ],
+    );
+}
+
+#[test]
+fn quantifiers_sets_and_literals_on_the_left() {
+    by_release(
+        HTTP,
+        &[
+            ("tcp.port not in {80}", [NO; 3]),
+            ("tcp.port not in {81, 82}", [YES; 3]),
+            ("udp.port not in {80}", [YES, NO, NO]),
+            ("udp.port !in {80}", [YES, NO, NO]),
+            ("all tcp.port in {80, 1000}", [NO, YES, YES]),
+            ("all tcp.port in {80}", [NO; 3]),
+            ("all tcp.port not in {80}", [NO, YES, YES]),
+            ("tcp.port in {ip.ttl, 79 .. 81}", [YES; 3]),
+            ("tcp.dstport in {1..tcp.srcport}", [YES; 3]),
+            ("http.request.uri in {\"/\"..\"/b\"}", [YES; 3]),
+            ("len(ip.src) in {4}", [None; 3]),
+            ("all tcp.port > 79", [YES; 3]),
+            ("all tcp.port > 80", [NO; 3]),
+            ("all http.host contains \"a\"", [YES; 3]),
+            ("any tcp.port !== 80", [YES; 3]),
+            ("all tcp.port !== 80", [NO; 3]),
+            ("any len(http.host) > 3", [YES; 3]),
+            ("80 == tcp.dstport", [None, YES, YES]),
+            ("10.0.0.0/8 == ip.src", [None, YES, YES]),
+            ("caf == http.host[0:3]", [None, YES, None]),
+            ("79 < tcp.port < 81", [None, YES, YES]),
+            ("tcp.srcport > tcp.dstport > ip.ttl", [YES; 3]),
+            ("1 < ip.ttl < 80 < tcp.srcport", [None, YES, YES]),
+            ("tcp.srcport > 80 > 5", [None; 3]),
+            ("80 == 80", [None; 3]),
+            ("http.host contains \"\"", [NO; 3]),
+            ("http.request.uri contains http.request.uri[1:2]", [YES; 3]),
+            (r#"http.request.uri matches r"^/\w/w{3}$""#, [YES; 3]),
+            (r#"http.request.uri matches "\w""#, [None; 3]),
+            ("http.request.uri matches www", [None; 3]),
+            ("http.request.uri contains 12", [NO, NO, None]),
+            ("http.request.uri contains 1.5", [NO, NO, None]),
+            ("http.request.uri contains '/'", [YES; 3]),
+            ("http.request.uri == -a", [None; 3]),
+            ("http.request.uri == tcp", [None; 3]),
+        ],
+    );
+}
+
+#[test]
+fn byte_strings_of_a_field() {
+    let padded = &[("eth.padding", "00000a"), ("ah.icv", "<MISSING>")][..];
+    by_release(
+        padded,
+        &[
+            ("eth.padding", [YES; 3]),
+            ("eth.padding == 00:00:0a", [YES; 3]),
+            ("eth.padding[2] == 0a and len(eth.padding) == 3", [YES; 3]),
+            ("eth.padding contains 00:0a", [YES; 3]),
+            ("eth.padding matches r\"\\x00{2}\"", [YES; 3]),
+            ("eth.padding in {00:00:0a}", [YES; 3]),
+            ("len(ah.icv) == 0 and ah.icv", [YES; 3]),
+        ],
+    );
+}
+
+#[test]
+fn computed_operands_are_bounded() {
+    let open = "upper(".repeat(10_000);
+    for text in [
+        format!("{open}http.host{} == \"A\"", ")".repeat(10_000)),
+        format!("http.host{} == \"a\"", "[0:]".repeat(10_000)),
+        // Each of these doubles the text: 40 of them would take a terabyte per byte.
+        format!("http.host{} == \"a\"", "[0:,0:]".repeat(40)),
+        "upper(upper(http.host[0:,0:])[0:,0:])".to_owned() + &"[0:,0:]".repeat(5),
+        format!("tcp.flags{} == 1", " & 1".repeat(10_000)),
+        format!("http.host[0{}] == \"a\"", ",0:".repeat(10_000)),
+        format!("ip.ttl{} < 1", " < ip.ttl".repeat(10_000)),
+    ] {
+        assert_eq!(kind(&text), ErrorKind::Syntax);
     }
 }

@@ -13,6 +13,7 @@ use crate::text::{Text, hex_number};
 use std::sync::Arc;
 
 mod icmp;
+mod udp_ports;
 
 /// Whether a packet sits inside an ICMP error, and in which IP version.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -627,176 +628,12 @@ impl IpLabels {
     }
 }
 
+pub use udp_ports::{DnsPorts, UdpPorts, UdpProtocol};
+
 #[derive(Debug, Clone)]
 struct UdpBinding {
     ports: UdpPorts,
     matched: Option<&'static str>,
-}
-
-/// Original name for callers using only DNS overrides.
-pub type DnsPorts = UdpPorts;
-
-/// Applications supported by UDP Decode As rules.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum UdpProtocol {
-    /// Treat the payload as uninterpreted bytes.
-    Data,
-    /// Ordinary unicast DNS.
-    Dns,
-    /// Multicast DNS.
-    Mdns,
-    /// Link-local multicast name resolution.
-    Llmnr,
-    /// `DHCPv4` and BOOTP.
-    Dhcp,
-    /// Network Time Protocol.
-    Ntp,
-    /// Simple Service Discovery Protocol.
-    Ssdp,
-    /// VXLAN inner Ethernet header.
-    Vxlan,
-}
-
-/// Inclusive UDP Decode As ranges. Clones share the lookup table.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct UdpPorts {
-    first: Option<(std::ops::RangeInclusive<u16>, UdpProtocol)>,
-    disabled_mask: u32,
-    no_dns_heuristic: bool,
-    extra: Option<std::sync::Arc<Vec<Option<UdpProtocol>>>>,
-}
-
-impl UdpPorts {
-    /// A single inclusive DNS range needs no allocation.
-    #[must_use]
-    pub fn new(start: u16, end: u16) -> Self {
-        Self::binding(start, end, UdpProtocol::Dns)
-    }
-
-    /// Bind a single inclusive range without allocating a table.
-    #[must_use]
-    pub fn binding(start: u16, end: u16, protocol: UdpProtocol) -> Self {
-        Self {
-            first: Some((start..=end, protocol)),
-            ..Self::default()
-        }
-    }
-
-    /// Include additional DNS ports. Reversed ranges have no effect.
-    pub fn include(&mut self, start: u16, end: u16) {
-        self.bind(start, end, UdpProtocol::Dns);
-    }
-
-    /// A later rule replaces any earlier binding on overlapping ports.
-    pub fn bind(&mut self, start: u16, end: u16, protocol: UdpProtocol) {
-        if self.first.is_none() {
-            self.first = Some((start..=end, protocol));
-            return;
-        }
-        let ports = self
-            .extra
-            .get_or_insert_with(|| std::sync::Arc::new(vec![None; 65536]));
-        if let Some(range) =
-            std::sync::Arc::make_mut(ports).get_mut(usize::from(start)..=usize::from(end))
-        {
-            range.fill(Some(protocol));
-        }
-    }
-
-    /// Enable or disable VXLAN on the default ports and on explicit Decode As bindings.
-    pub fn set_vxlan(&mut self, enabled: bool) {
-        self.set_enabled(UdpProtocol::Vxlan, enabled);
-    }
-
-    /// Enable or disable `DHCPv4` and BOOTP on UDP 67, 68 and explicit bindings.
-    pub fn set_dhcp(&mut self, enabled: bool) {
-        self.set_enabled(UdpProtocol::Dhcp, enabled);
-    }
-
-    /// Enable or disable NTP for port dispatch and explicit UDP bindings.
-    pub fn set_ntp(&mut self, enabled: bool) {
-        self.set_enabled(UdpProtocol::Ntp, enabled);
-    }
-
-    /// Enable or disable SSDP on port 1900 and explicit UDP bindings.
-    pub fn set_ssdp(&mut self, enabled: bool) {
-        self.set_enabled(UdpProtocol::Ssdp, enabled);
-    }
-
-    /// Enable or disable mDNS on UDP 5353 and explicit bindings.
-    pub fn set_mdns(&mut self, enabled: bool) {
-        self.set_enabled(UdpProtocol::Mdns, enabled);
-    }
-
-    /// Enable or disable LLMNR on UDP 5355 and explicit bindings.
-    pub fn set_llmnr(&mut self, enabled: bool) {
-        self.set_enabled(UdpProtocol::Llmnr, enabled);
-    }
-
-    /// Disable only payload-based DNS detection on unclaimed UDP ports.
-    pub fn disable_dns_heuristic(&mut self) {
-        self.no_dns_heuristic = true;
-    }
-
-    fn set_enabled(&mut self, protocol: UdpProtocol, enabled: bool) {
-        let mask = 1 << protocol as u32;
-        if enabled {
-            self.disabled_mask &= !mask;
-        } else {
-            self.disabled_mask |= mask;
-        }
-    }
-
-    fn disabled(&self, protocol: UdpProtocol) -> bool {
-        self.disabled_mask & (1 << protocol as u32) != 0
-    }
-
-    fn skip_port(&self, port: u16) -> bool {
-        if let Some(protocol) = self.lookup(port) {
-            return self.disabled(protocol);
-        }
-        match port {
-            67 | 68 => self.disabled(UdpProtocol::Dhcp),
-            123 => self.disabled(UdpProtocol::Ntp),
-            5353 => self.disabled(UdpProtocol::Mdns),
-            5355 => self.disabled(UdpProtocol::Llmnr),
-            1900 => self.disabled(UdpProtocol::Ssdp),
-            4789 | 8472 => self.disabled(UdpProtocol::Vxlan),
-            _ => false,
-        }
-    }
-
-    /// Whether SSDP conversation tracking may be needed. Check once at startup.
-    #[must_use]
-    pub fn has_ssdp(&self) -> bool {
-        if self.disabled(UdpProtocol::Ssdp) {
-            return false;
-        }
-        matches!(self.first, Some((_, UdpProtocol::Ssdp)))
-            || self
-                .extra
-                .as_ref()
-                .is_some_and(|ports| ports.contains(&Some(UdpProtocol::Ssdp)))
-    }
-
-    fn selected(&self, a: u16, b: u16) -> Option<UdpProtocol> {
-        [a.min(b), a.max(b)]
-            .into_iter()
-            .filter_map(|port| self.lookup(port))
-            .find(|p| !self.disabled(*p))
-    }
-
-    fn lookup(&self, port: u16) -> Option<UdpProtocol> {
-        self.extra
-            .as_ref()
-            .and_then(|ports| ports.get(usize::from(port)))
-            .copied()
-            .flatten()
-            .or_else(|| {
-                let (range, protocol) = self.first.as_ref()?;
-                range.contains(&port).then_some(*protocol)
-            })
-    }
 }
 
 /// Protocols which can match a bare filter without any output fields.
@@ -1150,7 +987,7 @@ impl Fields {
         let dns = !self
             .10
             .as_ref()
-            .is_some_and(|binding| binding.ports.no_dns_heuristic);
+            .is_some_and(|binding| binding.ports.dns_heuristic_disabled());
         let needed = heuristics_need(payload, rep, dns, self.compat());
         if self.thrown() {
             return;
@@ -5049,7 +4886,7 @@ fn udp_app(payload: &[u8], reported: usize, cut: bool, (src, dst): (u16, u16), f
     if !f
         .10
         .as_ref()
-        .is_some_and(|binding| binding.ports.no_dns_heuristic)
+        .is_some_and(|binding| binding.ports.dns_heuristic_disabled())
         && crate::dns::heuristic(payload, reported)
     {
         dns_udp(payload, "dns", false, f);

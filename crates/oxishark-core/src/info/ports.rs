@@ -1,7 +1,7 @@
 //! The ports that some tshark release gives to a dissector unknown here.
 //!
 //! What `tshark -G decodes` lists for 4.0.17, 4.2.2, 4.4.19 and 4.6.10, all of them together,
-//! without the ports of HTTP, TLS, DNS, NTP and DHCP (27017 is TLS up to 4.2, and MongoDB later).
+//! without the ports of HTTP, TLS, DNS, NTP and DHCP (27017 is TLS up to 4.2, and `MongoDB` later).
 
 pub(super) fn udp(port: u16) -> bool {
     UDP.binary_search(&port).is_ok()
