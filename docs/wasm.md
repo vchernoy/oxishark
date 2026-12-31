@@ -706,7 +706,13 @@ with a short list. Choosing a different time format in Summary opens All fields.
   raw TSV for the exact filter and ordered field lists verified on the committed DNS and split
   HTTP examples, with name resolution disabled. Check your local version with `tshark --version`.
   Other captures, settings and versions may differ; unverified combinations leave the preview
-  empty and copying disabled. Switching tools does not change the applied filter or download format.
+  empty and copying disabled. The exact filter → ordered custom fields combinations (raw TSV) are:
+  - `dns.flags.rcode == 3` → `dns.qry.name`, `frame.number` (nxdomain.pcap).
+  - `http.request.method` → `http.request.uri`, `frame.number`, `http.request.method` (reassembly.pcap).
+  - `http.request.method` → `frame.number`, `tcp.segment`, `http.request.method` (reassembly.pcap).
+
+  Switching tools does not change the applied filter or download format. If the clipboard is
+  unavailable (including offline HTML), copying selects the command for manual copy instead.
 - **Storage: local only.** The preset, current columns and last custom list use `oxishark.preset`, `oxishark.columns` and
   `oxishark.custom` in localStorage. Reset clears the list. Clearing site data also resets the preset. See [privacy](privacy.md).
 - **Phone layout:** the controls are at least 44 x 44 px and nothing overflows (`tools/wasm/mobile.mjs`).
