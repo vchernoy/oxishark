@@ -335,20 +335,24 @@ mod tests {
 
     #[test]
     fn every_protocol_has_its_own_disable_bit() {
-        let all = [
-            UdpProtocol::Data,
-            UdpProtocol::Dns,
-            UdpProtocol::Mdns,
-            UdpProtocol::Llmnr,
-            UdpProtocol::Dhcp,
-            UdpProtocol::Ntp,
-            UdpProtocol::Ssdp,
-            UdpProtocol::Vxlan,
+        let bits = [
+            (UdpProtocol::Data, 0),
+            (UdpProtocol::Dns, 1),
+            (UdpProtocol::Mdns, 2),
+            (UdpProtocol::Llmnr, 3),
+            (UdpProtocol::Dhcp, 4),
+            (UdpProtocol::Ntp, 5),
+            (UdpProtocol::Ssdp, 6),
+            (UdpProtocol::Vxlan, 7),
         ];
-        let mut bits = 0u32;
-        for protocol in all {
-            bits |= 1 << protocol as u32;
+        for (protocol, bit) in bits {
+            assert_eq!(protocol as u32, bit);
+            let mut ports = UdpPorts::default();
+            ports.set_enabled(protocol, false);
+            assert_eq!(ports.disabled_mask, 1 << bit);
+            assert!(ports.disabled(protocol));
+            ports.set_enabled(protocol, true);
+            assert_eq!(ports.disabled_mask, 0);
         }
-        assert_eq!(bits.count_ones(), 8);
     }
 }
