@@ -833,14 +833,18 @@ fn a_line_feed_in_front_of_a_message_is_not_http() {
 }
 
 /// The headers whose value is shown as text, and their fields.
-const HEADER_FIELDS: [(&str, &str); 7] = [
+const HEADER_FIELDS: [(&str, &str); 11] = [
     ("User-Agent", "http.user_agent"),
     ("Content-Type", "http.content_type"),
+    ("Content-Encoding", "http.content_encoding"),
     ("Server", "http.server"),
     ("Referer", "http.referer"),
     ("Cookie", "http.cookie"),
     ("Set-Cookie", "http.set_cookie"),
     ("Location", "http.location"),
+    ("Date", "http.date"),
+    ("Authorization", "http.authorization"),
+    ("X-Forwarded-For", "http.x_forwarded_for"),
 ];
 
 /// Observed on 4.2.2, 4.4.19 and 4.6.10, in requests and in responses (#1241).

@@ -1149,14 +1149,18 @@ fn headers(
 
 /// The field that shows the value of a header as [`plain`] text.
 fn text_field(name: &[u8]) -> Option<&'static str> {
-    const FIELDS: [(&[u8], &str); 7] = [
+    const FIELDS: [(&[u8], &str); 11] = [
         (b"user-agent", "http.user_agent"),
         (b"content-type", "http.content_type"),
+        (b"content-encoding", "http.content_encoding"),
         (b"server", "http.server"),
         (b"referer", "http.referer"),
         (b"cookie", "http.cookie"),
         (b"set-cookie", "http.set_cookie"),
         (b"location", "http.location"),
+        (b"date", "http.date"),
+        (b"authorization", "http.authorization"),
+        (b"x-forwarded-for", "http.x_forwarded_for"),
     ];
     let field = FIELDS.iter().find(|(n, _)| name.eq_ignore_ascii_case(n));
     field.map(|&(_, field)| field)

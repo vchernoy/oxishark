@@ -24,7 +24,7 @@ export async function checkReviewLimits() {
   assert.equal(all.truncated, 1);
   assert.deepEqual(all.groups[2], { count: 64, frames: [1, 3, 5, 7, 9] });
   // Every bit has its own line; bit 4 is no field.
-  for (const [line, bit] of [1, 2, 4, 8, 32, 64, 128].entries()) {
+  for (const [line, bit] of [1, 2, 4, 8, 32, 64, 128, 256].entries()) {
     const one = await inspectSelection(new Uint32Array(1), {
       locate: () => [0, 1], share_indicators: () => bit | 16,
     }, () => 0, async () => {}, () => true);
