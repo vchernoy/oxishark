@@ -6,6 +6,9 @@ use std::io::{self, Read};
 use std::net::IpAddr;
 use std::ops::Range;
 
+mod block_validation;
+use block_validation::{is_record_block, option_error, trailer_mismatch};
+
 /// One captured frame. The bytes are borrowed: from the caller's buffer ([`read_capture`]) or from
 /// the reader's reusable buffer ([`CaptureReader::next_frame`]).
 #[derive(Debug, Clone)]
@@ -315,74 +318,6 @@ fn red_hat_layout(
 ) -> Result<bool, usize> {
     let plain = layout_faults(r, swap, body, 0, snaplen, eof)?;
     Ok(plain > 0 && layout_faults(r, swap, body, 8, snaplen, eof)? < plain)
-}
-
-/// Blocks that tshark reads as records: packets and custom blocks.
-fn is_record_block(btype: u32) -> bool {
-    matches!(btype, 2 | 3 | 6 | 0x0000_0bad | 0x4000_0bad)
-}
-
-/// Whether the options in `opts` (a list of code, length and value padded to 32 bits) all fit,
-/// and the length of the first that does not. A code 0 with length 0 ends the list.
-fn option_overflow(r: Rd, mut opts: &[u8]) -> Option<usize> {
-    while let (Some(code), Some(len)) = (r.u16(opts, 0), r.u16(opts, 2)) {
-        if code == 0 && len == 0 {
-            return None;
-        }
-        let len = usize::from(len);
-        opts = match opts.get(4 + len.next_multiple_of(4)..) {
-            Some(rest) => rest,
-            None => return Some(len),
-        };
-    }
-    None
-}
-
-/// Where the options of a name resolution block start: after the record with type 0.
-fn name_records_end(r: Rd, body: &[u8]) -> Option<usize> {
-    let mut at = 0;
-    loop {
-        let (kind, len) = (r.u16(body, at)?, usize::from(r.u16(body, at + 2)?));
-        at += 4;
-        if kind == 0 {
-            return Some(at);
-        }
-        at += len.next_multiple_of(4);
-    }
-}
-
-/// The error for a block with an option that does not fit in it, and whether the block is
-/// metadata (tshark 4.2.2 and 4.6.10 stop at it, like at a length mismatch).
-fn option_error(r: Rd, btype: u32, body: &[u8]) -> Option<(String, bool)> {
-    let start = match btype {
-        0x0a0d_0d0a => 16,
-        1 => 8,
-        5 => 12,
-        4 => name_records_end(r, body)?,
-        2 | 6 => (r.u32(body, 12)? as usize)
-            .checked_next_multiple_of(4)?
-            .checked_add(20)?,
-        _ => return None,
-    };
-    let len = option_overflow(r, body.get(start..)?)?;
-    Some((
-        format!("pcapng: Not enough data to handle option of length {len}"),
-        !is_record_block(btype),
-    ))
-}
-
-/// The error for a block whose trailing length differs from the leading one, and whether it is a
-/// metadata block (exit 3 before the first packet; 2 on 4.2 for a packet or custom block, which are
-/// records, and for any block after the first packet), as observed with tshark 4.2.2.
-fn trailer_mismatch(r: Rd, input: &[u8], btype: u32, blen: usize) -> Option<(String, bool)> {
-    let trailer = r.u32(input, blen - 4).unwrap_or(0) as usize;
-    (trailer != blen).then(|| {
-        let record = is_record_block(btype);
-        (
-            format!("pcapng: total block lengths (first {blen} and second {trailer}) don't match"),
-            !record,
-        )
-    })
 }
 
 /// The format parser, a state machine over a window of bytes: the whole file at once
