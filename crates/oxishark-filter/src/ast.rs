@@ -87,6 +87,8 @@ pub enum Unit {
 pub enum Operand {
     /// A field (any of its values).
     Field(&'static FieldDef),
+    /// The captured bytes of the frame.
+    Frame,
     /// A literal.
     Const(Value),
     /// `a & mask`.
@@ -115,7 +117,7 @@ impl Operand {
                 ty => ty,
             },
             Self::Slice(a, _, Unit::Chars) if a.ty() == FieldType::Str => FieldType::Str,
-            Self::Slice(..) => FieldType::Bytes,
+            Self::Frame | Self::Slice(..) => FieldType::Bytes,
             Self::Len(..) | Self::Count(_) => FieldType::Uint(32),
             Self::Upper(_) | Self::Lower(_) => FieldType::Str,
         }
@@ -126,7 +128,7 @@ impl Operand {
         match self {
             Self::Slice(a, ranges, _) => a.copies().saturating_mul(ranges.len()),
             Self::And(a, _) | Self::Upper(a) | Self::Lower(a) => a.copies(),
-            Self::Field(_) | Self::Const(_) | Self::Len(..) | Self::Count(_) => 1,
+            Self::Field(_) | Self::Frame | Self::Const(_) | Self::Len(..) | Self::Count(_) => 1,
         }
     }
 
@@ -134,12 +136,26 @@ impl Operand {
     pub fn each_field(&self, f: &mut impl FnMut(&'static FieldDef)) {
         match self {
             Self::Field(d) | Self::Count(d) => f(d),
-            Self::Const(_) => {}
+            Self::Frame | Self::Const(_) => {}
             Self::And(a, _)
             | Self::Slice(a, ..)
             | Self::Len(a, _)
             | Self::Upper(a)
             | Self::Lower(a) => a.each_field(f),
+        }
+    }
+
+    /// Whether the operand reads the bytes of the frame.
+    #[must_use]
+    pub fn reads_frame(&self) -> bool {
+        match self {
+            Self::Frame => true,
+            Self::Field(_) | Self::Count(_) | Self::Const(_) => false,
+            Self::And(a, _)
+            | Self::Slice(a, ..)
+            | Self::Len(a, _)
+            | Self::Upper(a)
+            | Self::Lower(a) => a.reads_frame(),
         }
     }
 }
@@ -172,28 +188,44 @@ pub enum Test {
 }
 
 impl Test {
-    /// Calls `f` on every field the test reads.
-    pub fn each_field(&self, f: &mut impl FnMut(&'static FieldDef)) {
+    /// Calls `f` on every operand of the test.
+    fn each_operand(&self, f: &mut impl FnMut(&Operand)) {
         match self {
-            Self::Present(d) => f(d),
-            Self::NonZero(a) | Self::Matches(a, ..) => a.each_field(f),
+            Self::Present(_) => {}
+            Self::NonZero(a) | Self::Matches(a, ..) => f(a),
             Self::Cmp(a, _, b) | Self::Contains(a, b, _) => {
-                a.each_field(f);
-                b.each_field(f);
+                f(a);
+                f(b);
             }
             Self::In(a, items, _) => {
-                a.each_field(f);
+                f(a);
                 for item in items {
                     match item {
-                        SetItem::One(x) => x.each_field(f),
+                        SetItem::One(x) => f(x),
                         SetItem::Range(lo, hi) => {
-                            lo.each_field(f);
-                            hi.each_field(f);
+                            f(lo);
+                            f(hi);
                         }
                     }
                 }
             }
         }
+    }
+
+    /// Calls `f` on every field the test reads.
+    pub fn each_field(&self, f: &mut impl FnMut(&'static FieldDef)) {
+        if let Self::Present(d) = self {
+            f(d);
+        }
+        self.each_operand(&mut |a| a.each_field(f));
+    }
+
+    /// Whether the test reads the bytes of the frame, which no field holds.
+    #[must_use]
+    pub fn reads_frame(&self) -> bool {
+        let mut any = false;
+        self.each_operand(&mut |a| any |= a.reads_frame());
+        any
     }
 }
 

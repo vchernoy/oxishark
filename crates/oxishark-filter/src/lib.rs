@@ -20,7 +20,7 @@
 //!     let filter = Filter::parse("eth.type == 0x0800")?;
 //!     let mut selected = Vec::new();
 //!     for frame in &capture.frames {
-//!         if filter.matches(frame.number, &dissect(frame)) {
+//!         if filter.matches(frame, &dissect(frame)) {
 //!             selected.push(frame.number);
 //!         }
 //!     }
@@ -72,7 +72,7 @@ pub mod value;
 pub use ast::Expr;
 pub use error::{ErrorKind, FilterError};
 
-use oxishark_core::{Compat, Fields};
+use oxishark_core::{Compat, Fields, Frame};
 
 /// A parsed display filter.
 #[derive(Debug, Clone)]
@@ -170,7 +170,7 @@ impl Filter {
             compiled::Node::Leaf(compiled::Leaf::InUint(d, set)) if d.name == "frame.number" => {
                 Some(set.contains(number))
             }
-            _ => partial::eval(&self.expr, &self.frame(number, fields), view),
+            _ => partial::eval(&self.expr, &self.frame(number, &[], fields), view),
         }
     }
 
@@ -197,28 +197,29 @@ impl Filter {
         partial::needs(&self.expr)
     }
 
-    /// Reference evaluation: does the frame with this number and these (fully dissected)
-    /// fields pass the filter?
+    /// Whether the frame with these (fully dissected) fields passes the filter: the optimized
+    /// evaluation. It gives the answer of [`Filter::matches_reference`] for every filter and frame
+    /// (held by `tests/differential.rs` and the fuzz target), without allocating and with the
+    /// cheapest tests of every `and` / `or` first. Runs the closure back end, which the benchmark in
+    /// `docs/benchmarks.md` found slightly faster than the `enum` one.
     #[must_use]
-    pub fn matches_reference(&self, number: u64, fields: &Fields) -> bool {
-        eval::eval(&self.expr, &self.frame(number, fields))
+    pub fn matches(&self, frame: &Frame<'_>, fields: &Fields) -> bool {
+        self.fast.matches(frame, fields)
     }
 
-    /// Optimized evaluation: the answer of [`Filter::matches_reference`] for every filter and
-    /// frame (held by `tests/differential.rs` and the fuzz target), without allocating and with
-    /// the cheapest tests of every `and` / `or` first. Runs the closure back end, which the
-    /// benchmark in `docs/benchmarks.md` found slightly faster than the `enum` one.
+    /// Reference evaluation of the frame with these (fully dissected) fields.
     #[must_use]
-    pub fn matches(&self, number: u64, fields: &Fields) -> bool {
-        self.fast.matches(number, fields)
+    pub fn matches_reference(&self, frame: &Frame<'_>, fields: &Fields) -> bool {
+        eval::eval(&self.expr, &self.frame(frame.number, frame.data, fields))
     }
 
-    /// The same evaluation by the `enum` back end (a `match` over the lowered tree). Kept, with
+    /// The optimized evaluation by the `enum` back end (a `match` over the lowered tree). Kept, with
     /// [`Filter::compile_closure`], to benchmark and cross-check the two designs.
     #[must_use]
-    pub fn matches_enum(&self, number: u64, fields: &Fields) -> bool {
+    pub fn matches_enum(&self, frame: &Frame<'_>, fields: &Fields) -> bool {
         self.node.eval(&compiled::Ctx {
-            number,
+            number: frame.number,
+            data: frame.data,
             fields,
             compat: self.compat,
         })
@@ -231,11 +232,25 @@ impl Filter {
     }
 
     /// The frame as the reference evaluation sees it.
-    fn frame<'a>(&self, number: u64, fields: &'a Fields) -> eval::Frame<'a> {
+    fn frame<'a>(&self, number: u64, data: &'a [u8], fields: &'a Fields) -> eval::Frame<'a> {
         eval::Frame {
             number,
+            data,
             fields,
             compat: self.compat,
         }
+    }
+}
+
+/// A frame with this number and no bytes.
+#[cfg(test)]
+pub(crate) fn empty_frame(number: u64) -> Frame<'static> {
+    Frame {
+        number,
+        ts_sec: 0,
+        ts_nsec: 0,
+        orig_len: 0,
+        linktype: 1,
+        data: &[],
     }
 }

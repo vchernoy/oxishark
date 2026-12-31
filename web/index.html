@@ -428,7 +428,8 @@
       and <code>tcp.port in {80, 443}</code> for a set. <code>tcp.port not in {80, 443}</code>
       keeps packets that have the field but no value from the set; <code>!(…)</code> around a test also keeps packets without the field.</p>
     <p>Take part of an address or text with <code>eth.src[0:3] == 00:00:5e</code> (offset and length), measure with
-      <code>len(http.host) &gt; 20</code> and <code>count(ip.addr) &gt; 2</code>, and ignore case with <code>lower(http.host) contains "example"</code>.</p>
+      <code>len(http.host) &gt; 20</code> and <code>count(ip.addr) &gt; 2</code>, and ignore case with <code>lower(http.host) contains "example"</code>.
+      Search all bytes of the packets with <code>frame contains "GET"</code>, <code>frame contains 47:45:54</code> or <code>frame matches "get.*http"</code>.</p>
     <p>For TCP ports, <code>== 80</code> tests either end, <code>=== 80</code> requires both.
       <code>!= 80</code> requires both ports to differ from 80. With <code>!== 80</code> one different port is enough.</p>
     <strong>Choose an example to replace the filter after opening a capture.</strong>

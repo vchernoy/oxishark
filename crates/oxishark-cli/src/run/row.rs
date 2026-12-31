@@ -1,0 +1,102 @@
+//! The row of one shown frame: the fields that only the output needs, then the text of the row in
+//! the selected format.
+
+use super::setup::RowPlan;
+use crate::args::Options;
+use crate::{hex, json, output, pdml, text};
+use oxishark_core::{Compat, Fields, Frame};
+use std::process::ExitCode;
+
+/// What the row formatting reads and changes besides the frame: the options (those of the run, and
+/// the ones that names learned on the way), the plan of the output and the state of the formats.
+pub(crate) struct RowEnv<'a> {
+    pub o: &'a Options,
+    pub resolved: Option<&'a Options>,
+    pub compat: Compat,
+    pub plan: &'a RowPlan,
+    pub selectors: &'a [output::Selector<'a>],
+    pub format: Option<&'a str>,
+    pub summary: bool,
+    /// The packet fields were added to the fields before filtering.
+    pub packet_metadata: bool,
+}
+
+/// Adds the output-only fields to `dissected` and writes the row of the frame into `row`, which
+/// the caller has to write. `Ok(Some(exact))` for a line of the text summary (`exact`: tshark
+/// words it the same), `Ok(None)` for any other format; `Err` is the exit status of a failure that
+/// ends the run. `notes`: what the frames before this one add to its line (`conflict`, `request`,
+/// `claimed`, `forgotten`); the rest of the context is set here.
+pub(crate) fn render(
+    env: &RowEnv<'_>,
+    row: &mut Vec<u8>,
+    rows: &mut output::Rows<'_>,
+    clock: &mut hex::Clock,
+    (fr, info, dissected): (
+        &Frame<'_>,
+        oxishark_core::capture::RecordInfo<'_>,
+        &mut Fields,
+    ),
+    (notes, pos): (oxishark_core::info::Context, json::Position<'_>),
+) -> Result<Option<bool>, ExitCode> {
+    let RowEnv {
+        o,
+        compat,
+        plan,
+        selectors,
+        format,
+        summary,
+        ..
+    } = *env;
+    if !plan.protocols.is_empty() {
+        dissected.append_ip_labels();
+        output::add_protocols(
+            fr,
+            info,
+            dissected,
+            compat,
+            &plan.protocols,
+            plan.services,
+            o.mac_names,
+        );
+    }
+    if plan.packet_columns && !env.packet_metadata {
+        info.add_packet_fields(dissected);
+    }
+    if plan.comments && !output::add_comments(dissected, info.comments, plan.split_lines) {
+        eprintln!("oxishark: too many packet comment values");
+        return Err(ExitCode::from(2));
+    }
+    let o = env.resolved.unwrap_or(o);
+    row.clear();
+    let mut line = None;
+    if summary {
+        let stamp = clock.summary_time(o, compat);
+        let context = oxishark_core::info::Context {
+            services: o.services,
+            tree: plan.tree,
+            ..notes
+        };
+        let exact = text::packet(
+            row,
+            fr,
+            dissected,
+            &stamp,
+            format.unwrap_or_default(),
+            (context, o.mac_names),
+        );
+        line = Some(exact);
+        if let Some(mode) = o.hex {
+            row.push(b'\n');
+            clock.packet(row, fr.data, mode, o);
+        }
+    } else if let Some(mode) = o.hex {
+        clock.packet(row, fr.data, mode, o);
+    } else if format == Some("pdml") {
+        pdml::packet(row, fr, dissected, o, selectors);
+    } else if format == Some("fields") {
+        rows.push(row, fr, dissected, o, compat);
+    } else {
+        json::packet(row, fr, dissected, o, compat, selectors, pos)?;
+    }
+    Ok(line)
+}

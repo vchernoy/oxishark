@@ -9,7 +9,7 @@
 //! frame was dissected an instant before) and the number of frames that pass; all three evaluators must pass
 //! the same number or the run stops.
 
-use oxishark_core::{Compat, Fields, dissect::dissect_as, read_capture};
+use oxishark_core::{Compat, Fields, Frame, dissect::dissect_as, read_capture};
 use oxishark_filter::Filter;
 use std::time::Instant;
 
@@ -26,6 +26,7 @@ const FILTERS: &[&str] = &[
     "dns.qry.name matches \"^[a-c].*\\\\.com$\"",
     "http.host contains \"x\" or tcp.port == 22 or udp.port == 5353",
     "eth.src == 00:11:22:33:44:55",
+    "frame contains \"example\"",
     "ip.proto == 6 and ip.ttl >= 64 and tcp.srcport > 1024 and tcp.dstport < 1024 and frame.len < 200",
 ];
 
@@ -49,11 +50,11 @@ fn main() {
     let repeats: usize = args.next().and_then(|a| a.parse().ok()).unwrap_or(200);
     let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
     let cap = read_capture(&bytes).unwrap_or_else(|e| panic!("{path}: {e:?}"));
-    let frames: Vec<Fields> = cap
+    let frames: Vec<(&Frame<'_>, Fields)> = cap
         .frames
         .iter()
         .take(max)
-        .map(|f| dissect_as(f, Compat::default()))
+        .map(|f| (f, dissect_as(f, Compat::default())))
         .collect();
     println!("{path}: {} frames", frames.len());
     println!(
@@ -65,12 +66,8 @@ fn main() {
     for src in FILTERS {
         let f = Filter::parse(src).unwrap_or_else(|e| panic!("{src}: {e}"));
         let c = f.compile_closure();
-        let count = |m: &dyn Fn(u64, &Fields) -> bool| {
-            frames
-                .iter()
-                .enumerate()
-                .filter(|(i, fr)| m(*i as u64 + 1, fr))
-                .count()
+        let count = |m: &dyn Fn(&Frame<'_>, &Fields) -> bool| {
+            frames.iter().filter(|(frame, fr)| m(frame, fr)).count()
         };
         let (r, nr) = best_ms(repeats, || count(&|n, fr| f.matches_reference(n, fr)));
         let (e, ne) = best_ms(repeats, || count(&|n, fr| f.matches_enum(n, fr)));

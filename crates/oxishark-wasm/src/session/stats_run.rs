@@ -220,10 +220,7 @@ impl StatRun {
             self.error = Some("too many SSDP conversations".to_owned());
             return;
         }
-        let pass = self
-            .filter
-            .as_ref()
-            .is_none_or(|f| f.matches(fr.number, &fields));
+        let pass = self.filter.as_ref().is_none_or(|f| f.matches(fr, &fields));
         let timed = session
             .store
             .metas

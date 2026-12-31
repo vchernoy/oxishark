@@ -301,7 +301,7 @@ pub(super) fn call(root: &Root, settings: &Settings, limits: &Limits, args: &Arg
         let (dissected, time) = dissector.frame(&frame, info);
         if !filter
             .as_ref()
-            .is_none_or(|f| f.matches(frame.number, &dissected))
+            .is_none_or(|f| f.matches(&frame, &dissected))
         {
             continue;
         }

@@ -25,6 +25,7 @@ mod problems;
 mod radio;
 mod raw;
 mod reports;
+mod run;
 mod save;
 mod summary;
 mod text;
@@ -998,20 +999,9 @@ fn stream_run(
     mut logs: Option<ox_log::Run<'_>>,
     (lost, closed): (&mut oxishark_core::LostState, &mut bool),
 ) -> ExitCode {
-    let stats = match start_stats(o, &mut reader) {
-        Ok(stats) => stats,
+    let (stats, mut tables, mut capture) = match run::setup::preflight(o, &mut reader) {
+        Ok(started) => started,
         Err(code) => return code,
-    };
-    let mut tables = match stat_tables(o) {
-        Ok(tables) => tables,
-        Err(code) => return code,
-    };
-    // Last, so that no other error leaves a file behind.
-    let mut capture = match prepare_output(o, &mut reader) {
-        Ok(writer) => writer,
-        Err(e) => {
-            return live::abandon(&mut reader, o, || save::not_prepared(o, &e));
-        }
     };
     let compat = compat();
     select_io_columns(&mut tables, o, display_filter, compat);
@@ -1026,36 +1016,13 @@ fn stream_run(
     let (selectors, record_fields) = output::resolve(o, compat);
     let mut rows = output::Rows::new(&selectors);
     let format = o.format.as_deref();
-    let protocols: Vec<_> = args::output_protocols()
-        .filter(|name| {
-            selectors
-                .iter()
-                .flatten()
-                .any(|(_, spec)| spec.name == *name && spec.nth.is_none())
-        })
-        .collect();
-    let packet_columns = selectors
-        .iter()
-        .flatten()
-        .any(|(_, spec)| args::PACKET_COLUMNS.contains(&spec.name));
-    let comments = selectors
-        .iter()
-        .flatten()
-        .any(|(_, spec)| spec.name == args::COMMENT);
-    let filter_times = display_filter.is_some_and(time_fields::needed);
-    let mut times = match time_fields::Times::selected(&selectors, compat, filter_times) {
+    let plan = run::setup::RowPlan::new(o, compat, &selectors, display_filter, &tables);
+    let mut times = match time_fields::Times::selected(&selectors, compat, plan.filter_times) {
         Ok(times) => times,
         Err(e) => return no_zone(&e),
     };
-    let split_lines = comments && reports::family(compat) != "4.0";
-    let services = o.services.then(|| reports::Services::for_profile(compat));
     let summary = o.text_summary();
     let mut echoes = summary.then(oxishark_core::stats::EchoHistory::default);
-    let tree = display_filter.is_some()
-        || tables.iter().any(|(stat, filters)| {
-            matches!(stat, Stat::Phs(_) | Stat::Io(..) | Stat::HostList)
-                || filters.iter().any(Option::is_some)
-        });
     let mut claims = summary.then(oxishark_core::info::Claims::default);
     let mut arp = summary.then(text::ArpHistory::default);
     let mut history = json::History::default();
@@ -1082,7 +1049,7 @@ fn stream_run(
     let mut result = preamble(&mut out, &mut row, o);
     // With -c the reader stops before it would reach the damaged part.
     let mut dissected = oxishark_core::Fields::default();
-    if protocols.contains(&"ip") || protocols.contains(&"ipv6") {
+    if plan.protocols.contains(&"ip") || plan.protocols.contains(&"ipv6") {
         dissected.collect_ip_labels();
     }
     // Keep dynamic labels out of filtering and out of the default path.
@@ -1122,34 +1089,26 @@ fn stream_run(
                     export.frame(&fr);
                 }
                 if let Some(keep) = selection {
-                    if let Some(clock) = &mut times {
-                        clock.observe_origin(&fr, info.precision.is_some());
-                    }
-                    let verdict = keep.verdict(fr.number);
-                    // A rejected frame counts as the one that would come next.
-                    fr.number = seen + 1;
-                    if verdict != two_pass::Verdict::Kept {
-                        if verdict != two_pass::Verdict::Rejected {
-                            let plan = FieldPlan::new(std::iter::empty());
-                            let info = Some(&info);
-                            plan.extract_record(&fr, compat, &mut dissected, false, None, info);
-                            let shown = verdict == two_pass::Verdict::PassedOn;
-                            flows.defrag_rejected(&fr, &dissected, shown);
-                        }
+                    let shown = run::frame::second_pass_keeps(
+                        keep,
+                        &mut times,
+                        (&mut fr, &info),
+                        (seen, compat),
+                        (&mut dissected, &mut flows),
+                    );
+                    if !shown {
                         continue;
                     }
                 }
                 if let Some(interval) = o.reset_count {
-                    fr.number = seen % u64::from(interval) + 1;
-                    if seen != 0 && fr.number == 1 {
-                        eprintln!("resetting session.");
-                        lost.add(&flows.lost());
-                        flows = new_flows(o, limits);
-                        flows.set_plan(dissection.flow_plan.clone());
-                        if let Some(ssdp) = &mut dissection.ssdp {
-                            *ssdp = oxishark_core::hierarchy::SsdpConversations::default();
-                        }
-                    }
+                    run::frame::number_in_session(
+                        o,
+                        interval,
+                        &mut fr,
+                        seen,
+                        (lost, &mut flows, &mut dissection),
+                        limits,
+                    );
                 }
                 seen += 1;
                 if copy_only {
@@ -1253,7 +1212,7 @@ fn stream_run(
                     eprintln!("oxishark: {message}");
                     return ExitCode::from(2);
                 }
-                if let Some(clock) = times.as_ref().filter(|_| filter_times) {
+                if let Some(clock) = times.as_ref().filter(|_| plan.filter_times) {
                     clock.add_fields(&mut dissected);
                 }
                 let pass = || {
@@ -1264,7 +1223,7 @@ fn stream_run(
                 } else if pass() {
                     accepted += 1;
                     if let Some(clock) = &mut times {
-                        if !filter_times {
+                        if !plan.filter_times {
                             clock.add_fields(&mut dissected);
                         }
                         if o.reset_count.is_some() && fr.number == 1 {
@@ -1281,62 +1240,37 @@ fn stream_run(
                             continue;
                         }
                     }
-                    if !protocols.is_empty() {
-                        dissected.append_ip_labels();
-                        output::add_protocols(
-                            &fr,
-                            info,
-                            &mut dissected,
-                            compat,
-                            &protocols,
-                            services,
-                            o.mac_names,
-                        );
-                    }
-                    if packet_columns && !dissection.metadata.packet {
-                        info.add_packet_fields(&mut dissected);
-                    }
-                    if comments && !output::add_comments(&mut dissected, info.comments, split_lines)
-                    {
-                        eprintln!("oxishark: too many packet comment values");
-                        return ExitCode::from(2);
-                    }
-                    let o = resolved.as_ref().unwrap_or(o);
-                    row.clear();
-                    if summary {
-                        let stamp = clock.summary_time(o, compat);
-                        let context = oxishark_core::info::Context {
-                            conflict,
-                            request,
-                            claimed,
-                            tree,
-                            services: o.services,
-                            forgotten,
-                        };
-                        let exact = text::packet(
-                            &mut row,
-                            &fr,
-                            &dissected,
-                            &stamp,
-                            format.unwrap_or_default(),
-                            (context, o.mac_names),
-                        );
-                        listed += 1;
-                        marked += u64::from(!exact);
-                        if let Some(mode) = o.hex {
-                            row.push(b'\n');
-                            clock.packet(&mut row, fr.data, mode, o);
+                    let notes = oxishark_core::info::Context {
+                        conflict,
+                        request,
+                        claimed,
+                        forgotten,
+                        ..Default::default()
+                    };
+                    let env = run::row::RowEnv {
+                        o,
+                        resolved: resolved.as_ref(),
+                        compat,
+                        plan: &plan,
+                        selectors: &selectors,
+                        format,
+                        summary,
+                        packet_metadata: dissection.metadata.packet,
+                    };
+                    match run::row::render(
+                        &env,
+                        &mut row,
+                        &mut rows,
+                        &mut clock,
+                        (&fr, info, &mut dissected),
+                        (notes, pos),
+                    ) {
+                        Ok(Some(exact)) => {
+                            listed += 1;
+                            marked += u64::from(!exact);
                         }
-                    } else if let Some(mode) = o.hex {
-                        clock.packet(&mut row, fr.data, mode, o);
-                    } else if format == Some("pdml") {
-                        pdml::packet(&mut row, &fr, &dissected, o, &selectors);
-                    } else if format == Some("fields") {
-                        rows.push(&mut row, &fr, &dissected, o, compat);
-                    } else if let Err(code) =
-                        json::packet(&mut row, &fr, &dissected, o, compat, &selectors, pos)
-                    {
-                        return code;
+                        Ok(None) => {}
+                        Err(code) => return code,
                     }
                     history.displayed = Some(history.captured);
                     result = write_packet(&mut out, &row, o.line_buffered);
@@ -1352,79 +1286,36 @@ fn stream_run(
             }
             Ok(None) => break,
             Err(e) => {
-                let _ = out.flush();
-                eprintln!("oxishark: {}", read_error(path, &e));
-                lost.add(&flows.lost());
-                if let Some(v6) = &v6_fragments {
-                    lost.ip_datagrams += v6.dropped();
-                }
-                // As tshark does, keep what was read so far as a complete file.
-                if let Some(mut writer) = capture {
-                    writer.end_early(&reader);
-                    if let Err(e) = writer.finish(None, &o.hosts) {
-                        return save::failure(&e);
-                    }
-                }
-                return ExitCode::from(2);
+                return run::finish::read_failed(
+                    &e,
+                    path,
+                    &mut out,
+                    (lost, &flows, v6_fragments.as_ref()),
+                    (&reader, capture, o),
+                );
             }
         }
     }
-    lost.add(&flows.lost());
-    if let Some(v6) = &v6_fragments {
-        lost.ip_datagrams += v6.dropped();
-    }
-    stats.finish();
-    if let Some(export) = &mut export {
-        export.finish();
-    }
-    // Whether frames came or not, tshark's tables are printed. Logs of a capture that failed or was
-    // interrupted before it began would only replace those of an earlier run.
-    let counts = (seen >= limit, accepted);
-    let (failure, began) = match live::finish(&mut reader, capture.as_mut(), counts, o) {
-        Ok(end) => end,
-        Err(e) => return save::failure(&e),
-    };
-    if !began && seen == 0 {
-        logs = None;
-    }
-    if let Some(mut writer) = capture {
-        if reader.report().is_some() {
-            writer.end_early(&reader);
-        }
-        if let Err(e) = writer.finish(names, &resolved.as_ref().unwrap_or(o).hosts) {
-            return save::failure(&e);
-        }
-    }
-    match result {
-        Sink::Failed(code) => return code,
-        // The logs are complete all the same.
-        Sink::Closed => {
-            *closed = true;
-            let code = capture_status(compat, reader.report());
-            return match logs.map_or(Ok(()), ox_log::Run::finish) {
-                Ok(()) => failure.unwrap_or(code),
-                Err(failed) => failed.apply(failure.unwrap_or(code)),
-            };
-        }
-        Sink::Ok => {}
-    }
-    let mentions_frame = mentions_frame(o);
-    let printed = history.displayed.is_some();
-    let code = finish(
-        &mut out,
-        resolved.as_ref().unwrap_or(o),
-        printed,
-        &mut tables,
-        (compat, mentions_frame),
-        reader.report(),
-    );
-    if marked > 0 && !o.silent {
-        eprintln!("{}", text::note(marked, listed));
-    }
-    match logs.map_or(Ok(()), ox_log::Run::finish) {
-        Ok(()) => failure.unwrap_or(code),
-        Err(failed) => failed.apply(failure.unwrap_or(code)),
-    }
+    run::finish::collect_lost(lost, &flows, v6_fragments.as_ref());
+    run::finish::finalize(run::finish::Ending {
+        o,
+        resolved: resolved.as_ref(),
+        compat,
+        reader: &mut reader,
+        capture,
+        names,
+        logs,
+        result,
+        closed,
+        out: &mut out,
+        tables: &mut tables,
+        printed: history.displayed.is_some(),
+        stats,
+        export,
+        counts: (seen >= limit, accepted),
+        listed: (listed, marked),
+        empty: seen == 0,
+    })
 }
 
 fn finish(

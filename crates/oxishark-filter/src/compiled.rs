@@ -30,6 +30,7 @@ use std::cmp::Ordering;
 #[derive(Clone, Copy)]
 pub(crate) struct Ctx<'a> {
     pub(crate) number: u64,
+    pub(crate) data: &'a [u8],
     pub(crate) fields: &'a Fields,
     pub(crate) compat: Compat,
 }
@@ -87,6 +88,10 @@ pub(crate) enum Leaf {
     Contains(&'static FieldDef, Vec<u8>),
     /// `field matches regex`.
     Matches(&'static FieldDef, Regex),
+    /// `frame contains bytes`.
+    FrameContains(Vec<u8>),
+    /// `frame matches regex`.
+    FrameMatches(Regex),
     /// `field in { integers }`.
     InUint(&'static FieldDef, UintSet),
     /// `field in { literals }`.
@@ -216,6 +221,12 @@ impl Leaf {
                 Operand::Const(Value::Str(text) | Value::Bytes(text)),
                 Quant::Any,
             ) if !text.is_empty() => Leaf::Contains(def, text.clone()),
+            Test::Contains(Operand::Frame, Operand::Const(Value::Bytes(bytes)), _)
+                if !bytes.is_empty() =>
+            {
+                Leaf::FrameContains(bytes.clone())
+            }
+            Test::Matches(Operand::Frame, re, _) => Leaf::FrameMatches(re.clone()),
             Test::Matches(Operand::Field(def), re, Quant::Any) => Leaf::Matches(def, re.clone()),
             Test::In(Operand::Field(def), items, Quant::Any) if items.iter().all(is_literal) => {
                 uint_set(def, items)
@@ -237,6 +248,8 @@ impl Leaf {
             Leaf::Contains(..) => 12,
             Leaf::Other(_) => 20,
             Leaf::Matches(..) => 40,
+            Leaf::FrameContains(_) => 50,
+            Leaf::FrameMatches(_) => 100,
         }
     }
 
@@ -249,6 +262,8 @@ impl Leaf {
             Leaf::CmpFields(l, op, r) => cmp_fields(l, *op, r, cx),
             Leaf::Contains(d, n) => contains(d, n, cx),
             Leaf::Matches(d, re) => matches_re(d, re, cx),
+            Leaf::FrameContains(n) => bytes_contain(cx.data, n),
+            Leaf::FrameMatches(re) => frame_matches(re, cx),
             Leaf::InUint(d, s) => in_uint(d, s, cx),
             Leaf::In(d, items) => in_items(d, items, cx),
             Leaf::Other(t) => other(t, cx),
@@ -379,14 +394,30 @@ pub(crate) fn other(t: &Test, cx: &Ctx<'_>) -> bool {
         t,
         &crate::eval::Frame {
             number: cx.number,
+            data: cx.data,
             fields: cx.fields,
             compat: cx.compat,
         },
     )
 }
 
-fn bytes_contain(hay: &[u8], needle: &[u8]) -> bool {
-    hay.windows(needle.len()).any(|w| w == needle)
+/// Whether `needle`, which is not empty, is in `hay`.
+pub(crate) fn bytes_contain(hay: &[u8], needle: &[u8]) -> bool {
+    let Some((first, rest)) = needle.split_first() else {
+        return false;
+    };
+    let mut left = hay;
+    while let Some(at) = left.iter().position(|b| b == first) {
+        left = left.get(at + 1..).unwrap_or_default();
+        if left.starts_with(rest) {
+            return true;
+        }
+    }
+    false
+}
+
+pub(crate) fn frame_matches(re: &Regex, cx: &Ctx<'_>) -> bool {
+    !cx.data.is_empty() && re.is_match(cx.data)
 }
 
 pub(crate) fn contains(d: &FieldDef, needle: &[u8], cx: &Ctx<'_>) -> bool {

@@ -1,0 +1,70 @@
+name: Paired WebKit packet export (1393)
+on:
+  workflow_dispatch:
+  push:
+    branches: [bench/webkit-export-1393]
+    paths:
+      - .github/workflows/webkit-export.yml
+      - tools/bench/webkit-export/**
+
+permissions:
+  contents: read
+
+jobs:
+  export:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    env:
+      WASM_BINDGEN_VERSION: 0.2.131
+      PLAYWRIGHT_VERSION: 1.66.1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check out the exact merge and its parent
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/after" 7b4da5a39404c9c6a47c17e45ca9f5e29f80dec4
+          git worktree add --detach "$RUNNER_TEMP/before" 917c826a69e32ba54baed029b7f972a806e5b972
+          test "$(git -C "$RUNNER_TEMP/after" rev-parse HEAD^)" = "$(git -C "$RUNNER_TEMP/before" rev-parse HEAD)"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.101.0
+          targets: wasm32-unknown-unknown
+      - uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/oxishark-wasm-bindgen-cli
+          key: wasm-bindgen-cli-isolated-${{ runner.os }}-${{ runner.arch }}-${{ env.WASM_BINDGEN_VERSION }}
+      - run: tools/wasm/install-cli.sh
+      - name: Build the common Wasm once and bundle both applications
+        run: |
+          # Select the install with the Wasm target over the checkout's stable channel.
+          export RUSTUP_TOOLCHAIN=1.101.0
+          cd "$RUNNER_TEMP/after"
+          rustup target list --installed | grep -Fx wasm32-unknown-unknown
+          tools/wasm/build.sh
+          cd "$RUNNER_TEMP/before"
+          mkdir -p web/pkg
+          cp ../after/web/pkg/oxishark_wasm* web/pkg/
+          npm ci --prefix tools/wasm --no-audit --no-fund --ignore-scripts
+          node tools/wasm/bundle.mjs
+      - name: Install the pinned Playwright WebKit
+        run: |
+          mkdir "$RUNNER_TEMP/pw"
+          cd "$RUNNER_TEMP/pw"
+          npm install "playwright@$PLAYWRIGHT_VERSION" --no-save --no-audit --no-fund
+          test "$(node -p 'require("playwright/package.json").version')" = "$PLAYWRIGHT_VERSION"
+          npx playwright install --with-deps webkit
+      - name: Measure eight alternating pairs and verify 64 downloads
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP"
+          export NODE_PATH="$RUNNER_TEMP/pw/node_modules"
+          python3 -u "$GITHUB_WORKSPACE/tools/bench/webkit-export/run.py" | tee report.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: webkit-export-1393
+          path: |
+            ${{ runner.temp }}/report.txt
+            ${{ runner.temp }}/webkit.jsonl
+          if-no-files-found: error

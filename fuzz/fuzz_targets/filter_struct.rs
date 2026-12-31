@@ -2,7 +2,7 @@
 mod capgen;
 use capgen::Src;
 use libfuzzer_sys::fuzz_target;
-use oxishark_core::Fields;
+use oxishark_core::{Fields, Frame};
 use oxishark_filter::ast::{Expr, Test};
 use oxishark_filter::value::Value;
 use oxishark_filter::{Filter, registry};
@@ -27,6 +27,18 @@ const NUMS: &[&str] = &[
     "10.0.0.1", "10.0.0.0/33", "::1", "fe80::/10", "::/129", "00:11:22:33:44:55", "00:11:22", "ff:ff:ff:ff:ff:ff:ff", "1.2.3", "1.2.3.4.5",
     "\"2020-01-01\"", "2020-01-01T00:00:00Z",
 ];
+
+/// A frame with this number and these bytes.
+fn frame(number: u64, data: &[u8]) -> Frame<'_> {
+    Frame {
+        number,
+        ts_sec: 0,
+        ts_nsec: 0,
+        orig_len: 0,
+        linktype: 1,
+        data,
+    }
+}
 
 struct G<'a> {
     s: Src<'a>,
@@ -77,7 +89,8 @@ impl G<'_> {
     }
     /// A field, or something computed from one: slices, functions and masks in each other.
     fn operand(&mut self) -> String {
-        let mut a = self.field().to_string();
+        let whole = self.s.u8() % 16 == 0;
+        let mut a = if whole { "frame" } else { self.field() }.to_string();
         if self.s.u8() % 3 > 0 {
             return a;
         }
@@ -189,17 +202,17 @@ impl G<'_> {
 
 /// The most steps the regex engine may take for `e` on one frame: for every `matches` test the
 /// program size times the bytes of the values, which is the documented bound of the engine.
-fn regex_steps(e: &Expr, number: u64, fields: &Fields) -> usize {
+fn regex_steps(e: &Expr, frame: &Frame<'_>, fields: &Fields) -> usize {
     match e {
-        Expr::Not(x) => regex_steps(x, number, fields),
+        Expr::Not(x) => regex_steps(x, frame, fields),
         Expr::And(a, b) | Expr::Or(a, b) | Expr::Xor(a, b) => {
-            regex_steps(a, number, fields).saturating_add(regex_steps(b, number, fields))
+            regex_steps(a, frame, fields).saturating_add(regex_steps(b, frame, fields))
         }
         Expr::Test(t @ Test::Matches(_, re, _)) => {
             // What a slice or function gives is not longer than the field, but for its many ranges.
             let bytes = |v: &Value| v.bytes().map_or(0, |b| b.len() + 1);
-            let mut total = 0;
-            t.each_field(&mut |d| total += d.values(number, fields).iter().map(bytes).sum::<usize>());
+            let mut total = if t.reads_frame() { frame.data.len() + 1 } else { 0 };
+            t.each_field(&mut |d| total += d.values(frame.number, fields).iter().map(bytes).sum::<usize>());
             total.saturating_mul(re.program_len())
         }
         _ => 0,
@@ -212,10 +225,11 @@ fn regex_steps(e: &Expr, number: u64, fields: &Fields) -> usize {
 /// that needs more steps than its bound still fails.
 const MAX_STEPS: usize = 2_800_000;
 
-/// Shortens the values of a frame, and then drops fields, until the filter stays within
+/// Shortens the values and the bytes of a frame, and then drops fields, until the filter stays within
 /// [`MAX_STEPS`]: many patterns on many long values are slow without anything being wrong.
-fn limit_steps(f: &Filter, number: u64, fr: &mut Fields) {
-    while !fr.0.is_empty() && regex_steps(f.expr(), number, fr) > MAX_STEPS {
+fn limit_steps(f: &Filter, frame: &mut Frame<'_>, fr: &mut Fields) {
+    while !(fr.0.is_empty() && frame.data.is_empty()) && regex_steps(f.expr(), frame, fr) > MAX_STEPS {
+        frame.data = &frame.data[..frame.data.len() / 2];
         let longest = fr.0.iter().map(|(_, v)| v.len()).max().unwrap_or(0);
         if longest > 64 {
             for (_, v) in &mut fr.0 {
@@ -243,7 +257,7 @@ fuzz_target!(|data: &[u8]| {
         return;
     };
     let long = |c: char, n: usize| c.to_string().repeat(n);
-    let mut frames = vec![Fields::default()];
+    let mut frames = vec![(frame(1, &[]), Fields::default())];
     let mut s = Src(g.s.0);
     for k in 0..3 {
         let mut fr = Fields::default();
@@ -270,16 +284,16 @@ fuzz_target!(|data: &[u8]| {
                 }
             }
         }
-        limit_steps(&f, k as u64 + 2, &mut fr);
-        frames.push(fr);
+        let mut bytes = frame(k as u64 + 2, &data[..data.len() / (k + 1)]);
+        limit_steps(&f, &mut bytes, &mut fr);
+        frames.push((bytes, fr));
     }
     let closure = f.compile_closure();
-    for (i, fr) in frames.iter().enumerate() {
-        let n = i as u64 + 1;
-        let want = f.matches_reference(n, fr);
-        assert_eq!(f.matches(n, fr), want, "matches: {src}");
-        assert_eq!(f.matches_enum(n, fr), want, "enum: {src}");
-        assert_eq!(closure.matches(n, fr), want, "closure: {src}");
+    for (bytes, fr) in &frames {
+        let want = f.matches_reference(bytes, fr);
+        assert_eq!(f.matches(bytes, fr), want, "matches: {src}");
+        assert_eq!(f.matches_enum(bytes, fr), want, "enum: {src}");
+        assert_eq!(closure.matches(bytes, fr), want, "closure: {src}");
     }
     assert!(start.elapsed().as_secs() < 5, "slow: {:?} for {src}", start.elapsed());
 });

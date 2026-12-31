@@ -28,7 +28,7 @@ impl Problems {
     }
 
     pub(super) fn count(&mut self, fr: &Frame<'_>, fields: &Fields, pass: bool) {
-        self.0.count(fr.number, fields, pass);
+        self.0.count(fr, fields, pass);
     }
 
     /// JSON kind problems, groups with id, label, severity, summary, filter, count.

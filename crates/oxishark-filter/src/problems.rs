@@ -8,7 +8,7 @@
 //! not expert items in tshark: their groups are oxishark's own.
 
 use crate::Filter;
-use oxishark_core::{Compat, Fields};
+use oxishark_core::{Compat, Fields, Frame};
 
 /// One group: id, label, severity, summary, display filter.
 pub struct Group {
@@ -235,15 +235,15 @@ impl Problems {
     }
 
     /// Counts one dissected frame in the scope. Groups can overlap; their counts are not additive.
-    pub fn count(&mut self, number: u64, fields: &Fields, pass: bool) {
+    pub fn count(&mut self, frame: &Frame<'_>, fields: &Fields, pass: bool) {
         if !pass {
             return;
         }
         for (filter, count) in self.filters.iter().zip(&mut self.counts) {
-            if filter.matches(number, fields) {
+            if filter.matches(frame, fields) {
                 count.frames += 1;
                 if count.examples.len() < self.example_limit {
-                    count.examples.push(number);
+                    count.examples.push(frame.number);
                 }
             }
         }
@@ -275,8 +275,8 @@ mod tests {
         let mut p = Problems::new(Compat::default(), Some("rst"), 100).unwrap();
         let mut fields = Fields::default();
         fields.0.push(("tcp.flags", "0x0004".to_owned()));
-        for i in 1..=1002 {
-            p.count(i, &fields, i != 2);
+        for number in 1..=1002 {
+            p.count(&crate::empty_frame(number), &fields, number != 2);
         }
         let mut results = p.results();
         let (group, count) = results.next().unwrap();

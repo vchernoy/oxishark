@@ -5,7 +5,7 @@
 use crate::ast::CmpOp;
 use crate::compiled::{self as c, Ctx, Leaf, Node};
 use crate::value::{Val, val_eq};
-use oxishark_core::Compat;
+use oxishark_core::{Compat, Frame};
 
 type Fun = Box<dyn Fn(&Ctx<'_>) -> bool + Send + Sync>;
 
@@ -23,11 +23,12 @@ impl Closure {
         Self(build(n), compat)
     }
 
-    /// Evaluates the filter on the frame with this number and these fields.
+    /// Evaluates the filter on the frame with these fields.
     #[must_use]
-    pub fn matches(&self, number: u64, fields: &oxishark_core::Fields) -> bool {
+    pub fn matches(&self, frame: &Frame<'_>, fields: &oxishark_core::Fields) -> bool {
         (self.0)(&Ctx {
-            number,
+            number: frame.number,
+            data: frame.data,
             fields,
             compat: self.1,
         })
@@ -86,6 +87,8 @@ fn leaf(l: &Leaf) -> Fun {
         Leaf::CmpFields(a, op, b) => Box::new(move |cx| c::cmp_fields(a, op, b, cx)),
         Leaf::Contains(d, n) => Box::new(move |cx| c::contains(d, &n, cx)),
         Leaf::Matches(d, re) => Box::new(move |cx| c::matches_re(d, &re, cx)),
+        Leaf::FrameContains(n) => Box::new(move |cx| c::bytes_contain(cx.data, &n)),
+        Leaf::FrameMatches(re) => Box::new(move |cx| c::frame_matches(&re, cx)),
         Leaf::InUint(d, s) => Box::new(move |cx| c::in_uint(d, &s, cx)),
         Leaf::In(d, items) => Box::new(move |cx| c::in_items(d, &items, cx)),
         Leaf::Other(t) => Box::new(move |cx| c::other(&t, cx)),
