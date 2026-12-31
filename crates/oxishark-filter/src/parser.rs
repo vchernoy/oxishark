@@ -283,6 +283,18 @@ fn looks_like_name(word: &str) -> bool {
     !word.contains(':') && !word.starts_with(|c: char| c.is_ascii_digit())
 }
 
+/// Whether tshark from 4.4 on takes a word in the place of a field for a literal: a number, bytes
+/// with colons, an address, or hexadecimal digits that start with 0 (`0a`, but not `1a` or `0a-00`).
+fn is_plain_literal(word: &str) -> bool {
+    let hex = |t: &str| t.bytes().all(|b| b.is_ascii_hexdigit());
+    let address = word.split('/').next().unwrap_or(word);
+    is_number(word)
+        || word.contains(':')
+        || word.starts_with('0') && hex(word)
+        || address.parse::<std::net::Ipv4Addr>().is_ok()
+        || word.split('-').count() == 6 && word.split('-').all(|t| t.len() == 2 && hex(t))
+}
+
 fn unknown_name<T>(word: &str, pos: usize) -> Result<T, FilterError> {
     err(
         ErrorKind::UnknownField,
@@ -505,7 +517,7 @@ impl Parser {
             }
         }
         let end = std::mem::replace(&mut self.i, at);
-        let lhs = Operand::Const(self.literal_operand(rhs.ty())?);
+        let lhs = Operand::Const(self.literal_for(&rhs)?);
         self.i = end;
         Ok((lhs, rhs))
     }
@@ -523,7 +535,7 @@ impl Parser {
         };
         self.quant = None;
         match r? {
-            Expr::Test(Test::Present(_) | Test::NonZero(_)) => err(
+            Expr::Test(Test::Present(_) | Test::NonZero(_)) | Expr::Proto(_) => err(
                 ErrorKind::Syntax,
                 self.end,
                 "Unexpected end of filter expression.",
@@ -587,6 +599,7 @@ impl Parser {
     /// Whether a field or a function call comes next.
     fn starts_operand(&self) -> bool {
         self.field().is_some()
+            || self.word_is("frame")
             || matches!(self.peek(), Some(Tok::Word(w)) if !PROTOCOLS.contains(&w.as_str()))
                 && matches!(self.toks.get(self.i + 1), Some((Tok::LParen, _)))
     }
@@ -625,6 +638,7 @@ impl Parser {
                     | FieldType::Mac
                     | FieldType::Bytes
             ) || no_value(&a)
+                || matches!(a, Operand::Frame)
             {
                 return err(
                     ErrorKind::Type,
@@ -644,9 +658,28 @@ impl Parser {
                 Operand::And(b, _) => b.ty(),
                 _ => ty,
             };
-            a = Operand::And(Box::new(a), self.literal_operand(ty)?);
+            a = Operand::And(Box::new(a), self.mask(ty)?);
         }
         Ok(a)
+    }
+
+    /// The literal on the right of `&`. Up to 4.2 it is a bare word, from 4.4 on it can be in quotes
+    /// and a word is a name unless it cannot be one.
+    fn mask(&mut self, ty: FieldType) -> Result<Value, FilterError> {
+        match self.peek() {
+            Some(Tok::Str(_) | Tok::Char(_)) if self.compat.is_40_or_42() => {
+                return err(
+                    ErrorKind::Type,
+                    self.pos(),
+                    "a text cannot participate in a bitwise AND",
+                );
+            }
+            Some(Tok::Word(w)) if !self.compat.is_40_or_42() && !is_plain_literal(w) => {
+                return unknown_name(w, self.pos());
+            }
+            _ => {}
+        }
+        self.literal_operand(ty)
     }
 
     fn sliced(&mut self) -> Result<Operand, FilterError> {
@@ -655,6 +688,10 @@ impl Parser {
             Some(def) => {
                 self.i += 1;
                 Operand::Field(def)
+            }
+            None if self.word_is("frame") => {
+                self.i += 1;
+                Operand::Frame
             }
             None => self.function()?,
         };
@@ -721,7 +758,8 @@ impl Parser {
                 format!("Function {f} needs at least 1 arguments."),
             );
         }
-        if matches!(self.peek(), Some(Tok::Word(w)) if PROTOCOLS.contains(&w.as_str())) {
+        let whole = self.word_is("frame") && f != "count";
+        if matches!(self.peek(), Some(Tok::Word(w)) if !whole && PROTOCOLS.contains(&w.as_str())) {
             return err(
                 ErrorKind::Unsupported,
                 apos,
@@ -735,6 +773,9 @@ impl Parser {
         } else if let Some(def) = self.field() {
             self.i += 1;
             Operand::Field(def)
+        } else if whole {
+            self.i += 1;
+            Operand::Frame
         } else {
             return match self.peek() {
                 Some(Tok::Word(w)) if looks_like_name(w) => unknown_name(w, apos),
@@ -834,6 +875,7 @@ impl Parser {
     fn alone(&self, a: Operand, pos: usize) -> Result<Expr, FilterError> {
         match a {
             Operand::Field(def) => Ok(Expr::Test(Test::Present(def))),
+            Operand::Frame => Ok(Expr::Proto("frame")),
             Operand::Len(..) | Operand::Count(_) | Operand::Upper(_) | Operand::Lower(_)
                 if self.compat.is_40_or_42() =>
             {
@@ -883,11 +925,11 @@ impl Parser {
             return err(ErrorKind::Unsupported, self.pos(), ARITHMETIC);
         }
         if !self.starts_operand() {
-            return self.literal_operand(lhs.ty()).map(Operand::Const);
+            return self.literal_for(lhs).map(Operand::Const);
         }
         let pos = self.pos();
         let rhs = self.operand()?;
-        if !self.comparable(lhs.ty(), rhs.ty()) || no_value(&rhs) {
+        if !self.compatible(lhs, &rhs) || no_value(&rhs) {
             return err(
                 ErrorKind::Type,
                 pos,
@@ -899,6 +941,35 @@ impl Parser {
             );
         }
         Ok(rhs)
+    }
+
+    /// Whether the operands can be compared. The bytes of the frame are not a byte string like those
+    /// of a field: only a slice takes them, and on 4.0 they take a slice.
+    fn compatible(&self, l: &Operand, r: &Operand) -> bool {
+        let slice = |a: &Operand| matches!(a, Operand::Slice(..)) && a.ty() == FieldType::Bytes;
+        match (l, r) {
+            (Operand::Frame, Operand::Frame) => true,
+            (Operand::Frame, r) => self.compat == Compat::V40 && slice(r),
+            (l, Operand::Frame) => slice(l),
+            _ => self.comparable(l.ty(), r.ty()),
+        }
+    }
+
+    /// A literal to compare with `a`. From 4.4 on a number is a byte for a field, but not for the
+    /// frame.
+    fn literal_for(&mut self, a: &Operand) -> Result<Value, FilterError> {
+        match self.peek() {
+            Some(Tok::Word(w))
+                if matches!(a, Operand::Frame) && !self.compat.is_40_or_42() && is_number(w) =>
+            {
+                err(
+                    ErrorKind::Type,
+                    self.pos(),
+                    format!("{w} is a number: write the bytes as 47:45 or in quotes"),
+                )
+            }
+            _ => self.literal_operand(a.ty()),
+        }
     }
 
     /// Whether values of these types can be compared: bytes with an address made of bytes on the
@@ -1066,14 +1137,37 @@ impl Parser {
         }
     }
 
+    /// A bound or a value of a set.
+    fn element(&mut self, lhs: &Operand) -> Result<Operand, FilterError> {
+        let pos = self.pos();
+        let a = self.right(lhs)?;
+        match a {
+            Operand::Slice(..) => err(
+                ErrorKind::Syntax,
+                pos,
+                "A slice may not appear inside a set.",
+            ),
+            Operand::And(..) if self.compat == Compat::V40 => err(
+                ErrorKind::Syntax,
+                pos,
+                "\"&\" was unexpected in this context.",
+            ),
+            a => Ok(a),
+        }
+    }
+
     /// `lhs in { items }`, or `not in`.
     fn set(&mut self, lhs: &Operand, negated: bool) -> Result<Expr, FilterError> {
-        let Operand::Field(def) = lhs else {
-            return err(
-                ErrorKind::Syntax,
-                self.pos(),
-                "Only a field may be tested for membership in a set.",
-            );
+        let there = match lhs {
+            Operand::Field(def) => Expr::Test(Test::Present(def)),
+            Operand::Frame => Expr::Always,
+            _ => {
+                return err(
+                    ErrorKind::Syntax,
+                    self.pos(),
+                    "Only a field may be tested for membership in a set.",
+                );
+            }
         };
         if !matches!(self.peek(), Some(Tok::LBrace)) {
             return self.unexpected();
@@ -1081,10 +1175,10 @@ impl Parser {
         let mut items = Vec::new();
         loop {
             self.i += 1;
-            let lo = self.right(lhs)?;
+            let lo = self.element(lhs)?;
             items.push(if matches!(self.peek(), Some(Tok::DotDot)) {
                 self.i += 1;
-                SetItem::Range(lo, self.right(lhs)?)
+                SetItem::Range(lo, self.element(lhs)?)
             } else {
                 SetItem::One(lo)
             });
@@ -1103,7 +1197,7 @@ impl Parser {
         Ok(match (negated, old) {
             (true, true) => Expr::Not(Box::new(test(items, Quant::Any))),
             (true, false) => Expr::And(
-                Box::new(Expr::Test(Test::Present(def))),
+                Box::new(there),
                 Box::new(Expr::Not(Box::new(test(items, self.quant())))),
             ),
             (false, true) if all => {
@@ -1139,6 +1233,7 @@ fn is_sequence(ty: FieldType) -> bool {
 fn name(a: &Operand) -> String {
     match a {
         Operand::Field(d) => d.name.to_owned(),
+        Operand::Frame => "frame".to_owned(),
         Operand::Const(_) => "a constant".to_owned(),
         Operand::And(a, _) => format!("{} & ..", name(a)),
         Operand::Slice(a, ..) => format!("{}[..]", name(a)),

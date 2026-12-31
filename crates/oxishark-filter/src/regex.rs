@@ -7,9 +7,9 @@
 //! switched off, which is what tshark 4.2 does for `matches`. Back-references, look-around and
 //! Unicode classes are rejected when the pattern is compiled.
 //!
-//! Matching works on bytes; `.` and negated classes consume one whole UTF-8 sequence. The
-//! pattern is compiled to an NFA that is simulated in lock step (Thompson/Pike style), so a
-//! match costs at most `text length * program size` and a crafted pattern cannot blow up.
+//! Matching works on bytes, in texts too, as in tshark: `.` and a class take one byte, so `é` is
+//! two of them. The pattern is compiled to an NFA that is simulated in lock step (Thompson/Pike
+//! style), so a match costs at most `text length * program size` and a crafted pattern cannot blow up.
 //! Only a yes/no answer is needed, so greedy and lazy quantifiers behave the same.
 
 /// Why a pattern was rejected.
@@ -155,7 +155,10 @@ impl Parser<'_> {
         if self.peek() == Some(b'+') {
             return err("possessive quantifiers are not supported");
         }
-        if matches!(atom, Node::Start | Node::End | Node::Case(_)) {
+        if matches!(
+            atom,
+            Node::Start | Node::End | Node::WordB(_) | Node::Case(_)
+        ) {
             return err("nothing to repeat");
         }
         if max.is_some_and(|m| m < min) || min > MAX_REPEAT || max.is_some_and(|m| m > MAX_REPEAT) {
@@ -421,46 +424,40 @@ impl Regex {
     #[must_use]
     pub fn is_match(&self, text: &[u8]) -> bool {
         // The next position where a new thread starts; without one nothing can match.
-        let Some(mut start) = self.candidate(text, 0) else {
+        let mut start = self.candidate(text, 0);
+        if start.is_none() {
             return false;
-        };
+        }
+        // The threads at this position and at the next one.
         let n = self.prog.len();
-        // A thread moves forward by 1 to 4 bytes, so five position slots are enough.
-        let mut slots = Ring {
-            sets: (0..5).map(|_| Threads::new(n)).collect(),
-            spare: Threads::new(0),
-        };
+        let (mut now, mut next) = (Threads::new(n), Threads::new(n));
         let mut stack = Vec::new();
-        let mut pos = start;
-        // The last position that a running thread waits at.
-        let mut reach = pos;
+        let mut pos = 0;
         loop {
-            let cur = pos % 5;
-            if start == pos {
-                if self.add(slots.at(cur), &mut stack, 0, pos, text) {
+            if now.waiting.is_empty() {
+                let Some(first) = start else {
+                    return false;
+                };
+                pos = first;
+            }
+            if start == Some(pos) {
+                if self.add(&mut now, &mut stack, 0, pos, text) {
                     return true;
                 }
-                start = self.candidate(text, pos + 1).unwrap_or(usize::MAX);
+                start = self.candidate(text, pos + 1);
             }
-            let mut threads = std::mem::take(&mut slots.at(cur).waiting);
-            for &pc in &threads {
-                let Some(inst) = self.prog.get(pc) else {
-                    continue;
-                };
-                if let Some(len) = step(inst, text, pos) {
-                    let to = (pos + len) % 5;
-                    if self.add(slots.at(to), &mut stack, pc + 1, pos + len, text) {
-                        return true;
-                    }
-                    reach = reach.max(pos + len);
+            let Some(&b) = text.get(pos) else {
+                return false;
+            };
+            for &pc in &now.waiting {
+                let taken = self.prog.get(pc).is_some_and(|inst| takes(inst, b));
+                if taken && self.add(&mut next, &mut stack, pc + 1, pos + 1, text) {
+                    return true;
                 }
             }
-            threads.clear();
-            slots.at(cur).waiting = threads;
-            pos = if reach > pos { pos + 1 } else { start };
-            if pos > text.len() {
-                return false;
-            }
+            now.waiting.clear();
+            std::mem::swap(&mut now, &mut next);
+            pos += 1;
         }
     }
 
@@ -507,19 +504,6 @@ impl Regex {
     }
 }
 
-/// The position slots, indexed modulo their number.
-struct Ring {
-    sets: Vec<Threads>,
-    spare: Threads,
-}
-
-impl Ring {
-    fn at(&mut self, i: usize) -> &mut Threads {
-        let n = self.sets.len().max(1);
-        self.sets.get_mut(i % n).unwrap_or(&mut self.spare)
-    }
-}
-
 /// The threads at one position of the text.
 struct Threads {
     /// The instructions that wait for a byte.
@@ -553,20 +537,6 @@ fn is_word(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_'
 }
 
-/// Length of the UTF-8 sequence starting at `pos` (1 for stray bytes).
-fn char_len(text: &[u8], pos: usize) -> usize {
-    let want = match text.get(pos) {
-        Some(0xc0..=0xdf) => 2,
-        Some(0xe0..=0xef) => 3,
-        Some(0xf0..=0xf7) => 4,
-        _ => 1,
-    };
-    match text.get(pos..pos + want) {
-        Some(s) if std::str::from_utf8(s).is_ok() => want,
-        _ => 1,
-    }
-}
-
 fn class_hit(items: &[ClassItem], fold: bool, b: u8) -> bool {
     items.iter().any(|it| match *it {
         ClassItem::Range(lo, hi) => {
@@ -581,18 +551,13 @@ fn class_hit(items: &[ClassItem], fold: bool, b: u8) -> bool {
     })
 }
 
-/// How many bytes a consuming instruction takes at `pos`, `None` if it does not match there.
-fn step(inst: &Inst, text: &[u8], pos: usize) -> Option<usize> {
-    let b = *text.get(pos)?;
+/// Whether a consuming instruction takes this byte.
+fn takes(inst: &Inst, b: u8) -> bool {
     match inst {
-        Inst::Byte(c, fold) if b == *c || (*fold && b.eq_ignore_ascii_case(c)) => Some(1),
-        Inst::Any if b != b'\n' => Some(char_len(text, pos)),
-        Inst::Class(items, negate, fold) => {
-            let n = char_len(text, pos);
-            // A multi-byte character is never a member of a byte class.
-            ((n == 1 && class_hit(items, *fold, b)) != *negate).then_some(n)
-        }
-        _ => None,
+        Inst::Byte(c, fold) => b == *c || (*fold && b.eq_ignore_ascii_case(c)),
+        Inst::Any => b != b'\n',
+        Inst::Class(items, negate, fold) => class_hit(items, *fold, b) != *negate,
+        _ => false,
     }
 }
 
@@ -640,10 +605,8 @@ fn start_bytes(prog: &[Inst], at_start: bool) -> Option<Box<[bool; 256]>> {
                 }
             }
             inst => {
-                // A lead byte may begin a longer character, which only a negated class takes.
-                let wide = matches!(inst, Inst::Class(_, true, _));
                 for (b, hit) in (0..=u8::MAX).zip(set.iter_mut()) {
-                    *hit |= (wide && b >= 0xc0) || step(inst, &[b], 0).is_some();
+                    *hit |= takes(inst, b);
                 }
             }
         }
@@ -822,13 +785,29 @@ mod tests {
         assert!(m("a{", "a{"));
         assert!(m("[]a]", "]"));
         assert!(m("[a-]", "-"));
-        assert!(m("^.$", "é"));
+    }
+
+    /// tshark matches bytes, whatever they are (measured on 4.0.17, 4.2.2, 4.4.19 and 4.6.10).
+    #[test]
+    fn a_character_of_two_bytes_is_two() {
+        assert!(!m("^.$", "é"));
+        assert!(m("^..$", "é"));
+        assert!(m("^[^a]{2}$", "é"));
+        assert!(m("^\\W{2}$", "é"));
+        assert!(m("^é$", "é"));
+        assert!(!m("^É$", "é"));
+        assert!(m("^[é]{2}$", "é"));
+        assert!(!m("^é{2}$", "éé"), "the quantifier is for the last byte");
+        let re = Regex::new("^.{4}$").unwrap();
+        assert!(re.is_match(b"\xcf\x04\xd7\xda"));
+        assert!(!re.is_match(b"\xcf\x0a\xd7\xda"));
     }
 
     #[test]
     fn rejects() {
         for p in [
-            "(", ")", "[a", "*a", "a**", "\\", "\\1", "(?=a)", "a{3,2}", "[z-a]", "\\p{L}",
+            "(", ")", "[a", "*a", "a**", "\\", "\\1", "(?=a)", "a{3,2}", "[z-a]", "\\p{L}", "\\b*",
+            "a\\B?",
         ] {
             assert!(Regex::new(p).is_err(), "{p}");
         }

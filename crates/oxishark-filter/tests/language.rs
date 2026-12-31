@@ -5,12 +5,24 @@
 
 use oxishark_filter::{ErrorKind, Filter};
 
-use oxishark_core::Fields;
+use oxishark_core::{Fields, Frame};
 
 fn fields(pairs: &[(&'static str, &str)]) -> Fields {
     let mut f = Fields::default();
     f.0 = pairs.iter().map(|&(n, v)| (n, v.to_string())).collect();
     f
+}
+
+/// A frame with this number and these bytes.
+fn frame(number: u64, data: &[u8]) -> Frame<'_> {
+    Frame {
+        number,
+        ts_sec: 0,
+        ts_nsec: 0,
+        orig_len: 0,
+        linktype: 1,
+        data,
+    }
 }
 
 /// An IPv4/TCP SYN to port 80, TTL 64.
@@ -53,7 +65,7 @@ fn dns_response() -> Fields {
 fn passes(expr: &str, number: u64, f: &Fields) -> bool {
     Filter::parse(expr)
         .unwrap_or_else(|e| panic!("{expr:?}: {e}"))
-        .matches_reference(number, f)
+        .matches_reference(&frame(number, &[]), f)
 }
 
 fn kind(expr: &str) -> ErrorKind {
@@ -405,12 +417,12 @@ fn long_chains_are_bounded() {
     assert!(Filter::parse(&long).is_err());
     let ok = "ip and ".repeat(2_000) + "ip";
     let f = Filter::parse(&ok).unwrap();
-    assert!(f.matches_reference(1, &tcp_syn()));
+    assert!(f.matches_reference(&frame(1, &[]), &tcp_syn()));
     let ors = "arp or ".repeat(2_000) + "tcp";
     assert!(
         Filter::parse(&ors)
             .unwrap()
-            .matches_reference(1, &tcp_syn())
+            .matches_reference(&frame(1, &[]), &tcp_syn())
     );
 }
 
@@ -438,10 +450,11 @@ fn ntp_exponents_use_the_selected_release_on_both_sides() -> Result<(), oxishark
     let signed = fields(&[("ntp.ppoll", "-1"), ("ntp.precision", "-128")]);
     let old = Filter::parse_as("ntp.ppoll == 255 && ntp.ppoll > ntp.precision", Compat::V40)?;
     let current = Filter::parse("ntp.ppoll == -1 && ntp.precision < -127")?;
-    for (filter, frame) in [(old, unsigned), (current, signed)] {
-        assert!(filter.matches(1, &frame));
-        assert!(filter.matches_enum(1, &frame));
-        assert!(filter.matches_reference(1, &frame));
+    let first = frame(1, &[]);
+    for (filter, fields) in [(old, unsigned), (current, signed)] {
+        assert!(filter.matches(&first, &fields));
+        assert!(filter.matches_enum(&first, &fields));
+        assert!(filter.matches_reference(&first, &fields));
     }
     assert!(Filter::parse_as("ntp.ppoll == 255", Compat::V42).is_err());
     Ok(())
@@ -527,13 +540,18 @@ fn pkcs_1_is_a_protocol_before_4_6_4() {
 }
 
 /// A release of tshark and the answer of a filter there (`None`: refused with exit code 4).
-fn answer(compat: oxishark_core::Compat, expr: &str, f: &[(&'static str, &str)]) -> Option<bool> {
-    let frame = fields(f);
+fn answer(
+    compat: oxishark_core::Compat,
+    expr: &str,
+    data: &[u8],
+    f: &[(&'static str, &str)],
+) -> Option<bool> {
+    let (first, fields) = (frame(1, data), fields(f));
     match Filter::parse_as(expr, compat) {
         Ok(filter) => {
-            let want = filter.matches_reference(1, &frame);
-            assert_eq!(filter.matches(1, &frame), want, "{expr}");
-            assert_eq!(filter.matches_enum(1, &frame), want, "{expr}");
+            let want = filter.matches_reference(&first, &fields);
+            assert_eq!(filter.matches(&first, &fields), want, "{expr}");
+            assert_eq!(filter.matches_enum(&first, &fields), want, "{expr}");
             Some(want)
         }
         Err(e) => {
@@ -550,12 +568,17 @@ const RELEASES: [oxishark_core::Compat; 5] = {
 
 /// Checks the answers on 4.0, 4.2 and from 4.4 on.
 fn by_release(f: &[(&'static str, &str)], cases: &[(&str, [Option<bool>; 3])]) {
+    frame_by_release(&[], f, cases);
+}
+
+/// [`by_release`] for a frame with these bytes.
+fn frame_by_release(data: &[u8], f: &[(&'static str, &str)], cases: &[(&str, [Option<bool>; 3])]) {
     for (expr, want) in cases {
         for (compat, want) in RELEASES
             .iter()
             .zip([want[0], want[1], want[2], want[2], want[2]])
         {
-            assert_eq!(answer(*compat, expr, f), want, "{expr} on {compat:?}");
+            assert_eq!(answer(*compat, expr, data, f), want, "{expr} on {compat:?}");
         }
     }
 }
@@ -690,6 +713,46 @@ fn functions_and_masks() {
 }
 
 #[test]
+fn literals_as_masks() {
+    by_release(
+        HTTP,
+        &[
+            ("eth.src[0] & 02 and eth.src[0] & 0a", [YES; 3]),
+            ("eth.src[0:2] & 0a00 and eth.src[0:2] & 0a:00", [YES; 3]),
+            ("eth.src & 02-00-00-00-00-00", [YES; 3]),
+            ("ip.src & 255.0.0.0/8 == 10.0.0.0", [YES; 3]),
+            // From 4.4 on these are names.
+            ("eth.src[0] & 1a", [YES, YES, None]),
+            ("eth.src[0] & ae", [YES, YES, None]),
+            ("eth.src[0:2] & 0a-00", [YES, YES, None]),
+            ("eth.src[0:2] & 0a.00", [YES, YES, None]),
+            ("tcp.flags & abc", [None; 3]),
+            // Quotes are new in 4.4.
+            ("eth.src[0] & \"\\x02\"", [None, None, YES]),
+            ("eth.src[0] & 'c'", [None, None, YES]),
+        ],
+    );
+}
+
+#[test]
+fn patterns_match_bytes() {
+    by_release(
+        &[
+            ("dns.qry.name", "\u{e9}.de"),
+            ("eth.src", "02:0a:c3:a9:00:01"),
+        ],
+        &[
+            (r#"dns.qry.name matches r"^..\.de""#, [YES; 3]),
+            (r#"dns.qry.name matches r"^.\.de""#, [NO; 3]),
+            (r#"dns.qry.name matches "^[^a]{2}\\.""#, [YES; 3]),
+            (r#"eth.src matches "^.\\n.{4}$""#, [YES; 3]),
+            (r#"eth.src matches "^.{6}$""#, [NO; 3]),
+            (r#"eth.src matches r"\b*a""#, [None; 3]),
+        ],
+    );
+}
+
+#[test]
 fn quantifiers_sets_and_literals_on_the_left() {
     by_release(
         HTTP,
@@ -746,6 +809,100 @@ fn byte_strings_of_a_field() {
             ("eth.padding matches r\"\\x00{2}\"", [YES; 3]),
             ("eth.padding in {00:00:0a}", [YES; 3]),
             ("len(ah.icv) == 0 and ah.icv", [YES; 3]),
+        ],
+    );
+}
+
+#[test]
+fn bytes_of_the_frame() {
+    let data = b"\x02\0\0\0\0\x0a\x03\0\0\0\0\x0b\x08\0GET /a HTTP/1.1\r\n";
+    let fields = &[
+        ("eth.dst", "02:00:00:00:00:0a"),
+        ("eth.src", "03:00:00:00:00:0b"),
+        ("frame.cap_len", "31"),
+        ("eth.padding", "0000"),
+        ("http.host", ""),
+        ("ip.src", "2.0.0.0"),
+    ];
+    frame_by_release(
+        data,
+        fields,
+        &[
+            ("frame contains \"GET\"", [YES; 3]),
+            ("frame contains \"get\"", [NO; 3]),
+            ("frame contains 47:45:54", [YES; 3]),
+            (
+                "frame contains 'G' and any frame contains \"T /\"",
+                [YES; 3],
+            ),
+            ("all frame contains \"POST\"", [NO; 3]),
+            // Nothing is not found in a frame, but in a slice of it.
+            ("frame contains \"\"", [NO; 3]),
+            ("frame[0:3] contains \"\"", [YES; 3]),
+            ("frame contains frame", [YES; 3]),
+            (
+                "frame ~ \"get.*http\" and frame matches r\"^\\x02\"",
+                [YES; 3],
+            ),
+            ("frame matches \"(?-i)get\"", [NO; 3]),
+            ("frame[0:6] == eth.dst and eth.src == frame[6:6]", [YES; 3]),
+            ("frame[12] == 8 and frame[-1] == 0a", [YES; 3]),
+            ("frame[40:1] or frame[40]", [NO; 3]),
+            ("frame[0] & 2", [YES; 3]),
+            ("len(frame) == frame.cap_len", [YES; 3]),
+            // (4.0 and 4.2 take only a field)
+            ("len(frame[1:]) == 30", [None, None, YES]),
+            // Of a whole frame the longer one is the greater one, of a slice only in 4.0.
+            ("frame > ff:ff and not frame < ff:ff", [YES; 3]),
+            ("frame in {00:00..ff:ff}", [NO; 3]),
+            ("frame in {00:00..frame} and frame not in {00:01}", [YES; 3]),
+            ("frame[0:3] > 10:00", [YES, NO, NO]),
+            ("frame[6:20] > frame", [NO, YES, YES]),
+            ("frame === frame and frame !== 02:00", [YES; 3]),
+            // One number is a byte up to 4.2 and nothing to compare a frame with later.
+            ("frame contains 47", [YES, YES, None]),
+            ("frame == 10", [NO, NO, None]),
+            // Only 4.0 mixes a whole frame with a slice, and an address with bytes.
+            ("frame contains eth.src[0:3]", [YES, None, None]),
+            ("frame contains http.host[0:3]", [YES, None, None]),
+            ("frame == frame[0:]", [YES, None, None]),
+            ("frame == eth.dst", [None; 3]),
+            ("eth.dst == frame", [None; 3]),
+            ("eth.padding == frame", [None; 3]),
+            ("frame contains eth.padding", [None; 3]),
+            ("eth.dst in {frame}", [None; 3]),
+            ("http.host contains frame", [None; 3]),
+            ("frame & 02:00 == 02:00", [None; 3]),
+            ("frame & 1", [None; 3]),
+            ("upper(frame) == \"A\"", [None; 3]),
+            ("frame contains get", [None; 3]),
+            ("frame[0:6] in {eth.dst}", [None; 3]),
+            ("len(frame)", [None, None, YES]),
+        ],
+    );
+    // A frame that was cut to nothing.
+    frame_by_release(
+        &[],
+        &[],
+        &[
+            ("frame", [YES; 3]),
+            ("frame matches \"^$\"", [NO; 3]),
+            ("frame contains \"a\" or frame[0:]", [NO; 3]),
+            ("len(frame) == 0", [YES; 3]),
+        ],
+    );
+}
+
+#[test]
+fn elements_of_a_set() {
+    by_release(
+        HTTP,
+        &[
+            ("eth.src in {eth.dst[0:6]}", [None; 3]),
+            ("eth.src in {eth.src[0:3]..eth.dst}", [None; 3]),
+            ("ip.ttl in {ip.ttl & 64}", [None, YES, YES]),
+            ("ip.ttl in {count(ip.src)..64}", [YES; 3]),
+            ("http.request.uri in {lower(http.request.uri)}", [YES; 3]),
         ],
     );
 }
