@@ -122,7 +122,8 @@ impl State {
     /// Whether the connection has settled on SSL 3.0 to TLS 1.2: from then on a record of any version
     /// is taken.
     pub(crate) fn settled(&self) -> bool {
-        (0x0300..=0x0303).contains(&self.server_version) && !self.v13
+        (self.server_version == 0x0101 || (0x0300..=0x0303).contains(&self.server_version))
+            && !self.v13
     }
 
     /// Whether the server has said which version it speaks.
@@ -137,7 +138,11 @@ impl State {
             0 => record,
             chosen => chosen,
         };
-        version_name(if self.v13 { 0x0304 } else { version })
+        match version_name(if self.v13 { 0x0304 } else { version }) {
+            // (4.0 calls the Chinese variant of TLS by another name)
+            "TLCP" if self.compat == Compat::V40 => "GMTLSv1",
+            name => name,
+        }
     }
 
     pub(crate) fn is_v13(&self) -> bool {
@@ -295,7 +300,8 @@ pub(crate) fn be24(d: &[u8], at: usize) -> Option<usize> {
 }
 
 fn version_ok(version: u16) -> bool {
-    (0x0300..=0x0304).contains(&version)
+    // (0x0101 is TLCP, #1317)
+    version == 0x0101 || (0x0300..=0x0304).contains(&version)
 }
 
 /// The record header of a TLS port: any known content type with a version from SSL 3.0 to TLS 1.3.
@@ -327,7 +333,7 @@ pub(crate) fn cut_text(d: &[u8], wire: usize) -> bool {
 pub(crate) fn heuristic(d: &[u8]) -> bool {
     match (d.first(), be16(d, 1), be16(d, 3)) {
         (Some(22 | 23), Some(v), Some(len)) => {
-            (0x0300..=0x0303).contains(&v) && (1..=0x47ff).contains(&len)
+            (v == 0x0101 || (0x0300..=0x0303).contains(&v)) && (1..=0x47ff).contains(&len)
         }
         _ => false,
     }
@@ -496,6 +502,7 @@ pub(crate) struct Origin {
 /// A version as the packet list names it.
 pub(crate) fn version_name(version: u16) -> &'static str {
     match version {
+        0x0101 => "TLCP",
         0x0300 => "SSLv3",
         0x0301 => "TLSv1",
         0x0302 => "TLSv1.1",
@@ -1093,6 +1100,37 @@ mod tests {
             assert!(starts_hello(&hello(ty, 1023)));
             assert!(!starts_hello(&hello(ty, 1024)));
         }
+    }
+
+    /// #1317: once a server hello chose TLCP, a record of any version is taken; 4.0 names it `GMTLSv1`.
+    #[test]
+    fn tlcp_settles_the_connection() {
+        let mut st = State::on_port(443, Compat::V46);
+        assert!(!st.settled());
+        st.set_version(false, 0x0101);
+        assert!(st.settled());
+        assert!(starts_record(&[23, 0x01, 0x02, 0, 1, 0], st.settled()));
+        assert!(starts_record(&[20, 0, 0, 0, 1, 1], st.settled()));
+        assert_eq!(st.name(0), "TLCP");
+        let mut old = State::on_port(443, Compat::V40);
+        old.set_version(false, 0x0101);
+        assert_eq!(old.name(0), "GMTLSv1");
+        assert_eq!(State::on_port(443, Compat::V44).name(0x0101), "TLCP");
+        assert_eq!(State::on_port(443, Compat::V40).name(0x0101), "GMTLSv1");
+    }
+
+    /// #1317: TLCP uses the record format of TLS with version 0x0101.
+    #[test]
+    fn tlcp_records_are_read() {
+        let mut d = client_hello("example.com");
+        d[1..3].copy_from_slice(&[1, 1]);
+        d[9..11].copy_from_slice(&[1, 1]);
+        assert!(heuristic(&d));
+        let v = run(&d, false, &mut State::default(), 0);
+        assert_eq!(get(&v, "tls.record.version"), ["0x0101"]);
+        assert_eq!(get(&v, "tls.handshake.version"), ["0x0101"]);
+        assert_eq!(version_name(0x0101), "TLCP");
+        assert!(!heuristic(&[22, 1, 2, 0, 5, 0, 0, 0, 0, 0]));
     }
 
     #[test]
