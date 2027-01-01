@@ -4,11 +4,17 @@
 //! three compat levels; the small helpers are swept over every short string of a small alphabet;
 //! the port tables over every port. The output is compared with `pin_golden.txt`, which was
 //! recorded from the code before it moved.
+//!
+//! To record it again (only when the output is meant to change, never in a move): write `got` of
+//! `http_output_is_unchanged` to the file for one run, run it twice to see that the bytes are
+//! the same, and take the write out. `touch` this file before the next run, as `include_str!`
+//! may not see a file that was written in the same second.
 
 use super::{
     Awaited, Compat, Fields, Preface, Reply, WalkFrom, ascii, by_heuristic, chunk_checkpoint,
     chunk_data_end, chunked_end, claimed, dechunk, dissect, ends_in_first_line, extent,
-    first_chunk_is_empty, gif_throws, hart_reached, line, method, no_body, owns, png_throws,
+    first_chunk_is_empty, gif_throws, hart_reached, heuristic, line, media_name, method, no_body,
+    owns, png_throws,
     segment_owner, size_line, starts_no_body, status_line, tcp_owner, trim_ows_start,
 };
 use std::fmt::Write as _;
@@ -1177,16 +1183,77 @@ fn lines() -> String {
     out
 }
 
+/// Cases that the first recording left out, one line each so that a change shows which: the end
+/// of a media type, a GIF whose palette ends with the data, the tail of a start line.
+fn extras() -> String {
+    let mut out = String::new();
+    for value in [
+        "text/xml foo",
+        "text/xml\tfoo",
+        "text/xml;foo",
+        " text/xml ",
+        "text/xml ",
+        "\ttext/xml\t",
+        "text/x ml",
+        "text/xml;",
+        "",
+        " ",
+    ] {
+        let _ = writeln!(out, "media_name {value:?} {:?}", media_name(value.as_bytes()));
+        for compat in COMPATS {
+            let data = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: {value}\r\nContent-Length: 1\r\n\r\n<"
+            );
+            let _ = writeln!(
+                out,
+                "media_type {value:?} {compat:?} {}",
+                hashed(&dissected(data.as_bytes(), false, false, compat))
+            );
+        }
+    }
+    // A GIF whose screen palette ends exactly where the data does, and one byte before and after.
+    let mut head = b"GIF89a\x01\0\x01\0\x81\0\0".to_vec();
+    head.extend_from_slice(&[0; 12]);
+    for extra in 0..3usize {
+        let mut gif = head.clone();
+        gif.extend_from_slice(&b"\x3b\0"[..extra.min(2)]);
+        for n in head.len().saturating_sub(2)..=gif.len() {
+            let _ = writeln!(out, "gif_palette {extra} {n} {}", gif_throws(&gif[..n]));
+        }
+    }
+    for text in [
+        "GET / http/1.1\r\n",
+        "GET / HTTP/1.1\r\n",
+        "GET / Http/1.0\r\n",
+        "GET / http/1.\r\n",
+        "GET / http/1.x\r\n",
+        "GET / http/1\r\n",
+        "GET http/1.1\r\n",
+        "x http/1.1\r\n",
+        "http/1.1\r\n",
+        "http/1.1 200\r\n",
+        "hTTp/1.0 200 OK\r\n",
+        "GET / http/1.1\n",
+        "GET / http/1.1\r",
+        "GET / http/1.1",
+        "GET / http/2.0\r\n",
+    ] {
+        let _ = writeln!(out, "heuristic {text:?} {}", heuristic(text.as_bytes()));
+    }
+    out
+}
+
 #[test]
 fn http_output_is_unchanged() {
     let got = format!(
-        "{}{}{}{}{}{}",
+        "{}{}{}{}{}{}{}",
         report(),
         fuzz(),
         helpers(),
         pictures(),
         ports(),
-        lines()
+        lines(),
+        extras()
     );
     for (got, want) in got.lines().zip(GOLDEN.lines()) {
         assert_eq!(got, want);
