@@ -333,6 +333,8 @@ fn atoms(pool: &BTreeMap<&'static str, Vec<String>>) -> Vec<String> {
         if d.name.starts_with("tcp.") || d.name.starts_with("ip.") {
             out.push(format!("{0} - {0} / 2 >= 3", d.name));
             out.push(format!("-{0} + {0} < -1", d.name));
+            out.push(format!("max({0}, {0} / 2, 7) != abs(-{0})", d.name));
+            out.push(format!("string({}) matches \"[13579]$\"", d.name));
         }
         if matches!(
             d.ty,
@@ -395,6 +397,11 @@ fn atoms(pool: &BTreeMap<&'static str, Vec<String>>) -> Vec<String> {
         "count(ip.addr) == count(tcp.port)",
         "len(upper(http.host[1:])) & 3 == 1",
         "http.referer contains http.host",
+        "max(tcp.port) - min(tcp.port) > 1000",
+        "max(ip.src, ip.dst, 10.0.0.0/8) == 10.0.0.1",
+        "http.request.uri contains max(http.host, \"a\")",
+        "max(frame.time_epoch, 5) > abs(-5)",
+        "upper(hex(tcp.flags)) == \"0X0018\"",
         "frame contains \"GET\"",
         "frame contains 00:00:00",
         "frame contains \"\"",

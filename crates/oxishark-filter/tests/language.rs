@@ -372,7 +372,12 @@ fn unsupported_syntax_is_reported_as_such() {
         "ip.src[0:1] == ip",
         "eth.src[0] == ff",
         "count(tcp) == 1",
-        "max(tcp.port) == 80",
+        "max(tcp) == 1",
+        "max(frame) == 1",
+        "max(tcp.flags.syn, ip.ttl) == 1",
+        "float(ip.ttl) == 64",
+        "vals(ip.proto) == \"TCP\"",
+        "ip_rfc1918(ip.src)",
         "tcp.port#1 == 80",
     ] {
         assert_eq!(kind(e), ErrorKind::Unsupported, "{e}");
@@ -1132,17 +1137,287 @@ fn refused_calculations() {
     );
 }
 
-/// All pairs of the values are calculated: with too many of them there is no result.
+/// All pairs of the values are calculated: with too many different ones there is no result.
 #[test]
 fn calculations_with_many_values_are_bounded() {
-    let ports = |n: usize| {
+    let frame = |ports: &mut dyn Iterator<Item = usize>| {
         let mut f = Fields::default();
-        f.0 = vec![("tcp.srcport", "1".to_owned()); n];
+        f.0 = ports.map(|p| ("tcp.srcport", p.to_string())).collect();
         f
     };
-    let sum = "tcp.srcport + tcp.srcport == 2";
-    assert!(passes(sum, 1, &ports(500)));
-    assert!(!passes(sum, 1, &ports(5_000)));
-    let doubled = format!("tcp.srcport{} == 1", " + tcp.srcport".repeat(150));
-    assert!(!passes(&doubled, 1, &ports(2)));
+    let same = frame(&mut std::iter::repeat_n(1, 5_000));
+    let (few, many) = (frame(&mut (1..65)), frame(&mut (1..66)));
+    let sum = "tcp.srcport + tcp.srcport";
+    assert!(passes(&format!("{sum} == 2"), 1, &same));
+    assert!(passes(&format!("{sum} == 128"), 1, &few));
+    assert!(!passes(&format!("{sum} == 128"), 1, &many));
+    // (fields are compared whatever they hold)
+    let all = frame(&mut (1..5_000));
+    assert!(passes("tcp.srcport == tcp.srcport", 1, &all));
+
+    let doubled = format!("tcp.srcport{}", " + tcp.srcport".repeat(150));
+    assert!(!passes(&format!("{doubled} == 1"), 1, &frame(&mut (1..3))));
+    // Every value of one calculation with every value of the other, also in sets.
+    let product = "tcp.srcport * tcp.srcport";
+    assert!(!passes(&format!("{product} === {sum}"), 1, &few));
+    let set = format!(
+        "tcp.srcport in {{{}0}}",
+        format!("{product} * 0, ").repeat(40)
+    );
+    assert!(!passes(&set, 1, &few));
+    let ands = " & tcp.srcport".repeat(7);
+    let mask = format!("tcp.srcport{ands} === tcp.srcport{ands}");
+    assert!(!passes(&mask, 1, &frame(&mut (1..40))));
+}
+
+#[test]
+fn largest_and_smallest_values() {
+    by_release(
+        HTTP,
+        &[
+            ("max(tcp.srcport, tcp.dstport) == 1000", [YES; 3]),
+            ("max(tcp.port) == 1000", [YES; 3]),
+            ("min(tcp.port) == 80", [YES; 3]),
+            ("max(tcp.port) == 80", [NO; 3]),
+            ("min(ip.ttl, tcp.srcport) == 64", [None, YES, YES]),
+            ("max(ip.ttl, 5) == 64", [YES; 3]),
+            ("max(5, ip.ttl) == 64", [None, YES, YES]),
+            ("max(ip.ttl, 100) == 100", [YES; 3]),
+            ("max(ip.ttl) == 64", [YES; 3]),
+            ("max(ip.src, ip.dst) == 10.0.0.2", [YES; 3]),
+            ("min(ip.src, ip.dst) == 10.0.0.1", [YES; 3]),
+            ("max(eth.src, eth.dst) == eth.src", [NO; 3]),
+            ("max(tcp.port) - min(tcp.port) == 920", [YES; 3]),
+            ("max(ip.ttl + 1, 5) == 65", [YES; 3]),
+            ("max(ip.ttl, 2 * 50) == 100", [YES; 3]),
+            ("max(ip.ttl, 5) + 1 == 65", [None, YES, YES]),
+            ("ip.ttl + 1 == max(ip.ttl, 5) + 1", [YES; 3]),
+            ("tcp.srcport == max(tcp.port)", [YES; 3]),
+            ("ip.ttl == max(5, 64)", [YES; 3]),
+            ("ip.ttl in {max(5, 64)}", [YES; 3]),
+            ("ip.ttl in {1 .. max(5, 64)}", [YES; 3]),
+            ("max(max(ip.ttl, 5), 7) == 64", [YES; 3]),
+            ("max(len(ip.src), 3) == 4", [YES; 3]),
+            ("max(http.host, a) == \"www\"", [NO; 3]),
+            ("max(http.host, \"zz\") == \"zz\"", [None, None, YES]),
+            ("max(http.host)[0:1] == \"w\"", [NO; 3]),
+            ("max(eth.src)[0:3] == eth.src[0:3]", [YES; 3]),
+            ("max(ip.src)[0:1] == 0a", [YES, YES, None]),
+            ("max(ip.ttl)", [None, None, YES]),
+            ("max(ip.ttl - 64, 0)", [None, None, NO]),
+            ("max(http.request.uri) contains \"www\"", [YES; 3]),
+            ("http.request.uri contains max(http.host)", [NO; 3]),
+            ("max(http.request.uri) matches \"WWW\"", [YES; 3]),
+            ("max(udp.srcport, 7) == 7", [YES; 3]),
+            ("max(udp.srcport, 7) != 5", [YES; 3]),
+            ("max(udp.srcport) != 5", [NO; 3]),
+            ("max(ip.ttl / 0) != 5", [NO; 3]),
+            ("max(ip.ttl / 0, 5) == 5", [YES; 3]),
+        ],
+    );
+}
+
+#[test]
+fn absolute_values() {
+    by_release(
+        HTTP,
+        &[
+            ("abs(ip.ttl) == 64", [YES; 3]),
+            ("abs(ip.ttl - 100) == 36", [YES; 3]),
+            ("abs(tcp.dstport - tcp.srcport) == 920", [YES; 3]),
+            ("abs(-ip.ttl) == 64", [YES; 3]),
+            ("abs(tcp.flags.syn) == 0", [YES, YES, None]),
+            ("ip.ttl == abs(-64)", [YES; 3]),
+            ("ip.ttl in {abs(-64)}", [YES; 3]),
+            ("abs(ip.ttl - 64)", [None, None, NO]),
+            ("abs(ip.ttl - 65)", [None, None, YES]),
+            ("abs(udp.srcport) != 5", [NO; 3]),
+            ("abs(ip.ttl / 0) != 5", [NO; 3]),
+            ("abs(abs(ip.ttl) - 100) == 36", [YES; 3]),
+        ],
+    );
+}
+
+#[test]
+fn values_as_texts() {
+    by_release(
+        HTTP,
+        &[
+            ("string(ip.ttl) == \"64\"", [YES; 3]),
+            ("string(ip.ttl) matches \"4$\"", [YES; 3]),
+            ("string(ip.ttl) contains \"6\"", [YES; 3]),
+            ("string(tcp.flags) == \"24\"", [YES; 3]),
+            ("string(ip.src) == \"10.0.0.1\"", [YES; 3]),
+            ("string(eth.src) contains \":\"", [YES; 3]),
+            ("string(ip.src)[0:2] == \"10\"", [YES; 3]),
+            ("string(tcp.port) == \"80\"", [YES; 3]),
+            ("string(tcp.port) != \"80\"", [NO; 3]),
+            ("string({ip.ttl}) == \"64\"", [YES; 3]),
+            ("string(udp.srcport) != \"5\"", [NO, YES, YES]),
+            ("string(udp.srcport) == \"5\"", [NO; 3]),
+            ("string(ip.ttl)", [None, None, YES]),
+            ("len(string(ip.ttl)) == 2", [None, None, YES]),
+            ("upper(string(ip.ttl)) == \"64\"", [None, None, YES]),
+            ("max(string(ip.ttl)) == \"64\"", [YES; 3]),
+            ("hex(ip.ttl) == \"0x40\"", [None, None, YES]),
+            ("hex(tcp.flags) == \"0x0018\"", [None, None, YES]),
+            ("hex(tcp.dstport) == \"0x0050\"", [None, None, YES]),
+            ("dec(tcp.flags) == \"24\"", [None, None, YES]),
+            ("hex(udp.srcport) != \"1\"", [None, None, YES]),
+        ],
+    );
+}
+
+#[test]
+fn refused_functions() {
+    by_release(
+        HTTP,
+        &[
+            ("max(5, 6) == ip.ttl", [None, None, NO]),
+            ("max(5, 64) == ip.ttl", [None, None, YES]),
+            ("abs(64) == ip.ttl", [None, None, YES]),
+            ("abs(-64) + 1 == ip.ttl + 1", [None, None, YES]),
+            ("max()", [None; 3]),
+            ("max(ip.ttl,) == 64", [None; 3]),
+            ("abs(ip.ttl, 5) == 64", [None; 3]),
+            ("abs() == 5", [None; 3]),
+            ("max(5, 6) == 6", [None; 3]),
+            ("abs(5)", [None; 3]),
+            ("abs(ip.src) == 10.0.0.1", [None; 3]),
+            ("abs(http.host) == \"a\"", [None; 3]),
+            ("abs(eth.src[0]) == 1", [None; 3]),
+            ("max(ip.ttl, ip.src) == 64", [None; 3]),
+            ("max(ip.src, eth.src) == 10.0.0.1", [None; 3]),
+            ("max(ip.ttl, 300) == 64", [None; 3]),
+            ("max(ip.ttl, \"5\") == 64", [None; 3]),
+            ("max(ip.ttl) == 300", [None; 3]),
+            ("max(ip.ttl)[0] == 1", [None; 3]),
+            ("max(ip.ttl) in {64}", [None; 3]),
+            ("max(ip.ttl) contains \"6\"", [None; 3]),
+            ("len(max(eth.src)) == 6", [None; 3]),
+            ("count(max(ip.ttl)) == 1", [None; 3]),
+            ("string(http.host) == \"www\"", [None; 3]),
+            ("string(tcp.time_relative) == \"0\"", [None; 3]),
+            ("string(tcp.flags.syn) == \"1\"", [None; 3]),
+            ("string(ip.ttl + 1) == \"65\"", [None; 3]),
+            ("string(\"a\") == \"a\"", [None; 3]),
+            ("string(ip.ttl, ip.src) == \"64\"", [None; 3]),
+            ("hex(ip.src) == \"1\"", [None; 3]),
+            ("hex(tcp.flags.syn) == \"1\"", [None; 3]),
+            ("MAX(ip.ttl) == 64", [None; 3]),
+            ("max(ip.src[0:2]) == 0a:00", [None, None, YES]),
+            ("max ip.ttl", [None; 3]),
+            ("max(ip.ttl", [None; 3]),
+        ],
+    );
+}
+
+/// What a function picks from numbers below zero, times and networks.
+#[test]
+fn functions_of_negative_numbers_times_and_networks() {
+    for (expr, want) in [
+        ("max(ip.ttl, -5) > 0", [YES, YES, NO, YES, YES]),
+        ("max(ip.ttl, -5) < 0", [NO, NO, YES, NO, NO]),
+        ("min(ip.ttl, -5) < 0", [NO, NO, YES, YES, YES]),
+        ("min(ip.ttl, -5) == 64", [YES, YES, NO, NO, NO]),
+        ("max(-ip.ttl, -5) == -5", [YES; 5]),
+        ("max(-5, ip.ttl) == 64", [None, None, YES, YES, YES]),
+        ("ip.ttl == max(-5, ip.ttl)", [YES; 5]),
+        ("abs(-ip.ttl) > -1", [YES; 5]),
+        ("abs(ip.ttl) > -1", [NO, YES, NO, YES, YES]),
+    ] {
+        for (compat, want) in RELEASES.iter().zip(want) {
+            assert_eq!(
+                answer(*compat, expr, &[], HTTP),
+                want,
+                "{expr} on {compat:?}"
+            );
+        }
+    }
+    by_release(
+        HTTP,
+        &[
+            ("max(ip.src, 10.0.0.0/8) == 10.9.9.9", [YES; 3]),
+            ("max(ip.src, 10.0.0.0/8, 10.0.0.0) == 10.9.9.9", [NO; 3]),
+        ],
+    );
+    by_release(
+        &[
+            ("frame.time_epoch", "100.000000000"),
+            ("tcp.time_relative", "3.000000000"),
+            ("tcp.time_delta", "-0.250000000"),
+            ("ipv6.src", "2001:db8::1"),
+        ],
+        &[
+            ("max(tcp.time_relative, 1.5) == 3", [YES; 3]),
+            ("min(tcp.time_relative, 1.5) == 1.5", [YES; 3]),
+            ("abs(tcp.time_relative - 5) == 2", [YES; 3]),
+            // Less than a second below zero keeps its sign up to 4.2.
+            ("abs(tcp.time_delta) == 0.25", [NO, NO, YES]),
+            ("abs(tcp.time_delta) < 0", [YES, YES, NO]),
+            (
+                "max(frame.time_epoch, tcp.time_relative) > 4",
+                [YES, None, None],
+            ),
+            (
+                "tcp.time_relative < max(frame.time_epoch)",
+                [YES, None, None],
+            ),
+            ("string(ipv6.src) == \"2001:db8::1\"", [YES; 3]),
+        ],
+    );
+}
+
+/// On 4.0 a literal in a function cannot stand at the start of a calculation.
+#[test]
+fn literals_in_functions() {
+    by_release(
+        HTTP,
+        &[
+            ("max(ip.ttl, 5) + 1 > 1", [None, YES, YES]),
+            ("max(ip.ttl, 2 + 3) + 1 > 1", [YES; 3]),
+            ("max(ip.ttl, abs(5)) + 1 > 1", [None, YES, YES]),
+            ("-max(ip.ttl, 7) < 0", [None, YES, YES]),
+            ("{max(ip.ttl, 7)} == 64", [YES; 3]),
+            ("ip.ttl + max(ip.ttl, 7) > 1", [YES; 3]),
+            ("ip.ttl + max(ip.ttl, 7) + 1 > 1", [None, YES, YES]),
+            ("abs(max(ip.ttl, 7) + 1) == 65", [YES; 3]),
+            ("max({5}, ip.ttl) == 64", [None, YES, YES]),
+            ("max(2 * 3, ip.ttl) == 64", [None, None, YES]),
+            ("max(max(5, 6), ip.ttl) == 64", [None, None, YES]),
+            ("ip.ttl == max({5 + 1}, ip.ttl)", [YES; 3]),
+            // What the function is compared with gives a literal its type from 4.2 on.
+            ("tcp.srcport == max(ip.ttl, 1000)", [None, YES, YES]),
+            ("max(ip.ttl, 1000) == tcp.srcport", [None; 3]),
+            ("ip.ttl < max(tcp.srcport, 300)", [YES, None, None]),
+            ("tcp.srcport + max(ip.ttl, 300) == 1300", [None, YES, YES]),
+            ("tcp.srcport > abs(ip.ttl) * 1000", [None; 3]),
+            ("max(eth.src, 04:00)[0:1] == 04:", [None, None, YES]),
+            ("len(upper(max(string(ip.ttl)))) == 2", [None; 3]),
+            ("max(ip.ttl, 'a') == 97", [None, None, YES]),
+            ("ip.ttl == 128 / max(0, 0)", [NO; 3]),
+        ],
+    );
+}
+
+/// Calls in calls are read once each, and there can only be so many.
+#[test]
+fn nested_functions_are_bounded() {
+    for open in ["max(", "max(ip.ttl, abs(", "abs({"] {
+        let close = if open.ends_with('{') { "})" } else { ")" };
+        let n = open.matches('(').count();
+        let nest = |depth: usize| {
+            format!(
+                "{}ip.ttl{} == 64",
+                open.repeat(depth),
+                close.repeat(depth * n)
+            )
+        };
+        assert!(passes(&nest(50), 1, &fields(HTTP)), "{open}");
+        assert_eq!(kind(&nest(10_000)), ErrorKind::Syntax);
+    }
+    let sliced = format!("{}eth.src{} == 02:", "max(".repeat(60), ")[0:]".repeat(60));
+    assert_eq!(kind(&format!("{sliced}:::")), ErrorKind::Type);
+    let many = format!("max(ip.ttl{}) == 64", ", ip.ttl".repeat(10_000));
+    assert_eq!(kind(&many), ErrorKind::Syntax);
 }

@@ -59,7 +59,7 @@ const cases = examples
 const FILTERS = [
   "tcp", "udp", "dns", "icmp", "ip.addr == 127.0.0.1", "tcp.flags.reset == 1", "udp.port in {53, 9}",
   "frame.number > 3 and not icmp", "dns.qry.name contains \"example\"", "http.request.method == \"GET\"",
-  "tcp.port == 1", "{ip.ttl + 1} * 2 == 130", "frame contains \"GET\"", "udp and frame[-1] == 01:",
+  "tcp.port == 1", "{ip.ttl + 1} * 2 == 130", "max(tcp.port) - min(tcp.port) > 1000", "frame contains \"GET\"", "udp and frame[-1] == 01:",
 ];
 const INVALID = ["nosuch.field == 1", "ip.addr ==", "tcp.port#1 == 80"];
 

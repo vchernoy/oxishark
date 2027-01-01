@@ -12,15 +12,16 @@
 //! - what a filter computes (slices, `len`, `count`, `&`) is described in
 //!   `docs/tshark-behaviour.md`, "Display filters".
 
-use crate::ast::{CmpOp, Expr, Operand, Quant, SetItem, Test, Unit};
+use crate::ast::{CmpOp, Expr, Extreme, Operand, Quant, SetItem, Test, Unit, Written};
 use crate::calc::{self, Limits};
 use crate::regex::Regex;
 use crate::registry::protocol_present;
 use crate::slice::SliceRange;
-use crate::value::{Value, values_cmp, values_eq};
-use oxishark_core::{Compat, Fields};
+use crate::value::{FieldType, Value, values_cmp, values_eq};
+use oxishark_core::{Compat, Fields, dissect};
 use std::borrow::Cow;
 use std::cmp::Ordering;
+use std::collections::HashSet;
 
 /// What the evaluator knows about one frame.
 #[derive(Clone, Copy)]
@@ -35,9 +36,25 @@ pub struct Frame<'a> {
     pub compat: Compat,
 }
 
-/// The most values that a calculation gives for one frame (512 values of a field with 512 of
-/// another); with more it has none.
-const MAX_PAIRS: usize = 1 << 18;
+/// The most values that a calculation gives for one frame (64 different values of a field with 64
+/// of another); with more it has none. Calculations in calculations multiply, and a comparison of
+/// two of them takes every value of one with every value of the other.
+const MAX_PAIRS: usize = 1 << 12;
+
+/// Whether `l` and `r` make more than [`MAX_PAIRS`] pairs, also without the values that are there
+/// twice, which are then removed: no test asks how often a value is there.
+fn too_many(l: &mut Cow<'_, [Value]>, r: &mut Cow<'_, [Value]>) -> bool {
+    fn once(values: &mut Cow<'_, [Value]>) {
+        let mut seen = HashSet::new();
+        values.to_mut().retain(|v| seen.insert(v.clone()));
+    }
+    let many = |l: &[Value], r: &[Value]| l.len().saturating_mul(r.len()) > MAX_PAIRS;
+    if many(l, r) {
+        once(l);
+        once(r);
+    }
+    many(l, r)
+}
 
 /// Every value of an operand.
 pub(crate) fn operand_values(op: &Operand, fr: &Frame<'_>) -> Vec<Value> {
@@ -53,8 +70,9 @@ pub(crate) fn operand_values(op: &Operand, fr: &Frame<'_>) -> Vec<Value> {
             if let Operand::Const(y) = &**b {
                 return each(a, &|x| calc::calculate(*op, &x, y, limits));
             }
-            let (l, r) = (operand_values(a, fr), operand_values(b, fr));
-            if l.len().saturating_mul(r.len()) > MAX_PAIRS {
+            let mut l = Cow::Owned(operand_values(a, fr));
+            let mut r = Cow::Owned(operand_values(b, fr));
+            if too_many(&mut l, &mut r) {
                 return Vec::new();
             }
             let pairs = l.iter().flat_map(|x| r.iter().map(move |y| (x, y)));
@@ -86,7 +104,57 @@ pub(crate) fn operand_values(op: &Operand, fr: &Frame<'_>) -> Vec<Value> {
         }
         Operand::Upper(a) => each(a, &|v| text(&v).map(|s| Value::Str(s.to_ascii_uppercase()))),
         Operand::Lower(a) => each(a, &|v| text(&v).map(|s| Value::Str(s.to_ascii_lowercase()))),
+        Operand::Extreme(which, of, _) => extreme(*which, of, fr).into_iter().collect(),
+        Operand::Abs(a, ty) => {
+            let limits = Limits::new(fr.compat, *ty);
+            each(a, &|v| calc::absolute(&v, limits, fr.compat))
+        }
+        Operand::Written(how, d) => {
+            let values = d.values(fr.number, fr.fields).into_iter();
+            let texts = values.filter_map(|v| written(*how, &v, d.ty));
+            texts.map(|s| Value::Str(s.into_bytes())).collect()
+        }
     }
+}
+
+/// The largest or the smallest of all values of `of`. tshark starts with the last operand and
+/// goes on only to a value that is better, which decides between an address and its network and
+/// where it cannot compare two numbers.
+fn extreme(which: Extreme, of: &[Operand], fr: &Frame<'_>) -> Option<Value> {
+    let wanted = match which {
+        Extreme::Max => Ordering::Greater,
+        Extreme::Min => Ordering::Less,
+    };
+    let values = of.iter().rev().flat_map(|a| operand_values(a, fr));
+    values.reduce(|best, v| {
+        let better = match mixed(&v, &best, fr.compat) {
+            Some(_) => fr.compat != Compat::V44,
+            None => order(&v, &best, fr.compat == Compat::V40) == Some(wanted),
+        };
+        if better { v } else { best }
+    })
+}
+
+/// A value of a field of type `ty` as a text.
+fn written(how: Written, v: &Value, ty: FieldType) -> Option<String> {
+    Some(match (how, v) {
+        (Written::Hex, Value::Uint(x)) => {
+            let digits = match ty {
+                FieldType::Uint(bits) => bits.div_ceil(4) as usize,
+                _ => 0,
+            };
+            format!("0x{x:0digits$x}")
+        }
+        (_, Value::Uint(x)) => x.to_string(),
+        (_, Value::Int8(x)) => x.to_string(),
+        (_, Value::V4(a, _)) => std::net::Ipv4Addr::from(*a).to_string(),
+        (_, Value::V6(a, _)) => dissect::ipv6_addr(&a.to_be_bytes()),
+        (_, Value::Mac(m)) => {
+            let parts: Vec<String> = m.iter().map(|b| format!("{b:02x}")).collect();
+            parts.join(":")
+        }
+        _ => return None,
+    })
 }
 
 fn text(v: &Value) -> Option<&[u8]> {
@@ -138,8 +206,9 @@ fn order(a: &Value, b: &Value, longer_first: bool) -> Option<Ordering> {
     values_cmp(a, b).map(|o| by_length.then(o))
 }
 
-/// Whether a field that the operand needs is not there. From tshark 4.2 on `upper(field)` and
-/// `lower(field)`, and what is computed from them, do not need it.
+/// Whether a field that the operand needs is not there. From tshark 4.2 on `upper(field)`,
+/// `lower(field)` and `string(field)`, and what is computed from them, do not need it. `max`, `min`
+/// and `abs` need one value, wherever it comes from.
 fn missing(op: &Operand, fr: &Frame<'_>) -> bool {
     match op {
         Operand::Calc(_, a, b, _) => missing(a, fr) || missing(b, fr),
@@ -147,7 +216,12 @@ fn missing(op: &Operand, fr: &Frame<'_>) -> bool {
             (fr.compat == Compat::V40 || !matches!(**a, Operand::Field(_))) && missing(a, fr)
         }
         Operand::Neg(a) | Operand::Slice(a, ..) | Operand::Len(a, _) => missing(a, fr),
-        Operand::Field(_) | Operand::Count(_) => operand_values(op, fr).is_empty(),
+        Operand::Written(_, d) => {
+            fr.compat == Compat::V40 && d.values(fr.number, fr.fields).is_empty()
+        }
+        Operand::Field(_) | Operand::Count(_) | Operand::Extreme(..) | Operand::Abs(..) => {
+            operand_values(op, fr).is_empty()
+        }
         Operand::Frame | Operand::Const(_) => false,
     }
 }
@@ -183,9 +257,11 @@ fn mixed(a: &Value, b: &Value, compat: Compat) -> Option<bool> {
 }
 
 fn cmp(l: &Operand, op: CmpOp, r: &Operand, fr: &Frame<'_>) -> bool {
-    let (Some(lv), Some(rv)) = (present(l, fr), present(r, fr)) else {
+    let (Some(mut lv), Some(mut rv)) = (present(l, fr), present(r, fr)) else {
         return false;
     };
+    // (fields can have more values than a calculation, and are compared all the same)
+    too_many(&mut lv, &mut rv);
     let quant = if op.every() { Quant::All } else { Quant::Any };
     let longer = longer_first(l, fr);
     quantified(quant, &lv, |a| {
@@ -233,24 +309,38 @@ fn matches(v: &Value, re: &Regex) -> bool {
     }
 }
 
-fn in_set(v: &Value, items: &[SetItem], (q, longer): (Quant, bool), fr: &Frame<'_>) -> bool {
+/// The values of an item of a set; a range has two bounds.
+type Members<'a> = (Cow<'a, [Value]>, Option<Cow<'a, [Value]>>);
+
+/// The values of the items of a set, for all the values that are looked up in it.
+fn members<'a>(items: &'a [SetItem], fr: &Frame<'_>) -> Vec<Members<'a>> {
+    let all = |op: &'a Operand| match op {
+        Operand::Const(x) => Cow::Borrowed(std::slice::from_ref(x)),
+        _ => Cow::Owned(operand_values(op, fr)),
+    };
+    let item = |it: &'a SetItem| match it {
+        SetItem::One(x) => (all(x), None),
+        SetItem::Range(lo, hi) => (all(lo), Some(all(hi))),
+    };
+    items.iter().map(item).collect()
+}
+
+fn in_set(v: &Value, items: &[Members<'_>], (q, longer): (Quant, bool), fr: &Frame<'_>) -> bool {
     // (up to 4.0 a set is a comparison with each item, and these hold for every value)
     let mixed = |b: &Value| {
         mixed(v, b, fr.compat).map(|m| m || fr.compat == Compat::V40 && q == Quant::All)
     };
-    let any = |op: &Operand, f: &dyn Fn(&Value) -> bool| match op {
-        Operand::Const(x) => f(x),
-        _ => operand_values(op, fr).iter().any(f),
-    };
-    items.iter().any(|it| match it {
-        SetItem::One(x) => any(x, &|x| mixed(x).unwrap_or_else(|| values_eq(v, x))),
-        SetItem::Range(lo, hi) => {
-            let reaches = |bound: &Operand, wrong: Ordering| {
-                any(bound, &|b| {
+    items.iter().any(|(first, last)| match last {
+        None => first
+            .iter()
+            .any(|x| mixed(x).unwrap_or_else(|| values_eq(v, x))),
+        Some(last) => {
+            let reaches = |bound: &[Value], wrong: Ordering| {
+                bound.iter().any(|b| {
                     mixed(b).unwrap_or_else(|| order(v, b, longer).is_some_and(|o| o != wrong))
                 })
             };
-            reaches(lo, Ordering::Less) && reaches(hi, Ordering::Greater)
+            reaches(first, Ordering::Less) && reaches(last, Ordering::Greater)
         }
     })
 }
@@ -261,6 +351,7 @@ fn non_zero(op: &Operand, v: &Value) -> bool {
         Value::Uint(x) => *x != 0,
         Value::Int(x) => *x != 0,
         Value::Int8(x) => *x != 0,
+        Value::Bool(x) => *x,
         Value::Time(x) => *x != 0,
         Value::Str(s) => !s.is_empty(),
         _ => v.bytes().is_some_and(|b| match op {
@@ -291,7 +382,8 @@ pub(crate) fn test(t: &Test, fr: &Frame<'_>) -> bool {
         Test::In(a, items, q) => {
             let longer = longer_first(a, fr);
             present(a, fr).is_some_and(|values| {
-                quantified(*q, &values, |v| in_set(v, items, (*q, longer), fr))
+                let items = members(items, fr);
+                quantified(*q, &values, |v| in_set(v, &items, (*q, longer), fr))
             })
         }
     }

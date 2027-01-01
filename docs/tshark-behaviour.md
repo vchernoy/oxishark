@@ -2246,7 +2246,7 @@ dissected frame; `-Y` runs an optimized evaluator that must give the same answer
   - To the right of an unsigned value, a negative one is read as the very large unsigned number with the same bits, in every release:
     `ip.ttl / -2` is 0 and `ip.ttl + -1` has no result. Write `ip.ttl - 1`.
   - Fields with several values give a result for every pair: `tcp.port + tcp.port == 1080` is true for ports 1000 and 80. oxishark
-    stops at 262,144 pairs in a frame and then has no result.
+    stops at 4,096 pairs of different values in a frame (64 of each field) and then has no result.
   - A negative number on the right of an unsigned field is compared correctly only from 4.6 on. On 4.2 every such test is true,
     even `ip.ttl == -1`. On 4.0 and 4.4 `ip.ttl > -1` and `ip.ttl == -1` are false, while `!=` and all tests of every value are true.
   - Alone, a calculation is true if the result is not 0: `ip.ttl - 64`. `{ip.ttl}` and `+ip.ttl` alone only ask for the field.
@@ -2258,6 +2258,27 @@ dissected frame; `-Y` runs an optimized evaluator that must give the same answer
   - Three things are not copied. On 4.0 a chain with a calculation in the middle (`ip.ttl < tcp.dstport + 1 < 100`) gives wrong answers. Up to
     4.4 so does a comparison of times more than 68 years apart (`frame.time_epoch + frame.time_epoch > 0` is false). And some calculations
     crash tshark: `ip.ttl / 0` on 4.2.2, and results that do not fit (`ipv6.plen - -1`) on 4.6.4.
+- **`max()`, `min()` and `abs()`** (measured on the same five releases, also with random filters, `picked` in the oracle):
+  `max(tcp.port) - min(tcp.port) > 1000`, `max(ip.src, ip.dst) == 10.0.0.2`, `abs(ip.ttl - 64) > 5`. `max` and `min` take any number of
+  operands and give one value: the largest or smallest of all values of all of them. Fields that are not in the frame do not count, and
+  without any value there is no result, so even `max(udp.srcport) != 5` is false on a TCP frame. They take numbers, times, addresses and
+  texts; `abs` takes numbers and times, and up to 4.2 flags.
+  - Alone they are true if the result is not 0, which 4.0 and 4.2 refuse. `in` does not take them on the left.
+  - 4.0 wants all operands to have the same width (`max(ip.ttl, tcp.srcport)` is an error there); later any two integers can be compared.
+  - A literal in a function gets its type from the first operand, and on the right of a comparison from the left side:
+    `max(ip.ttl, 1000) == tcp.srcport` is an error, `tcp.srcport == max(ip.ttl, 1000)` works. 4.0 always asks the first operand.
+  - On the left, 4.0 does not take a literal as the first operand (`max(5, ip.ttl) == 64`), nor a function with a literal at the start of a
+    calculation (`max(ip.ttl, 5) + 1 == 65`). Only literals (`max(5, 64) == ip.ttl`) can stand on the left from 4.4 on.
+  - Literals in quotes and slices are operands from 4.4 on: `max(http.host, "b")`. Up to 4.2 a text can be a bare word.
+  - `max(ip.ttl, -5)` is 64 on every release but 4.4, where it is -5. `min(ip.ttl, -5)` is 64 up to 4.2 and -5 later. (For `abs(ip.ttl) > -1`
+    and the like see the arithmetic above.)
+  - Up to 4.2 `abs` leaves the sign of a time between -1 and 0 seconds: `abs(tcp.time_delta) < 0` can be true there.
+  - Two things are not copied. oxishark does not compare a flag with a number in one function (`max(tcp.flags.syn, ip.ttl)`,
+    "not supported yet"). And a calculation or `len()` of a field that is not in the frame, as an operand, crashes tshark 4.2.2.
+- **`string()`** gives a number or an address as text, so that `contains`, `matches` and slices work: `string(ip.ttl) matches "4$"`,
+  `string(ip.src)[0:2] == "10"`. Numbers are decimal, also of a field that is shown in hexadecimal (`string(tcp.flags) == "24"`). From 4.4 on
+  `dec()` does the same and `hex()` writes hexadecimal with all digits of the field (`hex(ip.ttl) == "0x40"`, `hex(tcp.flags) == "0x0018"`).
+  They take a field only, and no text, time, flag or bytes. A missing field counts as with `lower()` above.
 - **The bytes of a frame:** `frame contains "GET"`, `frame matches "get.*http"`, `frame[12:2] == 08:00`, `eth.dst == frame[0:6]` and
   `len(frame)` read the captured bytes of this frame, not a reassembled message, so a frame that the capture cut does not contain
   what was cut off. Measured on the same five releases:
@@ -2321,8 +2342,8 @@ dissected frame; `-Y` runs an optimized evaluator that must give the same answer
   `frame.time_epoch < 4000000000` gives an empty result on 4.2.2 (not checked on other versions) and is not in the oracle.
 - **tshark 4.4 and later:** `http.request.uri` is also set on the response frame, the URI of the request it answers, so `-Y http.request.uri` matches responses too ("The URI on a response", #64).
 - **Not supported (exit code 2, "not supported yet"):** the bytes of a protocol (`tcp[0:2]`, `tcp contains "x"`,
-  `len(tcp)`, `count(tcp)`), one occurrence of a layer (`ip.src#1`), raw bytes of a field (`@ip.src`), `max()`, `min()`, `abs()`, `string()`
-  and other functions, `*` and `/` on times (4.4 and later), and date strings (#1397). `matches` uses
+  `len(tcp)`, `count(tcp)`), one occurrence of a layer (`ip.src#1`), raw bytes of a field (`@ip.src`), the functions `vals()`, `float()`,
+  `double()`, `ip_rfc1918()` and the others that start with `ip_`, `*` and `/` on times (4.4 and later), and date strings (#1397). `matches` uses
   our own matcher (a PCRE subset: classes, groups, `|`, `* + ? {n,m}`, lazy quantifiers, `\d \w \s \b`, `(?i)`; no back-references or
   look-ahead); group repetitions give up after about a thousand nested steps instead of overflowing the stack.
 - Text values of HTTP and DHCP fields keep their control characters, so `http.host == "a\tb"` finds a tab as in tshark (#1262); each output
