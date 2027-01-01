@@ -14,22 +14,22 @@ use super::{
 use std::fmt::Write as _;
 
 const GOLDEN: &str = include_str!("pin_golden.txt");
-const COMPATS: [Compat; 5] = [
+pub(super) const COMPATS: [Compat; 5] = [
     Compat::V40,
     Compat::V42,
     Compat::V44,
     Compat::V46,
     Compat::V46Early,
 ];
-const SEED: u64 = 0xcbf2_9ce4_8422_2325;
+pub(super) const SEED: u64 = 0xcbf2_9ce4_8422_2325;
 
-fn fnv(hash: &mut u64, text: &str) {
+pub(super) fn fnv(hash: &mut u64, text: &str) {
     for byte in text.bytes().chain([0xff]) {
         *hash = (*hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
     }
 }
 
-fn hashed(text: &str) -> u64 {
+pub(super) fn hashed(text: &str) -> u64 {
     let mut hash = SEED;
     fnv(&mut hash, text);
     hash
@@ -69,7 +69,7 @@ fn extended(d: &[u8], reply: Reply, compat: Compat) -> String {
     format!("{got:?};{}", render(&f))
 }
 
-fn gif() -> Vec<u8> {
+pub(super) fn gif() -> Vec<u8> {
     let mut gif = b"GIF89a\x01\0\x01\0\x81\0\0".to_vec();
     gif.extend_from_slice(&[0, 0x11, 0x22].repeat(4));
     gif.extend_from_slice(b"\x21\xf9\x04\0\0\0\0\0");
@@ -77,7 +77,7 @@ fn gif() -> Vec<u8> {
     gif
 }
 
-fn png() -> Vec<u8> {
+pub(super) fn png() -> Vec<u8> {
     let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
     let mut chunk = |kind: &[u8], data: &[u8]| {
         png.extend_from_slice(&u32::try_from(data.len()).unwrap_or(0).to_be_bytes());
@@ -93,7 +93,7 @@ fn png() -> Vec<u8> {
 }
 
 /// The hand-built payloads: each name, and the bytes.
-fn payloads() -> Vec<(String, Vec<u8>)> {
+pub(super) fn payloads() -> Vec<(String, Vec<u8>)> {
     let mut out: Vec<(String, Vec<u8>)> = Vec::new();
     let add = |out: &mut Vec<(String, Vec<u8>)>, name: &str, data: &[u8]| {
         out.push((name.to_string(), data.to_vec()));

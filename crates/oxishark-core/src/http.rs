@@ -1904,6 +1904,8 @@ pub(crate) fn extent(d: &[u8], reply: Reply, f: &mut Fields) -> (Extent, usize, 
 mod payload_port_tests;
 #[cfg(test)]
 mod pin_tests;
+#[cfg(test)]
+mod state_pin_tests;
 
 #[cfg(test)]
 mod open_line_tests {
