@@ -8,7 +8,8 @@ use std::{collections::BTreeMap, fmt::Write as _, io::Write as _, process::ExitC
 
 /// Connections that are open at the same time: the memory follows them, not the length of the capture.
 /// Measured for the whole process: 2 KB for each that is one SYN, 4 to 8 KB with a handshake and
-/// commands, 24 KB with 40 segments behind a gap. A flood of SYN packets can have more connections.
+/// commands, 20 to 210 KB with 40 segments behind a gap, of 1 to 1,400 bytes each. A flood of SYN
+/// packets can have more connections.
 const OPEN_CONNECTIONS: usize = 100_000;
 
 pub(crate) fn command(args: &[String]) -> ExitCode {
