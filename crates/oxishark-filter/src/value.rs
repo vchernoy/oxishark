@@ -1,6 +1,7 @@
 //! Typed values: what a field yields for one frame and what a literal in an expression means.
 
 use oxishark_core::Compat;
+use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::str::FromStr;
@@ -51,6 +52,44 @@ pub enum Value {
     Str(Vec<u8>),
     /// Bytes.
     Bytes(Vec<u8>),
+    /// A frame or a protocol.
+    Layer(Layer),
+}
+
+/// The bytes of a frame or a protocol.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Layer {
+    /// How long it says it is, which for most protocols is the length of the header. The capture
+    /// can have less.
+    pub length: usize,
+    /// What its dissector was given: it goes on behind the header.
+    pub data: Vec<u8>,
+}
+
+impl Layer {
+    /// The bytes in `range`, `None` if the capture does not have them all.
+    pub(crate) fn part(&self, range: std::ops::Range<usize>) -> Option<&[u8]> {
+        self.data.get(range)
+    }
+
+    /// The header, which is empty if the capture does not have all of it.
+    pub(crate) fn header(&self) -> &[u8] {
+        self.part(0..self.length).unwrap_or_default()
+    }
+
+    /// Compares with another value. The longer one is greater, and with the same length two values
+    /// are equal if the capture lacks some of the bytes (observed on 4.0.17 to 4.6.10).
+    fn cmp(&self, other: &Value) -> Option<Ordering> {
+        let (length, bytes) = match other {
+            Value::Layer(l) => (l.length, l.part(0..l.length).map(Cow::Borrowed)),
+            _ => other.bytes().map(|b| (b.len(), Some(Cow::Owned(b))))?,
+        };
+        let same = match (self.part(0..self.length), bytes) {
+            (Some(a), Some(b)) => a.cmp(&b),
+            _ => Ordering::Equal,
+        };
+        Some(self.length.cmp(&length).then(same))
+    }
 }
 
 impl Value {
@@ -66,11 +105,12 @@ impl Value {
             Value::V6(..) => FieldType::Ipv6,
             Value::Mac(_) => FieldType::Mac,
             Value::Str(_) => FieldType::Str,
-            Value::Bytes(_) => FieldType::Bytes,
+            Value::Bytes(_) | Value::Layer(_) => FieldType::Bytes,
         }
     }
 
-    /// The bytes of an address, a text or bytes; `None` for a value that is not made of bytes.
+    /// The bytes of an address, a text or bytes; `None` for a value that is not made of bytes. A
+    /// protocol that the capture does not have to its end gives no byte at all.
     #[must_use]
     pub fn bytes(&self) -> Option<Vec<u8>> {
         match self {
@@ -78,6 +118,7 @@ impl Value {
             Value::V6(a, _) => Some(a.to_be_bytes().to_vec()),
             Value::Mac(m) => Some(m.to_vec()),
             Value::Str(b) | Value::Bytes(b) => Some(b.clone()),
+            Value::Layer(l) => Some(l.header().to_vec()),
             _ => None,
         }
     }
@@ -85,8 +126,11 @@ impl Value {
 
 /// Bytes compared with an address or a text, or with other bytes.
 fn as_bytes(a: &Value, b: &Value) -> Option<(Vec<u8>, Vec<u8>)> {
-    matches!((a, b), (Value::Bytes(_), _) | (_, Value::Bytes(_)))
-        .then(|| Some((a.bytes()?, b.bytes()?)))?
+    matches!(
+        (a, b),
+        (Value::Bytes(_), _) | (_, Value::Bytes(_) | Value::Layer(_))
+    )
+    .then(|| Some((a.bytes()?, b.bytes()?)))?
 }
 
 /// An integer of any type.
@@ -112,6 +156,9 @@ fn as_whole(a: &Value, b: &Value) -> Option<(i128, i128)> {
 /// Equality as `==` sees it: addresses compare under the common netmask.
 #[must_use]
 pub fn values_eq(a: &Value, b: &Value) -> bool {
+    if let Value::Layer(layer) = a {
+        return layer.cmp(b) == Some(Ordering::Equal);
+    }
     if let Some((x, y)) = as_whole(a, b) {
         return x == y;
     }
@@ -125,6 +172,9 @@ pub fn values_eq(a: &Value, b: &Value) -> bool {
 /// Ordering for `<` `>` `<=` `>=`; `None` if the pair is not ordered (flags, mixed types).
 #[must_use]
 pub fn values_cmp(a: &Value, b: &Value) -> Option<Ordering> {
+    if let Value::Layer(layer) = a {
+        return layer.cmp(b);
+    }
     if let Some((x, y)) = as_whole(a, b) {
         return Some(x.cmp(&y));
     }
@@ -170,7 +220,7 @@ impl Value {
             Value::V6(a, m) => Val::V6(*a, *m),
             Value::Mac(m) => Val::Mac(*m),
             Value::Str(s) | Value::Bytes(s) => Val::Str(s),
-            Value::Int(_) => return None,
+            Value::Int(_) | Value::Layer(_) => return None,
         })
     }
 }

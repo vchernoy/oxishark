@@ -268,6 +268,8 @@ pub(crate) struct Note {
     quoted: bool,
     /// Two passes: the frame that completes the datagram of this fragment (0 when unknown).
     reassembled_in: u32,
+    /// Of a whole datagram: the protocol above IP and which defragmentation is on.
+    above: (u8, [bool; 2]),
 }
 
 impl Note {
@@ -318,6 +320,7 @@ impl Note {
             if let Some((start, end)) = f.5.quoted_fragment {
                 f.cut_span(start, end);
             }
+            self.correct_layer(f);
             return;
         }
         // The lengths are those of this dissection: a plan that keeps fewer fields has fewer.
@@ -330,6 +333,7 @@ impl Note {
         f.splice_labels(h.labels_len, self.labels.as_deref());
         f.restore_presence(h.presence);
         f.clear_upper_layers();
+        self.correct_layer(f);
         if !self.done {
             // A fragment with no byte after its header shows nothing, not even a short frame
             // (observed on 4.2.2 and 4.6.4 for IPv6, `ipv6_extensions.py`, and on 4.2.2 for IPv4).
@@ -346,7 +350,8 @@ impl Note {
             }
             return;
         }
-        for (name, value) in self.ip.iter().chain(&self.upper) {
+        let read = self.with_layers(f);
+        for (name, value) in self.ip.iter().chain(read.as_ref().unwrap_or(&self.upper)) {
             // Not a field that a caller can ask for, so `set` would leave it out.
             if *name == crate::http::MALFORMED {
                 f.malformed_item();
@@ -355,6 +360,33 @@ impl Note {
             }
         }
         f.extend_chain(&self.chain);
+    }
+
+    /// For a filter that reads the bytes of protocols: the fields above IP with these bytes. The
+    /// note does not hold them, but the whole datagram.
+    fn with_layers(&self, f: &Fields) -> Option<Vec<(&'static str, String)>> {
+        if !f.reads_layers() {
+            return None;
+        }
+        let bytes = self.datagram()?;
+        let (proto, on) = self.above;
+        Some(crate::dissect::dissect_reassembled(f, (proto, self.v6), on, &bytes).fields)
+    }
+
+    /// The bytes of the whole datagram.
+    fn datagram(&self) -> Option<Vec<u8>> {
+        let wanted = name(self.v6, "reassembled.data");
+        let (_, hex) = self.ip.iter().find(|(name, _)| *name == wanted)?;
+        crate::layers::bytes(hex)
+    }
+
+    /// For a filter that reads the bytes of protocols: the length of the IPv6 headers counts those
+    /// in the whole datagram.
+    fn correct_layer(&self, f: &mut Fields) {
+        if self.v6 && f.reads_layers() {
+            let whole = self.datagram();
+            f.fragment_layer(whole.as_deref().map(|bytes| (self.above.0, bytes)));
+        }
     }
 }
 
@@ -558,6 +590,7 @@ impl Note {
         let (bytes, order) = done.assemble();
         let bytes = bytes.as_slice();
         self.done = true;
+        self.above = (h.proto, on);
         // IPv4 shows the bytes here; the IPv6 field has no value of its own.
         let whole = if v6 { "1".to_owned() } else { hex(bytes) };
         self.ip.push((name(v6, "fragments"), whole));
