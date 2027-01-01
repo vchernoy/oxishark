@@ -557,9 +557,6 @@ fn an_snmp_message_from_the_vxlan_port_is_not_vxlan() {
             (with(&[(0, 0)]), false),        // one without the flag I
             (request[..1].to_vec(), true),   // ends before the length
             (request[..30].to_vec(), false), // the length does not fit
-            (vec![0x3f], false),             // ends in a tag of several bytes
-            (vec![0x3f, 0x81], false),
-            (vec![0x3f, 0x90], true), // (its number is 16 so far)
         ] {
             let (sources, _) = seen(4789, 161, &m, compat);
             assert_eq!(
@@ -568,6 +565,15 @@ fn an_snmp_message_from_the_vxlan_port_is_not_vxlan() {
                 "{:02x?}",
                 &m[..m.len().min(4)]
             );
+        }
+        // One that ends in a first tag of several bytes counts by the number so far, and is malformed.
+        for (m, snmp) in [
+            (&[0x3f][..], false),
+            (&[0x3f, 0x81], false),
+            (&[0x3f, 0x90], true),
+        ] {
+            let (_, chain) = seen(40000, 161, m, compat);
+            assert_eq!(chain.contains(&"_ws.malformed"), snmp, "{m:02x?}");
         }
         assert_eq!(seen(40000, 4789, &request, compat).0, 2);
     }
