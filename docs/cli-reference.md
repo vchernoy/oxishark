@@ -230,13 +230,22 @@ $ oxishark -r web/examples/small.pcap -T fields -e ip.src -e _ws.col.protocol -e
 | Info | `_ws.col.Info` | `_ws.col.info` |
 
 From 4.2 on both names mean one field, and the output (the header row, the keys of JSON) has its own name, as tshark's does. With
-`OXISHARK_COMPAT=4.0` the own names are refused; tshark 4.0 takes them and prints nothing. The mark `[oxishark] ` stands in front of an Info text
-as in the list, and in front of a protocol that oxishark does not read, whose name tshark may write in another way (`SSHv2` for `SSH`).
-Standard error says at the end in how many packets a column may differ, if an address, the protocol or the Info text was asked for; `-Q` drops that message.
-The columns cannot be used in filters, nor with `-2`, `-M`, `-H` and `-N n`.
+`OXISHARK_COMPAT=4.0` the own names are refused; tshark 4.0 takes them and prints nothing.
+
+The mark `[oxishark] ` stands in front of an Info text as in the list, and in front of a protocol where tshark may name another one: it is not read by
+oxishark (tshark writes `SSHv2` for `SSH`), or the packet is damaged, cut or not followed. Addresses have no mark. What is certain are the values of a
+packet whose Info text has no mark. Next to a marked Info text, an address or a protocol without a mark is still right in all but 5 of 10,000
+packets of the corpora (50 with `OXISHARK_COMPAT=4.0`); the exceptions are frames of 802.11, which have no address here, IPv4 packets with a source route and HTTP/2
+without TLS. So ask for `_ws.col.info` too, or look at standard error: it says at the end in how many packets a column may differ, if an
+address, the protocol or the Info text was asked for (`-Q` drops that message).
+
+With `-E separator=/s` the releases from 4.4 on write a space in a value as `\ `, and so the mark is `[oxishark]\ `.
+With `-z io,phs` tshark 4.2 and 4.4 add rows named `_ws.col` to the hierarchy; oxishark does not.
+The columns cannot be used in filters, nor with `-2`, `-M`, `-H`, `-N n` and `-N d`.
 
 **Options.** `-T text` is the same list, `-T tabs` puts tabs between the columns, `-T psml` writes XML. `-Y` selects packets
-and keeps their numbers and relative times. With `-N t` all lines of plain UDP have the mark. `-t` and `-u` change the time: `-t d` is the time since the preceding
+and keeps their numbers and relative times. With `-N t` all lines of plain UDP have the mark, and so have those of TCP ports with a name in the
+4.4 profile, and in the 4.2 profile in every output but the plain list: there the name depends on the packets before. `-t` and `-u` change the time: `-t d` is the time since the preceding
 packet, `-t dd` since the preceding one shown, `-t e.3` the epoch time in milliseconds (from 4.2 on), `-u hms` shows hours
 and minutes. `-x` replaces the list by the bytes; `-P -x` prints both. With `-w` the list needs `-P`.
 With `-z` the list comes before the tables, so add `-q` for the tables alone.

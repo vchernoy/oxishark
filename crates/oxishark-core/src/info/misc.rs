@@ -149,6 +149,7 @@ pub(super) fn dhcp(out: &mut Out<'_>) {
         Some(8) => "Inform",
         _ => {
             out.exact = false;
+            out.guessed = true; // BOOTP
             "message"
         }
     };

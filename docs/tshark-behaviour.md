@@ -3092,7 +3092,12 @@ Observed on 4.0.17, 4.2.2, 4.4.19 and 4.6.10 with `-r web/examples/small.pcap -T
   name of a column: then both have their values. 4.2 refuses all of these.
 - **Values** are those of the list without padding. `-t` and `-u` change the time. The same column twice fills only the last place, also when it is given once by
   each name.
-- **Reports.** `-G fields` lists the protocol `Wireshark Columns` (`_ws.col`) and the seven fields, all `FT_STRING`, from 4.2 on.
+- **Addresses of cut packets.** Each column has the innermost address that the packet still has: an Ethernet frame that ends behind the source address of its IPv4
+  header (30 bytes) has that one as source and the Ethernet address as destination; one of 7 bytes has only a destination. Linux cooked frames without IP have the Ethernet
+  address of the sender and no destination. On links without addresses (null, loop, PPP) both are `N/A` when there is no IP header; raw IP (types 12, 14 and 101) does
+  the same up to 4.4, and has empty columns on 4.6.10. An IPv4 packet with a source route has the last four bytes of that option as destination.
+- **Reports.** `-G fields` lists the protocol `Wireshark Columns` (`_ws.col`) and the seven fields, all `FT_STRING`, from 4.2 on. With `-z io,phs` and a column, 4.2.2 and 4.4.19
+  have rows of `_ws.col` in the hierarchy.
 - `-Y '_ws.col.protocol == "TCP"'` selects packets from 4.2 on. oxishark does not have this filter.
 
 ### PSML
@@ -5948,6 +5953,17 @@ destination port 1-65535 for UDP, TCP and SCTP: the IANA registry lists x11 on t
 ircu on 6665-6669. tshark names only the two end ports of such a range: `Dst Port: x11 (6000)` and
 `x11 (6063)` for UDP and TCP, `ircu (6665)` and `ircu (6669)` for TCP only. Ports inside the range
 (6001, 6062, 6666-6668), the end ports on SCTP and UDP for ircu, and 6062 stay numeric (6064 is a separate registration, ndl-ahp-svc).
+
+**4.4.19 and 4.6.10** (`-N t -T fields -e _ws.col.Info`, the same capture) also name the ports inside: `x11(6001)`, and `ircu(6667)` for TCP. All releases
+from 4.2.2 on print `urd` for TCP 465, `ipp` for TCP 631 and `nfs` for 2049, and no name for TCP 7151.
+
+Whether the Info text has a name can depend on the packets before:
+
+- **4.0.17** never names a port there.
+- **4.2.2** names a TCP port only after a packet whose tree showed it: in the plain list never, with `-T fields` or `-Y` from the second packet with this port on.
+- **4.4.19** keeps one entry for a port: one that came with UDP first stays a number in later TCP segments, and the other way round. In `corpus/detect/detect_seed2.pcap`
+  port 8080 first comes with UDP (`52006 → http-alt(8080)`), and frame 47 is `51547 → 8080` of TCP.
+- **4.6.10** names it always.
 
 ## Live capture (#51)
 

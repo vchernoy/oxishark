@@ -74,7 +74,7 @@ pub(crate) fn check(o: &Options, named: bool) -> Result<(), CliError> {
     } else if o.reset_count.is_some() {
         "-M"
     } else if named || o.capture_dns {
-        "-H or -N n"
+        "-H, -N n or -N d"
     } else {
         return Ok(());
     };

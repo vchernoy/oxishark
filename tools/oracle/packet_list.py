@@ -6,7 +6,8 @@ the others: every line without the mark must be equal to tshark's, byte for byte
 of the corpora and in the ones built here (types of HTTP bodies, long lines, protocols that oxishark
 does not dissect, data that starts like one). The share of lines without the mark must not fall
 either, but 4.0 has no such limit: most of its TCP lines are marked. The same holds for the columns
-of the list as fields (`-e _ws.col.Info`, issue #1241).
+of the list as fields (`-e _ws.col.Info`, issue #1241). In a row whose Info text has the mark, an
+address or a protocol without one is nearly always right too, and the check limits the rest.
 
   packet_list.py [name]    only captures whose name contains this
 """
@@ -43,6 +44,8 @@ COLUMNS = ("No.", "Time", "Source", "Destination", "Protocol", "Length", "Info")
 AS_FIELDS = ["-T", "fields", *[arg for name in COLUMNS for arg in ("-e", f"_ws.col.{name}")]]
 FLOWS = 5
 LEAST = {"ordinary": 90.0, "all": 50.0}
+# Rows in a hundred with a wrong address or protocol that has no mark, next to a marked Info text.
+MOST_WRONG = 0.1
 
 
 def checksum(data):
@@ -79,6 +82,17 @@ class Pcap:
         kept = frame[: self.snaplen]
         self.out += struct.pack("<4I", 1 + when[0], when[1] * 1000, len(kept), len(frame)) + kept
         self.packets += 1
+
+    def pieces(self, client, port, at, back=False, data=b"", flags=0x10):
+        """A segment from `at`, a pair of its sequence and acknowledgment, in two IP fragments."""
+        ports = (port, client) if back else (client, port)
+        whole = struct.pack("!HHIIBBHHH", *ports, *at, 0x50, flags, 8192, 0, 0) + data
+        ends = b"\x0a\0\0\2\x0a\0\0\1" if back else b"\x0a\0\0\1\x0a\0\0\2"
+        for start, part, more in ((0, whole[:24], 0x2000), (3, whole[24:], 0)):
+            head = (0x45, 0, 20 + len(part), 7000 + self.packets // 2, more | start, 64, 6, 0)
+            head = struct.pack("!BBHHHBBH", *head) + ends
+            head = head[:10] + struct.pack("!H", checksum(head)) + head[12:]
+            self.frame(bytes.fromhex("0200000000020200000000010800") + head + part)
 
     def udp(self, port, data, client=None, answer=True):
         client = client or 41000 + self.packets
@@ -413,6 +427,52 @@ def details():
     return bytes(pcap.out)
 
 
+def fragments():
+    """Messages of HTTP, TLS and DNS in segments that came in IP fragments, and what follows."""
+    pcap = Pcap()
+    get = b"GET /a HTTP/1.1\r\nHost: h\r\n\r\n"
+    page = b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 40\r\n\r\n" + b"b" * 40
+    hello = b"\1\0\0\x2b\3\3" + bytes(range(32)) + b"\0\0\4\xc0\x2f\0\x2f\1\0"
+    hello = b"\x16\3\1" + struct.pack("!H", len(hello)) + hello
+    asked = struct.pack("!6H", 9, 0x100, 1, 0, 0, 0) + b"\3www\1a\0\0\1\0\1"
+    asked = struct.pack("!H", len(asked)) + asked
+    client = 45000
+    for port, first, answer in (
+        (80, get, page),
+        (80, page, get),
+        (443, hello, b"\x15\3\3\0\2\1\0"),
+        (53, asked, asked),
+        (50200, bytes(range(128, 200)), b"\xaa" * 50),
+    ):
+        for which in range(4):  # the packets that come in pieces
+            client += 1
+            ends = [1, 1]
+            for turn in range(6):
+                back = turn % 2 == 1
+                data = answer if back else first
+                at = (ends[back], ends[not back])
+                if turn in (which, 3) and which:
+                    pcap.pieces(client, port, at, back, data)
+                else:
+                    ports = (port, client) if back else (client, port)
+                    head = struct.pack("!HHIIBBHHH", *ports, *at, 0x50, 0x18, 8192, 0, 0)
+                    pcap.ip(6, head + data, back)
+                ends[back] += len(data)
+    return bytes(pcap.out)
+
+
+def ssh_ports():
+    """SSH on ports of other protocols, its first line whole and in two parts."""
+    pcap = Pcap()
+    line = b"SSH-2.0-OpenSSH_9.6\r\n"
+    binary = struct.pack("!IBB", 60, 9, 20) + bytes(range(58))
+    for port in (22, 80, 443, 2222, 5060, 50300):
+        for cut in (len(line), 3, 4, 8):
+            parts = [("s", part) for part in (line[:cut], line[cut:]) if part]
+            pcap.tcp(port, *parts, ("c", line), ("c", binary), ("s", binary), ("c", binary[:20]))
+    return bytes(pcap.out)
+
+
 def cut_packets(snaplen):
     """A capture that keeps only the start of the packets."""
     pcap = Pcap(snaplen)
@@ -604,6 +664,8 @@ def captures():
     yield "other protocols", other_protocols
     yield "first bytes", lambda: first_bytes(1)
     yield "details", details
+    yield "fragments", fragments
+    yield "ssh ports", ssh_ports
     for snaplen in (48, 60, 100, 256, 700):
         yield f"cut to {snaplen}", functools.partial(cut_packets, snaplen)
         for path in ORDINARY_TCP:
@@ -627,6 +689,14 @@ def certain(row):
     return [cells[i] for i in (0, 1, 5)] if row else []
 
 
+def unmarked(args, want, got):
+    """Addresses and protocols that differ and have no mark, in rows whose Info text has one."""
+    for a, b in zip(want, got, strict=True):
+        pairs = list(zip(a.split(b"\t"), b.split(b"\t"), strict=False))[2:5]
+        if MARK in b and any(x != y and not y.startswith(MARK) for x, y in pairs):
+            yield args, a, b
+
+
 def compare(name, make, env):
     data = make()
     # Without any option the output is the list, with names in place of MAC addresses. The names of
@@ -634,20 +704,24 @@ def compare(name, make, env):
     names = "-r" if name.startswith(ORDINARY) else "-nr"
     runs = [[names, "-"], ["-nr", "-", "-T", "tabs"], ["-nr", "-", "-Y", "frame"]]
     runs.append(["-nr", "-", *AS_FIELDS])
+    runs += [["-N", "t", "-r", "-"], ["-N", "t", "-r", "-", *AS_FIELDS]]
     if name.startswith("corpus/tcp_cases") or name in ORDINARY_TCP:
         runs += [["-nr", "-", "-o", f"{preference}:FALSE"] for preference in PREFERENCES]
     count = marked = 0
+    doubtful = []
     for args in runs:
         want, got = lines("tshark", data, env, args), lines(CLI, data, env, args)
         if len(want) != len(got):
-            return name, 0, 0, [(args, len(want), len(got))]
+            return name, 0, 0, [(args, len(want), len(got))], []
         wrong = [(args, a, b) for a, b in zip(want, got, strict=True) if a != b and MARK not in b]
         wrong = [pair for pair in wrong if not quirk(pair[1], env["OXISHARK_COMPAT"])]
         if AS_FIELDS[-1] in args:
             pairs = zip(want, got, strict=True)
             wrong += [(args, a, b) for a, b in pairs if certain(a) != certain(b)]
+            if "t" not in args:
+                doubtful = list(unmarked(args, want, got))
         if wrong:
-            return name, 0, 0, wrong
+            return name, 0, 0, wrong, []
         if args is runs[0]:
             count, marked = len(got) - 1, sum(MARK in b for b in got)
     # The list takes the same packets as the other outputs do.
@@ -656,8 +730,8 @@ def compare(name, make, env):
         listed = [line.split(None, 1)[0] for line in lines(CLI, data, env, args) if line]
         fields = lines(CLI, data, env, [*args, "-T", "fields", "-e", "frame.number"])
         if listed != fields[:-1]:
-            return name, 0, 0, [(args, len(fields) - 1, len(listed))]
-    return name, count, marked, []
+            return name, 0, 0, [(args, len(fields) - 1, len(listed))], []
+    return name, count, marked, [], doubtful
 
 
 def forgotten(env):
@@ -676,13 +750,15 @@ def main():
     todo = [(name, make) for name, make in captures() if only in name]
     totals = {"ordinary": [0, 0], "all": [0, 0]}
     failed = 0
+    doubtful = []
     with ThreadPoolExecutor(os.cpu_count() or 4) as pool:
-        for name, count, marked, wrong in pool.map(lambda c: compare(*c, env), todo):
+        for name, count, marked, wrong, rows in pool.map(lambda c: compare(*c, env), todo):
             kinds = ["all"] + ["ordinary"] * (name.startswith(ORDINARY) and name != DAMAGED)
             for kind in kinds:
                 totals[kind][0] += count
                 totals[kind][1] += marked
             failed += len(wrong)
+            doubtful += [(name, *row) for row in rows]
             if wrong:
                 print(f"{name}: {len(wrong)} lines without the mark differ")
             for args, a, b in wrong[:3]:
@@ -702,6 +778,13 @@ def main():
         if not only and share < LEAST[kind] and not release.startswith("4.0"):
             failed += 1
             print(f"  fewer than {LEAST[kind]}%")
+    share = 100 * len(doubtful) / max(totals["all"][0], 1)
+    print(f"Columns: {len(doubtful)} rows with a mark, {share:.3f}%, have another wrong value")
+    if not only and share > MOST_WRONG and not release.startswith("4.0"):
+        failed += 1
+        print(f"  more than {MOST_WRONG}%, such as")
+        for name, _, a, b in doubtful[:: len(doubtful) // 20 + 1]:
+            print(f"  {name}\n  tshark   {a!r}\n  oxishark {b!r}")
     if failed:
         raise SystemExit("the packet list differs from tshark's")
 

@@ -15,10 +15,12 @@ use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 pub struct Claims {
     /// By `tcp.stream`.
     tcp: HashSet<u32>,
+    /// The streams that began as SSH, which 4.6 then knows on any port.
+    ssh: HashSet<u32>,
     /// Hashes of an address and a port: what is known of one also counts for its other
     /// conversations, as the answers of a server that takes a new port for each.
     udp: HashSet<u64>,
-    /// Hashes of two addresses between which a TCP segment came in IP fragments. Its data is not
+    /// Hashes of the two ends between which a TCP segment came in IP fragments. Its data is not
     /// followed, so later segments seem to have a gap in front of them (#691).
     pieces: HashSet<u64>,
     /// A packet told which ports a protocol will use (SDP and RTSP for RTP, FTP for its data).
@@ -45,14 +47,24 @@ impl Claims {
             .take_while(|p| !matches!(**p, "icmp" | "icmpv6"))
             .filter(|p| !matches!(**p, "data" | "tcp.segments"))
             .last();
-        match last {
+        let pieces = chain
+            .iter()
+            .take_while(|p| !matches!(**p, "icmp" | "icmpv6"))
+            .any(|p| *p == "tcp")
+            && self.in_pieces(fields);
+        let claimed = match last {
             Some(&"udp") => self.udp(frame, fields),
-            Some(&"tcp") => self.tcp(frame, fields) | self.in_pieces(fields),
+            Some(&"tcp") => self.tcp(frame, fields),
             Some(&"http") => {
                 self.announced |= fields.get("(http.type)") == Some("application/sdp");
                 false
             }
-            Some(&("tls" | "http2" | "dns" | "mdns" | "llmnr" | "ntp" | "dhcp" | "ssdp")) => false,
+            Some(&"tls") => {
+                // (less than four bytes of its first line on a port of TLS)
+                self.ssh(segment(frame, fields), fields);
+                false
+            }
+            Some(&("http2" | "dns" | "mdns" | "llmnr" | "ntp" | "dhcp" | "ssdp")) => false,
             // (a protocol that is known by its port only, such as FTP and SIP)
             Some(_) if chain.contains(&"udp") => {
                 self.udp(frame, fields);
@@ -63,10 +75,11 @@ impl Claims {
                 false
             }
             _ => false,
-        }
+        };
+        claimed || pieces
     }
 
-    /// Whether this TCP segment came in IP fragments, or one between the same addresses before it.
+    /// Whether this TCP segment came in IP fragments, or one of its conversation before it.
     fn in_pieces(&mut self, fields: &Fields) -> bool {
         let count = ["ip.fragment.count", "ipv6.fragment.count"];
         let now = count.iter().any(|name| fields.get(name).is_some());
@@ -74,8 +87,11 @@ impl Claims {
             return false;
         }
         // The same for both directions.
-        let ends = [["ip.src", "ipv6.src"], ["ip.dst", "ipv6.dst"]]
-            .map(|names| names.map(|name| fields.get_all(name).last()));
+        let ends = [
+            ["ip.src", "ipv6.src", "tcp.srcport"],
+            ["ip.dst", "ipv6.dst", "tcp.dstport"],
+        ];
+        let ends = ends.map(|names| names.map(|name| fields.get_all(name).last()));
         let mut hash = DefaultHasher::new();
         ends.iter().max().hash(&mut hash);
         ends.iter().min().hash(&mut hash);
@@ -123,32 +139,27 @@ impl Claims {
     }
 
     fn tcp(&mut self, frame: &Frame<'_>, fields: &Fields) -> bool {
-        let len = fields.get("tcp.len").and_then(|n| n.parse().ok());
-        let Some(len) = len.filter(|n| *n > 0) else {
+        if fields.get("tcp.len").is_none_or(|len| len == "0") {
             return false;
-        };
+        }
         let hint = fields.list_hint();
-        let (options, size) = hint.options;
         let ports = ["tcp.srcport", "tcp.dstport"]
             .map(|name| fields.get(name).and_then(|port| port.parse().ok()));
         let unknown = Unknown {
-            data: part(frame.data, options.saturating_add(size), len),
+            data: segment(frame, fields),
             owned: ports.into_iter().flatten().any(ports::tcp),
             looks: tcp_data,
         };
-        // (4.6 knows SSH by its first line, on any port)
-        let modern = matches!(fields.compat(), Compat::V46 | Compat::V46Early);
-        let ours = unknown
-            .data
-            .is_some_and(|d| (text(d) && !(modern && d.starts_with(b"SSH-"))) || !tcp_data(d));
+        let ssh = self.ssh(unknown.data, fields);
+        let ours = !ssh && unknown.data.is_some_and(|d| text(d) || !tcp_data(d));
         if !unknown.owned && (hint.waits || hint.joined && !self.announced) && ours {
             return false; // a dissector that is known has it
         }
         // (H.225 and Skinny announce ports in binary messages)
         let calls = ports.iter().any(|p| matches!(p, Some(1720 | 2000)));
         self.announced |= calls || unknown.announces();
-        let claimed = unknown.is_claimed();
-        let stream = fields.get("tcp.stream").and_then(|n| n.parse().ok());
+        let claimed = ssh || unknown.is_claimed();
+        let stream = stream(fields);
         if claimed && self.tcp.len() < MOST {
             self.tcp.extend(stream);
         }
@@ -157,6 +168,32 @@ impl Claims {
             || self.tcp.len() >= MOST
             || stream.is_some_and(|stream| self.tcp.contains(&stream))
     }
+}
+
+impl Claims {
+    /// Whether the conversation began as SSH, which 4.6 knows by its first line, on any port.
+    fn ssh(&mut self, data: Option<&[u8]>, fields: &Fields) -> bool {
+        if !matches!(fields.compat(), Compat::V46 | Compat::V46Early) {
+            return false;
+        }
+        let line = b"SSH-";
+        let starts = |d: &[u8]| !d.is_empty() && (d.starts_with(line) || line.starts_with(d));
+        if data.is_some_and(starts) && self.ssh.len() < MOST {
+            self.ssh.extend(stream(fields));
+        }
+        self.ssh.len() >= MOST || stream(fields).is_some_and(|stream| self.ssh.contains(&stream))
+    }
+}
+
+fn stream(fields: &Fields) -> Option<u32> {
+    fields.get("tcp.stream")?.parse().ok()
+}
+
+/// The data of the TCP segment, if it is in the frame.
+fn segment<'a>(frame: &Frame<'a>, fields: &Fields) -> Option<&'a [u8]> {
+    let (options, size) = fields.list_hint().options;
+    let len = fields.get("tcp.len")?.parse().ok()?;
+    part(frame.data, options.saturating_add(size), len)
 }
 
 impl Unknown<'_> {

@@ -523,8 +523,8 @@ fn a_line_that_tshark_may_word_differently_is_marked() {
         assert!(out.contains(info), "{out}");
         assert_eq!(out.matches("[oxishark]").count(), 1, "{out}");
     }
-    // As fields: the text, and the name of a protocol that is not read. The other columns have no
-    // mark, and no note when nothing in them is in doubt.
+    // As fields: the text, and the protocol of a damaged message or one that is not read. The other
+    // columns have no mark, and no note when nothing in them is in doubt.
     let fields = |names: &[&str]| {
         let mut args = vec!["-r", "-", "-T", "fields"];
         args.extend(names.iter().flat_map(|name| ["-e", name]));
@@ -533,7 +533,7 @@ fn a_line_that_tshark_may_word_differently_is_marked() {
         (out, err)
     };
     let (out, err) = fields(&["_ws.col.protocol", "_ws.col.info", "_ws.col.def_src"]);
-    let row = "UDP\t[oxishark] 1234 → 161 Len=2[Malformed Packet]\t10.0.0.1\n";
+    let row = "[oxishark] UDP\t[oxishark] 1234 → 161 Len=2[Malformed Packet]\t10.0.0.1\n";
     assert_eq!(out.lines().nth(1), Some(row.trim_end()), "{out}");
     let note =
         "oxishark: tshark may have other values in the columns (_ws.col.*) of 1 of 2 packets\n";
