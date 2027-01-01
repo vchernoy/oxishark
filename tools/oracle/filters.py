@@ -18,6 +18,7 @@ below with an issue number, left out of the count explicitly and printed in the 
 """
 
 import concurrent.futures
+import functools
 import glob
 import ipaddress
 import json
@@ -777,6 +778,41 @@ COMPUTED = [
     'hex(ip.ttl) == "0x40"',
     'dec(tcp.flags) == "24"',
     'upper(hex(tcp.srcport)) contains "X0"',
+    # names of values
+    "ip.proto == TCP",
+    'ip.proto == "udp"',
+    "ip.proto != UDP",
+    "ip.proto in {ICMP, UDP}",
+    "ip.proto in {ICMP .. TCP}",
+    "ip.proto == Unassigned",
+    "ip.proto !== unassigned",
+    '"UDP" == ip.proto',
+    "TCP == ip.proto",
+    "eth.type == ARP",
+    'eth.type in {IPv4, "ipv6"}',
+    'arp.opcode == "request"',
+    "dns.qry.type == AAAA",
+    "dns.qry.type in {A, AAAA, MX}",
+    "dns.qry.class == IN",
+    'dns.flags.rcode == "No such name"',
+    "ip.proto + 1 == IGMP",
+    'vlan.priority == "Spare"',
+    "vlan.priority == Spare",
+    "tcp.flags.syn == Set",
+    'tcp.flags.syn in {"not set"}',
+    'dns.flags.response == "Message is a query"',
+    "tcp.flags.syn == true",
+    'tcp.flags.syn == "True"',
+    'tcp.flags.syn == "f"',
+    'ip.proto matches "^(tcp|udp)$"',
+    'ip.proto contains "MP"',
+    'tcp.flags.syn matches "not"',
+    'eth.type matches "^ip"',
+    'vals(ip.proto) == "TCP"',
+    'vals(tcp.flags.ack) == "Set"',
+    "len(vals(dns.qry.type)) == 4",
+    "vals(arp.opcode)",
+    'lower(vals(eth.type)) contains "ipv"',
     # sets
     "ip.ttl not in {64}",
     "tcp.port not in {80, 443}",
@@ -927,6 +963,20 @@ BAD = [
     'string(ip.ttl + 1) == "65"',
     'hex(ip.src) == "1"',
     "MAX(ip.ttl) == 64",
+    "ip.proto == tcp",
+    "ip.proto == pim",
+    'ip.proto == "TC"',
+    'ip.proto == "6"',
+    'ip.proto == ""',
+    "ip.ttl == UDP",
+    'tcp.port == "http"',
+    'tcp.flags.syn == "yes"',
+    "ip.proto == TCP + 1",
+    "count(vals(ip.proto)) == 1",
+    'vals(ip.ttl) == "64"',
+    'vals(ip.proto) in {"TCP"}',
+    "http.host == any",
+    "http.host in {eq}",
     "http.host & 1",
     r'http.host matches "\d"',
     "http.host matches www",
@@ -952,7 +1002,6 @@ UNSUPPORTED = [
     'tcp contains "x"',
     "tcp[0:2] == 00:50",
     "count(tcp) == 1",
-    'vals(ip.proto) == "TCP"',
     "float(ip.ttl) == 64",
     "tcp.port#1 == 80",
 ]
@@ -1562,10 +1611,69 @@ def picked(rng, pool):
     return f"{rng.choice(['', 'all '])}{left} {op} {rng.choice([b, lit(rng, 'u', b, pool), left])}"
 
 
+# Fields whose values have names.
+NAMED = ("ip.proto", "eth.type", "arp.opcode", "icmp.type", "dns.qry.type", "dns.flags.opcode")
+NAMED_FLAGS = ("tcp.flags.syn", "tcp.flags.ack", "ip.flags.df", "dns.flags.response")
+
+
+@functools.cache
+def names_of(field):
+    """The names of a field in this release, as (value, name)."""
+    r = subprocess.run(
+        [OURS, "-G", "values"], capture_output=True, text=True, check=True, env=our_env()
+    )
+    rows = [line.split("\t") for line in r.stdout.split("\n")]
+    rows = [row for row in rows if len(row) == 4 and row[1] == field]
+    if field in NAMED_FLAGS:
+        return [pair for row in rows for pair in ((1, row[2]), (0, row[3]))]
+    return [(int(row[2], 0), row[3]) for row in rows if row[0] == "V"]
+
+
+def named(rng, pool):
+    """A comparison with the name of a value."""
+    f = rng.choice(NAMED + NAMED_FLAGS)
+    seen = {int(v, 0) for v in pool.get(f, []) if v[:1].isdigit()}
+    # (up to 4.4 `icmp.type` has no names: every name is an error)
+    names = names_of(f) or [(1, "UDP")]
+
+    def name():
+        # (one name for several values in a set crashes some releases)
+        near = [n for v, n in names if v in seen]
+        found = rng.choice(near if near and rng.random() < 0.6 else [n for _, n in names])
+        found = "UDP" if f == "ip.proto" and found.lower() in {"unassigned", "reserved"} else found
+        return "request" if found == "reserved" else found
+
+    def literal():
+        text = rng.choice([str, str, str.lower, str.upper])(name())
+        # (a word in lower case can be a protocol, which is an error)
+        if text.isalnum() and text[0].isalpha() and not text.islower() and rng.random() < 0.6:
+            return text
+        return f'"{text}"'
+
+    some = rng.choice(["", "", "any ", "all "])
+    if rng.random() < 0.4:
+        text = name()
+        at = rng.randrange(len(text))
+        part = "".join(c if c.isalnum() else "." for c in text[at : at + 4])
+        which = rng.choice([f, f"vals({f})"])
+        return rng.choice(
+            [
+                f'{some}{which} matches "{part}"',
+                f'{some}vals({f}) {rng.choice(["==", "!=", "<"])} "{text}"',
+                f"len(vals({f})) > {rng.randint(1, 20)}",
+            ]
+        )
+    if rng.random() < 0.3:
+        return f"{some}{f} {rng.choice(['in', 'not in'])} {{{literal()}, {literal()}}}"
+    return f"{some}{f} {rng.choice(['==', '!=', '===', '!==', '<', '>='])} {literal()}"
+
+
 def computed(rng, pool):  # noqa: PLR0911
     """A test of something that the filter computes (#1397)."""
     if rng.random() < 0.15:
         return picked(rng, pool)
+    if rng.random() < 0.15:
+        return named(rng, pool)
     if rng.random() < 0.2:
         return frame_bytes(rng, pool)
     if rng.random() < 0.25:
@@ -1698,6 +1806,11 @@ def cmd_fuzz(per_unit, seed, minimum):
             rng = random.Random(seed * 1000 + ix)
             exprs = [expr(rng, pool, rng.randint(0, 3)) for _ in range(per_unit)]
             results += [(f"{e} @{name}", *r) for e, *r in run_cases(name, path, exprs)]
+    # A crash is no answer (4.2.2: `any http.response.code * 3 == -1` without the field).
+    crashes = [r for r in results if r[1] == "badrc" and r[2][0] < 0]
+    for e, _, (code, _) in crashes:
+        print(f"   tshark crashed, not counted: {e!r}: {code}")
+    results = [r for r in results if r not in crashes]
     report(f"filters/fuzz(seed={seed}, {per_unit} per file)", results, minimum)
 
 

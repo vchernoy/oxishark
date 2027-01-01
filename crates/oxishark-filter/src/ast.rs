@@ -1,5 +1,6 @@
 //! The parsed filter: a tree of boolean combinations of typed tests.
 
+use crate::names::Names;
 use crate::regex::Regex;
 use crate::registry::FieldDef;
 use crate::slice::SliceRange;
@@ -148,6 +149,8 @@ pub enum Operand {
     Abs(Box<Operand>, FieldType),
     /// `string(field)`, `dec(field)` or `hex(field)`.
     Written(Written, &'static FieldDef),
+    /// `vals(field)`: the names of its values, without those that have none.
+    Name(&'static FieldDef, Names),
 }
 
 impl Operand {
@@ -162,7 +165,7 @@ impl Operand {
             Self::Slice(a, _, Unit::Chars) if a.ty() == FieldType::Str => FieldType::Str,
             Self::Frame | Self::Slice(..) => FieldType::Bytes,
             Self::Len(..) | Self::Count(_) => FieldType::Uint(32),
-            Self::Upper(_) | Self::Lower(_) | Self::Written(..) => FieldType::Str,
+            Self::Upper(_) | Self::Lower(_) | Self::Written(..) | Self::Name(..) => FieldType::Str,
         }
     }
 
@@ -179,14 +182,15 @@ impl Operand {
             | Self::Len(..)
             | Self::Count(_)
             | Self::Abs(..)
-            | Self::Written(..) => 1,
+            | Self::Written(..)
+            | Self::Name(..) => 1,
         }
     }
 
     /// Calls `f` on every field the operand reads.
     pub fn each_field(&self, f: &mut impl FnMut(&'static FieldDef)) {
         match self {
-            Self::Field(d) | Self::Count(d) | Self::Written(_, d) => f(d),
+            Self::Field(d) | Self::Count(d) | Self::Written(_, d) | Self::Name(d, _) => f(d),
             Self::Frame | Self::Const(_) => {}
             Self::Calc(_, a, b, _) => {
                 a.each_field(f);
@@ -207,7 +211,11 @@ impl Operand {
     pub fn reads_frame(&self) -> bool {
         match self {
             Self::Frame => true,
-            Self::Field(_) | Self::Count(_) | Self::Const(_) | Self::Written(..) => false,
+            Self::Field(_)
+            | Self::Count(_)
+            | Self::Const(_)
+            | Self::Written(..)
+            | Self::Name(..) => false,
             Self::Calc(_, a, b, _) => a.reads_frame() || b.reads_frame(),
             Self::Extreme(_, of, _) => of.iter().any(Self::reads_frame),
             Self::Neg(a)

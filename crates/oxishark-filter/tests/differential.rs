@@ -329,6 +329,17 @@ fn atoms(pool: &BTreeMap<&'static str, Vec<String>>) -> Vec<String> {
             out.push(format!("{}[0:2] == 00:11", d.name));
         }
         out.push(format!("count({}) > 1", d.name));
+        for test in [
+            "vals({}) != \"Reserved\"",
+            "{} matches \"^[a-m]\"",
+            "{} contains \"e\"",
+        ] {
+            let named = test.replace("{}", d.name);
+            if matches!(d.ty, FieldType::Uint(_) | FieldType::Bool) && Filter::parse(&named).is_ok()
+            {
+                out.push(named);
+            }
+        }
         // (all back ends leave calculations to the reference: a few fields are enough)
         if d.name.starts_with("tcp.") || d.name.starts_with("ip.") {
             out.push(format!("{0} - {0} / 2 >= 3", d.name));
@@ -402,6 +413,14 @@ fn atoms(pool: &BTreeMap<&'static str, Vec<String>>) -> Vec<String> {
         "http.request.uri contains max(http.host, \"a\")",
         "max(frame.time_epoch, 5) > abs(-5)",
         "upper(hex(tcp.flags)) == \"0X0018\"",
+        "ip.proto == TCP",
+        "ip.proto in {ICMP, UDP}",
+        "dns.qry.type in {A, AAAA}",
+        "arp.opcode != reserved",
+        "ip.proto !== Unassigned",
+        "ip.proto in {Unassigned, TCP}",
+        "len(vals(eth.type)) > 4 and upper(vals(ip.proto)) != \"UDP\"",
+        "tcp.flags.syn == \"Not set\" or dns.flags.response == \"Message is a query\"",
         "frame contains \"GET\"",
         "frame contains 00:00:00",
         "frame contains \"\"",

@@ -93,6 +93,19 @@ fn is_integer(ty: FieldType) -> bool {
     matches!(ty, FieldType::Uint(_) | FieldType::Int8)
 }
 
+/// Whether a word is an operator, which cannot be a value without quotes (`http.host == any`).
+pub(super) fn is_keyword(word: &str, compat: Compat) -> bool {
+    match word {
+        "and" | "or" | "not" | "in" | "any" | "all" | "contains" | "matches" | "eq" | "ne"
+        | "gt" | "ge" | "lt" | "le" | "any_eq" | "all_eq" | "any_ne" | "all_ne" | "bitwise_and" => {
+            true
+        }
+        "xor" => compat != Compat::V40,
+        "bitand" => !compat.is_40_or_42(),
+        _ => false,
+    }
+}
+
 impl Parser {
     /// One more slice, function, sign, brace or operator: the evaluator walks them recursively.
     pub(super) fn deeper(&mut self) -> Result<(), FilterError> {
@@ -174,6 +187,7 @@ impl Parser {
                 Kind::Group(Box::new(a))
             }
             _ if self.starts_operand() => Kind::Value(self.sliced()?),
+            Some(Tok::Word(w)) if is_keyword(w, self.compat) => return self.unexpected(),
             Some(Tok::Word(_) | Tok::Str(_) | Tok::Char(_)) => {
                 self.i += 1;
                 Kind::Literal

@@ -88,8 +88,7 @@ impl Parser {
     fn known(&self, f: &str, pos: usize) -> Result<(), FilterError> {
         let release = match f {
             "len" | "count" | "upper" | "lower" | "string" => return Ok(()),
-            "dec" | "hex" if !self.compat.is_40_or_42() => return Ok(()),
-            "vals" => !self.compat.is_40_or_42(),
+            "dec" | "hex" | "vals" if !self.compat.is_40_or_42() => return Ok(()),
             "float" | "double" => matches!(self.compat, Compat::V46 | Compat::V46Early),
             f => f.starts_with("ip_") && !self.compat.is_40_or_42() && ADDRESSES.contains(&f),
         };
@@ -149,7 +148,7 @@ impl Parser {
                 format!("Function {f} needs at least 1 arguments."),
             );
         }
-        if let "string" | "dec" | "hex" = f.as_str() {
+        if let "string" | "dec" | "hex" | "vals" = f.as_str() {
             return self.written(&f);
         }
         let whole = self.word_is("frame") && f != "count";
@@ -225,13 +224,16 @@ impl Parser {
         }
     }
 
-    /// The rest of `string(field)`, `dec(field)` or `hex(field)`.
+    /// The rest of `string(field)`, `dec(field)`, `hex(field)` or `vals(field)`.
     fn written(&mut self, f: &str) -> Result<Operand, FilterError> {
         let pos = self.pos();
         let Operand::Field(def) = self.argument(f, false)? else {
             return only_fields(f, pos);
         };
         self.closed(f, pos)?;
+        if f == "vals" {
+            return self.vals(def, pos);
+        }
         let (how, fits) = match (f, def.ty) {
             (_, _) if def.has_no_value() => (Written::Plain, false),
             ("hex", ty) => (Written::Hex, matches!(ty, FieldType::Uint(_))),

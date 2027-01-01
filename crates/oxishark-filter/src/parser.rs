@@ -17,6 +17,7 @@
 //! silently.
 
 mod functions;
+mod named;
 mod terms;
 
 use self::terms::{Kind, Term};
@@ -25,7 +26,7 @@ use crate::error::{ErrorKind, FilterError};
 use crate::regex::Regex;
 use crate::registry::{CaptureFields, FieldDef, PROTOCOLS, lookup_as};
 use crate::slice::{self, SliceRange};
-use crate::value::{FieldType, LiteralError, Value, is_number, literal_as, parse_bytes};
+use crate::value::{FieldType, LiteralError, Value, is_number, literal_as, parse_bytes, quoted_as};
 use oxishark_core::Compat;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -677,6 +678,7 @@ impl Parser {
             | Operand::Extreme(..)
             | Operand::Abs(..)
             | Operand::Written(..)
+            | Operand::Name(..)
                 if self.compat.is_40_or_42() =>
             {
                 err(
@@ -715,6 +717,9 @@ impl Parser {
         self.check_left(l)?;
         let (lhs, rhs) = if l.is_constant() {
             self.constant_first(l, r)?;
+            if let Some((lhs, rhs)) = self.named_sides((l, r), op, true)? {
+                return Ok(Expr::Test(Test::Cmp(lhs, op, rhs)));
+            }
             let rhs = self.resolve(r, None)?;
             if let Operand::Field(def) = rhs {
                 if def.has_no_value() {
@@ -723,6 +728,9 @@ impl Parser {
             }
             (self.resolve(l, Some(&rhs))?, rhs)
         } else {
+            if let Some((lhs, rhs)) = self.named_sides((l, r), op, false)? {
+                return Ok(Expr::Test(Test::Cmp(lhs, op, rhs)));
+            }
             let lhs = self.resolve(l, None)?;
             let rhs = self.resolve(r, Some(&lhs))?;
             (lhs, rhs)
@@ -764,6 +772,9 @@ impl Parser {
     /// What `lhs contains` looks for: a field, a function or a literal of its type.
     fn right(&mut self, lhs: &Operand) -> Result<Operand, FilterError> {
         if !self.starts_operand() {
+            if matches!(self.peek(), Some(Tok::Word(w)) if terms::is_keyword(w, self.compat)) {
+                return self.unexpected();
+            }
             return self.literal_for(lhs).map(Operand::Const);
         }
         let pos = self.pos();
@@ -904,7 +915,7 @@ impl Parser {
             Some(Tok::Str(s)) => match ty {
                 FieldType::Str => Ok(Value::Str(s.clone())),
                 FieldType::Bytes => Ok(Value::Bytes(s.clone())),
-                _ => crate::value::parse_literal(ty, &String::from_utf8_lossy(s), true),
+                _ => quoted_as(self.compat, ty, &String::from_utf8_lossy(s)),
             },
             Some(Tok::Char(c)) => match ty {
                 FieldType::Uint(_) => Ok(Value::Uint(u64::from(*c))),
@@ -926,6 +937,7 @@ impl Parser {
     }
 
     fn contains(&mut self, lhs: Operand, op_pos: usize) -> Result<Expr, FilterError> {
+        let lhs = named::for_contains(lhs, self.compat);
         let pos = self.pos();
         if !matches!(lhs.ty(), FieldType::Str | FieldType::Bytes | FieldType::Mac) {
             return err(
@@ -961,6 +973,7 @@ impl Parser {
     }
 
     fn matches(&mut self, lhs: Operand, op_pos: usize) -> Result<Expr, FilterError> {
+        let lhs = named::for_matches(lhs, self.compat);
         if !matches!(lhs.ty(), FieldType::Str | FieldType::Bytes | FieldType::Mac) {
             return err(
                 ErrorKind::Type,
@@ -988,8 +1001,8 @@ impl Parser {
         }
     }
 
-    /// A bound or a value of a set.
-    fn element(&mut self, lhs: &Operand) -> Result<Operand, FilterError> {
+    /// A bound or a value of a set; the name of several values as the `first` one changes `lhs`.
+    fn element(&mut self, lhs: &mut Operand, first: bool) -> Result<Operand, FilterError> {
         let at = self.i;
         let t = self.side()?;
         if self.compat == Compat::V40 && !terms::is_plain(&t, &self.toks) {
@@ -998,6 +1011,9 @@ impl Parser {
                 self.offset(at),
                 "A calculation may not appear inside a set.",
             );
+        }
+        if let Some(name) = self.named_element(&t, lhs, first)? {
+            return Ok(name);
         }
         let a = self.resolve(&t, Some(lhs))?;
         if matches!(a, Operand::Slice(..)) {
@@ -1015,27 +1031,24 @@ impl Parser {
 
     /// `lhs in { items }`, or `not in`.
     fn set(&mut self, lhs: &Operand, negated: bool) -> Result<Expr, FilterError> {
-        let there = match lhs {
-            Operand::Field(def) => Expr::Test(Test::Present(def)),
-            Operand::Frame => Expr::Always,
-            _ => {
-                return err(
-                    ErrorKind::Syntax,
-                    self.pos(),
-                    "Only a field may be tested for membership in a set.",
-                );
-            }
-        };
+        if !matches!(lhs, Operand::Field(_) | Operand::Frame) {
+            return err(
+                ErrorKind::Syntax,
+                self.pos(),
+                "Only a field may be tested for membership in a set.",
+            );
+        }
+        let mut lhs = lhs.clone();
         if !matches!(self.peek(), Some(Tok::LBrace)) {
             return self.unexpected();
         }
         let mut items = Vec::new();
         loop {
             self.i += 1;
-            let lo = self.element(lhs)?;
+            let lo = self.element(&mut lhs, items.is_empty())?;
             items.push(if matches!(self.peek(), Some(Tok::DotDot)) {
                 self.i += 1;
-                SetItem::Range(lo, self.element(lhs)?)
+                SetItem::Range(lo, self.element(&mut lhs, false)?)
             } else {
                 SetItem::One(lo)
             });
@@ -1046,6 +1059,11 @@ impl Parser {
             }
         }
         self.i += 1;
+        let there = match &lhs {
+            Operand::Field(def) => Expr::Test(Test::Present(def)),
+            Operand::Name(..) => Expr::Test(Test::NonZero(lhs.clone())),
+            _ => Expr::Always,
+        };
         // Up to 4.0 `not in` is true without the field, and `all f in {a, b}` asks whether every
         // value is `a` or every value is `b`.
         let old = self.compat == Compat::V40;
@@ -1109,6 +1127,7 @@ fn name(a: &Operand) -> String {
         Operand::Upper(a) => format!("upper({})", name(a)),
         Operand::Lower(a) => format!("lower({})", name(a)),
         Operand::Abs(a, _) => format!("abs({})", name(a)),
+        Operand::Name(d, _) => format!("the names of {}", d.name),
         Operand::Written(how, d) => {
             let f = match how {
                 Written::Plain => "string",

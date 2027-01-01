@@ -5381,8 +5381,7 @@
 *|V|tls.alert_message.desc|116|Certificate Required
 *|V|tls.alert_message.desc|120|No application Protocol
 *|V|tls.alert_message.desc|121|ECH Required
-*|V|tls.handshake.type|0|Hello Request
-*|V|tls.handshake.type|1|Client Hello
+4.0|V|tls.handshake.type|1|Client Hello
 4.0|V|tls.handshake.type|2|Client Master Key
 4.0|V|tls.handshake.type|3|Client Finished
 4.0|V|tls.handshake.type|4|Server Hello
@@ -5390,7 +5389,8 @@
 4.0|V|tls.handshake.type|6|Server Finished
 4.0|V|tls.handshake.type|7|Request Certificate
 4.0|V|tls.handshake.type|8|Client Certificate
-4.0|V|tls.handshake.type|1|Client Hello
+*|V|tls.handshake.type|0|Hello Request
+*|V|tls.handshake.type|1|Client Hello
 *|V|tls.handshake.type|2|Server Hello
 *|V|tls.handshake.type|3|Hello Verify Request
 *|V|tls.handshake.type|4|New Session Ticket
