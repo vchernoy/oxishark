@@ -1296,6 +1296,18 @@ With `-n -H hosts.txt`, a supplied but unseen address also appears
 except on 4.2. The order within a family varies. Compare the header
 and the sorted rows for this case.
 
+### Which records give a name (#1486)
+
+Measured with one message per rule (`messages` in `tools/oracle/captured_dns.py`) on 4.0.17, 4.2.2, 4.4.19, 4.6.4 and 4.6.10:
+
+- Without `-N` and `-n` the list has the names of the capture, as with `-N d`. With `-n`, `-N n`, `-N m` or `-N t` it has none, and `-n` after `-N d` empties it too.
+- A and AAAA records of class IN count in every DNS message: in a query, in an update, over TCP, over mDNS and LLMNR, on any port that DNS is dissected on, and in the message that an ICMP error quotes. The cache-flush bit of the class does not matter, except that an A record with it outside mDNS gives no name from 4.2 on (its address is not decoded there).
+- PTR records count from 4.2 on, if the owner is a whole address: four decimal numbers without leading zeros below `in-addr.arpa`, or 32 digits below `ip6.arpa`, in any case.
+- The last record that names an address wins, whichever type it has. The same name in other letter case is no new name: the first spelling stays.
+- The records of a message in several IPv4 fragments or TCP segments count once it is complete.
+- 4.0.17, 4.2.2 and 4.4.19 keep 63 bytes of a name, 4.6.4 and 4.6.10 all of it.
+- With `-H` and a name for the same address in the capture, 4.0.17 shows the name of the capture, and 4.4.19, 4.6.4 and 4.6.10 the one of the file.
+
 ## All IPv4 addresses (`-z ip_hosts,tree`, #57)
 
 On 4.2.2, 4.2.6, 4.4.19 and 4.6.10,
@@ -2316,18 +2328,22 @@ dissected frame; `-Y` runs an optimized evaluator that must give the same answer
     On 4.0 an IPv6 address next to bytes gives no stable answer (`ipv6.src == frame[22:16]`), so the oracle does not ask.
   - `&`, `upper()` and `lower()` do not take the whole frame; `frame[0] & 1` works.
 - **The bytes of a protocol:** `tcp contains "GET"`, `udp[0:2] == 13:88`, `len(ip) > 20`, `count(ip) == 2`. They work for `eth`, `vlan`, `arp`,
-  `ip`, `ipv6`, `icmp`, `icmpv6`, `tcp` and `udp`; the operators and types are those of the whole frame (above). Measured on the same five releases:
+  `ip`, `ipv6`, `icmp`, `icmpv6`, `tcp`, `udp`, `dns`, `mdns`, `llmnr`, `dhcp`, `dhcpv6` and `ntp`; the operators and types are those of the whole frame (above). Measured on the same five releases:
   - **Two lengths.** `contains` and `matches` search everything that the dissector of the protocol was given: its header and what comes behind it,
     up to the end that the protocol below says (`udp contains "x"` finds a text in the payload, `ip contains` nothing in the Ethernet trailer). All
     other operators have the header alone: `udp[8]` does not exist, `len(tcp)` is the length of the header with its options. ICMP and ICMPv6 are
     a header to their end; on 4.4 `tcp` and `arp` are too.
+  - The protocols above UDP are the whole payload, with anything behind their message: `len(dns)` is `len(udp.payload)`. Over TCP each DNS message
+    counts with the two bytes in front of it that say its length, and one in several segments is whole in the frame that completes it. A message
+    in a DHCPv6 relay option is a `dhcpv6` of its own, so `count(dhcpv6) == 2` finds what one relay passed on. `oxishark` goes 32 relays deep, and
+    does not look for relay options inside other options.
   - An IPv6 header counts its extension headers (48 with one of 8 bytes), on 4.4 never. A fragment header counts if the datagram is put together;
     from 4.6 on in any case.
   - On the right side of `contains` a protocol is everything it was given too (`arp contains vlan`). On 4.0 a slice there is searched in the header
     alone.
   - **Cut by the capture:** `len()` is what the header says, also if the capture has less of it (`tcp`, `arp` and from 4.6 on `ipv6` count what is
-    there). Two values of the same length are then equal whatever their bytes are, so `udp == 13:88:00:35:00:20:00:00` is true for every cut UDP
-    header; a slice gives the ranges that are there completely.
+    there). `dns`, `dhcp` and `ntp` are as long as what is there, `dhcpv6` as the datagram says. Two values of the same length are then equal
+    whatever their bytes are, so `udp == 13:88:00:35:00:20:00:00` is true for every cut UDP header; a slice gives the ranges that are there completely.
     Only 4.0 takes a slice on the right of a comparison (`udp == udp[0:]`), and compares the bytes of the header with it: none if it is cut.
   - An ICMPv6 message of which not even the type is there counts, with a length of 0. Behind IPv4 it does so only if the frame has room for it.
   - **Broken headers:** `ip` is as long as its second digit says, even 0. Behind anything but an Ethernet type, a version other than 4 makes it one
@@ -2386,7 +2402,7 @@ dissected frame; `-Y` runs an optimized evaluator that must give the same answer
 - **tshark 4.2.2 crashes:** nested `xor` sometimes kills tshark (SIGSEGV/SIGABRT), so the oracle does not generate it.
   `frame.time_epoch < 4000000000` gives an empty result on 4.2.2 (not checked on other versions) and is not in the oracle.
 - **tshark 4.4 and later:** `http.request.uri` is also set on the response frame, the URI of the request it answers, so `-Y http.request.uri` matches responses too ("The URI on a response", #64).
-- **Not supported (exit code 2, "not supported yet"):** the bytes of protocols above UDP and TCP (`http contains "x"`, `dns[0:2]`,
+- **Not supported (exit code 2, "not supported yet"):** the bytes of protocols above UDP and TCP other than DNS, DHCP and NTP (`http contains "x"`, `http[0:4]`,
   `count(tls)`) and of other ones, `max()` and `min()` of protocols, one occurrence of a layer (`ip.src#1`), raw bytes of a field (`@ip.src`), the functions `float()`,
   `double()`, `ip_rfc1918()` and the others that start with `ip_`, `*` and `/` on times (4.4 and later), and date strings (#1397). `matches` uses
   our own matcher (a PCRE subset: classes, groups, `|`, `* + ? {n,m}`, lazy quantifiers, `\d \w \s \b`, `(?i)`; no back-references or
@@ -3382,7 +3398,7 @@ udp.len 8 with nothing captured is `_ws.short`; with nothing reported `_ws.malfo
 
 **Port tables.** Which application protocol tshark names for a port (`tcp:ssh`, `udp:ntp`, `mdns`,
 `llmnr`, `ssdp`, ...) is scanned from the binary by `tools/oracle/scan_protocols.py`, which writes
-`crates/oxishark-core/src/protoports.rs` (per version bits 4.2, 4.4, 4.6). The lower port is tried
+`crates/oxishark-core/src/protoports.rs` (per version bits 4.0, 4.2, 4.4, 4.6.0 to 4.6.9, 4.6.10). The lower port is tried
 first; an unnamed claimed port ends the search. `ssh` with 4 or fewer reported bytes is malformed.
 
 **Cut payloads of these protocols (#1286).** Swept on 4.2.2, 4.4.19 and 4.6.10 with every protocol of the tables, eight payloads
@@ -5360,7 +5376,7 @@ Observed on tshark 4.2.2 and 4.6.10 with `tools/oracle/icmp.py`: every message o
   router flags and narrows `.rsv` to one bit, and adds `icmpv6.opt.prefix.flag.p` (0x10) with a four-bit `.reserved`. Booleans print
   1 and 0 on 4.0. 4.6.0 to 4.6.9 are assumed to behave like 4.6.10 (not verified).
 - Options (after the fixed part, from byte 8, 16, 24 or 40): every option shows `icmpv6.opt` (one per option, value 1), `icmpv6.opt.type`
-  and `icmpv6.opt.length`; an option of length zero stops the list and is shown as soon as its two bytes are captured (also with fewer than eight bytes left in the message; #834), except right behind a DNS server list option (25) with an even number of units, where a zero-length option that ends the message is not shown. The options of a neighbor discovery message quoted inside an ICMPv6 error are listed like those of a top-level message (`tools/oracle/icmp.py`, 4.0.17 to 4.6.10 alike). Prefix information (3) and PREF64 (38) read their fixed layout (32 bytes; 4 plus the prefix bytes of the length code) whatever length the option announces: when that runs past the end of the message the message is malformed there and no further option is listed (#1008; `tools/oracle/icmp.py` with the frames of `edge_options()`, 4.0.17 to 4.6.10 alike). DNS search list options (31, RFC 8106) show `icmpv6.opt.reserved` and `icmpv6.opt.dnssl.lifetime` (read whole: an option cut inside its first eight bytes is malformed there), then `icmpv6.opt.dnssl` once per name, in the text form of a DNS name (controls escaped, labels joined by dots). The names start at byte 8 and are read until the announced end of the option; a name is not cut at that end and may run on into the bytes after the option, and the next option still starts at the announced end. A zero byte where a name should start ends the list (the padding is not shown), a name that leaves the message makes it malformed, and an option that runs past the end of the message is not malformed by itself. Observed on tshark 4.2.2 over 3,000 random frames (`tools/oracle/icmp.py`, frames of `dnssl_options()`). Compression pointers inside a search list are not decoded (#1008): tshark reads a pointer relative to a point inside the option and shows odd text, so that stays a known difference.
+  and `icmpv6.opt.length`; an option of length zero stops the list and is shown as soon as its two bytes are captured (also with fewer than eight bytes left in the message; #834), except right behind a DNS server list option (25) with an even number of units, where a zero-length option that ends the message is not shown. The options of a neighbor discovery message quoted inside an ICMPv6 error are listed like those of a top-level message (`tools/oracle/icmp.py`, 4.0.17 to 4.6.10 alike). Prefix information (3) and PREF64 (38) read their fixed layout (32 bytes; 4 plus the prefix bytes of the length code) whatever length the option announces: when that runs past the end of the message the message is malformed there and no further option is listed (#1008; `tools/oracle/icmp.py` with the frames of `edge_options()`, 4.0.17 to 4.6.10 alike). DNS search list options (31, RFC 8106) show `icmpv6.opt.reserved` and `icmpv6.opt.dnssl.lifetime` (read whole: an option cut inside its first eight bytes is malformed there), then `icmpv6.opt.dnssl` once per name, in the text form of a DNS name (controls escaped, labels joined by dots). The names start at byte 8 and are read until the announced end of the option; a name is not cut at that end and may run on into the bytes after the option, and the next option still starts at the announced end. A zero byte where a name should start ends the list (the padding is not shown), a name that leaves the message makes it malformed, and an option that runs past the end of the message is not malformed by itself. Observed on tshark 4.2.2 over 3,000 random frames (`tools/oracle/icmp.py`, frames of `dnssl_options()`). A label byte of 0x80 to 0xbf is malformed as soon as it is captured, also when the snapshot length cuts the message (short would be wrong there; #1103; `tools/corpus/gen_icmp.py` `dnssl_options()`, 4.0.17 to 4.6.10 alike). Compression pointers (0xc0 and up) inside a search list are followed here relative to the start of the ICMPv6 message, like a DNS name, but tshark 4.2.2 resolves them relative to some point inside the option and prints other text (`<Name contains a pointer that loops>`, `<Unknown extended label>`, partial names), so that stays a known difference (#1104). In frames cut by the snapshot length, a label byte of 0x40 to 0x7f (an extended label other than 0x41) or a pointer is malformed in tshark where oxishark shows short; the rows of fields are equal (not compared by the oracle; #1463). The neighbor discovery options 4, 6 and 9 to 18 show `icmpv6.opt.reserved` once the bytes before the reserved part are captured: from the second byte for 4, 9, 10, 12 and 13, from the third for 11 and 16, from the fourth for 17 and 18, and two items from the third byte for 6 (shortcut limit, then two reserved items and one unknown byte); 14 and 15 show none (#1105). Type 13 reads 16 bytes and shows "Unknown Data" (`icmpv6.unknown_data.expert`) for the rest, type 6 shows it for the last byte of its first unit. Observed on tshark 4.0.17, 4.2.2, 4.4.19, 4.6.4 (CI package) and 4.6.10 with `edge_options()` cut at every byte.
   Fields sit at fixed offsets from the start of the option and are shown when their bytes are captured, even past the length the option
   announces; `icmpv6.unknown_data.expert` appears when the option is longer than what the dissector reads and all of it is captured.
   Types 1 and 2: `icmpv6.opt.linkaddr` and `.src_linkaddr`/`.target_linkaddr` (colon-separated for one unit, plain hex of `8 * length - 2`
@@ -6065,3 +6081,11 @@ Observation (`tools/oracle/presence.py`: every protocol that `frame.protocols` l
 ### The time in `geninfo` of `-T pdml` (#1428)
 
 The `value` of the `timestamp` in `geninfo` is a signed 32-bit number of seconds with tshark 4.0.17, 4.2.2, 4.4.19 and 4.6.10: from 2038-01-19 03:14:08 UTC on it is negative (`-2147483648.000005000`, at 2^32 - 1 s `-1.000005000`), and the fraction stays positive. `oxishark` writes the same; `show` is the true date in both.
+
+## Ports of 4.0 and of early 4.6 (#1475)
+
+`tools/oracle/scan_protocols.py` (three payloads on every port) and DNS-shaped datagrams of seven lengths on every UDP port, each as destination and as source port:
+
+- tshark 4.0.17 has no dissector on TCP 9, 631, 3200, 5201, 7000, 7680, 9389, 16321, 30013, 30015, 34980, 40000 and 48898, and on UDP 9, 902, 4937, 5201, 17224, 17225, 21105, 21106, 34962 and 34980; 4.2.2 has. A DNS message on such a UDP port is `dns` on 4.0.17. Only 4.0.17 has `bgp` on TCP 179, `zebra` on 2600 and `woww` on 8085.
+- tshark 4.6.4 has none on TCP 34980 and 48898 and on UDP 34962 and 34980; 4.2.2, 4.4.19 and 4.6.10 have. TCP 7000 is `uci` on 4.6.4 and `gryphon` on the other three.
+- UDP 500 is `isakmp` only for a datagram of 28 bytes and more, the length of its header, on 4.0.17, 4.2.2, 4.4.19, 4.6.4 and 4.6.10. A shorter DNS message there is `dns`.

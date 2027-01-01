@@ -6,7 +6,7 @@
 //! (see `docs/oxiwatch.md`); the TCP details are in [`crate::tcp`].
 use crate::analyzer::ByConn;
 use crate::frag::Defrag;
-use crate::packet::{Packet, TCP_ACK, TCP_SYN, Transport};
+use crate::packet::{Packet, TCP_ACK, TCP_FIN, TCP_RST, TCP_SYN, Transport};
 use crate::tcp::{History, Scaled, Segment, Signals, State, Tcp};
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, VecDeque};
@@ -273,6 +273,21 @@ pub struct Seen {
     pub from_orig: bool,
     /// Packets of the connection so far, this one included.
     pub pkts: u64,
+    /// See [`Opening`].
+    pub(crate) opening: Opening,
+}
+
+/// How far a connection is for the analyzers. Most connections of a scan or a flood are one SYN, so
+/// an analyzer that waits for payload keeps nothing before the packet after it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Opening {
+    /// This is the connection's first packet: the originator's SYN and nothing else. The roles stay as
+    /// they are, because only a connection that begins otherwise is turned around.
+    Syn,
+    /// The first packet with anything more; after the originator's SYN, its sequence number.
+    Now(Option<u32>),
+    /// A later packet, or one that is [`Seen::ignored`].
+    Over,
 }
 
 /// The history string and what Zeek keeps with it.
@@ -346,6 +361,8 @@ struct Live {
     udp_chk: [Scaled; 2],
     /// A packet that is not ignored was seen.
     started: bool,
+    /// The sequence number of the first packet, while that is all and it was only a SYN ([`Opening`]).
+    syn: Option<u32>,
     /// The DNS analyzer has parsed its first message.
     dns_seen: bool,
     /// The DNS analyzer gave up on the connection.
@@ -356,6 +373,36 @@ struct Live {
     active: bool,
     /// How long the connection may be quiet (Zeek's inactivity timeout).
     timeout: u64,
+}
+
+impl Live {
+    /// Notes that packet `p`, sent by the originator or not, has come, and gives what it is for the
+    /// analyzers.
+    fn opening(&mut self, p: &Packet, from_orig: bool, ignored: bool) -> Opening {
+        if ignored {
+            return Opening::Over;
+        }
+        if std::mem::replace(&mut self.started, true) {
+            return match self.syn.take() {
+                Some(seq) => Opening::Now(Some(seq)),
+                None => Opening::Over,
+            };
+        }
+        match p.transport {
+            Transport::Tcp {
+                flags,
+                seq,
+                len: 0,
+                captured: true,
+                bad_header: false,
+                ..
+            } if from_orig && flags & (TCP_SYN | TCP_ACK | TCP_FIN | TCP_RST) == TCP_SYN => {
+                self.syn = Some(seq);
+                Opening::Syn
+            }
+            _ => Opening::Now(None),
+        }
+    }
 }
 
 /// Timers started by a packet, for the table's queue.
@@ -679,6 +726,7 @@ impl Table {
                 proto,
                 from_orig: true,
                 pkts: 0,
+                opening: Opening::Over,
             };
         };
         conn.last_frame = FrameNumber::new(p.frame);
@@ -696,7 +744,7 @@ impl Table {
         }
         let ignored = self.checksums && p.bad_checksum;
         let new = !ignored && !live.started;
-        live.started |= !ignored;
+        let opening = live.opening(p, side == 0, ignored);
         Seen {
             uid: conn.uid,
             index,
@@ -707,6 +755,7 @@ impl Table {
             proto: conn.proto,
             from_orig: side == 0,
             pkts: conn.pkts[0] + conn.pkts[1],
+            opening,
         }
     }
 
@@ -880,6 +929,7 @@ fn begin(
     }
     let live = Live {
         started: false,
+        syn: None,
         tcp: (proto == Proto::Tcp).then(Box::default),
         book,
         udp_len: [None; 2],
@@ -1271,7 +1321,7 @@ fn rstos0(history: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -1321,7 +1371,13 @@ mod tests {
     }
 
     /// A TCP segment as frame number `n`, a second after the one before it.
-    fn segment(n: u64, from: ([u8; 4], u16), to: ([u8; 4], u16), flags: u16, seq: u32) -> Packet {
+    pub(crate) fn segment(
+        n: u64,
+        from: ([u8; 4], u16),
+        to: ([u8; 4], u16),
+        flags: u16,
+        seq: u32,
+    ) -> Packet {
         Packet {
             src: IpAddr::from(from.0),
             dst: IpAddr::from(to.0),
@@ -1486,6 +1542,62 @@ mod tests {
         t.add(&p);
         t.add(&p);
         assert_eq!(t.len(), 1);
+    }
+
+    #[test]
+    fn a_syn_alone_waits_for_the_next_packet() {
+        let (a, b) = (([10, 0, 0, 1], 4000), ([10, 0, 0, 2], 80));
+        let of = |packets: &[Packet]| -> Vec<Opening> {
+            let mut t = Table::checking_checksums();
+            packets.iter().map(|p| t.add(p).opening).collect()
+        };
+        let syn = segment(1, a, b, TCP_SYN, 7);
+        let answer = segment(3, b, a, TCP_SYN | TCP_ACK, 500);
+        let ack = segment(4, a, b, TCP_ACK, 8);
+        let mut bad = segment(2, b, a, TCP_ACK, 1);
+        bad.bad_checksum = true;
+        let first = [Opening::Syn, Opening::Now(Some(7)), Opening::Over];
+        assert_eq!(of(&[syn.clone(), answer.clone(), ack.clone()]), first);
+        // What the analyzers do not get takes nothing away.
+        assert_eq!(
+            of(&[bad.clone(), syn.clone(), bad, answer.clone(), ack]),
+            [
+                Opening::Over,
+                Opening::Syn,
+                Opening::Over,
+                Opening::Now(Some(7)),
+                Opening::Over
+            ]
+        );
+        // A connection that begins otherwise may be turned around, or has something to read.
+        let changed = |change: fn(&mut Transport)| {
+            let mut p = syn.clone();
+            change(&mut p.transport);
+            p
+        };
+        for p in [
+            answer,
+            segment(1, a, b, TCP_ACK, 8),
+            segment(1, a, b, TCP_SYN | TCP_FIN, 8),
+            segment(1, a, b, TCP_SYN | TCP_RST, 8),
+            changed(|t| {
+                if let Transport::Tcp { len, .. } = t {
+                    *len = 5;
+                }
+            }),
+            changed(|t| {
+                if let Transport::Tcp { captured, .. } = t {
+                    *captured = false;
+                }
+            }),
+            changed(|t| {
+                if let Transport::Tcp { bad_header, .. } = t {
+                    *bad_header = true;
+                }
+            }),
+        ] {
+            assert_eq!(of(&[p]), [Opening::Now(None)]);
+        }
     }
 
     #[test]

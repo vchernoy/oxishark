@@ -421,6 +421,12 @@ fn dns_udp(payload: &[u8], name: &'static str, mdns: bool, f: &mut Fields) {
     if [1, 2, 4].into_iter().any(|need| !f.check(sizes, need)) {
         return;
     }
+    let note = match name {
+        "mdns" => "mdns.@",
+        "llmnr" => "llmnr.@",
+        _ => "dns.@",
+    };
+    f.note_layer(note, payload.len(), payload);
     let at = f.11.len();
     crate::dns::dissect(payload, mdns, f);
     if let Some(slot) = f.11.get_mut(at) {

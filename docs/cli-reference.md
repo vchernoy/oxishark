@@ -776,19 +776,23 @@ source labels subsequent packets. Use `-N n` to ignore DNS replies.
 
 To label subsequent packets from captured DNS responses, use
 `oxishark -r file.pcap -N nd -T fields -e frame.number -e ip.host -e ipv6.host`.
-Standard UDP responses from port 53 supply A and AAAA owners even when
+A and AAAA records of any DNS message supply their owners, also over TCP
+and mDNS, and PTR records their names (not in the 4.0 profile), even when
 hidden by a display filter. Treat names as untrusted input. A later record
 replaces an earlier one, with no TTL expiry. The table is limited to
 `OXISHARK_MAX_FLOWS` distinct addresses. This mode supports selected
 fields and `-z hosts` without `-H`, `-d` or other statistics. For capture output,
 use selected fields with `-W n` and `-w` as described above. Filters stay numeric.
 
-Use `oxishark -r file.pcap -q -N d -z hosts` to list captured names
-without resolving addresses in field output. Select `-z hosts,ipv4`
+Use `oxishark -r file.pcap -q -z hosts` to list captured names. Without
+`-N` and `-n` this is the same as with `-N d`: addresses in the other
+output stay numeric, and other statistics, `-T fields` and `-H` can go
+with it. An address of a hosts file keeps the name it has there, except in
+the 4.0 profile. Names longer than 63 bytes are cut before 4.6. Select `-z hosts,ipv4`
 (or `hosts,ip`) or `-z hosts,ipv6` for one address family. If you repeat
 the report, the last family selection applies to each copy. OxiShark
 sorts each family by address. TShark can vary the order between runs.
-With `-n` the list is empty unless you supply a hosts file via `-H`
+With `-n`, or with `-N` without `d`, the list is empty unless you supply a hosts file via `-H`
 (ignored in the 4.2 profile).
 
 For offline IP names, use `oxishark -r file.pcap -N n -H hosts.txt -T fields -e ip.host`.
@@ -1000,11 +1004,14 @@ Connection counts use OxiWatch's connection rows (same metrics as web Capture
 Overview): `oxiwatch -r FILE --stdout --log conn` lists the connections behind them.
 They cover the whole capture whatever its size, because a connection is counted when
 it ends and not kept. The memory follows the connections that are open at the same
-time, about 4 KB for each. Above 100,000 of them, as in a flood of SYN packets, the
-counts become unavailable, not zero; other streaming facts and Problems continue
-through the whole capture. (Release 0.3.0 stops counting at 100,000 records, 64 MiB of
-captured bytes or 20,000 connections.) TCP failed attempts (S0, REJ, RSTOS0) do not prove
-network loss. Separate OxiWatch rules/notices are not evaluated (null, not zero).
+time: for each about 2 KB after one SYN, 4 to 8 KB with a handshake and commands, and
+more while segments wait behind a gap, because their bytes are kept several times: with
+40 segments 20 KB when they have 1 byte each, and 210 KB when they have 1,400. Above
+100,000 connections, as in a flood of SYN packets, the counts become unavailable, not
+zero; other streaming facts and Problems continue through the whole capture. (Release
+0.3.0 stops counting at 100,000 records, 64 MiB of captured bytes or 20,000
+connections.) TCP failed attempts (S0, REJ, RSTOS0) do not prove network loss. Separate
+OxiWatch rules/notices are not evaluated (null, not zero).
 Problems uses the same named filters and matching-frame catalog as the Web
 Problems view, with five representative frame numbers per group independent of
 the total; copy its selector into `oxishark -r FILE -Y 'SELECTOR' -T fields -e frame.number`.

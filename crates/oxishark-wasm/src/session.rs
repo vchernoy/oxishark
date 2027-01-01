@@ -1440,6 +1440,21 @@ mod tests {
         }
     }
 
+    /// A message over TCP is put together when the capture is read, before there is a filter.
+    #[test]
+    fn bytes_of_dns_over_tcp() {
+        let data = std::fs::read("../../corpus/synthetic/dns_match.pcap").unwrap();
+        let mut session = Session::from_bytes(&data).unwrap();
+        let count = session.store.len();
+        for indexed in [true, false] {
+            session.set_summary(indexed);
+            session.apply_filter("dns[-4:] == 00:01:00:01");
+            let hits = session.scan_range(0, count);
+            assert_eq!(hits.len(), 49);
+            assert!(hits.contains(&95), "the one over TCP");
+        }
+    }
+
     #[test]
     fn dhcp_header_in_indexed_and_full_scans() {
         let mut data = capture();

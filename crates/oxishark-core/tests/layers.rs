@@ -74,6 +74,7 @@ fn layers(frames: &[Vec<u8>], linktype: u32, compat: Compat) -> Vec<String> {
     let plan = FieldPlan::new(LAYERS.iter().map(|(_, note)| *note));
     let mut flows = Flows::new(Prefs::default(), Limits::default());
     flows.set_ip_defrag(true);
+    flows.set_plan(plan.clone());
     let dissected = frames.iter().zip(1..).map(|(data, number)| {
         let frame = Frame {
             number,
@@ -247,6 +248,158 @@ fn a_fragment_header_counts_when_the_datagram_is_whole() {
         "eth 14/72 ipv6 56/56 udp 8/16",
     ];
     check_all(&[first, last], 1, want);
+}
+
+/// A datagram between two ports, in an Ethernet frame.
+fn datagram(from: u16, to: u16, payload: &[u8]) -> Vec<u8> {
+    let head = [
+        from.to_be_bytes(),
+        to.to_be_bytes(),
+        size(8 + payload.len()),
+    ]
+    .concat();
+    let udp = [head, vec![0, 0], payload.to_vec()].concat();
+    eth(0x800, &ipv4(0x45, 17, 20 + udp.len(), &udp))
+}
+
+/// A DNS question for the address of `abc`.
+const QUESTION: [u8; 21] = [
+    0x12, 0x34, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 3, b'a', b'b', b'c', 0, 0, 1, 0, 1,
+];
+
+#[test]
+fn a_protocol_over_udp_is_the_whole_payload() {
+    for (port, name) in [(53, "dns"), (5353, "mdns"), (5355, "llmnr")] {
+        let want = format!("eth 14/65 ip 20/49 udp 8/29 {name} 21/21");
+        check(&datagram(5000, port, &QUESTION), [want.as_str(); 3]);
+    }
+    // What comes behind the message in the datagram belongs to it, and a cut one is as long as
+    // what is there. Two bytes are not yet DNS.
+    let more = [&QUESTION[..], b"more"].concat();
+    let found = ["eth 14/69 ip 20/53 udp 8/33 dns 25/25"; 3];
+    check(&datagram(5000, 53, &more), found);
+    let found = ["eth 14/58 ip 20/44 udp 8/24 dns 16/16"; 3];
+    check(&datagram(5000, 53, &QUESTION)[..58], found);
+    let found = ["eth 14/46 ip 20/30 udp 8/10"; 3];
+    check(&datagram(5000, 53, &QUESTION[..2]), found);
+    let found = ["eth 14/92 ip 20/76 udp 8/56 ntp 48/48"; 3];
+    check(&datagram(123, 123, &[0x23; 48]), found);
+    let found = ["eth 14/45 ip 20/29 udp 8/9 ntp 1/1"; 3];
+    check(&datagram(123, 123, &[0x23]), found);
+    let mut request = [0; 244];
+    request[..4].copy_from_slice(&[1, 1, 6, 0]);
+    request[236..].copy_from_slice(&[0x63, 0x82, 0x53, 0x63, 53, 1, 1, 255]);
+    let found = ["eth 14/288 ip 20/272 udp 8/252 dhcp 244/244"; 3];
+    check(&datagram(68, 67, &request), found);
+}
+
+#[test]
+fn dns_over_tcp_has_its_length_in_front() {
+    let segment = |seq: u8, payload: &[u8]| {
+        let mut s = tcp(0x50, payload);
+        (s[1], s[3], s[7]) = (200, 53, seq);
+        eth(0x800, &ipv4(0x45, 6, 20 + s.len(), &s))
+    };
+    let message = [&[0, 21], &QUESTION[..]].concat();
+    let tcp_length = |captured: usize| [20, captured, 20].map(|n| format!("tcp {n}/{captured}"));
+    let want = |before: &str, captured: usize, dns: &str| {
+        tcp_length(captured).map(|tcp| format!("{before} {tcp}{dns}"))
+    };
+    let two = [&message[..], &message].concat();
+    let found = want("eth 14/102 ip 20/86", 66, " dns 23/23 dns 23/23");
+    check(&segment(1, &two), found.each_ref().map(String::as_str));
+    // The frame that completes a message has all of it.
+    let parts = [segment(1, &message[..9]), segment(10, &message[9..])];
+    let found = want("eth 14/70 ip 20/54", 34, " dns 23/23");
+    check_all(&parts, 1, found.each_ref().map(String::as_str));
+    let found = want("eth 14/65 ip 20/49", 29, "");
+    check_all(&parts[..1], 1, found.each_ref().map(String::as_str));
+}
+
+#[test]
+fn a_relayed_dhcpv6_message_counts_by_itself() {
+    let option = |code: u8, data: &[u8]| [&[0, code], &size(data.len())[..], data].concat();
+    let relay = |options: &[u8]| [&[12; 34], options].concat();
+    let solicit = [1, 0xaa, 0xbb, 0xcc, 0, 6, 0, 2, 0, 23];
+    let dhcpv6 = |payload: &[u8], captured: usize| {
+        let sent = datagram(547, 547, payload);
+        let frame = Frame {
+            number: 1,
+            ts_sec: 1,
+            ts_nsec: 0,
+            orig_len: u32::try_from(sent.len()).expect("small"),
+            linktype: 1,
+            data: &sent[..42 + captured],
+        };
+        let mut f = Fields::default();
+        FieldPlan::new(["dhcpv6.@"].into_iter()).extract(&frame, Compat::V46, &mut f, false);
+        let found = f.get_all("dhcpv6.@").filter_map(read);
+        let found = found.map(|(length, bytes)| format!("{length}/{}", bytes.len()));
+        found.collect::<Vec<_>>().join(" ")
+    };
+    assert_eq!(dhcpv6(&solicit, 10), "10/10");
+    let once = relay(&option(9, &solicit));
+    assert_eq!(dhcpv6(&once, 48), "48/48 10/10");
+    let twice = relay(&[option(18, b"eth0"), option(9, &once), option(9, &solicit)].concat());
+    let found = "108/108 48/48 10/10 10/10";
+    assert_eq!(dhcpv6(&twice, 108), found);
+    // A cut one is as long as it says, and what it relays is there only as a whole.
+    assert_eq!(dhcpv6(&once, 47), "48/47");
+    assert_eq!(dhcpv6(&once, 1), "48/1");
+    // Relays without end (tshark goes on, for some 250 of them).
+    let deep = (0..100).fold(solicit.to_vec(), |message, _| relay(&option(9, &message)));
+    assert_eq!(dhcpv6(&deep, deep.len()).split(' ').count(), 33);
+}
+
+/// In the browser a filter comes when the conversations were read already. It gets the same bytes as
+/// one that was there before.
+#[test]
+fn bytes_for_a_filter_that_comes_later() {
+    let asks = FieldPlan::new(LAYERS.iter().map(|(_, note)| *note));
+    let corpus = concat!(env!("CARGO_MANIFEST_DIR"), "/../../corpus/synthetic");
+    let (mut noted, mut joined) = (0, 0);
+    for entry in std::fs::read_dir(corpus).expect("the corpus") {
+        let path = entry.expect("an entry").path();
+        let data = std::fs::read(&path).expect("a file");
+        let Ok(capture) = oxishark_core::read_capture(&data) else {
+            continue;
+        };
+        let [mut before, mut after] = [asks.clone(), FieldPlan::certificates_later()].map(|plan| {
+            let mut flows = Flows::new(Prefs::default(), Limits::default());
+            flows.set_ip_defrag(true);
+            flows.set_plan(plan);
+            flows
+        });
+        for frame in &capture.frames {
+            let extract = |plan: &FieldPlan| {
+                let mut f = Fields::default();
+                plan.extract(frame, Compat::V46, &mut f, false);
+                f
+            };
+            let all = extract(&FieldPlan::default());
+            let known = before.annotate(frame, &all);
+            let later = after.annotate(frame, &all);
+            let [want, got] = [&known, &later].map(|note| {
+                let mut f = extract(&asks);
+                let alone = f.0.len();
+                if let Some(note) = note {
+                    note.apply(&mut f);
+                }
+                joined += usize::from(f.0.len() > alone);
+                f.0
+            });
+            assert_eq!(got, want, "{} {}", path.display(), frame.number);
+            noted += got.len();
+            // Who asks for the fields does not get them.
+            let mut f = all;
+            if let Some(note) = &later {
+                note.apply(&mut f);
+            }
+            let bytes = f.0.iter().find(|(name, _)| name.ends_with(".@"));
+            assert_eq!(bytes, None, "{} {}", path.display(), frame.number);
+        }
+    }
+    assert!(noted > 5_000 && joined > 20, "{noted} {joined}");
 }
 
 #[test]

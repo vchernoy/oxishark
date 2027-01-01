@@ -73,7 +73,7 @@ u_dns_q_161_162 V46 raw,ip,udp,dns fields=2671543351acce56 taps=1ed9aedd8d46c9c6
 u_dns_q_1234_3478 V40 raw,ip,udp,dns fields=a900077012d42465 taps=95c6023e0a47b3f5 policies=475cb44dc72f953b cuts=6c6f2ff85e055a72 lengths=802d11c51fbd14d7
 u_dns_q_1234_3478 V42 raw,ip,udp,dns fields=a900077012d42465 taps=95c6023e0a47b3f5 policies=475cb44dc72f953b cuts=6c6f2ff85e055a72 lengths=802d11c51fbd14d7
 u_dns_q_1234_3478 V46 raw,ip,udp,dns fields=a900077012d42465 taps=95c6023e0a47b3f5 policies=475cb44dc72f953b cuts=6c6f2ff85e055a72 lengths=802d11c51fbd14d7
-u_dns_q_1234_9 V40 raw,ip,udp,discard fields=eac222c807a8502e taps=764eb24bf6894506 policies=33991e169c50c9f9 cuts=934df0281c93b54a lengths=ebc05a10fecf56bd
+u_dns_q_1234_9 V40 raw,ip,udp,dns fields=a5df8a1cd4b9459a taps=1cd14443c23f1662 policies=ca947856e2cdb527 cuts=2e7c6901ceafc81a lengths=123cccc8206d7fe5
 u_dns_q_1234_9 V42 raw,ip,udp,discard fields=eac222c807a8502e taps=764eb24bf6894506 policies=33991e169c50c9f9 cuts=934df0281c93b54a lengths=ebc05a10fecf56bd
 u_dns_q_1234_9 V46 raw,ip,udp,discard fields=eac222c807a8502e taps=764eb24bf6894506 policies=33991e169c50c9f9 cuts=934df0281c93b54a lengths=ebc05a10fecf56bd
 u_dns_q_1234_161 V40 raw,ip,udp,dns fields=54366c8f9ee79a03 taps=dc5b83a00fe3f7c1 policies=f705248abb09a0f5 cuts=570483a1d34f358c lengths=3c211239cd543b7d
@@ -220,7 +220,7 @@ u_dhcp_161_162 V46 raw,ip,udp,data fields=104717ec22dc2357 taps=699caba2a50f98a5
 u_dhcp_1234_3478 V40 raw,ip,udp,data fields=b67a93564342cec6 taps=c68d4cbd72359600 policies=c581bca39418dfef cuts=8da5b65329a4ed55 lengths=f2643b3f033b08cb
 u_dhcp_1234_3478 V42 raw,ip,udp,data fields=b67a93564342cec6 taps=c68d4cbd72359600 policies=c581bca39418dfef cuts=8da5b65329a4ed55 lengths=f2643b3f033b08cb
 u_dhcp_1234_3478 V46 raw,ip,udp,data fields=b67a93564342cec6 taps=c68d4cbd72359600 policies=c581bca39418dfef cuts=8da5b65329a4ed55 lengths=f2643b3f033b08cb
-u_dhcp_1234_9 V40 raw,ip,udp,discard fields=cc6f132797d36e45 taps=2e59ca24ab841e73 policies=31a7e434d33ad0cb cuts=92c3941d77e57e69 lengths=761577a4730a5433
+u_dhcp_1234_9 V40 raw,ip,udp,data fields=48105f9f0d94e069 taps=e095223e58bb61b7 policies=d0ccf1afb53e7a3f cuts=7525de2d3db4a84f lengths=315b2ac64b657d43
 u_dhcp_1234_9 V42 raw,ip,udp,discard fields=cc6f132797d36e45 taps=2e59ca24ab841e73 policies=31a7e434d33ad0cb cuts=92c3941d77e57e69 lengths=761577a4730a5433
 u_dhcp_1234_9 V46 raw,ip,udp,discard fields=cc6f132797d36e45 taps=2e59ca24ab841e73 policies=31a7e434d33ad0cb cuts=92c3941d77e57e69 lengths=761577a4730a5433
 u_dhcp_1234_161 V40 raw,ip,udp,data fields=180c3ea1297a679e taps=4c119f1749e4496e policies=aeefd270b0156d23 cuts=6d5b1f4e21e3e751 lengths=fb609521e4a60f37
@@ -385,7 +385,7 @@ u_ntp_client_161_162 V46 raw,ip,udp,data fields=ebe247226f3fcba3 taps=0ca864dba0
 u_ntp_client_1234_3478 V40 raw,ip,udp,data fields=667fc630697d7ca4 taps=92f0b11698ffe058 policies=bbbd200e4b1052d9 cuts=113ad941a344a885 lengths=b86f23ba87825941
 u_ntp_client_1234_3478 V42 raw,ip,udp,data fields=667fc630697d7ca4 taps=92f0b11698ffe058 policies=bbbd200e4b1052d9 cuts=113ad941a344a885 lengths=b86f23ba87825941
 u_ntp_client_1234_3478 V46 raw,ip,udp,data fields=667fc630697d7ca4 taps=92f0b11698ffe058 policies=bbbd200e4b1052d9 cuts=5399bcd2e78a3fb5 lengths=b86f23ba87825941
-u_ntp_client_1234_9 V40 raw,ip,udp,discard fields=4b8719067b4d0f9d taps=31112a38af47d381 policies=b711194330fa870d cuts=297494bbe95d1189 lengths=6b713b4d37eba4d3
+u_ntp_client_1234_9 V40 raw,ip,udp,data fields=a8ce5dd1431a9df9 taps=a0b50d00451520cd policies=0023ef403f0fd439 cuts=398d2f86ffc7cf7f lengths=d7b43d7e08e2b23d
 u_ntp_client_1234_9 V42 raw,ip,udp,discard fields=4b8719067b4d0f9d taps=31112a38af47d381 policies=b711194330fa870d cuts=297494bbe95d1189 lengths=6b713b4d37eba4d3
 u_ntp_client_1234_9 V46 raw,ip,udp,discard fields=4b8719067b4d0f9d taps=31112a38af47d381 policies=b711194330fa870d cuts=297494bbe95d1189 lengths=6b713b4d37eba4d3
 u_ntp_client_1234_161 V40 raw,ip,udp,data fields=1a4282bcc535d6ac taps=06ce9a26a6e611fe policies=cd173422e5eaa70d cuts=37c6c8d6816a6675 lengths=8737b6629a91de6b
@@ -574,7 +574,7 @@ u_msearch_161_162 V46 raw,ip,udp,data fields=dae1e20d99b0d86d taps=4a9b40ea46987
 u_msearch_1234_3478 V40 raw,ip,udp,data fields=6e304b917f405fe0 taps=0b67aa658f3a4836 policies=a0a363c2e32dfa67 cuts=c4f8f23c176e7394 lengths=049a98fcce272c47
 u_msearch_1234_3478 V42 raw,ip,udp,data fields=6e304b917f405fe0 taps=0b67aa658f3a4836 policies=a0a363c2e32dfa67 cuts=c4f8f23c176e7394 lengths=049a98fcce272c47
 u_msearch_1234_3478 V46 raw,ip,udp,data fields=6e304b917f405fe0 taps=0b67aa658f3a4836 policies=a0a363c2e32dfa67 cuts=c4f8f23c176e7394 lengths=049a98fcce272c47
-u_msearch_1234_9 V40 raw,ip,udp,discard fields=6d286f04233bdb77 taps=2f1d872a2be00ca1 policies=f15306be9bec694b cuts=bc509a40a48cb49c lengths=b6a721836b92e6af
+u_msearch_1234_9 V40 raw,ip,udp,data fields=b3b37edc0f9c1bc3 taps=b641a7554bb9a5cd policies=7ab52175f3000787 cuts=f0a0b3e9aba7b3e0 lengths=dc2db6565d4e6609
 u_msearch_1234_9 V42 raw,ip,udp,discard fields=6d286f04233bdb77 taps=2f1d872a2be00ca1 policies=f15306be9bec694b cuts=bc509a40a48cb49c lengths=b6a721836b92e6af
 u_msearch_1234_9 V46 raw,ip,udp,discard fields=6d286f04233bdb77 taps=2f1d872a2be00ca1 policies=f15306be9bec694b cuts=bc509a40a48cb49c lengths=b6a721836b92e6af
 u_msearch_1234_161 V40 raw,ip,udp,data fields=2df92d68355bb448 taps=9caa6645155e791c policies=b3f8573090de191c cuts=219578fc7e83362a lengths=1605852687add6d1
@@ -739,7 +739,7 @@ u_vxlan_161_162 V46 raw,ip,udp,data fields=1c5b7b76792bfcb4 taps=a8dc762a81925fd
 u_vxlan_1234_3478 V40 raw,ip,udp,data fields=e2b2e099d4d7452f taps=63064441ba678075 policies=18fc5fdd5476707f cuts=7fa8049842de0091 lengths=748e2414705a59c3
 u_vxlan_1234_3478 V42 raw,ip,udp,data fields=e2b2e099d4d7452f taps=63064441ba678075 policies=18fc5fdd5476707f cuts=7fa8049842de0091 lengths=748e2414705a59c3
 u_vxlan_1234_3478 V46 raw,ip,udp,data fields=e2b2e099d4d7452f taps=63064441ba678075 policies=18fc5fdd5476707f cuts=7fa8049842de0091 lengths=748e2414705a59c3
-u_vxlan_1234_9 V40 raw,ip,udp,discard fields=793e1b7970497f3c taps=53ca1ce15aad25fa policies=0e77867f7ae81c7b cuts=4c641313cf32a487 lengths=63ea253e9f57cb3f
+u_vxlan_1234_9 V40 raw,ip,udp,data fields=61aa84228f0a2a28 taps=9fbc74d88c4d71f6 policies=4722414eaf17f491 cuts=5ebd8e6ccae57dc9 lengths=405567b3ff2e3db3
 u_vxlan_1234_9 V42 raw,ip,udp,discard fields=793e1b7970497f3c taps=53ca1ce15aad25fa policies=0e77867f7ae81c7b cuts=4c641313cf32a487 lengths=63ea253e9f57cb3f
 u_vxlan_1234_9 V46 raw,ip,udp,discard fields=793e1b7970497f3c taps=53ca1ce15aad25fa policies=0e77867f7ae81c7b cuts=4c641313cf32a487 lengths=63ea253e9f57cb3f
 u_vxlan_1234_161 V40 raw,ip,udp,data fields=d8aa71db6159a665 taps=56acf4cc7db81aed policies=bf1aeec1457146af cuts=6bbf21fc18f03283 lengths=b215789597d916ef
@@ -862,7 +862,7 @@ u_ovpn_ctl_reset_161_162 V46 raw,ip,udp,data fields=79dddf19d18decff taps=4da3b9
 u_ovpn_ctl_reset_1234_3478 V40 raw,ip,udp,data fields=a15bae6de9dbda7c taps=4943e258de2c20a2 policies=d32e8f1960837907 cuts=7eb1495cfeb5bf86 lengths=fd940536ed6876df
 u_ovpn_ctl_reset_1234_3478 V42 raw,ip,udp,data fields=a15bae6de9dbda7c taps=4943e258de2c20a2 policies=d32e8f1960837907 cuts=7eb1495cfeb5bf86 lengths=fd940536ed6876df
 u_ovpn_ctl_reset_1234_3478 V46 raw,ip,udp,data fields=a15bae6de9dbda7c taps=4943e258de2c20a2 policies=d32e8f1960837907 cuts=117e67303123a49a lengths=fd940536ed6876df
-u_ovpn_ctl_reset_1234_9 V40 raw,ip,udp,discard fields=b3a78b3a1cd3d3dd taps=d6374f2a0ec2d0c7 policies=01f5d9533199dabf cuts=b9a1f1c5fa9cebe6 lengths=24d767dca6aad379
+u_ovpn_ctl_reset_1234_9 V40 raw,ip,udp,data fields=29ce3845c23cde69 taps=689488822abe5dd3 policies=324aa3893ef8f363 cuts=414d244409c746c6 lengths=d0d6795dcc74aea3
 u_ovpn_ctl_reset_1234_9 V42 raw,ip,udp,discard fields=b3a78b3a1cd3d3dd taps=d6374f2a0ec2d0c7 policies=01f5d9533199dabf cuts=b9a1f1c5fa9cebe6 lengths=24d767dca6aad379
 u_ovpn_ctl_reset_1234_9 V46 raw,ip,udp,discard fields=b3a78b3a1cd3d3dd taps=d6374f2a0ec2d0c7 policies=01f5d9533199dabf cuts=b9a1f1c5fa9cebe6 lengths=24d767dca6aad379
 u_ovpn_ctl_reset_1234_161 V40 raw,ip,udp,data fields=b6897e98f00af714 taps=9d446c25b8df1580 policies=c1bc9b1f82fde431 cuts=c6ee678ef7d731e8 lengths=6a0d025bda3a7651
@@ -1507,7 +1507,7 @@ u_wol_60000_1234 V46 raw,ip,udp,data fields=1e0f1e7859dca9ed taps=6125bb8e2bfdf8
 u_wol_1234_60001 V40 raw,ip,udp,data fields=c70c401cb557b576 taps=40bee193171e0070 policies=cbcb27633e9fbd6f cuts=82070b27d23a0c76 lengths=32e9e87795ddf419
 u_wol_1234_60001 V42 raw,ip,udp,data fields=c70c401cb557b576 taps=40bee193171e0070 policies=cbcb27633e9fbd6f cuts=82070b27d23a0c76 lengths=32e9e87795ddf419
 u_wol_1234_60001 V46 raw,ip,udp,data fields=c70c401cb557b576 taps=40bee193171e0070 policies=cbcb27633e9fbd6f cuts=82070b27d23a0c76 lengths=32e9e87795ddf419
-u_wol_1234_9 V40 raw,ip,udp,discard fields=a9343f00bd5ef43c taps=4a883ab76e8d7f46 policies=a8f9a488758ba6c7 cuts=cda653301b9ca1e8 lengths=c5fc1bf69734f8cb
+u_wol_1234_9 V40 raw,ip,udp,data fields=fb7068eead6fa4a8 taps=4190db0aa6bf9e72 policies=091f4d083bc66fe5 cuts=89b96f346dc4da0e lengths=56472538f5125789
 u_wol_1234_9 V42 raw,ip,udp,discard fields=a9343f00bd5ef43c taps=4a883ab76e8d7f46 policies=a8f9a488758ba6c7 cuts=cda653301b9ca1e8 lengths=c5fc1bf69734f8cb
 u_wol_1234_9 V46 raw,ip,udp,discard fields=a9343f00bd5ef43c taps=4a883ab76e8d7f46 policies=a8f9a488758ba6c7 cuts=cda653301b9ca1e8 lengths=c5fc1bf69734f8cb
 u_rtp_1234_12345 V40 raw,ip,udp,data fields=e7fdd667b2308940 taps=e7da9080c971dc2a policies=7a671313c02ae939 cuts=c4b5538e1641c2d3 lengths=2469b34eed22e96d
@@ -1693,7 +1693,7 @@ u_random_161_162 V46 raw,ip,udp,data fields=d7498797e406a347 taps=7467945195a88a
 u_random_1234_3478 V40 raw,ip,udp,data fields=cdb96919bcc965e4 taps=2bfb5225c74a4db8 policies=b04471c75183dd2d cuts=7105a0052c20a59f lengths=d57e4b256d067305
 u_random_1234_3478 V42 raw,ip,udp,data fields=cdb96919bcc965e4 taps=2bfb5225c74a4db8 policies=b04471c75183dd2d cuts=7105a0052c20a59f lengths=d57e4b256d067305
 u_random_1234_3478 V46 raw,ip,udp,data fields=cdb96919bcc965e4 taps=2bfb5225c74a4db8 policies=b04471c75183dd2d cuts=7105a0052c20a59f lengths=d57e4b256d067305
-u_random_1234_9 V40 raw,ip,udp,discard fields=89b6b94f45c96b6f taps=9fd88c1b91610673 policies=605080c762550ae1 cuts=24426c8dfd3cb08b lengths=7784572e70d668ff
+u_random_1234_9 V40 raw,ip,udp,data fields=489e571b6f0ea17b taps=da634b337e10f08f policies=89b1339ac48eefad cuts=08156ce1f1f406e1 lengths=2e4ec7933d017429
 u_random_1234_9 V42 raw,ip,udp,discard fields=89b6b94f45c96b6f taps=9fd88c1b91610673 policies=605080c762550ae1 cuts=24426c8dfd3cb08b lengths=7784572e70d668ff
 u_random_1234_9 V46 raw,ip,udp,discard fields=89b6b94f45c96b6f taps=9fd88c1b91610673 policies=605080c762550ae1 cuts=24426c8dfd3cb08b lengths=7784572e70d668ff
 u_random_1234_161 V40 raw,ip,udp,data fields=5edf0ef83f5b07fe taps=de67800ea1774570 policies=3b8a91d6f0faba56 cuts=af57135b84c06c3f lengths=10071afc367ba4a3
@@ -3034,14 +3034,14 @@ sweep V42 payload=4 source_is_port=false 30da0335e147db41 taps=c2f5def2f05ad08d 
 sweep V42 payload=4 source_is_port=true ac773953d247f1f6 taps=19b54966294d4934 bound=80d0dbe2be611d00
 sweep V42 payload=5 source_is_port=false 21f315f31a910163 taps=0793fad35e9fe00f bound=236154b2a49c6efc
 sweep V42 payload=5 source_is_port=true 05499230fb71930e taps=dfce43e94fabf610 bound=1095c0a62435fcc3
-sweep V42 payload=6 source_is_port=false 4db9a2e54bef6e73 taps=41240d763210d597 bound=3cb738a46b3c830f
-sweep V42 payload=6 source_is_port=true 3fcda8c83c6e1832 taps=a3c407de5b39a040 bound=20496c6509fee5da
-sweep V42 payload=7 source_is_port=false 6d8256d439e8f6d9 taps=c804b17e26f9ea0d bound=d2c5eab8de71b6fa
-sweep V42 payload=7 source_is_port=true fa0de5ab0ad13de0 taps=6620af75a8f503e2 bound=628bd47a9bb38e93
-sweep V42 payload=8 source_is_port=false 9de47170b7b3c0af taps=1a204f1863711a8f bound=e23ce35cc92f4d48
-sweep V42 payload=8 source_is_port=true e46c00c9e4c7c128 taps=0611f4c32e57f766 bound=433f35bd6658581d
-sweep V42 payload=9 source_is_port=false bd836f2970f29967 taps=d931c99d652530cb bound=833ba530f2059d97
-sweep V42 payload=9 source_is_port=true 75bdd7e73d6126a8 taps=d073ac46396688fe bound=1b0ce22ecb6cbaa2
+sweep V42 payload=6 source_is_port=false 3850f6754e73230a taps=41e5520250fc94c2 bound=d36dd49fc8877daa
+sweep V42 payload=6 source_is_port=true bd7423e0292d7c15 taps=6afaa0534d78212f bound=d0600d2b52907bb1
+sweep V42 payload=7 source_is_port=false 0d55fb86001b4872 taps=fbf62b2a864c3aa2 bound=33e9ae8455281e75
+sweep V42 payload=7 source_is_port=true 7684809e9867055d taps=4a6453efd4a79b8b bound=6ab1677382159622
+sweep V42 payload=8 source_is_port=false a03f5af932911530 taps=ef5ae088a6832044 bound=a47be98864d3de21
+sweep V42 payload=8 source_is_port=true bc2126836ba893dd taps=f56d82becd440207 bound=bf6a3628be08e656
+sweep V42 payload=9 source_is_port=false 0ee22a91d0427830 taps=786cbee7805e44b8 bound=d30b3a6f47d2984e
+sweep V42 payload=9 source_is_port=true a0c5dd493ef354b9 taps=b07bc3a6b49c0723 bound=d5c80b685209112d
 sweep V42 payload=10 source_is_port=false 950b5e5c03e3321c taps=264f8308eca87428 bound=7220a84c02a2ed5d
 sweep V42 payload=10 source_is_port=true 6ce27d6ad72c3205 taps=1eef6eab4bcf4f7f bound=14a474b24123e0e4
 sweep V46 payload=0 source_is_port=false 36becfdb122e6480 taps=ec361d6841a049cc bound=36becfdb122e6480
@@ -3056,14 +3056,14 @@ sweep V46 payload=4 source_is_port=false 3ba352cc32d17bbd taps=bad99850dde0d395 
 sweep V46 payload=4 source_is_port=true a5c4fd7c9b3b4a1a taps=bba9088f84d395ec bound=f2f1046a40dd29a0
 sweep V46 payload=5 source_is_port=false c0ae52c4ecb78846 taps=8fd75e99b27a0a56 bound=3a309589aabf78bf
 sweep V46 payload=5 source_is_port=true b39b1c351d326283 taps=891e40a29c3c5a35 bound=b87b82c16395ecf8
-sweep V46 payload=6 source_is_port=false d30615fac8fde6d0 taps=437f89845566dad8 bound=e2afda0f526a9762
-sweep V46 payload=6 source_is_port=true d98f78c9d4062f15 taps=28d787ecab16b52b bound=c45fc6031f57ba17
-sweep V46 payload=7 source_is_port=false 965e770b5e7faf60 taps=8dccb34b3ecf28a8 bound=62cb32d4f252f557
-sweep V46 payload=7 source_is_port=true 8e22743cb1713891 taps=fac42c06d2e6187b bound=0f1283e981320e02
-sweep V46 payload=8 source_is_port=false 0e65637046c460f4 taps=6b23f075420819a0 bound=544536fdb3a9851b
-sweep V46 payload=8 source_is_port=true 7ab0d22507f95fbf taps=5e11ebead267c7ed bound=6f2d8413e338c516
-sweep V46 payload=9 source_is_port=false b6c936ceebf25701 taps=ff9c1199468224f1 bound=dff230d6ea5c490b
-sweep V46 payload=9 source_is_port=true dfea2b6cb696bf56 taps=0dfa155c694dc650 bound=41b8206409926702
+sweep V46 payload=6 source_is_port=false 66e86b36e36fdb45 taps=47bf6b6b2d680961 bound=e928c2ec1a820ea7
+sweep V46 payload=6 source_is_port=true c8cd3893e136bf0e taps=c92be6610d42c1b0 bound=b1465d59dd3ed520
+sweep V46 payload=7 source_is_port=false 75fd4fa1af59efe3 taps=19457d80794ab55f bound=206f2a31fcf3d5e4
+sweep V46 payload=7 source_is_port=true ddd8fe4757ca7d10 taps=353ecd76e0ea5cbe bound=95bd9f769badf36b
+sweep V46 payload=8 source_is_port=false 11253ce296c6eb97 taps=ec1bfc3c782c403f bound=5744f2c78215c802
+sweep V46 payload=8 source_is_port=true 0d3f80ca69e0e27e taps=9ae7d4e4810a24c8 bound=45eefda2876f655d
+sweep V46 payload=9 source_is_port=false c48653525c9cf80a taps=4db92805d6e226de bound=9ae94182e047698a
+sweep V46 payload=9 source_is_port=true 80c8d3ca34a7226b taps=eab611cb28538fa1 bound=4b8b9fb0d2a3e3a1
 sweep V46 payload=10 source_is_port=false 93fbe3a28e03a641 taps=6a314e9362d159d1 bound=88b0a229bc4f3ef6
 sweep V46 payload=10 source_is_port=true 3021dba17a266164 taps=8fa5b152c62e6fce bound=a8fd03d034e18773
 pairs V42 default 3a826fee8d8891d7 taps=323986000c59d94f
@@ -3150,7 +3150,7 @@ whole V40 46 1234>5000 dbdf67df75d80f2f taps=8448ee4498aeeccc
 whole V40 47 1234>5000 bd99bd504b0a0b4a taps=6b3429e9d839f749
 whole V40 48 1234>5000 77a24f8e97bb5dce taps=a9ad9012cb6b0ec5
 whole V40 49 1234>5000 f3f6001f9cb4d2db taps=abadaa0245e356d6
-whole V40 50 1234>9 9717345d756847a3 taps=84e88e3510279d92
+whole V40 50 1234>9 061f10a67b7adf75 taps=68eb56996e51d440
 whole V40 51 1234>5000 123e828e726cbb5b taps=4f0cd793023f2cf2
 whole V40 52 1234>5000 044aef8670ead737 taps=698139310d892d58
 whole V40 53 5353>5353 b81a5f6633367811 taps=be0b33a7ff71f16a

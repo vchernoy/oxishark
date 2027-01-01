@@ -347,7 +347,11 @@ impl FieldPlan {
     }
 
     fn keeps(&self, hash: u32, name: &str) -> bool {
-        self.0.as_ref().is_none_or(|s| s.keeps(hash, name))
+        match &self.0 {
+            // The bytes of a protocol (see `crate::layers`) are no field.
+            None => self.4.layers || name.as_bytes().last() != Some(&b'@'),
+            Some(s) => s.keeps(hash, name),
+        }
     }
 
     #[inline]
@@ -380,7 +384,8 @@ impl FieldPlan {
     /// The plan for a conversation table whose notes are kept ([`crate::Flows::set_plan`]). It keeps
     /// every field, but a note does not hold those of a certificate, which take much more room than
     /// the certificate: [`crate::Note::apply`] reads them when the frame's plan keeps them, with the
-    /// same result.
+    /// same result. The notes also hold the bytes of the DNS messages over TCP (see
+    /// [`crate::layers`]), as a display filter may come later and the segments are not at hand then.
     #[must_use]
     pub fn certificates_later() -> Self {
         Self(None, Unread::Later, false, false, Asked::default())
