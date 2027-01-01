@@ -37,6 +37,8 @@ mod reassembled_extensions_tests;
 #[cfg(test)]
 mod reuse_tests;
 #[cfg(test)]
+mod short_payload_tests;
+#[cfg(test)]
 mod tcp_tests;
 mod udp_ports;
 #[cfg(test)]
@@ -2586,7 +2588,7 @@ fn ipv4_upper<'a>(
     }
     let sizes = (payload.len(), reported.unwrap_or(0));
     match proto {
-        0 | 43 | 44 | 60 if !quoted && reported.is_some_and(|n| n > 0) => {
+        0 | 43 | 44 | 60 if !quoted => {
             if more_fragments && whole {
                 f.5.pending_extension = Some(f.11.len());
             }
@@ -2626,9 +2628,7 @@ fn ipv4_upper<'a>(
             }
             authentication_header(payload, reported, false, f);
         }
-        50 if header && reported.is_some_and(|n| n > 0) => {
-            plain_header(50, payload, sizes, quoted, f)
-        }
+        50 if header && (outer == 51 || sizes.1 > 0) => plain_header(50, payload, sizes, quoted, f),
         6 => {
             tcp(
                 payload,
@@ -2679,13 +2679,11 @@ fn ipv4_extension(proto: u8, d: &[u8], reported: usize, f: &mut Fields) {
         _ => f.reads(sizes, behind),
     };
     if complete {
-        if !f.thrown() {
-            let rest = d.get(size..).unwrap_or_default();
-            match byte(d, 0) {
-                Some(17) => udp(rest, Some(reported - size), (false, false), f),
-                _ if !rest.is_empty() => f.proto("data"),
-                _ => {}
-            }
+        let rest = d.get(size..).unwrap_or_default();
+        match byte(d, 0) {
+            Some(17) => udp(rest, Some(reported - size), (false, false), f),
+            _ if !rest.is_empty() => f.proto("data"),
+            _ => {}
         }
     }
 }
@@ -2895,8 +2893,9 @@ fn check_ipv6_options(d: &[u8], reported: usize, size: usize, f: &mut Fields) ->
     true
 }
 
-/// The IP protocols tshark has a dissector for (besides the ones handled above); any other
-/// payload goes to `data`.
+/// The IP protocols tshark has a dissector for besides the ones handled above; any other payload goes
+/// to `data`. With the name of each, from how many bytes on it is there, and the lengths up to which
+/// tshark reads one after the other whatever the content is. What the header announces is not read.
 const IP_PROTOS: &[(u8, &str, usize, &[usize])] = &[
     (2, "igmp", 1, &[1, 2]),
     (9, "igrp", 1, &[1, 2, 4, 6, 8, 10, 12]),
@@ -3310,6 +3309,13 @@ fn ipv6_upper<'a>(
             igmp_message(payload, reported.unwrap_or(0), quoted, f);
         }
         33 | 89 | 112 | 132 => plain_header(nh, payload, sizes, quoted, f),
+        // (the mobility and the Shim6 header are extension headers, which have no node in IPv6)
+        135 if !quoted => {
+            f.reads(sizes, &[2, 3, 4, 6]);
+        }
+        140 if !quoted => {
+            f.reads(sizes, &[3]);
+        }
         _ if !quoted => ip_other(nh, sizes.0, sizes.1, f),
         _ => {}
     }
@@ -3362,16 +3368,12 @@ fn icmp(d: &[u8], reported: Option<usize>, context: (bool, bool, bool), f: &mut 
     // tshark: ICMP shorter than 6 bytes is Malformed with no fields at all; ICMPv6 starts
     // yielding the type with the first byte (verified by truncating every length).
     if !quoted {
-        let name = if v6 { "icmpv6" } else { "icmp" };
         let need = icmp_reads(d, v6);
         let sizes = (d.len(), reported.unwrap_or(d.len()));
-        // (ICMPv6 is there from the first byte on, ICMP only with its checksum)
         if v6 {
-            f.proto(name);
-            f.reads(sizes, &[1, 2, 4, need.clamp(4, 8), need]);
-        } else if f.reads(sizes, &[1, 2, 6]) {
-            f.proto(name);
-            f.reads(sizes, &[need.min(8), need]);
+            f.header("icmpv6", sizes, (0, &[1, 2, 4, need.clamp(4, 8), need]));
+        } else {
+            f.header("icmp", sizes, (6, &[1, 2, 6, need.min(8), need]));
         }
     }
     if d.len() < if v6 { 1 } else { 6 } {
