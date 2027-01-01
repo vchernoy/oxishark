@@ -979,9 +979,8 @@ fn option_fields(ty: u8, units: u8, o: &[u8], f: &mut Fields) {
         3 => 32,
         5 | 7 | 8 => 8,
         6 => 7,
-        13 => 16,
+        13 | 38 => 16,
         24 => 8 + if units <= 3 { (length - 8).min(16) } else { 0 },
-        38 => 16,
         1 | 2 | 25 | 31 | 37 => length,
         _ => 0,
     };
