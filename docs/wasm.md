@@ -519,9 +519,9 @@ the 390 px layout.
 own code (`lengths::Lengths`, `lengths::Types`, `lengths::DnsTree`, `stats::IcmpSrt` and `stats::hosts_report` in
 `oxishark_core`), so the text shown is what `oxishark -r <capture> -q -z <statistic>[,<filter>]` prints; a tree
 also shows as a table and **Download text** saves the text. The display filter applies as the statistic's filter,
-except for `ptype,tree` and `hosts`, which take none (the page says so). `hosts` lists the names that A and AAAA
-answers in the capture gave addresses, the text of `-N d -z hosts`; a click on a host shows its packets and the
-answer that named it. Where the CLI refuses a statistic (`dns,tree` takes only single plain UDP IN A or AAAA
+except for `ptype,tree` and `hosts`, which take none (the page says so). `hosts` lists the names that A, AAAA
+and PTR records in the capture gave addresses, the text of `-z hosts`; a click on a host shows its packets and the A and AAAA
+records with it. Where the CLI refuses a statistic (`dns,tree` takes only single plain UDP IN A or AAAA
 queries so far) the page shows the same message. The Wasm specs are the `-z` names (`hosts;<capture name>` for
 `hosts`). `tools/wasm/more-stats.mjs` compares the text with the CLI on the examples and corpus captures with and
 without a filter, in Chromium and WebKit, and checks the 390 px phone layout.
