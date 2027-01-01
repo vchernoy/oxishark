@@ -7,6 +7,13 @@
 //! (`with_lines`), the methods the reassembly calls on the state of a piece of a payload, and the
 //! helpers on their own. The output is compared with `state_pin_golden.txt`, which was recorded
 //! from the code before it moved.
+//!
+//! The golden is for 64-bit targets (`msgs_size` counts `size_of::<Msg>()`), so the test is only
+//! built there. To record it again (only when the output is meant to change, never in a move):
+//! write `got` of `http_state_is_unchanged` to a file for one run, run it twice to see that the
+//! bytes are the same, and take the write out; `touch` this file before the next run, as
+//! `include_str!` may not see a file that was written in the same second.
+#![cfg(target_pointer_width = "64")]
 
 use super::pin_tests::{COMPATS, SEED, fnv, gif, hashed, payloads, png};
 use super::{
@@ -305,6 +312,7 @@ fn prefaces() -> String {
 }
 
 /// The URI of a request and the messages of a frame, on their own.
+#[allow(clippy::too_many_lines)]
 fn targets() -> String {
     let mut out = String::new();
     let uris = [
@@ -360,6 +368,30 @@ fn targets() -> String {
             fnv(&mut hash, &shown(&a.clone().in_place_of(b)));
         }
         let _ = writeln!(out, "in_place {i} {hash:016x}");
+    }
+    // (a URI that was added later: its lines come after the others, which do not depend on it)
+    for uri in ["https:/x", "https:/", "http:/x"] {
+        let plain = new(uri, uri.len() + 9);
+        let _ = writeln!(
+            out,
+            "more new {uri:?} {} cap={}",
+            shown(&plain),
+            plain.owned()
+        );
+        let mut full = plain.clone();
+        full.is_full();
+        let _ = writeln!(out, "more full {uri:?} {}", shown(&full));
+        for host in hosts {
+            let mut at = plain.clone();
+            at.at_host(host);
+            let _ = writeln!(out, "more host {uri:?} {host:?} {}", shown(&at));
+        }
+        let mut hash = SEED;
+        for b in &all {
+            fnv(&mut hash, &shown(&plain.clone().in_place_of(b)));
+            fnv(&mut hash, &shown(&b.clone().in_place_of(&full)));
+        }
+        let _ = writeln!(out, "more in_place {uri:?} {hash:016x}");
     }
     let msgs = [
         Msg::Request {
