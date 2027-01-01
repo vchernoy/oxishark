@@ -205,6 +205,9 @@ pub struct Line {
     pub hardware: bool,
     /// The protocol column.
     pub protocol: Cow<'static, str>,
+    /// The protocol is one that is not read here: tshark may write its name in another way, or name
+    /// one that it carries.
+    pub guessed: bool,
     /// The Info column; control characters are escaped.
     pub info: String,
     /// The whole line is known to be what tshark prints.
@@ -219,15 +222,21 @@ struct Out<'a> {
     /// The protocols of the frame (see [`Fields::chain`]).
     chain: &'a [&'static str],
     protocol: Cow<'static, str>,
+    /// See [`Line::guessed`].
+    guessed: bool,
     info: String,
     exact: bool,
-    /// See [`Context::tree`].
-    tree: bool,
-    /// See [`Context::services`].
-    services: bool,
+    context: Context,
 }
 
 impl<'a> Out<'a> {
+    /// Names a protocol that is not read here.
+    fn guess(&mut self, protocol: String) {
+        self.protocol = Cow::Owned(protocol);
+        self.guessed = true;
+        self.exact = false;
+    }
+
     /// Appends `text`, which may come from the packet.
     fn push(&mut self, text: &str) {
         if text.bytes().all(|b| (0x20..0x7f).contains(&b)) {
@@ -318,13 +327,15 @@ pub fn line(frame: &Frame<'_>, fields: &Fields, context: Context) -> Line {
         fields,
         chain,
         protocol: Cow::Borrowed(""),
+        guessed: false,
         info: String::new(),
         exact: true,
-        tree: context.tree,
-        services: context.services,
+        context,
     };
     describe(frame, &mut out, context);
     out.exact &= !context.claimed;
+    // (one of them has a name of its own then)
+    out.guessed |= context.claimed && matches!(&*out.protocol, "TCP" | "UDP");
     // Where the IP packet ends in an Ethernet frame.
     let end = (frame.linktype == 1).then(|| {
         let tags = chain
@@ -375,6 +386,7 @@ pub fn line(frame: &Frame<'_>, fields: &Fields, context: Context) -> Line {
         destination,
         hardware,
         protocol: out.protocol,
+        guessed: out.guessed,
         info: out.info,
         exact: out.exact,
     }

@@ -5,7 +5,8 @@ A line that is not known to be tshark's has `[oxishark] ` in front of its Info t
 the others: every line without the mark must be equal to tshark's, byte for byte, in every capture
 of the corpora and in the ones built here (types of HTTP bodies, long lines, protocols that oxishark
 does not dissect, data that starts like one). The share of lines without the mark must not fall
-either, but 4.0 has no such limit: most of its TCP lines are marked.
+either, but 4.0 has no such limit: most of its TCP lines are marked. The same holds for the columns
+of the list as fields (`-e _ws.col.Info`, issue #1241).
 
   packet_list.py [name]    only captures whose name contains this
 """
@@ -37,6 +38,9 @@ PREFERENCES = [
     for name in ("desegment_tcp_streams", "analyze_sequence_numbers", "relative_sequence_numbers")
 ]
 ORDINARY_TCP = ("web/examples/tls.pcap", "web/examples/reassembly.pcap", "web/examples/varied.pcap")
+# The names by title, which every release knows.
+COLUMNS = ("No.", "Time", "Source", "Destination", "Protocol", "Length", "Info")
+AS_FIELDS = ["-T", "fields", *[arg for name in COLUMNS for arg in ("-e", f"_ws.col.{name}")]]
 FLOWS = 5
 LEAST = {"ordinary": 90.0, "all": 50.0}
 
@@ -501,6 +505,7 @@ def other_protocols():
     pcap = Pcap()
     for port, *messages in (
         (22, b"<SSH-2.0-OpenSSH_9.6\r\n", b">SSH-2.0-OpenSSH_9.6\r\n", b"<" + noise(64)),
+        (2222, b"<SSH-2.0-OpenSSH_9.6\r\n", b">SSH-2.0-OpenSSH_9.6\r\n", b"<" + noise(64)),
         (25, b"<220 mail ESMTP\r\n", b">EHLO x\r\n", b"<250-mail\r\n250 OK\r\n"),
         (21, b"<220 FTP\r\n", b">USER a\r\n"),
         (110, b"<+OK POP3\r\n", b">USER a\r\n"),
@@ -586,6 +591,8 @@ def captures():
         for pattern in ("corpus/*/*.pcap*", "web/examples/*.pcap", "docs/samples/*.pcap*")
         for path in sorted(glob.glob(f"{ROOT}/{pattern}"))
     ]
+    # Segments of TCP in IP fragments, and what follows them.
+    paths.append(f"{ROOT}/crates/oxiwatch/tests/data/conn_fragments.pcap")
     for path in paths:
         yield os.path.relpath(path, ROOT), Path(path).read_bytes
     yield "http bodies", http_bodies
@@ -614,12 +621,19 @@ def quirk(line, release):
     return release == "4.6.4" and b"HiPerConTracer" in line
 
 
+def certain(row):
+    """The number, the time and the length, which are never in doubt."""
+    cells = row.split(b"\t")
+    return [cells[i] for i in (0, 1, 5)] if row else []
+
+
 def compare(name, make, env):
     data = make()
     # Without any option the output is the list, with names in place of MAC addresses. The names of
     # vendors can differ from tshark's (docs/name-resolution.md), so -n where they occur.
     names = "-r" if name.startswith(ORDINARY) else "-nr"
     runs = [[names, "-"], ["-nr", "-", "-T", "tabs"], ["-nr", "-", "-Y", "frame"]]
+    runs.append(["-nr", "-", *AS_FIELDS])
     if name.startswith("corpus/tcp_cases") or name in ORDINARY_TCP:
         runs += [["-nr", "-", "-o", f"{preference}:FALSE"] for preference in PREFERENCES]
     count = marked = 0
@@ -629,6 +643,9 @@ def compare(name, make, env):
             return name, 0, 0, [(args, len(want), len(got))]
         wrong = [(args, a, b) for a, b in zip(want, got, strict=True) if a != b and MARK not in b]
         wrong = [pair for pair in wrong if not quirk(pair[1], env["OXISHARK_COMPAT"])]
+        if AS_FIELDS[-1] in args:
+            pairs = zip(want, got, strict=True)
+            wrong += [(args, a, b) for a, b in pairs if certain(a) != certain(b)]
         if wrong:
             return name, 0, 0, wrong
         if args is runs[0]:

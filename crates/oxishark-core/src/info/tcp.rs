@@ -83,7 +83,7 @@ const FLAGS: [&str; 9] = ["FIN", "SYN", "RST", "PSH", "ACK", "URG", "ECE", "CWR"
 /// `80 → 5000 [ACK] Seq=1 Ack=1 Win=64 Len=0` and the options.
 fn header(out: &mut Out<'_>) {
     // Up to 4.2 these ports have no names, also with `-N t`.
-    let services = out.services && !out.fields.compat().is_40_or_42();
+    let services = out.context.services && !out.fields.compat().is_40_or_42();
     out.ports(Transport::Tcp, services, ["tcp.srcport", "tcp.dstport"]);
     let Some(flags) = out.number("tcp.flags") else {
         out.exact = false;
@@ -210,8 +210,7 @@ pub(super) fn describe(frame: u64, cut: bool, top: &str, out: &mut Out<'_>) {
         }
         other => {
             header(out);
-            out.protocol = Cow::Owned(other.to_uppercase());
-            out.exact = false;
+            out.guess(other.to_uppercase());
             return;
         }
     }

@@ -6,7 +6,7 @@
 //! conversation looked like that.
 
 use super::ports;
-use crate::{Fields, Frame};
+use crate::{Compat, Fields, Frame};
 use std::collections::HashSet;
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 
@@ -18,6 +18,9 @@ pub struct Claims {
     /// Hashes of an address and a port: what is known of one also counts for its other
     /// conversations, as the answers of a server that takes a new port for each.
     udp: HashSet<u64>,
+    /// Hashes of two addresses between which a TCP segment came in IP fragments. Its data is not
+    /// followed, so later segments seem to have a gap in front of them (#691).
+    pieces: HashSet<u64>,
     /// A packet told which ports a protocol will use (SDP and RTSP for RTP, FTP for its data).
     announced: bool,
 }
@@ -44,7 +47,7 @@ impl Claims {
             .last();
         match last {
             Some(&"udp") => self.udp(frame, fields),
-            Some(&"tcp") => self.tcp(frame, fields),
+            Some(&"tcp") => self.tcp(frame, fields) | self.in_pieces(fields),
             Some(&"http") => {
                 self.announced |= fields.get("(http.type)") == Some("application/sdp");
                 false
@@ -61,6 +64,26 @@ impl Claims {
             }
             _ => false,
         }
+    }
+
+    /// Whether this TCP segment came in IP fragments, or one between the same addresses before it.
+    fn in_pieces(&mut self, fields: &Fields) -> bool {
+        let count = ["ip.fragment.count", "ipv6.fragment.count"];
+        let now = count.iter().any(|name| fields.get(name).is_some());
+        if !now && self.pieces.is_empty() {
+            return false;
+        }
+        // The same for both directions.
+        let ends = [["ip.src", "ipv6.src"], ["ip.dst", "ipv6.dst"]]
+            .map(|names| names.map(|name| fields.get_all(name).last()));
+        let mut hash = DefaultHasher::new();
+        ends.iter().max().hash(&mut hash);
+        ends.iter().min().hash(&mut hash);
+        let ends = hash.finish();
+        if now && self.pieces.len() < MOST {
+            self.pieces.insert(ends);
+        }
+        self.pieces.len() >= MOST || self.pieces.contains(&ends)
     }
 
     fn udp(&mut self, frame: &Frame<'_>, fields: &Fields) -> bool {
@@ -113,7 +136,11 @@ impl Claims {
             owned: ports.into_iter().flatten().any(ports::tcp),
             looks: tcp_data,
         };
-        let ours = unknown.data.is_some_and(|d| text(d) || !tcp_data(d));
+        // (4.6 knows SSH by its first line, on any port)
+        let modern = matches!(fields.compat(), Compat::V46 | Compat::V46Early);
+        let ours = unknown
+            .data
+            .is_some_and(|d| (text(d) && !(modern && d.starts_with(b"SSH-"))) || !tcp_data(d));
         if !unknown.owned && (hint.waits || hint.joined && !self.announced) && ours {
             return false; // a dissector that is known has it
         }

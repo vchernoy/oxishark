@@ -44,6 +44,8 @@ pub(crate) struct RowPlan {
     /// Something besides the list reads the frames (a filter, a table).
     pub tree: bool,
     pub services: Option<reports::Services>,
+    /// The list is printed, or a column of it that tshark may have another value for.
+    pub judged: bool,
 }
 
 impl RowPlan {
@@ -74,6 +76,7 @@ impl RowPlan {
         let split_lines = comments && reports::family(compat) != "4.0";
         let services = o.services.then(|| reports::Services::for_profile(compat));
         let tree = display_filter.is_some()
+            || !o.fields.is_empty()
             || tables.iter().any(|(stat, filters)| {
                 matches!(
                     stat,
@@ -88,6 +91,7 @@ impl RowPlan {
             split_lines,
             tree,
             services,
+            judged: o.text_summary() || o.fields.iter().any(|name| crate::columns::is_judged(name)),
         }
     }
 }

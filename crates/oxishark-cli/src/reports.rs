@@ -35,6 +35,7 @@ fn listed(name: &str) -> bool {
         name,
         crate::args::IF_NAME | crate::args::IF_DESCRIPTION | crate::args::COMMENT
     ) || crate::time_fields::NAMES.contains(&name)
+        || crate::columns::is_column(name)
         || table::is_supported_field(name)
         || oxishark_filter::registry::lookup(name)
             .is_some_and(oxishark_filter::registry::FieldDef::is_header_flag)
