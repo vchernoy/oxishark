@@ -177,6 +177,55 @@ mod tests {
         assert!(known('r') && known('W') && !known('C') && !known('Z'));
     }
 
+    /// The options that a completion script offers: the words that begin with `-` for bash and
+    /// zsh, and the `-s` and `-l` of the `complete` lines for fish.
+    fn offered(shell: &str) -> BTreeSet<String> {
+        let script = match shell {
+            "bash" => include_str!("../completions/oxishark.bash"),
+            "zsh" => include_str!("../completions/oxishark.zsh"),
+            _ => include_str!("../completions/oxishark.fish"),
+        };
+        let mut found = BTreeSet::new();
+        if shell == "fish" {
+            for line in script.lines().filter(|l| l.starts_with("complete ")) {
+                let words: Vec<&str> = line.split_whitespace().collect();
+                for pair in words.windows(2) {
+                    match pair[0] {
+                        "-s" => drop(found.insert(format!("-{}", pair[1]))),
+                        "-l" => drop(found.insert(format!("--{}", pair[1]))),
+                        _ => {}
+                    }
+                }
+            }
+        } else {
+            // The line of the last case: `*) choices='-r -i ...'` or `*) compadd -- -r -i ...`.
+            let list = script
+                .lines()
+                .find(|l| l.trim_start().starts_with("*) "))
+                .unwrap_or_default();
+            for word in list.replace('\'', " ").split_whitespace() {
+                if word.len() >= 2 && word.starts_with('-') && word != "--" {
+                    found.insert(word.to_owned());
+                }
+            }
+        }
+        found
+    }
+
+    #[test]
+    fn the_completion_scripts_offer_every_option_of_the_program() {
+        let accepted = accepted();
+        for shell in ["bash", "zsh", "fish"] {
+            let offered = offered(shell);
+            // `accepted` has no option that is left out on purpose.
+            let missing: Vec<_> = accepted.difference(&offered).collect();
+            assert!(
+                missing.is_empty(),
+                "add to crates/oxishark-cli/completions/oxishark.{shell}: {missing:?}"
+            );
+        }
+    }
+
     #[test]
     fn the_parser_takes_every_long_option_of_the_list() {
         for name in LONG {

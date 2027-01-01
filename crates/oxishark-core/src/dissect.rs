@@ -1984,34 +1984,83 @@ fn vrrp_header(data: &[u8], quoted: bool, f: &mut Fields) {
     f.set("vrrp.addr_count", *count);
 }
 
-// Membership messages (RFC 1112 and RFC 2236). A query needs its
-// response time byte to distinguish v1 from v2 unless its reported
-// length already identifies the longer v3 query header.
-fn igmp_membership(data: &[u8], reported: usize, f: &mut Fields) {
-    let Some(kind) = byte(data, 0) else { return };
-    let version = match kind {
-        0x11 if reported >= 12 => 3,
-        0x11 => match byte(data, 1) {
-            None => return,
-            Some(0) => 1,
-            Some(_) => 2,
-        },
-        0x12 => 1,
-        0x16 | 0x17 => 2,
-        0x22 => 3,
-        _ => return,
+/// What has the protocol number 2: the membership messages of RFC 1112, RFC 2236 and RFC 3376,
+/// those of version 0 (RFC 988), multicast traceroute, and types that nobody knows, which have
+/// nothing but the type. Measured, see docs/tshark-behaviour.md.
+fn igmp_message(data: &[u8], reported: usize, quoted: bool, f: &mut Fields) {
+    let sizes = (data.len(), reported);
+    let Some(kind) = byte(data, 0) else {
+        f.check(sizes, 1);
+        return;
     };
+    // The version, where the group address is, and up to where each field is read: the first that is
+    // not there decides whether the message is short or malformed.
+    let (version, group, ends): (_, _, &[usize]) = match kind {
+        0..=0x0f => (Some(0), Some(8), &[2, 4, 8, 12, 20]),
+        // The type of a query waits for the response time, which tells v1 from v2, unless the
+        // length alone says that it is a v3 query. That has its group only when its fixed part
+        // is there.
+        0x11 if reported >= 12 => (Some(3), (data.len() >= 12).then_some(4), &[2, 4, 8, 12]),
+        0x11 => match byte(data, 1) {
+            None => {
+                f.check(sizes, 2);
+                return;
+            }
+            Some(0) => (Some(1), Some(4), &[2, 4, 8]),
+            Some(_) => (Some(2), Some(4), &[2, 4, 8]),
+        },
+        0x12 => (Some(1), Some(4), &[2, 4, 8]),
+        0x16 | 0x17 => (Some(2), Some(4), &[2, 4, 8]),
+        0x1e | 0x1f => (None, Some(4), &[2, 4, 8, 12, 16, 20, 21, 24]),
+        0x22 => (Some(3), None, &[2, 4, 6, 8]),
+        _ => match other_protocol(kind, f) {
+            Some(name) => {
+                if !quoted {
+                    f.proto(name);
+                }
+                return;
+            }
+            None => (None, None, &[2]),
+        },
+    };
+    if !quoted {
+        f.proto("igmp");
+    }
     f.set_text("igmp.type", || hex_number(kind, 2));
-    f.set("igmp.version", version);
-    // A v3 report carries group records instead of a fixed group address.
-    // A v3 query exposes the group only after its 12-byte fixed part.
-    if kind != 0x22 && (version != 3 || data.len() >= 12) {
-        if let Some(group) = data.get(4..8) {
-            f.set_text("igmp.maddr", || ipv4_addr(group));
-        }
+    if let Some(version) = version {
+        f.set("igmp.version", version);
+    }
+    if let Some(group) = group.and_then(|at| slice(data, at, 4)) {
+        f.set_text("igmp.maddr", || ipv4_addr(group));
+    }
+    if !ends.iter().all(|&end| f.check(sizes, end)) {
+        return;
     }
     if kind == 0x22 {
-        igmp_group_records(data, f);
+        igmp_group_records(data, reported, f);
+    } else if version == Some(3) {
+        f.check(sizes, listed(12, be16(data, 10).unwrap_or(0), sizes));
+    }
+}
+
+/// How many bytes are needed for the `count` addresses of a list that starts at `at`. They are read
+/// one by one, so it is the end of the first one that is not there, or that of the list.
+fn listed(at: usize, count: u16, (cap, rep): (usize, usize)) -> usize {
+    let there = cap.min(rep).saturating_sub(at) / 4;
+    at + 4 * usize::from(count).min(there + 1)
+}
+
+/// The protocol of a message whose type belongs to one that shares the number with IGMP: DVMRP,
+/// PIM 1, IGAP, and MSNIP and RGMP by their destination. They are not read here.
+fn other_protocol(kind: u8, f: &Fields) -> Option<&'static str> {
+    let to = |last| f.3.map(|(_, to)| to) == Addr::new(&[224, 0, 0, last]);
+    match kind {
+        0x13 => Some("dvmrp"),
+        0x14 => Some("pim"),
+        0x40..=0x42 => Some("igap"),
+        0x23..=0x25 if to(22) => Some("msnip"),
+        0xfc..=0xff if to(25) => Some("rgmp"),
+        _ => None,
     }
 }
 
@@ -2019,18 +2068,26 @@ fn igmp_membership(data: &[u8], reported: usize, f: &mut Fields) {
 // one record per group (type, auxiliary data length in words, source count,
 // group address, sources, auxiliary data). Each group address repeats
 // `igmp.maddr`, and a record only counts once its address is captured.
-fn igmp_group_records(data: &[u8], f: &mut Fields) {
-    let Some(count) = be16(data, 6) else { return };
+fn igmp_group_records(data: &[u8], reported: usize, f: &mut Fields) {
+    let sizes = (data.len(), reported);
     let mut pos = 8;
-    for _ in 0..count {
-        let Some(group) = slice(data, pos + 4, 4) else {
+    for _ in 0..be16(data, 6).unwrap_or(0) {
+        if let Some(group) = slice(data, pos + 4, 4) {
+            f.set_text("igmp.maddr", || ipv4_addr(group));
+        }
+        if ![1, 4, 8].iter().all(|end| f.check(sizes, pos + end)) {
             return;
-        };
-        f.set_text("igmp.maddr", || ipv4_addr(group));
+        }
         let (Some(aux), Some(sources)) = (byte(data, pos + 1), be16(data, pos + 2)) else {
             return;
         };
+        if !f.check(sizes, listed(pos + 8, sources, sizes)) {
+            return;
+        }
         pos += 8 + 4 * usize::from(sources) + 4 * usize::from(aux);
+        if !f.check(sizes, pos) {
+            return;
+        }
     }
 }
 
@@ -2538,10 +2595,7 @@ fn ipv4_upper<'a>(
             icmp(payload, reported, context, f, proto == 58);
         }
         2 if reported.is_some_and(|n| n > 0) => {
-            if !quoted {
-                f.proto("igmp");
-            }
-            igmp_membership(payload, reported.unwrap_or(0), f);
+            igmp_message(payload, reported.unwrap_or(0), quoted, f);
         }
         4 | 41 => return Some((payload, reported.filter(|&n| n > 0)?, proto == 41)),
         47 => {
@@ -3195,6 +3249,10 @@ fn ipv6_upper<'a>(
         1 => {
             let context = (quoted, fragmented, fragmented);
             icmp(payload, reported, context, f, false);
+        }
+        // (tshark reads IGMP behind either version of IP)
+        2 if reported.is_some_and(|n| n > 0) => {
+            igmp_message(payload, reported.unwrap_or(0), quoted, f);
         }
         33 => dccp_header(payload, quoted, f),
         89 => ospf_header(payload, quoted, f),

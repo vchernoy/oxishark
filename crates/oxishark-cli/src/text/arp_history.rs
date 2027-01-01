@@ -38,7 +38,12 @@ impl ArpHistory {
             0
         };
         let packet = fr.data.get(tag..).unwrap_or_default();
-        if fr.linktype != 1 || packet.get(12..20) != Some(&[8, 6, 0, 1, 8, 0, 6, 4]) {
+        // (the same operations count in a frame of type RARP)
+        let kind = packet.get(12..14);
+        if fr.linktype != 1
+            || !matches!(kind, Some([8, 6] | [0x80, 0x35]))
+            || packet.get(14..20) != Some(&[0, 1, 8, 0, 6, 4])
+        {
             return Ok(None);
         }
         let (Some([0, op @ (1 | 2)]), Some((source, sender)), Some((target, recipient))) = (

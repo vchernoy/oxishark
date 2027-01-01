@@ -591,6 +591,8 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
                 self.put_u8("tls.handshake.max_fragment_length", at)?;
                 Ok(at + 1)
             }
+            // 4.0 does not know token binding, session tickets and the encrypted hello.
+            24 | 35 | 65037 if self.compat == Compat::V40 => self.unknown(at, end),
             3 if self.compat.is_46() => self.trusted_ca_keys(at, end),
             5 if client => self.status_request(at, end, false),
             5 if msg == In::Certificate => self.status_answer(at, end),
