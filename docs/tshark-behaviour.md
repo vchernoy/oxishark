@@ -3123,6 +3123,8 @@ summary and bytes. See `tools/oracle/text_summary.py` on 4.0.17,
 
 `oxishark` has it as a column only. It is no name of a display filter here (tshark compares it with dates).
 
+A `TZ` that names no zone (`Foo/Bar`, `garbage`, `posix/Europe/Paris`, `:`) is no error: tshark shows UTC, and 4.2.2 takes the letters at the start of `TZ` as the name (`Foo`); a number after them is the offset in hours to the west (`foo5bar` is `foo`, five hours behind). `oxishark` does the same (#1442). Not the same: `TZ=` (empty) is `Universal` with 4.2.2 and `UTC` here, and a name of more than seven letters is `UTC` here; a rule for summer time after the offset is ignored in that case.
+
 ## UDP summary timestamps (#59)
 
 With `-nr docs/samples/dns_basic.pcap -Ttabs -Y dns`, the second
