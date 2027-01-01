@@ -26,8 +26,7 @@ pub(crate) struct RowEnv<'a> {
 /// Adds the output-only fields to `dissected` and writes the row of the frame into `row`, which
 /// the caller has to write. `Ok(Some(exact))` for a line of the packet list or its columns (`exact`:
 /// tshark words it the same), `Ok(None)` for anything else; `Err` is the exit status of a failure that
-/// ends the run. `notes`: what the frames before this one add to its line (`conflict`, `request`,
-/// `claimed`, `forgotten`); the rest of the context is set here.
+/// ends the run. `notes`: what the frames before this one add to its line.
 ///
 /// Every shown packet passes here from the one caller: a call of its own costs each of them 125
 /// instructions (#1456).
@@ -79,17 +78,12 @@ pub(crate) fn render(
     let mut line = None;
     if lines {
         let stamp = clock.summary_time(o, compat);
-        let context = oxishark_core::info::Context {
-            services: o.services,
-            tree: plan.tree,
-            ..notes
-        };
-        let listed = text::Row::new(fr, dissected, (context, o.mac_names));
+        let listed = text::Row::new(fr, dissected, (notes, o.mac_names));
         line = Some(listed.line.exact || !plan.judged);
         if summary {
             text::packet(row, &listed, stamp, format.unwrap_or_default());
         } else {
-            let values = columns::values(listed, stamp);
+            let values = columns::values(listed, stamp, text::MARK);
             columns::add(dissected, values, compat);
         }
     }

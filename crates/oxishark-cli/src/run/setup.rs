@@ -48,6 +48,8 @@ pub(crate) struct RowPlan {
     pub judged: bool,
     /// The zone of the machine, for PDML.
     pub zone: Option<tz::TimeZone>,
+    /// The columns of the list that the filters read.
+    pub columns: crate::columns::Read,
 }
 
 impl RowPlan {
@@ -85,9 +87,15 @@ impl RowPlan {
                     crate::Stat::Phs(_) | crate::Stat::Io(..) | crate::Stat::HostList
                 ) || filters.iter().any(Option::is_some)
             });
+        let filters = tables
+            .iter()
+            .flat_map(|(_, filters)| filters.iter().flatten());
+        let filters: Vec<_> = display_filter.into_iter().chain(filters).collect();
+        let columns = crate::columns::Read::by(&filters);
         let local = o.format.as_deref() == Some("pdml");
         Ok(Self {
             zone: local.then(crate::hex::local_zone).transpose()?,
+            columns,
             protocols,
             packet_columns,
             comments,

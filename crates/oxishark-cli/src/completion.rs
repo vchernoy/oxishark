@@ -62,13 +62,7 @@ pub(crate) fn handle(args: &[String]) -> Option<ExitCode> {
             if cmd == "--list-fields" {
                 oxishark_filter::registry::completions(|name, _, _| emit(name));
                 if cli {
-                    // (`frame.time` is a column, not a name for filters)
-                    for name in oxishark_filter::registry::CAPTURE_TIMES
-                        .iter()
-                        .chain(crate::args::PACKET_COLUMNS)
-                    {
-                        emit(name);
-                    }
+                    for_filters().for_each(emit);
                 }
             } else {
                 for def in oxishark_filter::registry::fields()
@@ -106,6 +100,16 @@ pub(crate) fn handle(args: &[String]) -> Option<ExitCode> {
         _ => return None,
     }
     Some(ExitCode::SUCCESS)
+}
+
+/// The names that only the filters of the command line know.
+fn for_filters() -> impl Iterator<Item = &'static str> {
+    use oxishark_filter::registry::{CAPTURE_TIMES, COLUMNS};
+    let columns = COLUMNS.into_iter();
+    CAPTURE_TIMES
+        .into_iter()
+        .chain(crate::args::PACKET_COLUMNS.iter().copied())
+        .chain(columns.filter(|_| crate::compat() != oxishark_core::Compat::V40))
 }
 
 fn complete_reports(out: &mut impl Write) {

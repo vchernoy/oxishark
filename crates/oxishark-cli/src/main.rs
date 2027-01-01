@@ -1044,6 +1044,7 @@ fn stream_run(
     };
     let summary = o.text_summary();
     let lines = o.needs_lines();
+    let shows_lines = o.shows_lines();
     let mut echoes = lines.then(oxishark_core::stats::EchoHistory::default);
     let mut claims = lines.then(oxishark_core::info::Claims::default);
     let mut arp = lines.then(text::ArpHistory::default);
@@ -1084,6 +1085,7 @@ fn stream_run(
     // Lines of the packet list that tshark may word differently.
     let mut forgotten = false;
     let (mut listed, mut marked) = (0u64, 0u64);
+    let mut unsure = 0u64;
     // Frames of a live capture that passed the display filter: what tshark reports as captured.
     let mut accepted = 0u64;
     let live = o.live.is_some();
@@ -1222,6 +1224,20 @@ fn stream_run(
                 if dissection.metadata.packet {
                     info.add_packet_fields(&mut dissected);
                 }
+                let notes = oxishark_core::info::Context {
+                    conflict,
+                    request,
+                    claimed,
+                    forgotten,
+                    services: o.services,
+                    tree: plan.tree,
+                };
+                if plan.columns.any {
+                    let stamp = clock.column_time(o, compat);
+                    let columns = (notes, o.mac_names);
+                    let frame = (&fr, &mut dissected);
+                    unsure += u64::from(!plan.columns.supply(frame, stamp, columns, compat));
+                }
                 if let Err(message) = feed(
                     &mut tables,
                     &mut stat_clock,
@@ -1241,9 +1257,16 @@ fn stream_run(
                     dissection.lazy.is_some() || filter::passes(&fr, display_filter, &dissected, o)
                 };
                 if format.is_none() && capture.is_none() {
-                    accepted += u64::from(live && pass());
+                    if (live || plan.columns.any) && pass() {
+                        accepted += 1;
+                        clock.shown();
+                    }
                 } else if pass() {
                     accepted += 1;
+                    if plan.columns.any {
+                        clock.shown();
+                        crate::columns::withdraw(&mut dissected);
+                    }
                     if let Some(clock) = &mut times {
                         if !plan.filter_times {
                             clock.add_fields(&mut dissected);
@@ -1262,13 +1285,6 @@ fn stream_run(
                             continue;
                         }
                     }
-                    let notes = oxishark_core::info::Context {
-                        conflict,
-                        request,
-                        claimed,
-                        forgotten,
-                        ..Default::default()
-                    };
                     let env = run::row::RowEnv {
                         o,
                         resolved: resolved.as_ref(),
@@ -1276,7 +1292,7 @@ fn stream_run(
                         plan: &plan,
                         selectors: &selectors,
                         format,
-                        lines,
+                        lines: shows_lines,
                         summary,
                         packet_metadata: dissection.metadata.packet,
                     };
@@ -1337,6 +1353,7 @@ fn stream_run(
         export,
         counts: (seen >= limit, accepted),
         listed: (listed, marked),
+        unsure: (unsure, seen),
         empty: seen == 0,
     })
 }

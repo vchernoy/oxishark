@@ -3,20 +3,22 @@
 //! Every release knows a column by its title (`_ws.col.Info`). From 4.2 on it also has a name of its
 //! own (`_ws.col.info`), which the output then shows for both.
 use crate::args::{CliError, Options};
-use crate::text::{MARK, Row};
-use oxishark_core::{Compat, Fields};
+use crate::text::Row;
+use oxishark_core::info::Context;
+use oxishark_core::{Compat, Fields, Frame};
+use oxishark_filter::{Filter, registry};
 
 /// The name by title and the one of its own, in the order of the list.
 const COLUMNS: [[&str; 2]; 7] = [
-    ["_ws.col.No.", "_ws.col.number"],
-    ["_ws.col.Time", "_ws.col.cls_time"],
-    ["_ws.col.Source", "_ws.col.def_src"],
-    ["_ws.col.Destination", "_ws.col.def_dst"],
-    ["_ws.col.Protocol", "_ws.col.protocol"],
-    ["_ws.col.Length", "_ws.col.packet_length"],
+    ["_ws.col.No.", registry::COLUMNS[0]],
+    ["_ws.col.Time", registry::COLUMNS[1]],
+    ["_ws.col.Source", registry::COLUMNS[2]],
+    ["_ws.col.Destination", registry::COLUMNS[3]],
+    ["_ws.col.Protocol", registry::COLUMNS[4]],
+    ["_ws.col.Length", registry::COLUMNS[5]],
     ["_ws.col.Info", INFO],
 ];
-const INFO: &str = "_ws.col.info";
+const INFO: &str = registry::COLUMNS[6];
 
 fn titled(compat: Compat) -> bool {
     crate::reports::family(compat) == "4.0"
@@ -83,12 +85,61 @@ pub(crate) fn check(o: &Options, named: bool) -> Result<(), CliError> {
     )))
 }
 
-/// The columns of a frame. A line that tshark may word differently says so in the Info text, as in
-/// the list, and a protocol that is not read here in its name.
-pub(crate) fn values(row: Row<'_>, time: &str) -> [String; 7] {
+/// Whether this filter names a column, or has such a name in a text, which is rare enough.
+pub(crate) fn in_filter(text: &str) -> bool {
+    text.contains("_ws.col.")
+}
+
+/// What the filters of a run read of the list.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Read {
+    pub(crate) any: bool,
+    info: bool,
+    /// Another column that tshark may have another value for.
+    judged: bool,
+}
+
+impl Read {
+    pub(crate) fn by(filters: &[&Filter]) -> Self {
+        let reads = |name: &str| filters.iter().any(|f| f.references_field(name));
+        let [number, time, source, destination, protocol, length, info] = registry::COLUMNS;
+        let judged = reads(source) || reads(destination) || reads(protocol);
+        let info = reads(info);
+        Self {
+            any: info || judged || reads(number) || reads(time) || reads(length),
+            info,
+            judged,
+        }
+    }
+
+    /// Adds the columns of a frame to its fields, for the filters. Returns false if tshark may have
+    /// another value in a column that they read.
+    pub(crate) fn supply(
+        self,
+        (frame, fields): (&Frame<'_>, &mut Fields),
+        time: &str,
+        (context, mac_names): (Context, bool),
+        compat: Compat,
+    ) -> bool {
+        let row = Row::new(frame, fields, (context, mac_names));
+        let sure = (row.line.exact || !self.info) && !(row.line.guessed && self.judged);
+        let values = values(row, time, "");
+        add(fields, values, compat);
+        sure
+    }
+}
+
+/// Takes the columns out again: the output has one only where it is asked for it.
+pub(crate) fn withdraw(fields: &mut Fields) {
+    fields.0.retain(|(name, _)| !in_filter(name));
+}
+
+/// The columns of a frame. A line that tshark may word differently has the mark in the Info text, as
+/// in the list, and a protocol that is not read here in its name.
+pub(crate) fn values(row: Row<'_>, time: &str, mark: &str) -> [String; 7] {
     let line = row.line;
     let marked = |text: String, sure: bool| {
-        if sure { text } else { format!("{MARK}{text}") }
+        if sure { text } else { format!("{mark}{text}") }
     };
     let info = marked(line.info, line.exact);
     [
