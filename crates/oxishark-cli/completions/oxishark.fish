@@ -44,6 +44,9 @@ complete -c oxishark -s T -x -a 'fields json jsonraw ek pdml psml'
 complete -c oxishark -s E -x -a 'header=y header=n quote=d quote=s quote=n occurrence=f occurrence=l occurrence=a bom=y bom=n separator= aggregator='
 complete -c oxishark -s z -x -a 'conv,eth conv,ip conv,ipv6 conv,tcp conv,udp endpoints,eth endpoints,ip endpoints,ipv6 endpoints,tcp endpoints,udp io,stat,0 io,stat,1 plen,tree ptype,tree ipv6_ptype,tree icmp,srt icmpv6,srt ip_hosts,tree ipv6_hosts,tree ip_srcdst,tree ipv6_srcdst,tree ip_ttl,tree ipv6_hop,tree dests,tree ipv6_dests,tree dns,tree hosts hosts,ipv4 hosts,ipv6 io,phs follow,tcp,raw,0 follow,tcp,ascii,0 follow,tcp,hex,0 follow,tcp,yaml,0 follow,udp,raw,0 follow,udp,ascii,0 follow,udp,hex,0 follow,udp,yaml,0'
 complete -c oxishark -l completions -x -a 'bash zsh fish'
+complete -c oxishark -x -s j -s J -s O -s X
+complete -c oxishark -f -s V -l no-duplicate-keys -l no-optimize -l list-fields -l list-output-fields
+complete -c oxishark -x -l elastic-mapping-filter
 complete -c oxishark -f -s c -s M -s 2 -s R -s n -s q -s Q -s l -s h -s v -l help -l version -l reference -l flush-lines -l flush-interval -l stats-interval -l stats-file -l index-offset
 complete -c oxishark -s u -x -a 's hms'
 complete -c oxishark -s t -x -a 'e r d dd a ad adoy u ud udoy'
