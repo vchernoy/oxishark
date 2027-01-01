@@ -359,3 +359,25 @@ fn values_follow_the_release_inside_a_family() {
         assert_eq!(values.lines().any(|l| l == row), listed, "{version}");
     }
 }
+
+/// #1452: the certificate fields (`x509*`, `pkix*`, `pkcs*`) are listed on 4.0 as on 4.2.
+#[test]
+fn certificate_fields_are_listed_on_every_release() {
+    let count = |version: &str| {
+        report(version, &["-G", "fields"])
+            .lines()
+            .filter(|line| {
+                let mut cells = line.split('\t');
+                cells.next() == Some("F")
+                    && cells.nth(1).is_some_and(|abbrev| {
+                        ["x509", "pkix", "pkcs"]
+                            .iter()
+                            .any(|p| abbrev.starts_with(p))
+                    })
+            })
+            .count()
+    };
+    assert!(count("4.0") > 100);
+    assert_eq!(count("4.0"), count("4.2"));
+    assert!(report("4.0", &["-G", "values"]).contains("x509sat.DirectoryString"));
+}
