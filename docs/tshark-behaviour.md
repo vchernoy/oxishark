@@ -2300,8 +2300,8 @@ dissected frame; `-Y` runs an optimized evaluator that must give the same answer
     `contains`, `matches` and `in` do not take a calculation or braces on the left. A set takes calculations as elements from 4.2 on.
   - A calculation of literals only (`2 * 32`) can stand on the right in every release, on the left from 4.4 on. The same goes for one
     that starts with a literal (`1 + ip.ttl == 65`). `100 == ip.ttl + 1` works from 4.2 on.
-  - `frame.time_epoch` is a date and the other times are durations. From 4.2 on they cannot be compared with each other, and on 4.2
-    neither added nor subtracted.
+  - `frame.time`, `frame.time_utc` and `frame.time_epoch` are dates and the other times are durations. From 4.2 on they cannot be compared with each
+    other, and on 4.2 neither added nor subtracted ("Dates in a display filter").
   - Three things are not copied. On 4.0 a chain with a calculation in the middle (`ip.ttl < tcp.dstport + 1 < 100`) gives wrong answers. Up to
     4.4 so does a comparison of times more than 68 years apart (`frame.time_epoch + frame.time_epoch > 0` is false). And some calculations
     crash tshark: `ip.ttl / 0` on 4.2.2, and results that do not fit (`ipv6.plen - -1`) on 4.6.4.
@@ -2437,7 +2437,7 @@ dissected frame; `-Y` runs an optimized evaluator that must give the same answer
 - **tshark 4.4 and later:** `http.request.uri` is also set on the response frame, the URI of the request it answers, so `-Y http.request.uri` matches responses too ("The URI on a response", #64).
 - **Not supported (exit code 2, "not supported yet"):** the bytes of protocols above UDP and TCP other than DNS, DHCP and NTP (`http contains "x"`, `http[0:4]`,
   `count(tls)`) and of other ones, `max()` and `min()` of protocols, one occurrence of a layer (`ip.src#1`), raw bytes of a field (`@ip.src`), the functions `float()`,
-  `double()`, `ip_rfc1918()` and the others that start with `ip_`, `*` and `/` on times (4.4 and later), and date strings (#1397). `matches` uses
+  `double()`, `ip_rfc1918()` and the others that start with `ip_`, and `*` and `/` on times (4.4 and later) (#1397). `matches` uses
   our own matcher (a PCRE subset: classes, groups, `|`, `* + ? {n,m}`, lazy quantifiers, `\d \w \s \b`, `(?i)`; no back-references or
   look-ahead); group repetitions give up after about a thousand nested steps instead of overflowing the stack.
 - Text values of HTTP and DHCP fields keep their control characters, so `http.host == "a\tb"` finds a tab as in tshark (#1262); each output
@@ -3143,7 +3143,12 @@ Observed on 4.0.17, 4.2.2, 4.4.19 and 4.6.10 with `-r web/examples/small.pcap -T
   the same up to 4.4, and has empty columns on 4.6.10. An IPv4 packet with a source route has the last four bytes of that option as destination.
 - **Reports.** `-G fields` lists the protocol `Wireshark Columns` (`_ws.col`) and the seven fields, all `FT_STRING`, from 4.2 on. With `-z io,phs` and a column, 4.2.2 and 4.4.19
   have rows of `_ws.col` in the hierarchy.
-- `-Y '_ws.col.protocol == "TCP"'` selects packets from 4.2 on. oxishark does not have this filter.
+- **Filters. [4.2 and later]** `-Y '_ws.col.protocol == "TCP"'` selects packets, and so do `-R` (with `-2`) and the filters of `-z`. All seven are text:
+  `_ws.col.packet_length == 54` is an error from 4.4 on, and on 4.2.2 the number is taken as the text `54`. The names by title are not known to filters,
+  and 4.0 knows neither. `_ws.col.cls_time` is the time in the format of `-t`; with `-t dd` it counts from the last packet that passed the filter,
+  also when no time is printed. The fields are then also in the output of `-T json`, `ek` and `pdml` without `-e` (`"_ws.col": {...}`), and as rows of
+  `-z io,phs` on 4.2.2 and 4.4.19; oxishark adds neither. `-Y _ws.col` alone takes every packet; oxishark does not know this name.
+  `tools/oracle/packet_list.py` compares six filters for each of its captures.
 
 ### PSML
 
@@ -3235,9 +3240,34 @@ summary and bytes. See `tools/oracle/text_summary.py` on 4.0.17,
 - Up to 4.4 it is `Nov  4, 2023 17:13:20.000000000 EST`: the day in two columns, and the short name of the zone.
 - 4.6 writes `2023-11-04T17:13:20.000000000-0500` in `-T fields`, `json`, `ek` and `pdml`.
 
-`oxishark` has it as a column only. It is no name of a display filter here (tshark compares it with dates).
+`-e frame.time_utc` (4.2 and newer) is the same time in UTC: `Nov  4, 2023 21:13:20.000000000 UTC`, on 4.6 `2023-11-04T21:13:20.000000000Z`.
 
 A `TZ` that names no zone (`Foo/Bar`, `garbage`, `posix/Europe/Paris`, `:`) is no error: tshark shows UTC, and 4.2.2 takes the letters at the start of `TZ` as the name (`Foo`); a number after them is the offset in hours to the west (`foo5bar` is `foo`, five hours behind). `oxishark` does the same (#1442). Not the same: `TZ=` (empty) is `Universal` with 4.2.2 and `UTC` here, and a name of more than seven letters is `UTC` here; a rule for summer time after the offset is ignored in that case.
+
+### Dates in a display filter (#1241)
+
+`frame.time`, `frame.time_utc` (from 4.2 on) and `frame.time_epoch` are the same moment in a filter, and a date in quotes is compared
+with them: `frame.time >= "2023-11-14 22:13:20"`. Measured on 4.0.17, 4.2.2, 4.4.19, 4.6.4 and 4.6.10 with the clocks of five zones
+(`tools/oracle/dates.py`).
+
+- **Forms:** `2023-11-14`, `2023-11-14 22:13`, `2023-11-14 22:13:20.5`, the same with `T` between date and time, and
+  `Nov 14, 2023 22:13:20.5`. From 4.2 on also `Nov 14, 2023`, `November 14, 2023 22:13` and seconds since 1970 (`1700000000.5`).
+  A day past the end of its month counts on into the next (`2023-02-30` is March 2), and a minute can have seconds 60 and 61.
+- **Zone:** without one the date is in the zone of the machine (`TZ`), also for `frame.time_utc`. At the end can stand `Z`, `UTC`, `+01:00`,
+  `-0500` or `+01`. From 4.2 on a blank can be in front of an offset, and `GMT`, `UT`, `EST`, `EDT`, `CST`, `CDT`, `MST`, `MDT`, `PST`, `PDT` and the
+  letters of military time are read too (`A` is one hour ahead of UTC, `N` one behind, `J` the local time); no other name is (`CET`). Behind a
+  date with `T` only `Z` or an offset can follow, without a blank.
+- **When the clock changes** a local time can be there twice or not at all. In New York the first of the two counts, in Berlin and on
+  Lord Howe Island the second. A missing half past two is half past three there. In a list of dates (`in {..}`) the choice of tshark depends
+  on the dates before; `oxishark` always makes the same one.
+- **Without quotes** dates work too: `frame.time > 2023-11-14`, and from 4.2 on `2023-11-14T22:13:20Z`. An offset after a plus is a calculation:
+  `2023-11-14T22:13:20+0100` is 100 seconds later.
+- **Types:** dates and durations (`frame.time_relative`, `tcp.time_delta`) cannot be compared, and a duration takes no text in quotes. On 4.0
+  `frame.time_epoch` is a duration, and `frame.time` cannot be calculated with. `contains`, `matches`, slices and `string()` do not take a time.
+- **Not the same here**, on purpose: texts that tshark takes by accident are errors (`"--5"`, `"1.2.3"`, `"."`, `"22:13:20,"` and more than nine digits behind the
+  point, which tshark reads as none). On 4.0 an hour alone (`"2023-11-14 22"`) and a blank in front are errors here, while the forms of months of 4.2 are
+  read. `2023-11-14 < frame.time` without quotes is an error from 4.4 on, and here it is not. Up to 4.4 tshark
+  compares only the lowest 32 bits of the seconds, so a date more than 68 years away from the packet gives the opposite answer.
 
 ## UDP summary timestamps (#59)
 

@@ -79,7 +79,7 @@ Connecting from Claude Code was also checked on Windows. Claude Desktop has not 
 | `list_captures` | which captures there are: pcap, pcapng and snoop, also compressed with gzip, zstd or LZ4 |
 | `summary` | packets, times, protocols, rows in each log, the 10 connections with the most bytes, TCP problems, and alerts of the [built-in rules](oxiwatch.md#built-in-rules-the-web-pages-alerts-tab) and your own |
 | `log` | rows of `conn`, `dns`, `http`, `ssl`, `x509`, `files`, `ssh`, `ftp`, `dhcp` and `ntp`, with the columns of [Zeek](https://docs.zeek.org/en/current/logs/index.html) |
-| `packets` | one row per packet that a display filter selects, with the fields asked for |
+| `packets` | one row per packet that a display filter selects, with the fields asked for; a date in the filter is in UTC unless it names a zone |
 | `packet` | all fields of one packet |
 
 `log` can select, sort and count, so that a model does not have to read and add up rows itself:

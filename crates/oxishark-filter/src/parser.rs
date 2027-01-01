@@ -13,18 +13,19 @@
 //! between tshark releases (`literal_as`).
 //!
 //! Wireshark syntax that is valid but not implemented here (the bytes and the occurrence of a
-//! protocol, products of times, date strings) fails with [`ErrorKind::Unsupported`], never
-//! silently.
+//! protocol, products of times) fails with [`ErrorKind::Unsupported`], never silently.
 
 mod functions;
 mod named;
 mod terms;
 
 use self::terms::{Kind, Term};
+use crate::Supplied;
 use crate::ast::{Calc, CmpOp, Expr, Extreme, Operand, Quant, SetItem, Test, Unit, Written};
+use crate::dates;
 use crate::error::{ErrorKind, FilterError};
 use crate::regex::Regex;
-use crate::registry::{CaptureFields, FieldDef, PROTOCOLS, data_of, lookup_as};
+use crate::registry::{FieldDef, PROTOCOLS, data_of, lookup_as};
 use crate::slice::{self, SliceRange};
 use crate::value::{FieldType, LiteralError, Value, is_number, literal_as, parse_bytes, quoted_as};
 use oxishark_core::Compat;
@@ -326,8 +327,8 @@ fn unknown_name<T>(word: &str, pos: usize) -> Result<T, FilterError> {
     )
 }
 
-struct Parser {
-    capture: CaptureFields,
+struct Parser<'z> {
+    supplied: Supplied<'z>,
     compat: Compat,
     toks: Vec<(Tok, usize)>,
     i: usize,
@@ -346,7 +347,7 @@ const MAX_OPS: usize = 5000;
 /// The most ranges of a slice, and of slices of slices: how much longer than the field it may get.
 const MAX_RANGES: usize = 100;
 
-impl Parser {
+impl Parser<'_> {
     fn peek(&self) -> Option<&Tok> {
         self.toks.get(self.i).map(|(t, _)| t)
     }
@@ -552,7 +553,7 @@ impl Parser {
     /// The field at the next token.
     fn field(&self) -> Option<&'static FieldDef> {
         match self.peek() {
-            Some(Tok::Word(w)) => lookup_as(w, self.compat, self.capture),
+            Some(Tok::Word(w)) => lookup_as(w, self.compat, &self.supplied),
             _ => None,
         }
     }
@@ -827,8 +828,7 @@ impl Parser {
             (true, true) => true,
             (true, false) => self.compat == Compat::V40 && slice(r),
             (false, true) => slice(l),
-            // (4.0 has one type for both)
-            _ if self.compat != Compat::V40 && terms::date_and_duration(l, r) => false,
+            _ if terms::date_and_duration(l, r, self.compat) => false,
             _ => self.comparable(l.ty(), r.ty()),
         }
     }
@@ -844,7 +844,7 @@ impl Parser {
                     format!("{w} is a number: write the bytes as 47:45 or in quotes"),
                 )
             }
-            _ => self.literal_operand(a.ty()),
+            _ => self.literal_operand(a),
         }
     }
 
@@ -895,8 +895,28 @@ impl Parser {
         )
     }
 
-    /// Reads one literal token as a value of type `ty`.
-    fn literal_operand(&mut self, ty: FieldType) -> Result<Value, FilterError> {
+    /// A word as a value to compare with `a`.
+    fn word(&self, a: &Operand, word: &str) -> Result<Value, LiteralError> {
+        if terms::is_absolute(a, self.compat) == Some(true) {
+            // (4.0 ends a word at a colon, and no release starts one with a point)
+            let whole = self.compat != Compat::V40 || !word.contains(':');
+            return self.date(word, whole && !word.starts_with('.'));
+        }
+        literal_as(self.compat, a.ty(), word)
+    }
+
+    fn date(&self, text: &str, readable: bool) -> Result<Value, LiteralError> {
+        let nanos = dates::parse(text, self.compat, self.supplied.zone).filter(|_| readable);
+        nanos.map(Value::Time).ok_or_else(|| {
+            LiteralError(format!(
+                "\"{text}\" is not a valid absolute time. Example: \"Nov 12, 1999 08:55:44.123\" or \"2011-07-04 12:34:56\""
+            ))
+        })
+    }
+
+    /// Reads one literal token as a value to compare with `a`.
+    fn literal_operand(&mut self, a: &Operand) -> Result<Value, FilterError> {
+        let ty = a.ty();
         let pos = self.pos();
         let value = match self.peek() {
             Some(Tok::Word(w))
@@ -925,10 +945,13 @@ impl Parser {
                     format!("{w} is the name of a protocol in tshark: write the bytes as {bytes}"),
                 );
             }
-            Some(Tok::Word(w)) => literal_as(self.compat, ty, w),
+            Some(Tok::Word(w)) => self.word(a, w),
             Some(Tok::Str(s)) => match ty {
                 FieldType::Str => Ok(Value::Str(s.clone())),
                 FieldType::Bytes => Ok(Value::Bytes(s.clone())),
+                FieldType::Time if terms::is_absolute(a, self.compat) == Some(true) => {
+                    self.date(&String::from_utf8_lossy(s), true)
+                }
                 _ => quoted_as(self.compat, ty, &String::from_utf8_lossy(s)),
             },
             Some(Tok::Char(c)) => match ty {
@@ -936,7 +959,7 @@ impl Parser {
                 FieldType::Bool => Ok(Value::Bool(*c != 0)),
                 FieldType::Str => Ok(Value::Str(vec![*c])),
                 FieldType::Bytes => Ok(Value::Bytes(vec![*c])),
-                _ => Err(LiteralError::Bad(
+                _ => Err(LiteralError(
                     "a character constant does not fit this field".to_owned(),
                 )),
             },
@@ -945,8 +968,7 @@ impl Parser {
         self.i += 1;
         match value {
             Ok(v) => Ok(v),
-            Err(LiteralError::Bad(m)) => err(ErrorKind::Type, pos, m),
-            Err(LiteralError::Unsupported(m)) => err(ErrorKind::Unsupported, pos, m),
+            Err(LiteralError(m)) => err(ErrorKind::Type, pos, m),
         }
     }
 
@@ -1204,20 +1226,20 @@ fn describe(t: &Tok) -> String {
 /// [`FilterError`] for bad syntax, an unknown field, a type mismatch, or Wireshark syntax this
 /// implementation does not support yet ([`ErrorKind::Unsupported`]).
 pub fn parse(src: &str) -> Result<Expr, FilterError> {
-    parse_as(src, Compat::default(), CaptureFields::None)
+    parse_as(src, Compat::default(), Supplied::default())
 }
 
 pub(crate) fn parse_as(
     src: &str,
     compat: Compat,
-    capture: CaptureFields,
+    supplied: Supplied<'_>,
 ) -> Result<Expr, FilterError> {
     let toks = lex(src)?;
     if toks.is_empty() {
         return Ok(Expr::Always);
     }
     let mut p = Parser {
-        capture,
+        supplied,
         compat,
         toks,
         i: 0,

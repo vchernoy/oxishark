@@ -140,8 +140,14 @@ statistics filters and the browser.
 `-e frame.time` is the date and time in the zone of the machine (set `TZ` for
 another one), as the imitated release writes it: `2023-11-04T17:13:20.000000000-0500`
 by default, `Nov  4, 2023 17:13:20.000000000 EST` up to 4.4. Without `TZ` and
-`/etc/localtime`, as on Windows, it is UTC. It is an output column only: in a
-filter use `frame.time_epoch`.
+`/etc/localtime`, as on Windows, it is UTC. `-e frame.time_utc` is the same in
+UTC (not on 4.0).
+
+Filters compare these times with dates: `-Y 'frame.time >= "2023-11-14 22:13:20"'`,
+`-Y 'frame.time in {"2023-11-14" .. "2023-11-15 12:00"}'`. A date without a zone is in
+the zone of the machine. Add `Z`, `UTC` or an offset for another one:
+`"2023-11-14T22:13:20Z"`, `"2023-11-14 22:13:20 +01:00"`. See "Dates in a display
+filter" in [tshark behaviour](tshark-behaviour.md) for every form.
 
 ### Compressed CLI input
 
@@ -242,7 +248,20 @@ address, the protocol or the Info text was asked for (`-Q` drops that message).
 
 With `-E separator=/s` the releases from 4.4 on write a space in a value as `\ `, and so the mark is `[oxishark]\ `.
 With `-z io,phs` tshark 4.2 and 4.4 add rows named `_ws.col` to the hierarchy; oxishark does not.
-The columns cannot be used in filters, nor with `-2`, `-M`, `-H`, `-N n` and `-N d`.
+The columns cannot be used with `-2`, `-M`, `-H`, `-N n` and `-N d`.
+
+From 4.2 on a filter can test the columns too, by their own names: in `-Y` and in the filters of `-z` statistics, as in tshark. They are texts, also the
+number, the time and the length. With `OXISHARK_COMPAT=4.0` and the names by title the filter is refused, as by tshark.
+
+```console
+$ oxishark -r web/examples/small.pcap -Y '_ws.col.protocol == "TCP" && _ws.col.info contains "ACK"'
+    2   0.010000 93.184.216.34 → 10.0.0.5     TCP 54 80 → 40000 [SYN, ACK] Seq=0 Ack=1 Win=8192 Len=0
+    3   0.020000     10.0.0.5 → 93.184.216.34 TCP 54 40000 → 80 [ACK] Seq=1 Ack=1 Win=8192 Len=0
+```
+
+The filter sees the text without the mark `[oxishark] `. Where that text may not be tshark's, the filter may also take other packets than tshark does;
+then standard error says in how many packets. Filters on fields (`tcp.flags.syn == 1`) do not have this doubt, and they are faster.
+The browser page, the MCP server and `oxishark problems` do not know the columns in filters.
 
 **Options.** `-T text` is the same list, `-T tabs` puts tabs between the columns, `-T psml` writes XML. `-Y` selects packets
 and keeps their numbers and relative times. With `-N t` all lines of plain UDP have the mark, and so have those of TCP ports with a name in the
@@ -458,7 +477,7 @@ The report reproduces TShark spellings, including `unsigned long` on
 Use `-G column-formats` to look up TShark column format codes. The
 4.6 profile also shows the corresponding column filter names when
 available. This is a reference table only. OxiShark does not load GUI
-preferences or accept `_ws.col.*` filters; seven columns can be [printed as fields](#the-packet-list). `-G plugins` lists loaded
+preferences; seven columns can be [printed as fields and used in filters](#the-packet-list). `-G plugins` lists loaded
 plugins and prints no rows because OxiShark has no plugin loader.
 
 Use `-G fieldcount` to count active field and protocol rows in the
@@ -758,7 +777,7 @@ or after `-z` for statistics such as `io,phs`, `plen,tree` and `io,stat,1`.
 Type `-z follow,tcp,` or `-z follow,udp,` and press Tab to choose a format. The suggested stream
 number is 0. Replace it with the stream you want to follow. Inside a quoted
 `-Y` filter, completion uses `--list-fields --cli [prefix]`, including the three
-CLI time fields and the numeric pcapng packet options. Without `--cli`, `--list-fields` lists the browser vocabulary.
+CLI time fields, the numeric pcapng packet options and the columns of the packet list. Without `--cli`, `--list-fields` lists the browser vocabulary.
 For `-e`, it uses output columns (`--list-output-fields [prefix]`).
 Protocol selectors `frame`, `null`, `ppp`, `sll`, `eth`, `udp`, `tcp`, `sctp`, `ospf`, `http`, `ip`, `ipv6`,
 `icmp`, `icmpv6`, `ah`, `esp`, `arp`, `dns`, `mdns`, `llmnr`, `ntp`, `ssdp`, `radiotap` and

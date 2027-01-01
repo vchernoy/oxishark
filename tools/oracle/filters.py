@@ -225,6 +225,8 @@ FIXED = [
     "frame.cap_len < 60",
     "frame.time_epoch > 1",
     "frame.time_epoch >= 1000000000.5",
+    'frame.time > "2020-01-01"',
+    'frame.time in {2010-01-01 .. "2023-11-14 22:13:20 UTC"}',
     "radiotap.version == 0 and radiotap.length == 8",
     "radiotap.flags == 0x10",
     "wlan.fc.type == 2 and wlan.fc.subtype == 8",
@@ -1081,7 +1083,6 @@ BAD = [
 
 # Wireshark syntax we do not implement: exit 2 ("not supported yet"); tshark accepts it.
 UNSUPPORTED = [
-    'frame.time_epoch > "Jan  1, 2020 00:00:00"',
     'http matches "x"',
     'http contains "x"',
     "http[0:4] == 47:45:54:20",

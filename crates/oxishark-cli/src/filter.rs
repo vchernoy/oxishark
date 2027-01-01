@@ -8,8 +8,40 @@
 use crate::args::Options;
 use oxishark_core::dissect::FieldPlan;
 use oxishark_core::{Compat, Fields, Flows, Frame};
-use oxishark_filter::{ErrorKind, Filter};
+use oxishark_filter::{ErrorKind, Filter, FilterError, Supplied};
 use std::process::ExitCode;
+
+/// The moment when a clock in the zone of the machine shows a date and time (both in seconds since
+/// 1970): what a filter means by a date without a zone.
+pub(crate) fn local(shown: i64) -> Option<i64> {
+    let zone = crate::hex::local_zone().ok()?;
+    moment(shown, |at| {
+        let kind = zone.find_local_time_type(at).ok()?;
+        Some(i64::from(kind.ut_offset()))
+    })
+}
+
+/// [`local`] in a zone that is so many seconds ahead of UTC at a moment. Where the clock is set back
+/// and shows a time twice, and where it skips one, tshark 4.0.17 to 4.6.10 on Linux choose so.
+fn moment(shown: i64, offset: impl Fn(i64) -> Option<i64>) -> Option<i64> {
+    let first = shown - offset(shown)?;
+    let second = shown - offset(first)?;
+    if first == second || shown - offset(second)? == second {
+        return Some(second);
+    }
+    Some(first.max(second))
+}
+
+/// Parses a filter of `-Y` or, without the times between shown frames, of a statistic.
+fn parse(src: &str, times: bool) -> Result<Filter, FilterError> {
+    let supplied = Supplied {
+        times,
+        packet: true,
+        columns: true,
+        zone: &local,
+    };
+    Filter::parse_with(src, crate::compat(), supplied)
+}
 
 /// Parses the `-Y` expression, if any. On failure prints tshark-style text and returns the
 /// exit code: 4 for an invalid filter (tshark's code), 2 for valid syntax not supported yet.
@@ -17,7 +49,7 @@ pub(crate) fn compile(text: Option<&str>) -> Result<Option<Filter>, ExitCode> {
     let Some(src) = text else {
         return Ok(None);
     };
-    match Filter::parse_with_record(src, crate::compat()) {
+    match parse(src, true) {
         Ok(f) => Ok(Some(f)),
         Err(e) => {
             if e.kind == ErrorKind::Unsupported {
@@ -167,7 +199,7 @@ pub(crate) fn compile_stat(spec: &oxishark_core::stats::Spec) -> Result<Option<F
     let Some(src) = spec.filter.as_deref() else {
         return Ok(None);
     };
-    match Filter::parse_with_options(src, crate::compat()) {
+    match parse(src, false) {
         Ok(f) => Ok(Some(f)),
         Err(e) => {
             eprintln!(
@@ -183,7 +215,7 @@ pub(crate) fn compile_stat_text(src: &str) -> Result<Option<Filter>, ExitCode> {
     if src.is_empty() {
         return Ok(None);
     }
-    match Filter::parse_with_options(src, crate::compat()) {
+    match parse(src, false) {
         Ok(f) => Ok(Some(f)),
         Err(e) => {
             eprintln!(
@@ -199,7 +231,7 @@ pub(crate) fn compile_phs(src: &str) -> Result<Option<Filter>, ExitCode> {
     if src.is_empty() {
         return Ok(None);
     }
-    match Filter::parse_with_options(src, crate::compat()) {
+    match parse(src, false) {
         Ok(f) => Ok(Some(f)),
         Err(e) => {
             eprintln!("oxishark: Couldn't register io,phs tap: Filter \"{src}\" is invalid - {e}");
@@ -228,6 +260,29 @@ mod tests {
     fn tap_packet_options_do_not_enable_display_history() {
         assert!(compile_stat_text("frame.packet_id == 0").is_ok());
         assert!(compile_stat_text("frame.time_delta_displayed > 0").is_err());
+    }
+
+    // Measured with `TZ=America/New_York` and `TZ=Europe/Berlin`, here in minutes.
+    #[test]
+    fn a_clock_that_is_changed() {
+        // So many hours ahead of UTC before the moment 0, and from then on.
+        let at = |(before, after): (i64, i64), shown: i64| {
+            let offset = |t: i64| Some(if t < 0 { before } else { after } * 3600);
+            moment(shown * 60, offset).map(|t| t / 60)
+        };
+        // At two o'clock it goes back to one: half past one is there twice, the first one counts.
+        let back = (-4, -5);
+        assert_eq!(at(back, -4 * 60 - 30), Some(-30));
+        assert_eq!(at(back, -4 * 60), Some(60));
+        // At two it goes on to three: half past two is missing and means half past three.
+        let on = (-5, -4);
+        assert_eq!(at(on, -4 * 60 - 30), Some(30));
+        assert_eq!(at(on, -5 * 60 - 30), Some(-30));
+        // East of UTC the second one of two counts.
+        assert_eq!(at((2, 1), 90), Some(30));
+        assert_eq!(at((2, 1), 30), Some(-90));
+        assert_eq!(at((1, 2), 90), Some(30));
+        assert_eq!(at((1, 2), 120), Some(0));
     }
 
     #[test]

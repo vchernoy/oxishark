@@ -542,7 +542,7 @@ pub(crate) fn field_spec(raw: &str, compat: Compat) -> Option<FieldSpec<'_>> {
     if compat.legacy_cli() {
         let bits = flags(raw);
         return (bits.is_some()
-            || crate::time_fields::NAMES.contains(&raw)
+            || crate::time_fields::names(compat).any(|time| time == raw)
             || crate::columns::names(compat).any(|column| column == raw)
             || PACKET_COLUMNS.contains(&raw)
             || matches!(raw, IF_NAME | IF_DESCRIPTION | COMMENT)
@@ -588,7 +588,7 @@ pub(crate) fn field_spec(raw: &str, compat: Compat) -> Option<FieldSpec<'_>> {
     }
     let bits = flags(name);
     (bits.is_some()
-        || crate::time_fields::NAMES.contains(&name)
+        || crate::time_fields::names(compat).any(|time| time == name)
         || PACKET_COLUMNS.contains(&name)
         || matches!(name, IF_NAME | IF_DESCRIPTION | COMMENT)
         || is_output_protocol(name)
@@ -1022,7 +1022,7 @@ pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError
     validation::check_layers(&opts, &layers, compat)?;
     validation::check_hex(&mut opts)?;
     validation::check(&opts, compat)?;
-    if !opts.text_summary() && opts.needs_lines() {
+    if !opts.text_summary() && opts.needs_lines() || opts.filters_columns() {
         crate::columns::check(&opts, resolve || !hosts.is_empty())?;
     }
     load_hosts(&mut opts, hosts, (resolve, named), compat)?;
@@ -1036,12 +1036,26 @@ impl Options {
     }
 
     /// The output has what the packet list shows: the list, or its columns as fields.
-    pub(crate) fn needs_lines(&self) -> bool {
+    pub(crate) fn shows_lines(&self) -> bool {
         self.text_summary()
             || self
                 .fields
                 .iter()
                 .any(|name| crate::columns::is_column(name))
+    }
+
+    /// The output or a filter has what the packet list shows.
+    pub(crate) fn needs_lines(&self) -> bool {
+        self.shows_lines() || self.filters_columns()
+    }
+
+    /// A filter names a column of the packet list.
+    fn filters_columns(&self) -> bool {
+        [&self.display_filter, &self.read_filter]
+            .into_iter()
+            .flatten()
+            .any(|text| crate::columns::in_filter(text))
+            || self.stats.iter().any(StatArg::filters_columns)
     }
 }
 

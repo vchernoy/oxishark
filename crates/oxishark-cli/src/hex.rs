@@ -134,7 +134,7 @@ impl Clock {
         Ok(clock)
     }
 
-    // Called before display filtering. Only write() advances displayed.
+    // Called before display filtering. Only write() and shown() advance displayed.
     pub(crate) fn observe(
         &mut self,
         frame: &oxishark_core::Frame<'_>,
@@ -162,6 +162,23 @@ impl Clock {
         };
         self.previous = Some(now);
         self.current = base.map(|then| now - then);
+    }
+
+    /// The packet is shown, which the output tells only when it has a time.
+    pub(crate) fn shown(&mut self) {
+        self.displayed = self.previous;
+    }
+
+    /// [`Self::summary_time`] before it is known whether the packet is shown.
+    pub(crate) fn column_time(
+        &mut self,
+        opts: &crate::args::Options,
+        compat: oxishark_core::Compat,
+    ) -> &str {
+        let displayed = self.displayed;
+        self.summary_time(opts, compat);
+        self.displayed = displayed;
+        std::str::from_utf8(&self.stamp).unwrap_or_default()
     }
 
     pub(crate) fn summary_time(
@@ -206,7 +223,7 @@ impl Clock {
     }
 
     fn write(&mut self, out: &mut Vec<u8>, mode: Time, hms: bool, modern: bool) {
-        self.displayed = self.previous;
+        self.shown();
         if let Some(delta) = self.current {
             if delta < 0 {
                 out.push(b'-');
