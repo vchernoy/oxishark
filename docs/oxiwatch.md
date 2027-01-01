@@ -1433,6 +1433,9 @@ Reading the table:
   of the capture, because they are written in time order (Zeek writes a row when the connection is
   removed). Peak RSS of oxiwatch before and after: gen100 41 to 13 MB, bigflows 64 to 13 MB, the
   whole bigFlows.pcap 216 to 28 MB, 300,000 UDP connections of one packet 829 to 180 MB.
+  Since [#1441](https://github.com/vchernoy/oxishark/issues/1441) (2027-01-01) the analyzers keep nothing
+  of a TCP connection before the packet after its SYN: 1,000,000 SYN packets with one time, which all
+  stay open, take 953 MiB and not 3,156.
   With many connections open, one that has been quiet for its inactivity timeout and a minute more
   is ended early. That changes a row only when capture times then step back by more than a minute
   (joined captures): the connection is split there, as Zeek splits it.
