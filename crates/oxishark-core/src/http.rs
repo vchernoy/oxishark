@@ -2356,6 +2356,9 @@ fn heuristic(d: &[u8]) -> bool {
 }
 
 #[cfg(test)]
+mod pin_tests;
+
+#[cfg(test)]
 mod payload_port_tests {
     use super::*;
 
