@@ -108,8 +108,10 @@ impl<'a> Iterator for Values<'a> {
     }
 }
 
-/// Appends a value. Most are shorter than a call to `memcpy` is worth.
-fn put(out: &mut Vec<u8>, text: &[u8]) {
+/// Appends a value. Most are shorter than a call to `memcpy` is worth, or a call of this.
+#[allow(clippy::inline_always)]
+#[inline(always)]
+pub(crate) fn put(out: &mut Vec<u8>, text: &[u8]) {
     if text.len() > 32 {
         out.extend_from_slice(text);
         return;
@@ -123,6 +125,18 @@ fn put(out: &mut Vec<u8>, text: &[u8]) {
     }
     for &c in words.remainder() {
         out.push(c);
+    }
+}
+
+/// Appends a number in decimal, with `fill` in front of it up to `width` characters.
+pub(crate) fn put_number(out: &mut Vec<u8>, value: u64, width: usize, fill: u8) {
+    let digits = value.checked_ilog10().unwrap_or(0);
+    for _ in digits as usize + 1..width {
+        out.push(fill);
+    }
+    for place in (0..=digits).rev() {
+        // One digit: always below 10.
+        out.push(b'0' + (value / 10u64.pow(place) % 10) as u8);
     }
 }
 
@@ -867,6 +881,20 @@ pub(crate) fn selected<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn numbers_are_those_of_format() {
+        let powers = (0..20).flat_map(|n| [10u64.pow(n) - 1, 10u64.pow(n), 10u64.pow(n) + 1]);
+        for value in powers.chain([u64::MAX]) {
+            for width in [0, 1, 5, 9, 25] {
+                let mut out = vec![];
+                put_number(&mut out, value, width, b' ');
+                put_number(&mut out, value, width, b'0');
+                let want = format!("{value:>width$}{value:0>width$}");
+                assert_eq!(String::from_utf8(out).unwrap(), want);
+            }
+        }
+    }
 
     #[test]
     fn direct_columns_keep_repeats_and_escape_the_aggregator() {

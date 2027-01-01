@@ -28,7 +28,7 @@ pub(super) fn arp(frame: &Frame<'_>, out: &mut Out<'_>, context: Context) {
     let operation = out.fields.arp_operation();
     // (an error has no such address)
     let destination = if matches!(operation, Some(ArpOperation::Opcode(7))) {
-        String::new()
+        ""
     } else {
         out.field("arp.dst.proto_ipv4")
     };
@@ -41,7 +41,7 @@ pub(super) fn arp(frame: &Frame<'_>, out: &mut Out<'_>, context: Context) {
         Some(ArpOperation::GratuitousRequest) => format!("Gratuitous ARP for {source} (Request)"),
         Some(ArpOperation::GratuitousReply) => format!("Gratuitous ARP for {source} (Reply)"),
         Some(ArpOperation::Opcode(n)) => {
-            let (protocol, text) = arp_rest(n, [&source, &destination, &mac], out);
+            let (protocol, text) = arp_rest(n, [source, destination, mac], out);
             out.protocol = Cow::Borrowed(protocol);
             text
         }

@@ -2,8 +2,8 @@
 
 A UDP datagram and an echo request with its reply, each behind an AH and split into two
 fragments (IPv4 and IPv6): tshark and oxishark must print the same `-z conv,udp` and
-`-z conv,ip` tables and the same `-T fields` rows. (`-z icmp,srt` over IPv4 fragments is not
-compared: #1502.)
+`-z conv,ip` tables, the same `-z follow,udp` and the same `-T fields` rows. (`-z icmp,srt` over
+IPv4 fragments is not compared: #1502.)
 """
 
 import os
@@ -21,7 +21,7 @@ CLI = os.getenv("OXISHARK", ROOT / "target/release/oxishark")
 M1, M2 = "020000000001", "020000000002"
 A6 = [bytes.fromhex(f"20010db800000000000000000000000{n}") for n in (1, 2)]
 A4 = [bytes([10, 0, 0, n]) for n in (1, 2)]
-TABLES = [["-q", "-z", "conv,udp"], ["-q", "-z", "conv,ip"]]
+TABLES = [["-q", "-z", name] for name in ("conv,udp", "conv,ip", "follow,udp,raw,0")]
 FIELDS = [
     "frame.number",
     "udp.srcport",

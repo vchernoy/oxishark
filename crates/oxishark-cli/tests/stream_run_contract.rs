@@ -2223,7 +2223,7 @@ fn psml_count() {
             code: 0,
             stdout: [
 &b"<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"[..],
-&b"<psml version=\"0\" creator=\"oxishark/0.3.0\">\n"[..],
+concat!("<psml version=\"0\" creator=\"oxishark/", env!("CARGO_PKG_VERSION"), "\">\n").as_bytes(),
 &b"<structure>\n"[..],
 &b"<section>No.</section>\n"[..],
 &b"<section>Time</section>\n"[..],
