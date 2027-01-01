@@ -55,6 +55,9 @@ FLOW_OPTS = ["-o", "tcp.analyze_sequence_numbers:TRUE", "-o", "tcp.relative_sequ
 # name -> (capture generator args, oxishark arguments). The captures are deterministic.
 WORKLOADS = {
     "fields13": (["gen"], fields(*FIELDS13)),
+    # The same fields as JSON, and the packet list (#767).
+    "json13": (["gen"], ["-T", "json", *fields(*FIELDS13)[2:]]),
+    "packet_list": (["gen"], ["-n"]),
     # Use the same capture and options for both: the only difference is tcp.stream.
     "fields7": (["flows", "1000"], ["-n", *fields(*FIELDS7)]),
     "fields7_tcp_stream": (["flows", "1000"], ["-n", *fields(*FIELDS7, "tcp.stream")]),
