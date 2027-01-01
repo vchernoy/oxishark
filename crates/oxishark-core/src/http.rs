@@ -1,14 +1,16 @@
 //! `HTTP/1.x` messages inside one TCP segment (no stream reassembly, like tshark with
 //! `tcp.desegment_tcp_streams` off): request line, status code, `Host` and `Content-Length`.
 
-use crate::dissect::{Compat, Fields, bool_text};
-use crate::info::body::{Kind, Packed, Start};
+use crate::dissect::{Compat, Fields};
 use std::borrow::Cow;
-use std::num::NonZeroU32;
 
 mod chunked;
 mod media;
+mod msgs;
+mod note;
+mod open_line;
 mod ports;
+mod state;
 pub(crate) use chunked::{
     Chunks, Walk, WalkFrom, chunk_checkpoint, chunk_data_end, chunked_end, dechunk,
     first_chunk_is_empty,
@@ -17,11 +19,16 @@ use chunked::{chunk_walk, size_line};
 use media::{Media, PNG, body_throws, is_picture, media_name};
 #[cfg(test)]
 use media::{TAKEN, gif_throws, listed, png_throws};
+use msgs::name_kind;
+pub(crate) use msgs::{Msg, Target, msgs_size};
+use note::note_body;
+pub(crate) use open_line::OpenLine;
 #[cfg(test)]
 use ports::heuristic;
 pub(crate) use ports::{
     Hart, Owner, by_heuristic, claimed, hart_reached, owns, segment_owner, tcp_owner,
 };
+pub(crate) use state::{Asked, Authority, Preface, Read, Switch};
 
 /// The start of every HTTP/2 connection, sent in the clear (RFC 9113, section 3.4).
 const H2_MAGIC: &[u8] = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
@@ -41,271 +48,6 @@ fn h2_magic(compat: Compat) -> &'static [u8] {
     } else {
         H2_LINE
     }
-}
-
-/// Whether a body is the start of an HTTP/2 connection. Such a body ends HTTP, like the preface
-/// behind a message, when no dissector takes it by its `Content-Type` (observed on 4.2.2, 4.4.7 and
-/// 4.6.4, #890).
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Preface {
-    /// It is not, or a dissector takes it.
-    #[default]
-    No,
-    /// The bytes that are there may start one, but there are not enough of them.
-    Maybe,
-    Yes,
-}
-
-impl Preface {
-    fn of(d: &[u8], compat: Compat) -> Self {
-        let magic = h2_magic(compat);
-        if d.starts_with(magic) {
-            Self::Yes
-        } else if magic.starts_with(d) {
-            Self::Maybe
-        } else {
-            Self::No
-        }
-    }
-
-    /// The same for the data of the chunks in `d`, which starts at a size line.
-    pub(crate) fn of_chunks(d: &[u8], compat: Compat) -> Self {
-        let mut magic = h2_magic(compat);
-        let mut pos = 0;
-        while let Some((text, next)) = line(d, pos).filter(|(t, n)| terminated(d, pos, t, *n)) {
-            let Some(size) = size_line(text).size.filter(|&n| n > 0) else {
-                return Self::No;
-            };
-            let end = next.saturating_add(size);
-            let data = d.get(next..end.min(d.len())).unwrap_or_default();
-            if data.starts_with(magic) {
-                return Self::Yes;
-            }
-            let Some(rest) = magic.strip_prefix(data) else {
-                return Self::No;
-            };
-            if end > d.len() {
-                break;
-            }
-            magic = rest;
-            pos = end + 2;
-        }
-        Self::Maybe
-    }
-
-    /// Whether a body that has `d` at offset `at` may still be one; the bytes in front of it may.
-    pub(crate) fn goes_on(d: &[u8], at: usize, compat: Compat) -> bool {
-        let rest = h2_magic(compat).get(at..).unwrap_or_default();
-        rest.iter().zip(d).all(|(a, b)| a == b)
-    }
-
-    /// How long a body has to be.
-    pub(crate) fn len(compat: Compat) -> usize {
-        h2_magic(compat).len()
-    }
-}
-
-/// What the messages of one payload say about the conversation: tshark's HTTP dissector hands a
-/// conversation to HTTP/2 when it meets the connection preface, and after a `101` response with
-/// an `Upgrade` header to the protocol named there (`h2c`, `websocket`; for any other value
-/// nothing dissects it). Either way HTTP fields stop for the rest of the conversation.
-#[derive(Debug, Default, Clone, Copy)]
-#[allow(clippy::struct_excessive_bools)] // independent facts about the conversation
-pub(crate) struct Switch {
-    /// The last `Upgrade` header of the message being read has a value.
-    upgrade: bool,
-    /// The conversation is no longer HTTP from the next segment on.
-    pub(crate) switched: bool,
-    /// The `Content-Type` of the message read last: 0 none, 1 `text/...`, 2 anything else.
-    pub(crate) ctype: u8,
-    /// Where the value of the last `Content-Type` of the message being read is, and whether a
-    /// `Content-Encoding` keeps the dissector of the body from seeing the bytes as they are.
-    media: (u32, u32),
-    /// Where the value of the last `Host` of the message being read is.
-    host: (u32, u32),
-    coded: bool,
-    /// It is packed with gzip.
-    gzip: bool,
-    /// For the packet list: where the body starts of a message that goes on behind the data (0: none
-    /// does), and whether it is in chunks.
-    open_body: u32,
-    chunked: bool,
-    /// The conversation goes to the protocol of a `101`: what is behind it in the data is not read.
-    pub(crate) left: bool,
-    /// Whether the body of the message read last, at this offset, starts an HTTP/2 connection
-    /// (when it may, see `open_preface`).
-    pub(crate) preface: (Preface, u32),
-    /// Offset of the body of the last chunked message whose headers were read.
-    pub(crate) body: usize,
-    /// A UDP datagram was handed to HTTP (SSDP), for the HTTP object export.
-    pub(crate) udp: bool,
-    /// A field was found, whether or not the plan keeps it.
-    pub(crate) found: bool,
-    /// Data follows a reply to HEAD that says it is chunked, or the reassembly and the fields saw
-    /// different ends of the headers: a dissection without the conversation's state reads
-    /// something else.
-    pub(crate) differs: bool,
-    /// The packet is malformed from here on: nothing after it is read, and when it was put
-    /// together from several segments the `tcp.reassembled` fields are not shown (observed).
-    pub(crate) broken: bool,
-    /// See [`Walk::short`].
-    pub(crate) lost: bool,
-    /// The messages read.
-    pub(crate) read: Read,
-    /// The start line to come is one among the headers of the message, not its first.
-    pub(crate) within: bool,
-    /// Only when reassembling a chunked body: what is shown ends at a line with no colon, so
-    /// nothing after the body is read.
-    pub(crate) last: bool,
-}
-
-impl Switch {
-    /// Which dissector gets the body of the message read last, whose data was `d`.
-    fn media_of(&self, d: &[u8], compat: Compat) -> Media {
-        let (at, len) = self.media;
-        let value = d.get(at as usize..).and_then(|v| v.get(..len as usize));
-        Media::of(value.unwrap_or_default(), compat)
-    }
-
-    /// `preface` for a message in `d` that goes on: a body that may still start an HTTP/2 connection
-    /// does not when a dissector takes it.
-    pub(crate) fn open_preface(&self, d: &[u8], compat: Compat) -> (Preface, u32) {
-        let (preface, at) = self.preface;
-        if preface == Preface::Maybe && self.media_of(d, compat) != Media::Open {
-            return (Preface::No, at);
-        }
-        (preface, at)
-    }
-
-    /// What the headers of the message read last, whose data was `d`, say of its body.
-    fn body_kind(&self, d: &[u8]) -> Kind {
-        let (at, len) = self.media;
-        let value = d.get(at as usize..).and_then(|v| v.get(..len as usize));
-        let name = value.map(|v| String::from_utf8_lossy(media_name(v)).to_ascii_lowercase());
-        Kind {
-            name: name.filter(|_| at > 0),
-            chunked: self.chunked,
-            packed: match (self.coded, self.gzip) {
-                (false, _) => Packed::No,
-                (_, true) => Packed::Gzip,
-                (_, false) => Packed::Other,
-            },
-        }
-    }
-
-    /// The start of a body that goes on behind the data `d`; the message starts at `start` in it.
-    pub(crate) fn body_start(&self, d: &[u8], start: usize) -> Option<Box<Start>> {
-        let at = self.open_body as usize;
-        let bytes = d.get(at..).unwrap_or_default();
-        (at > 0).then(|| {
-            Box::new(Start::new(
-                self.body_kind(d),
-                at.saturating_sub(start),
-                bytes,
-            ))
-        })
-    }
-
-    /// A message begins: forgets what the headers of the last one said.
-    fn no_headers_yet(&mut self) {
-        self.upgrade = false;
-        self.ctype = 0;
-        self.media = (0, 0);
-        // (a start line among the headers keeps the `Host` in front of it)
-        if !self.within {
-            self.host = (0, 0);
-        }
-        self.coded = false;
-        self.gzip = false;
-        self.open_body = 0;
-        self.chunked = false;
-        self.preface = (Preface::No, 0);
-    }
-}
-
-/// What the conversation needs to know of the messages in a payload.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-#[allow(clippy::struct_excessive_bools)] // independent facts
-pub(crate) struct Read {
-    /// The message read last is a `1xx` response or one with no code, which answers no request.
-    pub(crate) interim: bool,
-    /// How many responses other than `1xx` ones were read, and whether the code of the last one
-    /// opens a tunnel when it answers a CONNECT request.
-    pub(crate) finals: u8,
-    pub(crate) ok: bool,
-    /// The last request read.
-    pub(crate) asked: Asked,
-    /// A message was read that makes a UDP conversation SSDP. 4.0 takes requests for that, the later
-    /// releases also responses, whatever follows `HTTP/`, but not NOTIFY or a subscription.
-    pub(crate) begins: bool,
-    /// The payload goes on with data that starts no message.
-    pub(crate) rest: bool,
-    /// There is a blank line in front of that data that tshark objects to (see [`MALFORMED`]).
-    pub(crate) blank: bool,
-}
-
-impl Read {
-    /// Whether a request or a response was read.
-    pub(crate) fn any_message(self) -> bool {
-        self.finals > 0 || self.interim || self.asked != Asked::Nothing
-    }
-}
-
-/// The newest request, as far as the reading of the responses depends on it. NOTIFY, SUBSCRIBE and
-/// UNSUBSCRIBE are not tracked.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Asked {
-    #[default]
-    Nothing,
-    Other,
-    Head,
-    /// CONNECT, and what its URI names (`None` without a colon).
-    Connect(Option<Authority>),
-}
-
-/// The host and the port in the URI of a CONNECT request.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Authority {
-    pub(crate) port: u16,
-    /// A hash of both, in place of a host name of any length: tshark compares them (see
-    /// `flow::Tunnel`).
-    pub(crate) id: u64,
-}
-
-impl Asked {
-    /// The request a request line makes.
-    fn from_line(l: &[u8]) -> Self {
-        match method(l) {
-            None | Some(b"NOTIFY" | b"SUBSCRIBE" | b"UNSUBSCRIBE") => Self::Nothing,
-            Some(b"HEAD") => Self::Head,
-            Some(b"CONNECT") => Self::Connect(authority(l.split(|&c| c == b' ').nth(1))),
-            Some(_) => Self::Other,
-        }
-    }
-}
-
-/// The host and the port in the URI of a CONNECT request: what is in front of the first colon and
-/// the digits behind it (observed, #304: `[::1]:443` and `h:x` count as port 0). The host is
-/// compared as text: `a` is not `A`, but all bytes above 0x7f are alike. The
-/// URI ends at a NUL.
-fn authority(uri: Option<&[u8]>) -> Option<Authority> {
-    use std::hash::Hasher;
-    let uri = uri?.split(|&c| c == 0).next()?;
-    let colon = uri.iter().position(|&c| c == b':')?;
-    let (host, at) = (uri.get(..colon)?, colon + 1);
-    let digits = uri.get(at..)?.iter().take_while(|c| c.is_ascii_digit());
-    let value = digits.fold(0u32, |n, &c| {
-        n.wrapping_mul(10).wrapping_add(u32::from(c - b'0'))
-    });
-    let mut hash = std::hash::DefaultHasher::new();
-    for &c in host {
-        hash.write_u8(c.min(0x80));
-    }
-    hash.write_u32(value);
-    Some(Authority {
-        port: u16::try_from(value).unwrap_or(0),
-        id: hash.finish(),
-    })
 }
 
 /// How the body of a response is read, by the request it answers.
@@ -405,153 +147,6 @@ fn plain_text(b: &[u8]) -> Cow<'_, str> {
                 }
             })
             .collect(),
-    }
-}
-
-/// A message the dissector read in a frame, in the order of the frame, for the conversation's
-/// request matching: tshark 4.4 and later put the URI of the request a response answers on the
-/// response (observed on 4.4.19, 4.6.4 and 4.6.10; 4.0 and 4.2 do not).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Msg {
-    /// A request line, with what it asks for.
-    /// `tracked`: a response can answer it (`NOTIFY` and its kin are not).
-    Request { target: Target, tracked: bool },
-    /// A status line. `shown`: its header section was read to the end, the only response that
-    /// takes a request. `interim`: a 1xx code, which leaves the request for the next response.
-    /// `at`: where the URI goes among the fields (the end of the message's).
-    Response {
-        interim: bool,
-        shown: bool,
-        at: usize,
-    },
-}
-
-/// The URI of a request as the field has it, and its `http.request.full_uri` if the headers name a
-/// host. Both are parts of one text, so that noting the second one costs no string of its own.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct Target {
-    text: String,
-    /// Where the URI starts.
-    uri: usize,
-    /// Where the full URI ends, which starts the text.
-    full: Option<usize>,
-}
-
-impl Target {
-    fn new(uri: String) -> Self {
-        Self {
-            text: uri,
-            uri: 0,
-            full: None,
-        }
-    }
-
-    pub(crate) fn uri(&self) -> &str {
-        self.text.get(self.uri..).unwrap_or_default()
-    }
-
-    pub(crate) fn full(&self) -> Option<&str> {
-        self.full.and_then(|end| self.text.get(..end))
-    }
-
-    /// The fields of a response to the request.
-    pub(crate) fn fields(&self) -> impl Iterator<Item = (&'static str, &str)> {
-        let full = self.full().map(|text| ("http.request.full_uri", text));
-        std::iter::once(("http.request.uri", self.uri())).chain(full)
-    }
-
-    /// Whether the URI starts with a scheme that has a host behind it.
-    fn names_host(&self) -> bool {
-        let starts = |scheme: &str| {
-            self.uri()
-                .get(..scheme.len())
-                .is_some_and(|v| v.eq_ignore_ascii_case(scheme))
-        };
-        starts("http://") || starts("https://")
-    }
-
-    /// The URI is the full one.
-    fn is_full(&mut self) {
-        self.full = Some(self.text.len());
-    }
-
-    /// The full URI is the one of `host`.
-    fn at_host(&mut self, host: &str) {
-        const SCHEME: &str = "http://";
-        let mut text = String::with_capacity(SCHEME.len() + host.len() + self.text.len());
-        text.push_str(SCHEME);
-        text.push_str(host);
-        self.uri = text.len();
-        text.push_str(&self.text);
-        self.text = text;
-        self.is_full();
-    }
-
-    /// The request comes in the place of `other`, whose full URI stays when it has none.
-    pub(crate) fn in_place_of(self, other: &Self) -> Self {
-        match other.full() {
-            Some(full) if self.full.is_none() => Self {
-                text: format!("{full}{}", self.uri()),
-                uri: full.len(),
-                full: Some(full.len()),
-            },
-            _ => self,
-        }
-    }
-
-    /// Heap bytes it owns (the capacity).
-    pub(crate) fn owned(&self) -> usize {
-        self.text.capacity()
-    }
-}
-
-impl Msg {
-    /// Heap bytes the strings of the message own (their capacities).
-    fn owned(&self) -> usize {
-        match self {
-            Self::Request { target, .. } => target.owned(),
-            Self::Response { .. } => 0,
-        }
-    }
-}
-
-/// Memory a list of messages takes, for the table's accounting: the vector's capacity and what
-/// the messages own (a `Response` owns nothing on the heap, by design).
-pub(crate) fn msgs_size(msgs: &Vec<Msg>) -> usize {
-    msgs.capacity() * size_of::<Msg>() + msgs.iter().map(Msg::owned).sum::<usize>()
-}
-
-/// Sets `http.request` or `http.response` once the headers are whole, and notes a status line.
-fn name_kind(f: &mut Fields, (request, response): (bool, bool), whole: bool, code: Option<u32>) {
-    if whole {
-        if response {
-            f.set("http.response", bool_text(true, f.compat()));
-        } else if request {
-            f.set("http.request", bool_text(true, f.compat()));
-        }
-    }
-    if response {
-        note_response(f, code, whole);
-    }
-}
-
-/// Notes a status line for the matching of responses with requests; the URI of the request goes
-/// behind the fields of the message.
-fn note_response(f: &mut Fields, code: Option<u32>, shown: bool) {
-    if f.tracks_uris() {
-        let at = f.0.len();
-        let interim = code.is_none_or(|c| c < 200);
-        f.5.http.push(Msg::Response { interim, shown, at });
-    }
-}
-
-impl Msg {
-    /// The message with its fields `by` places further on.
-    pub(crate) fn moved_by(mut self, by: usize) -> Self {
-        if let Self::Response { at, .. } = &mut self {
-            *at += by;
-        }
-        self
     }
 }
 
@@ -876,51 +471,6 @@ fn blank_line(d: &[u8], mut pos: usize) -> Option<(usize, Awaited, bool)> {
         } else if name.eq_ignore_ascii_case(b"transfer-encoding") {
             chunked |= awaits_chunks(value);
         }
-    }
-}
-
-/// The last line of headers whose blank line is still to come. Small, as many messages may wait.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct OpenLine {
-    /// Where it starts.
-    start: u32,
-    /// How many bytes were there; it does not end in them (the last one may be a CR).
-    seen: NonZeroU32,
-}
-
-impl OpenLine {
-    /// The headers of the message at the start of `d`, which [`extent`] found cut short
-    /// ([`Need::OneMore`]). As long as the first line is not finished, or it is and no blank line
-    /// comes, `extent` says so again when more bytes follow (see [`awaited`]).
-    pub(crate) fn of_headers(d: &[u8]) -> Option<Self> {
-        let first = skip_blank(d, 0);
-        let (text, next) = line(d, first)?;
-        let finished = terminated(d, first, text, next);
-        Self::from(d, if finished { next } else { first }, 0)
-    }
-
-    /// The same after more bytes came: `None` when one of the lines behind it is blank, or when it
-    /// was the first line and is finished.
-    pub(crate) fn still_open(self, d: &[u8]) -> Option<Self> {
-        Self::from(d, self.start as usize, self.seen.get() as usize)
-    }
-
-    fn from(d: &[u8], mut start: usize, seen: usize) -> Option<Self> {
-        // (a long line that comes in many pieces is not searched from its start again)
-        let new = d.get(seen.saturating_sub(1).max(start)..)?;
-        if memchr::memchr2(b'\r', b'\n', new).is_some() {
-            while let Some((t, n)) = line(d, start).filter(|(t, n)| terminated(d, start, t, *n)) {
-                // (the first line starts at 0 or behind a CRLF, and has three bytes or more)
-                if t.is_empty() || start <= 2 {
-                    return None;
-                }
-                start = n;
-            }
-        }
-        Some(Self {
-            start: u32::try_from(start).ok()?,
-            seen: u32::try_from(d.len()).ok().and_then(NonZeroU32::new)?,
-        })
     }
 }
 
@@ -1310,40 +860,6 @@ fn message(
         f,
     );
     step
-}
-
-/// Notes for the packet list what the body adds, or that it is still to come.
-fn note_body(
-    d: &[u8],
-    body: usize,
-    (coding, desegment, ignored): (Coding, bool, bool),
-    step: &Step,
-    f: &mut Fields,
-) {
-    if !f.has_lines() {
-        return;
-    }
-    let chunked = coding == Coding::Chunked && !ignored;
-    let (end, whole) = match *step {
-        Step::Incomplete(Need::Chunks) => (None, false),
-        Step::Rest { response: true, .. } if desegment => (None, false),
-        Step::Done(end) if desegment && end > d.len() => (None, false),
-        Step::Done(end) => (Some(end.min(d.len())), end <= d.len()),
-        Step::Rest { .. } => (Some(d.len()), true),
-        _ => return,
-    };
-    let Some(end) = end else {
-        f.7.open_body = u32::try_from(body).unwrap_or(0);
-        f.7.chunked = chunked;
-        return;
-    };
-    let raw = d.get(body..end).unwrap_or_default();
-    f.7.chunked = chunked;
-    let kind = f.7.body_kind(d);
-    crate::info::body::add(kind.notes(raw, whole), f);
-    if ignored && !raw.is_empty() {
-        f.note_line("(http.odd)", String::new);
-    }
 }
 
 /// Looks at the body between `body` and the end of the message as the dissector that gets it does:
