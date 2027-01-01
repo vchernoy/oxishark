@@ -5,7 +5,7 @@
 
 use crate::Compat;
 use crate::dissect::{Fields, be16, be32, byte, slice};
-use crate::dns::name_labels;
+use crate::dns::owner;
 use crate::dns_rr::hex;
 
 /// A byte string field: an empty one reads `<MISSING>`.
@@ -46,8 +46,8 @@ fn tail<'a>(
     f: &mut Fields,
 ) -> Option<&'a [u8]> {
     match rdlen.checked_sub(used) {
-        Some(n) => slice(d, pos, n),
-        None if used - rdlen == 1 => d.get(pos..),
+        Some(n) => f.take(d, pos, n),
+        None if used - rdlen == 1 => f.take(d, pos, 1).and(d.get(pos..)),
         None => {
             f.exception(false);
             None
@@ -101,7 +101,7 @@ fn rrsig(d: &[u8], (at, rdlen): (usize, usize), f: &mut Fields) -> bool {
         let inception = time(be32(d, at + 12)?, f);
         f.set("dns.rrsig.signature_inception", inception);
         f.set("dns.rrsig.key_tag", be16(d, at + 16)?);
-        let (signer, after, _, _) = name_labels(d, at + 18)?;
+        let (signer, after, _, _) = owner(d, at + 18, f)?;
         f.set("dns.rrsig.signers_name", signer);
         Some(after)
     })();
@@ -200,8 +200,9 @@ fn bitmap_end(at: usize, after: usize, rdlen: usize) -> usize {
 }
 
 /// A type bit map that has `end` as the end of the record data: each type it lists is one more
-/// `dns.resp.type`. A block that does not fit in the data is malformed.
-fn bitmap(d: &[u8], start: usize, end: usize, f: &mut Fields) -> bool {
+/// `dns.resp.type`. Behind a block that does not fit in the data the map has no end either: more
+/// types are listed until a read leaves the message, which is malformed.
+fn bitmap(d: &[u8], start: usize, mut end: usize, f: &mut Fields) -> bool {
     let mut pos = start;
     while pos < end {
         if f.tree_full() {
@@ -212,9 +213,9 @@ fn bitmap(d: &[u8], start: usize, end: usize, f: &mut Fields) -> bool {
             return false;
         };
         let len = usize::from(len);
-        let Some(bits) = slice(d, pos + 2, len) else {
-            return false;
-        };
+        // (byte by byte: the types in front of a missing byte are listed)
+        let bits = d.get(pos + 2..).unwrap_or_default();
+        let bits = bits.get(..len).unwrap_or(bits);
         for (i, &b) in bits.iter().enumerate() {
             for bit in 0..8 {
                 if b & (0x80 >> bit) != 0 {
@@ -222,18 +223,24 @@ fn bitmap(d: &[u8], start: usize, end: usize, f: &mut Fields) -> bool {
                 }
             }
         }
-        if pos + 2 + len > end {
-            // The types of the block are listed first, then the block turns out too long.
-            f.exception(false);
+        if bits.len() < len {
             return false;
         }
         pos += 2 + len;
+        if pos > end {
+            end = usize::MAX;
+        }
     }
     true
 }
 
+/// The type bit map at `pos` of a record whose data of `len` bytes begins at `at`.
+pub(crate) fn type_bits(d: &[u8], (at, pos, len): (usize, usize, usize), f: &mut Fields) -> bool {
+    bitmap(d, pos, bitmap_end(at, pos, len), f)
+}
+
 fn nsec(d: &[u8], (at, rdlen): (usize, usize), f: &mut Fields) -> bool {
-    let Some((next, after, _, _)) = name_labels(d, at) else {
+    let Some((next, after, _, _)) = owner(d, at, f) else {
         return false;
     };
     f.set("dns.nsec.next_domain_name", next);
@@ -279,7 +286,7 @@ fn nsec3(d: &[u8], (at, rdlen): (usize, usize), f: &mut Fields) -> bool {
     };
     f.set("dns.nsec3.salt_length", salt_len);
     let salt_len = usize::from(salt_len);
-    let Some(salt) = slice(d, at + 5, salt_len) else {
+    let Some(salt) = f.take(d, at + 5, salt_len) else {
         return false;
     };
     f.set("dns.nsec3.salt_value", bytes(salt));
@@ -288,7 +295,7 @@ fn nsec3(d: &[u8], (at, rdlen): (usize, usize), f: &mut Fields) -> bool {
         return false;
     };
     f.set("dns.nsec3.hash_length", hash_len);
-    let Some(hash) = slice(d, pos + 1, hash_len) else {
+    let Some(hash) = f.take(d, pos + 1, hash_len) else {
         return false;
     };
     let after = pos + 1 + hash_len;

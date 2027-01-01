@@ -4,7 +4,7 @@
 //! fields do not look at the data length at all.
 
 use crate::dissect::{Fields, be16, byte, slice};
-use crate::dns::{name_labels, push_char};
+use crate::dns::{owner, push_char};
 
 /// Bytes of a string field as tshark shows them: the text ends at a NUL and every byte from 0x80
 /// up is U+FFFD of its own. Controls stay as they are (the output escapes some of them).
@@ -60,14 +60,14 @@ fn lstring(
 ) -> Option<usize> {
     let len = usize::from(byte(d, pos)?);
     f.set(len_field, len);
-    let raw = slice(d, pos + 1, len)?;
+    let raw = f.take(d, pos + 1, len)?;
     f.set(field, text(raw));
     Some(pos + 1 + len)
 }
 
 /// One domain name at `pos`, shown as `field`; returns the offset after it.
 fn domain(d: &[u8], pos: usize, field: &'static str, f: &mut Fields) -> Option<usize> {
-    let (text, after, _, _) = name_labels(d, pos)?;
+    let (text, after, _, _) = owner(d, pos, f)?;
     f.set(field, text);
     Some(after)
 }
@@ -114,7 +114,7 @@ fn naptr(d: &[u8], at: usize, f: &mut Fields) -> Option<()> {
     let pos = lstring(d, at + 4, ("dns.naptr.flags_length", "dns.naptr.flags"), f)?;
     let pos = lstring(d, pos, ("dns.naptr.service_length", "dns.naptr.service"), f)?;
     let pos = lstring(d, pos, ("dns.naptr.regex_length", "dns.naptr.regex"), f)?;
-    let (name, _, _, raw) = name_labels(d, pos)?;
+    let (name, _, _, raw) = owner(d, pos, f)?;
     f.set("dns.naptr.replacement_length", raw);
     f.set("dns.naptr.replacement", name);
     Some(())
@@ -123,9 +123,9 @@ fn naptr(d: &[u8], at: usize, f: &mut Fields) -> Option<()> {
 /// `HINFO`: two strings, shown only when both are in the message.
 fn hinfo(d: &[u8], at: usize, f: &mut Fields) -> Option<()> {
     let cpu = usize::from(byte(d, at)?);
-    let cpu_text = slice(d, at + 1, cpu)?;
+    let cpu_text = f.take(d, at + 1, cpu)?;
     let os = usize::from(byte(d, at + 1 + cpu)?);
-    let os_text = slice(d, at + 2 + cpu, os)?;
+    let os_text = f.take(d, at + 2 + cpu, os)?;
     f.set("dns.hinfo.cpu_length", cpu);
     f.set("dns.hinfo.cpu", text(cpu_text));
     f.set("dns.hinfo.os_length", os);

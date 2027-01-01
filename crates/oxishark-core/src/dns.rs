@@ -47,8 +47,8 @@ fn put(out: &mut Vec<u8>, room: &mut usize, text: &[u8]) {
 
 /// Reads a (possibly compressed) domain name at `start` as tshark prints it; returns its text and
 /// the offset just after the name in the record it was read from. `None` is a thrown exception (the dissection ends there).
-fn name(d: &[u8], start: usize) -> Option<(String, usize)> {
-    name_labels(d, start).map(|n| (n.0, n.1))
+fn name(d: &[u8], start: usize, f: &mut Fields) -> Option<(String, usize)> {
+    owner(d, start, f).map(|n| (n.0, n.1))
 }
 
 /// Like [`name`], and also the number of labels the name was made of.
@@ -246,12 +246,20 @@ pub(crate) fn push_char(c: char, out: &mut String) {
 
 /// Record types whose data holds domain names: tshark parses them and a name that runs off
 /// the message ends the dissection ("Malformed Packet"); the data length does not bound it.
-fn rdata_parses(d: &[u8], rtype: u16, at: usize, rdlen: usize, fits: bool, f: &mut Fields) -> bool {
+/// (`owner`: how many bytes the name in front of the record takes)
+fn rdata_parses(
+    d: &[u8],
+    (rtype, owner): (u16, usize),
+    (at, rdlen): (usize, usize),
+    fits: bool,
+    f: &mut Fields,
+) -> bool {
     // One domain name that fills the data: shown under `field`.
     let single = |f: &mut Fields, field: &'static str| single_at(d, at, f, field);
     if let Some(ok) = crate::dns_rr::rdata(d, rtype, (at, rdlen), f)
         .or_else(|| crate::dns_sec::rdata(d, rtype, (at, rdlen), f))
         .or_else(|| crate::dns_svcb::rdata(d, rtype, (at, rdlen), f))
+        .or_else(|| crate::dns_data::rdata(d, rtype, (at, rdlen), f))
     {
         return ok;
     }
@@ -264,7 +272,7 @@ fn rdata_parses(d: &[u8], rtype: u16, at: usize, rdlen: usize, fits: bool, f: &m
         12 => single(f, "dns.ptr.domain_name"),
         39 => single(f, "dns.dname"),
         6 => soa(d, at, f),
-        15 => match (be16(d, at), name(d, at + 2)) {
+        15 => match (be16(d, at), name(d, at + 2, f)) {
             (Some(pref), Some((text, _))) => {
                 f.set("dns.mx.preference", pref);
                 f.set("dns.mx.mail_exchange", text);
@@ -284,7 +292,7 @@ fn rdata_parses(d: &[u8], rtype: u16, at: usize, rdlen: usize, fits: bool, f: &m
             }
             single_at(d, at + 6, f, "dns.srv.target")
         }
-        256 if f.compat() != crate::Compat::V40 => uri(d, at, rdlen, f),
+        256 if f.compat() != crate::Compat::V40 => uri(d, (at, rdlen), owner, f),
         16 | 99 => txt_fits(d, at, rdlen, f, rtype == 99),
         28 => {
             let ok = f.check((d.len(), f.12), at + 16);
@@ -299,8 +307,9 @@ fn rdata_parses(d: &[u8], rtype: u16, at: usize, rdlen: usize, fits: bool, f: &m
 }
 
 /// `URI` data: priority, weight and the target, which shows only when it is plain printable ASCII.
-/// tshark needs six bytes of the message after the weight, whatever the target is.
-fn uri(d: &[u8], at: usize, rdlen: usize, f: &mut Fields) -> bool {
+/// tshark needs so many more bytes of the message after the weight as the name in front of the
+/// record has, and four, whatever the target is.
+fn uri(d: &[u8], (at, rdlen): (usize, usize), owner: usize, f: &mut Fields) -> bool {
     for (i, field) in ["dns.srv.priority", "dns.srv.weight"]
         .into_iter()
         .enumerate()
@@ -310,7 +319,7 @@ fn uri(d: &[u8], at: usize, rdlen: usize, f: &mut Fields) -> bool {
         };
         f.set(field, v);
     }
-    if !f.check((d.len(), f.12), at + 10) {
+    if !f.check((d.len(), f.12), at + 8 + owner) {
         return false;
     }
     // The target takes what is left of the data after the four bytes: a negative size is an error.
@@ -329,7 +338,7 @@ fn uri(d: &[u8], at: usize, rdlen: usize, f: &mut Fields) -> bool {
 
 /// One domain name at `at`, shown under `field`.
 fn single_at(d: &[u8], at: usize, f: &mut Fields, field: &'static str) -> bool {
-    match name(d, at) {
+    match name(d, at, f) {
         Some((text, _)) => {
             f.set(field, text);
             true
@@ -360,11 +369,11 @@ fn srv_owner(owner: &str, f: &mut Fields) {
 
 /// `SOA` data: two names and five numbers.
 fn soa(d: &[u8], at: usize, f: &mut Fields) -> bool {
-    let Some((mname, p)) = name(d, at) else {
+    let Some((mname, p)) = name(d, at, f) else {
         return false;
     };
     f.set("dns.soa.mname", mname);
-    let Some((rname, p)) = name(d, p) else {
+    let Some((rname, p)) = name(d, p, f) else {
         return false;
     };
     f.set("dns.soa.rname", rname);
@@ -500,7 +509,11 @@ fn dissect_in(d: &[u8], mdns: bool, tcp: bool, f: &mut Fields) {
 
 // A reserved or unknown initial label is malformed even when the
 // capture also cuts the tail of the message.
-fn owner(d: &[u8], pos: usize, f: &mut Fields) -> Option<(String, usize, usize, usize)> {
+pub(crate) fn owner(d: &[u8], pos: usize, f: &mut Fields) -> Option<(String, usize, usize, usize)> {
+    // (a record can claim more data than the message has: the next one is behind its end)
+    if !f.check((d.len(), f.12), pos + 1) {
+        return None;
+    }
     if matches!(byte(d, pos), Some(0x40 | 0x42..=0xbf)) {
         f.exception(false);
         return None;
@@ -553,11 +566,11 @@ fn address_records(d: &[u8], records: &mut Vec<(std::net::IpAddr, String)>) -> O
     }
     let mut pos = 12;
     for _ in 0..be16(d, 4)? {
-        pos = name(d, pos)?.1 + 4;
+        pos = name_labels(d, pos)?.1 + 4;
     }
     let count = u32::from(be16(d, 6)?) + u32::from(be16(d, 8)?) + u32::from(be16(d, 10)?);
     for _ in 0..count {
-        let (owner, end) = name(d, pos)?;
+        let (owner, end, _, _) = name_labels(d, pos)?;
         let size = usize::from(be16(d, end + 8)?);
         let data = slice(d, end + 10, size)?;
         pos = end + 10 + size;
@@ -637,12 +650,12 @@ fn record_fields(
 }
 
 /// The data of an `A` record: false when the dissection ends inside it.
-fn a_record(d: &[u8], at: usize, class: u16, f: &mut Fields) -> bool {
+fn a_record(d: &[u8], (at, rdlen): (usize, usize), class: u16, f: &mut Fields) -> bool {
     match class {
         1 => {}
         _ if f.compat() == crate::Compat::V40 => {}
         3 => {
-            let Some((domain, after)) = name(d, at) else {
+            let Some((domain, after)) = name(d, at, f) else {
                 return false;
             };
             f.set("dns.a.ch.domain", domain);
@@ -655,7 +668,7 @@ fn a_record(d: &[u8], at: usize, class: u16, f: &mut Fields) -> bool {
         }
         _ => {
             f.set("dns.a.class.undecoded", 1);
-            return true;
+            return f.check((d.len(), f.12), at + rdlen);
         }
     }
     let Some(addr) = slice(d, at, 4) else {
@@ -776,10 +789,10 @@ fn parse(d: &[u8], (mdns, tcp): (bool, bool), f: &mut Fields) -> bool {
             // 4.0 shows an A address regardless of the resource record class; later versions know
             // the Internet class (an address) and CHAOS (a domain and an octal address), and
             // mark the data of any other class as undecoded.
-            if t == 1 && !a_record(d, rdata, class, f) {
+            if t == 1 && !a_record(d, (rdata, rdlen), class, f) {
                 return false;
             }
-            if !rdata_parses(d, t, rdata, rdlen, fits, f) {
+            if !rdata_parses(d, (t, after - pos), (rdata, rdlen), fits, f) {
                 return false;
             }
         }
@@ -791,7 +804,8 @@ fn parse(d: &[u8], (mdns, tcp): (bool, bool), f: &mut Fields) -> bool {
         tx.shown = true;
     }
     crate::dns_rr::extraneous(d, pos, f);
-    pos >= f.12 || d.len() >= f.12
+    // (nothing looks at bytes behind the records when the capture ends before them)
+    pos >= f.12 || d.len() >= f.12 || pos > d.len()
 }
 
 /// `DNS` over TCP: each message is preceded by its two byte length, and a segment may hold
@@ -950,7 +964,7 @@ mod tests {
             d.extend_from_slice(data);
             let mut f = Fields::scratch(compat);
             f.12 = d.len();
-            let more = a_record(&d, host.len(), class, &mut f);
+            let more = a_record(&d, (host.len(), 2), class, &mut f);
             (more, f.0.clone())
         };
         let v = crate::Compat::V46;
@@ -1007,7 +1021,7 @@ mod tests {
         for (addr, expected) in cases {
             let mut f = Fields::scratch(crate::Compat::V46);
             f.12 = addr.len();
-            assert!(rdata_parses(&addr, 28, 0, addr.len(), true, &mut f));
+            assert!(rdata_parses(&addr, (28, 1), (0, addr.len()), true, &mut f));
             assert_eq!(f.0, [("dns.aaaa", expected.to_string())]);
         }
     }
