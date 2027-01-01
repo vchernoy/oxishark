@@ -1,5 +1,5 @@
 //! Pins what the UDP dissector emits (header, length and checksum rules, the choice of the owner
-//! by port and heuristic, DNS, DHCP, DHCPv6, NTP, SSDP, VXLAN, OpenVPN, `who`, the payload
+//! by port and heuristic, DNS, DHCP, `DHCPv6`, NTP, SSDP, VXLAN, `OpenVPN`, `who`, the payload
 //! heuristics, ICMP-quoted datagrams, and every Decode As and disable setting) so that the code can
 //! move between modules without changing a field. Each hand-built frame is dissected as captured,
 //! with the flow-table taps on, cut at every length, with other reported lengths and under every
