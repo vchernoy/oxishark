@@ -2144,6 +2144,27 @@ in_place 80 aa028610571b42ed
 in_place 81 b2603627ade6806d
 in_place 82 b2c0b519c9ee7409
 in_place 83 988679b0477407a5
+more new "https:/x" https:/x|None|[("http.request.uri", "https:/x")]|false cap=17
+more full "https:/x" https:/x|Some("https:/x")|[("http.request.uri", "https:/x"), ("http.request.full_uri", "https:/x")]|false
+more host "https:/x" "" https:/x|Some("http://https:/x")|[("http.request.uri", "https:/x"), ("http.request.full_uri", "http://https:/x")]|false
+more host "https:/x" "h" https:/x|Some("http://hhttps:/x")|[("http.request.uri", "https:/x"), ("http.request.full_uri", "http://hhttps:/x")]|false
+more host "https:/x" "a.b:8080" https:/x|Some("http://a.b:8080https:/x")|[("http.request.uri", "https:/x"), ("http.request.full_uri", "http://a.b:8080https:/x")]|false
+more host "https:/x" "H" https:/x|Some("http://Hhttps:/x")|[("http.request.uri", "https:/x"), ("http.request.full_uri", "http://Hhttps:/x")]|false
+more in_place "https:/x" 76c05d6416fe2285
+more new "https:/" https:/|None|[("http.request.uri", "https:/")]|false cap=16
+more full "https:/" https:/|Some("https:/")|[("http.request.uri", "https:/"), ("http.request.full_uri", "https:/")]|false
+more host "https:/" "" https:/|Some("http://https:/")|[("http.request.uri", "https:/"), ("http.request.full_uri", "http://https:/")]|false
+more host "https:/" "h" https:/|Some("http://hhttps:/")|[("http.request.uri", "https:/"), ("http.request.full_uri", "http://hhttps:/")]|false
+more host "https:/" "a.b:8080" https:/|Some("http://a.b:8080https:/")|[("http.request.uri", "https:/"), ("http.request.full_uri", "http://a.b:8080https:/")]|false
+more host "https:/" "H" https:/|Some("http://Hhttps:/")|[("http.request.uri", "https:/"), ("http.request.full_uri", "http://Hhttps:/")]|false
+more in_place "https:/" c2f6d31140c5127d
+more new "http:/x" http:/x|None|[("http.request.uri", "http:/x")]|false cap=16
+more full "http:/x" http:/x|Some("http:/x")|[("http.request.uri", "http:/x"), ("http.request.full_uri", "http:/x")]|false
+more host "http:/x" "" http:/x|Some("http://http:/x")|[("http.request.uri", "http:/x"), ("http.request.full_uri", "http://http:/x")]|false
+more host "http:/x" "h" http:/x|Some("http://hhttp:/x")|[("http.request.uri", "http:/x"), ("http.request.full_uri", "http://hhttp:/x")]|false
+more host "http:/x" "a.b:8080" http:/x|Some("http://a.b:8080http:/x")|[("http.request.uri", "http:/x"), ("http.request.full_uri", "http://a.b:8080http:/x")]|false
+more host "http:/x" "H" http:/x|Some("http://Hhttp:/x")|[("http.request.uri", "http:/x"), ("http.request.full_uri", "http://Hhttp:/x")]|false
+more in_place "http:/x" 902d0bb1070ce50d
 moved 0 0 Request { target: Target { text: "/x", uri: 0, full: None }, tracked: true }
 moved 0 1 Request { target: Target { text: "/x", uri: 0, full: None }, tracked: true }
 moved 0 1000 Request { target: Target { text: "/x", uri: 0, full: None }, tracked: true }
