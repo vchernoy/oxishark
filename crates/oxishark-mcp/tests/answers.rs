@@ -178,6 +178,22 @@ fn pages_of_packets() {
     assert!(few.len() > 5);
 }
 
+/// The bytes of a protocol are no fields of the packet, but a filter reads them. The numbers are
+/// those of tshark 4.6.10.
+#[test]
+fn a_filter_searches_the_bytes_of_a_protocol() {
+    let found = |filter: &str| {
+        let asked = json!({"capture": "varied.pcap", "filter": filter, "fields": ["frame.number"]});
+        let rows = answer("packets", &asked)["rows"].clone();
+        let numbers = rows.as_array().expect("rows").iter();
+        numbers.filter_map(|r| r[0].as_u64()).collect::<Vec<_>>()
+    };
+    let get = found("tcp contains \"GET /\"");
+    assert_eq!((get.len(), &get[..4]), (24, &[4, 10, 15, 23][..]));
+    let dns = found("udp[2:2] == 00:35 and len(ip) == 20");
+    assert_eq!((dns.len(), &dns[..4]), (28, &[83, 85, 87, 89][..]));
+}
+
 #[test]
 fn questions_about_groups() {
     let a = answer(

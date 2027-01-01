@@ -24,6 +24,9 @@ pub(super) use wlan::radiotap;
 /// when the capture was truncated, may be less than `d.len()` never).
 pub(super) fn ethernet(d: &[u8], rem: usize, fcs: usize, f: &mut Fields) {
     let _ = f.layer("eth", (d.len(), rem), 14, 14);
+    if d.len() >= 14 {
+        f.note_layer("eth.@", 14, d);
+    }
     // The FCS is at the reported end, possibly beyond the snapshot.
     // Keep the Ethernet header intact on very short frames.
     let end = if rem >= 14 + fcs { rem - fcs } else { rem };
@@ -282,6 +285,9 @@ pub(super) fn eth_payload(d: &[u8], rem: usize, mut t: u16, mut off: usize, f: &
         } else {
             alone = t == 0x88a8;
             let _ = f.layer(name, left, 2, 4);
+        }
+        if name == "vlan" && left.0 >= 2 {
+            f.note_layer("vlan.@", 4, d.get(off..).unwrap_or_default());
         }
         // The tag control information: priority, drop eligible and VLAN ID. A VLAN tag shows
         // them once these two bytes are captured; an 802.1ad tag only with its whole header.

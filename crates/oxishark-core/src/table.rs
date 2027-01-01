@@ -318,6 +318,7 @@ pub const COLUMNS: &[&str] = &[
     "tcp.segment.count",
     "tcp.segment",
     "tcp.segments",
+    "tcp.payload",
     "udp.srcport",
     "udp.dstport",
     "udp.length",
@@ -1350,30 +1351,26 @@ pub fn record_fields(
     flows: &mut Flows,
     compat: Compat,
 ) -> Fields {
-    record_fields_with(fr, info, flows, compat, None, false)
+    let plan = crate::dissect::FieldPlan::default();
+    record_fields_with(fr, info, flows, (compat, &plan), None, false)
 }
 
 /// [`record_fields`] with rules for UDP ports. `ssdp` is what
 /// [`has_ssdp`](crate::dissect::UdpPorts::has_ssdp) says of them, asked once and not for each frame:
-/// only the statistics know the ports that SSDP conversations are told apart by.
+/// only the statistics know the ports that SSDP conversations are told apart by. A filter for these
+/// fields needs its plan in `plan` ([`union`](crate::dissect::FieldPlan::union)): the plan for
+/// everything has no bytes of protocols.
 #[must_use]
 pub fn record_fields_with(
     fr: &Frame<'_>,
     info: &crate::capture::RecordInfo<'_>,
     flows: &mut Flows,
-    compat: Compat,
+    (compat, plan): (Compat, &crate::dissect::FieldPlan),
     udp_ports: Option<crate::dissect::UdpPorts>,
     ssdp: bool,
 ) -> Fields {
     let mut fields = Fields::default();
-    crate::dissect::FieldPlan::default().extract_record(
-        fr,
-        compat,
-        &mut fields,
-        ssdp,
-        udp_ports,
-        Some(info),
-    );
+    plan.extract_record(fr, compat, &mut fields, ssdp, udp_ports, Some(info));
     if let Some(note) = flows.annotate(fr, &fields) {
         note.apply(&mut fields);
     }

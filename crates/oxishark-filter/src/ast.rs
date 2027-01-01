@@ -127,6 +127,8 @@ pub enum Operand {
     Field(&'static FieldDef),
     /// The captured bytes of the frame.
     Frame,
+    /// The bytes of a protocol: `udp[0:2]`, `tcp contains "x"`.
+    Layer(&'static FieldDef),
     /// A literal.
     Const(Value),
     /// `a + b` and the like, with the type of the result.
@@ -154,6 +156,11 @@ pub enum Operand {
 }
 
 impl Operand {
+    /// Whether these are the bytes of the frame or of a protocol.
+    pub(crate) fn is_protocol(&self) -> bool {
+        matches!(self, Self::Frame | Self::Layer(_))
+    }
+
     /// The type of the values, which decides literals and operators.
     #[must_use]
     pub fn ty(&self) -> FieldType {
@@ -163,7 +170,7 @@ impl Operand {
             Self::Calc(.., ty) | Self::Extreme(.., ty) | Self::Abs(_, ty) => *ty,
             Self::Neg(a) => a.ty(),
             Self::Slice(a, _, Unit::Chars) if a.ty() == FieldType::Str => FieldType::Str,
-            Self::Frame | Self::Slice(..) => FieldType::Bytes,
+            Self::Frame | Self::Layer(_) | Self::Slice(..) => FieldType::Bytes,
             Self::Len(..) | Self::Count(_) => FieldType::Uint(32),
             Self::Upper(_) | Self::Lower(_) | Self::Written(..) | Self::Name(..) => FieldType::Str,
         }
@@ -178,6 +185,7 @@ impl Operand {
             Self::Extreme(_, of, _) => of.iter().map(Self::copies).max().unwrap_or(1),
             Self::Field(_)
             | Self::Frame
+            | Self::Layer(_)
             | Self::Const(_)
             | Self::Len(..)
             | Self::Count(_)
@@ -190,7 +198,11 @@ impl Operand {
     /// Calls `f` on every field the operand reads.
     pub fn each_field(&self, f: &mut impl FnMut(&'static FieldDef)) {
         match self {
-            Self::Field(d) | Self::Count(d) | Self::Written(_, d) | Self::Name(d, _) => f(d),
+            Self::Field(d)
+            | Self::Layer(d)
+            | Self::Count(d)
+            | Self::Written(_, d)
+            | Self::Name(d, _) => f(d),
             Self::Frame | Self::Const(_) => {}
             Self::Calc(_, a, b, _) => {
                 a.each_field(f);
@@ -212,6 +224,7 @@ impl Operand {
         match self {
             Self::Frame => true,
             Self::Field(_)
+            | Self::Layer(_)
             | Self::Count(_)
             | Self::Const(_)
             | Self::Written(..)

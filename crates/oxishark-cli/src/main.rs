@@ -305,7 +305,10 @@ impl<'f> Dissection<'f> {
             || o.udp_fragments()
             || (filter.is_some() && lazy_filter.is_none())
         {
-            FieldPlan::default()
+            // (the bytes of protocols are not among the fields that a plan has of itself)
+            filter.map_or_else(FieldPlan::default, |f| {
+                FieldPlan::default().union(&filter::plan(f))
+            })
         } else {
             field_plan(format, selectors)
         };
@@ -1262,7 +1265,7 @@ fn stream_run(
                         &mut row,
                         &mut rows,
                         &mut clock,
-                        (&fr, info, &mut dissected),
+                        (&fr, &info, &mut dissected),
                         (notes, pos),
                     ) {
                         Ok(Some(exact)) => {

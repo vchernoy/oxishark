@@ -5,7 +5,7 @@
 //! `Quote`); it writes into `&mut Fields`, records what the flow table needs in `Fields.2`
 //! and then calls `app::tcp_app`. `tunnelled` and `reads_on` are the entries of the flow table.
 
-use super::{Fields, HeaderPresence, OptionWalk, Quote, be16, be32, byte, hex_number};
+use super::{Fields, HeaderPresence, OptionWalk, Quote, be16, be32, byte, hex_number, hex_text};
 use crate::flow::TcpSeg;
 
 mod app;
@@ -56,6 +56,9 @@ pub(super) fn tcp(
         f.layer("tcp", (d.len(), rep), 4, need);
     }
     if let (Some(src), Some(dst)) = (be16(d, 0), be16(d, 2)) {
+        if f.reads_layers() {
+            f.note_tcp(d);
+        }
         f.set("tcp.srcport", src);
         f.set("tcp.dstport", dst);
     }
@@ -177,6 +180,13 @@ pub(super) fn tcp(
     if let Some(sg) = f.2.as_deref_mut() {
         sg.options_ok = true;
     }
+    // A segment with RST set is not handed to the application protocols.
+    let reset = byte(d, 13).is_some_and(|b| b & 0x04 != 0);
+    if f.wants_on_request() && !reset {
+        if let Some(payload) = d.get(hl..).filter(|payload| !payload.is_empty()) {
+            f.set_text("tcp.payload", || hex_text(payload));
+        }
+    }
     mark_end(f);
     if f.segment().is_some_and(|sg| sg.late_throw) {
         // The payload is there, for no application protocol.
@@ -191,8 +201,6 @@ pub(super) fn tcp(
         sg.data_at = data.as_ptr() as usize;
         sg.data_len = data.len();
     }
-    // A segment with RST set is not handed to the application protocols.
-    let reset = byte(d, 13).is_some_and(|b| b & 0x04 != 0);
     if let (Some(src), Some(dst), Some(payload), false) =
         (be16(d, 0), be16(d, 2), d.get(hl..), reset)
     {
