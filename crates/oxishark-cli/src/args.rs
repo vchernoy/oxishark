@@ -611,6 +611,10 @@ fn comment<'a>(
 fn temp_dir(path: &str) -> Result<(), CliError> {
     let invalid = |reason: &str| bad(format!("Can't set temporary directory {path}: {reason}"));
     let metadata = std::fs::metadata(path).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            // (the same words on Windows, whose own ones are others)
+            return invalid("No such file or directory");
+        }
         let message = e.to_string();
         invalid(message.split(" (os error ").next().unwrap_or(&message))
     })?;
