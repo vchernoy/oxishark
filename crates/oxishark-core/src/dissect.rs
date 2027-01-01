@@ -1037,6 +1037,12 @@ impl Fields {
         (need <= sizes.0 && need <= sizes.1) || self.lacks(sizes, need)
     }
 
+    /// The `len` bytes at `at` of an application payload `d`; throws if they are not all there.
+    pub(crate) fn take<'a>(&mut self, d: &'a [u8], at: usize, len: usize) -> Option<&'a [u8]> {
+        self.check((d.len(), self.12), at + len)
+            .then(|| slice(d, at, len))?
+    }
+
     /// [`Fields::check`] for each of the lengths that a dissector reads up to, one after the other:
     /// which one is missing first decides whether the packet is short or malformed.
     fn reads(&mut self, sizes: (usize, usize), steps: &[usize]) -> bool {

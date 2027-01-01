@@ -204,6 +204,7 @@ oracle:
 	python3 tools/oracle/time_fields.py
 	python3 tools/oracle/full_uri.py
 	python3 tools/oracle/dns_flags.py
+	python3 tools/oracle/dns_records.py
 	python3 tools/oracle/link_aggregates.py
 	python3 tools/oracle/long_io.py
 	python3 tools/oracle/io_dot.py

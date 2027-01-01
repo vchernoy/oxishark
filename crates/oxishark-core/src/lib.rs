@@ -14,6 +14,7 @@ pub mod compress;
 mod dhcp;
 pub mod dissect;
 mod dns;
+mod dns_data;
 mod dns_match;
 mod dns_opt;
 mod dns_rr;
