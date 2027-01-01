@@ -18,10 +18,15 @@ fn the_headers_are_walked_to_the_protocol_behind_them() {
     let mut fields = Fields::default();
     let cut = data.get(..20).unwrap_or_default();
     assert!(super::ah_chain(51, cut, Some(data.len()), false, false, &mut fields).is_none());
-    // A quote is not walked.
+    // A quote is walked to the protocol behind the headers too (#1112), and one cut inside a
+    // header stops there without an exception.
     let mut fields = Fields::default();
     let kept = super::ah_chain(51, &data, Some(data.len()), true, false, &mut fields);
-    assert_eq!(kept.map(|r| r.0), Some(51));
+    assert_eq!(kept.map(|r| r.0), Some(17));
+    assert_eq!(fields.get_all("ah.icv").count(), 2);
+    let mut fields = Fields::default();
+    assert!(super::ah_chain(51, cut, Some(data.len()), true, false, &mut fields).is_none());
+    assert!(!fields.thrown());
 }
 
 #[test]
@@ -96,7 +101,7 @@ fn fixed_fields_appear_only_at_complete_boundaries() {
         authentication_header(
             header.get(..end).unwrap_or_default(),
             None,
-            false,
+            None,
             &mut fields,
         );
         assert_eq!(fields.get("ah.next_header"), (end >= 2).then_some("59"));

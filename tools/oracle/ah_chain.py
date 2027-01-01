@@ -144,6 +144,17 @@ def frames(v6):
         add(51, header(0) + opts + body)
         add(51, header(43) + routing + body)
         add(51, header(51, 1) + header(60, 2) + opts + body)
+    # An error message quotes the packet with its authentication header (#1112).
+    for length in (4, 2):
+        quote_udp = header(17, length) + body
+        if v6:
+            quote = bytes(IPv6(src="2001:db8::2", dst="2001:db8::1", nh=51, plen=len(quote_udp)))
+            error = bytes([1, 4, 0, 0, 0, 0, 0, 0])
+            add(58, error + quote + quote_udp)
+        else:
+            quote = bytes(IP(src="10.0.0.2", dst="10.0.0.1", proto=51, len=20 + len(quote_udp)))
+            error = bytes([3, 3, 0, 0, 0, 0, 0, 0])
+            add(1, error + quote + quote_udp)
     return out
 
 
