@@ -17,16 +17,23 @@ pub(super) fn arp(frame: &Frame<'_>, out: &mut Out<'_>, context: Context) {
     };
     let end = 42 + tag;
     if frame.linktype != 1
-        || data.get(12 + tag..20 + tag) != Some(&[8, 6, 0, 1, 8, 0, 6, 4])
+        || !matches!(data.get(12 + tag..14 + tag), Some([8, 6] | [0x80, 0x35]))
+        || data.get(14 + tag..20 + tag) != Some(&[0, 1, 8, 0, 6, 4])
         || !(data.len() == end || data.len() == 60)
         || data.get(end..).unwrap_or_default().iter().any(|b| *b != 0)
     {
         out.exact = false;
     }
     let source = out.field("arp.src.proto_ipv4");
-    let destination = out.field("arp.dst.proto_ipv4");
+    let operation = out.fields.arp_operation();
+    // (an error has no such address)
+    let destination = if matches!(operation, Some(ArpOperation::Opcode(7))) {
+        String::new()
+    } else {
+        out.field("arp.dst.proto_ipv4")
+    };
     let mac = out.field("arp.src.hw_mac");
-    let text = match out.fields.arp_operation() {
+    let text = match operation {
         Some(ArpOperation::Opcode(1)) => format!("Who has {destination}? Tell {source}"),
         Some(ArpOperation::Opcode(2)) => format!("{source} is at {mac}"),
         Some(ArpOperation::Announcement) => format!("ARP Announcement for {source}"),
@@ -34,8 +41,9 @@ pub(super) fn arp(frame: &Frame<'_>, out: &mut Out<'_>, context: Context) {
         Some(ArpOperation::GratuitousRequest) => format!("Gratuitous ARP for {source} (Request)"),
         Some(ArpOperation::GratuitousReply) => format!("Gratuitous ARP for {source} (Reply)"),
         Some(ArpOperation::Opcode(n)) => {
-            out.exact = false;
-            format!("ARP operation {n}")
+            let (protocol, text) = arp_rest(n, [&source, &destination, &mac], out);
+            out.protocol = Cow::Borrowed(protocol);
+            text
         }
         None => {
             out.exact = false;
@@ -47,6 +55,56 @@ pub(super) fn arp(frame: &Frame<'_>, out: &mut Out<'_>, context: Context) {
     if let Some(ip) = context.conflict {
         let _ = write!(out.info, " (duplicate use of {ip} detected!)");
     }
+}
+
+/// The protocol and the text for an operation other than the request and the reply of ARP.
+fn arp_rest(
+    operation: u16,
+    [source, destination, mac]: [&str; 3],
+    out: &mut Out<'_>,
+) -> (&'static str, String) {
+    let mars = match operation {
+        3 | 5 | 8 => {
+            let target = out.field("arp.dst.hw_mac");
+            let protocol = match operation {
+                3 => "RARP",
+                5 => "DRARP",
+                _ => "Inverse ARP",
+            };
+            return (protocol, format!("Who is {target}? Tell {mac}"));
+        }
+        4 | 6 => {
+            let target = out.field("arp.dst.hw_mac");
+            let protocol = if operation == 4 { "RARP" } else { "DRARP" };
+            return (protocol, format!("{target} is at {destination}"));
+        }
+        7 => return ("DRARP", "DRARP Error".to_owned()),
+        9 => return ("Inverse ARP", format!("{mac} is at {source}")),
+        10 => return ("ARP", "ARP NAK".to_owned()),
+        11 => "request",
+        12 => "MULTI request",
+        13 => "MSERV request",
+        14 => "JOIN request",
+        15 => "LEAVE",
+        16 => "NAK",
+        17 => "UNSERV request",
+        18 => "SJOIN request",
+        19 => "SLEAVE",
+        20 => "grouplist request",
+        21 => "grouplist reply",
+        22 => "redirect map",
+        23 => {
+            let text = format!("MAPOS UNARP request from {mac} at {source}");
+            return ("MAPOS", text);
+        }
+        24 | 25 => {
+            let text = format!("Experimental {} ( opcode {operation} )", operation - 23);
+            return ("ARP", text);
+        }
+        0 | u16::MAX => return ("ARP", format!("Reserved opcode {operation}")),
+        _ => return ("ARP", format!("Unknown ARP opcode {operation:#06x}")),
+    };
+    ("MARS", format!("MARS {mars} from {mac} at {source}"))
 }
 
 /// An IP packet whose payload nothing dissected.

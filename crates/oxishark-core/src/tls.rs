@@ -570,6 +570,13 @@ fn cut_header(rest: &[u8], settled: bool, compat: Compat) -> Result<(), Cut> {
     Ok(())
 }
 
+/// The start of a record that goes on in another segment. 4.0 does not show it.
+fn goes_on(start: &[u8], compat: Compat, out: &mut Sink<'_>) {
+    if compat != Compat::V40 {
+        out.put("tls.segment.data", || hex(start));
+    }
+}
+
 fn records(
     d: &[u8],
     wire: usize,
@@ -602,7 +609,7 @@ fn records(
             }
             if cut_ssl2(rest, left, settled) {
                 st.strange = true;
-                out.put("tls.segment.data", || hex(rest));
+                goes_on(rest, st.compat, out);
             } else if settled && st.server_version != 0x0300 && !is_text(rest) {
                 out.put("tls.ignored_unknown_record", || "1".to_string());
                 if cut {
@@ -617,7 +624,7 @@ fn records(
         let end = at + 5 + len;
         if end > wire {
             // the rest of the record is in another segment
-            out.put("tls.segment.data", || hex(rest));
+            goes_on(rest, st.compat, out);
             return Ok(());
         }
         let body = d.get(at + 5..end.min(d.len())).unwrap_or_default();
@@ -1318,6 +1325,39 @@ mod tests {
         assert_eq!(get(&v, "tls.handshake.extension.data"), ["0102"]);
         let v = run(&hello_with(0x1a1a, &[]), true, &mut State::default(), 0);
         assert_eq!(get(&v, "tls.handshake.extension.data"), ["<MISSING>"]);
+    }
+
+    /// 4.0 knows neither token binding nor session tickets nor the encrypted hello.
+    #[test]
+    fn extensions_that_4_0_does_not_know() {
+        for kind in [24, 35, 65037] {
+            for (compat, want) in [(Compat::V40, &["010002"][..]), (Compat::V42, &[])] {
+                let mut state = State::on_port(0, compat);
+                let v = run(&hello_with(kind, &[1, 0, 2]), true, &mut state, 0);
+                let what = (kind, compat);
+                assert_eq!(get(&v, "tls.handshake.extension.data"), want, "{what:?}");
+                let own = [
+                    "tls.token_binding.",
+                    "tls.handshake.extensions.session_",
+                    "tls.ech.",
+                ];
+                let named = |f: &&(&str, String)| own.iter().any(|p| f.0.starts_with(p));
+                let shown = v.iter().any(|f| named(&f));
+                assert_eq!(shown, compat != Compat::V40, "{what:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_start_of_a_record_is_not_shown_on_4_0() {
+        for (compat, want) in [(Compat::V40, &[][..]), (Compat::V42, &["1703030020aabb"])] {
+            let state = || State::on_port(0, compat);
+            let mut d = record(21, &[2, 40]);
+            d.extend([23, 3, 3, 0, 32, 0xaa, 0xbb]);
+            let v = run(&d, true, &mut state(), 0);
+            assert_eq!(get(&v, "tls.segment.data"), want, "{compat:?}");
+            assert_eq!(get(&v, "tls.alert_message.desc"), ["40"]);
+        }
     }
 
     #[test]

@@ -108,10 +108,15 @@ pub(super) fn arp(d: &[u8], rem: usize, f: &mut Fields) {
                 }
             }
         }
+        // (the DRARP error, operation 7, has no address in the last place)
+        let addresses = if be16(d, 6) == Some(7) { 1 } else { 2 };
         for (p, name_ip, name_raw) in [
             (src_p, "arp.src.proto_ipv4", "arp.src.proto"),
             (dst_p, "arp.dst.proto_ipv4", "arp.dst.proto"),
-        ] {
+        ]
+        .into_iter()
+        .take(addresses)
+        {
             if let Some(a) = slice(d, p, pln).filter(|a| !a.is_empty()) {
                 if ipv4 {
                     f.set_text(name_ip, || ipv4_addr(a));

@@ -84,6 +84,8 @@ Rules found by cross-checking (all in `crates/oxishark-core/src/dissect.rs` with
   - DNS heuristic (`dns::heuristic`, the same in 4.2.2 and 4.6.10): data length greater than 12; `flags & 0x7800 == 0` (opcode 0);
     query: qd=1, an=0, ns=0; response: qd≤1, an≤100, ns≤10; ar≤10; qd+an≠0; `qd*6 + (an+ns+ar)*11` not greater than the length after the header.
     The declared length is used, not the captured one.
+    tshark 4.0.17 (#1030) asks for less: the same opcode, query and count limits, but no `qd+an≠0` and no room for the records, so a
+    port nobody owns takes a 13-byte response header with one label length (`4bd0 8180 0001 0000 0000 0000 03 77`) as DNS, cut or not.
 - **IPv6, fragment header:** the upper layer is dissected only if the offset is 0 **and** M=0 (`v & 0xfff9 == 0`); for the first
   fragment (M=1) only `ipv6.*` and the fragment header (an IPv4 first fragment is dissected, flagged `fragmented`).
 - **TCP:** `tcp.hdr_len` less than 20 ("bogus header length"): tshark adds `tcp.len` (from the declared length) and `tcp.hdr_len`
@@ -3106,6 +3108,25 @@ Tell 10.0.0.5` and `10.0.0.1 is at aa:bb:cc:00:00:02`. In the
 a zero target MAC gives an announcement and all ones give a
 gratuitous request. Duplicate address warnings are tracked in #521.
 
+**RARP and the other operations (#1452).** An Ethernet frame of type 0x8035 is `arp` like one of type 0x0806: the same fields, padding and
+lines, whatever the operation is. The operation alone gives the protocol column and the text, the same on 4.0.17, 4.2.2, 4.4.19 and 4.6.10 (S and T
+are the sender and the target, as MAC or IPv4 address):
+
+| `arp.opcode` | protocol | text |
+| --- | --- | --- |
+| 3 | RARP | `Who is T-MAC? Tell S-MAC` |
+| 4 | RARP | `T-MAC is at T-IP` |
+| 5, 6 | DRARP | as 3 and 4 |
+| 7 | DRARP | `DRARP Error`; the frame has no `arp.dst.proto_ipv4` |
+| 8 | Inverse ARP | as 3 |
+| 9 | Inverse ARP | `S-MAC is at S-IP` |
+| 10 | ARP | `ARP NAK` |
+| 11 to 22 | MARS | `MARS request from S-MAC at S-IP`, and so on |
+| 23 | MAPOS | `MAPOS UNARP request from S-MAC at S-IP` |
+| 24, 25 | ARP | `Experimental 1 ( opcode 24 )`, `Experimental 2 ( opcode 25 )` |
+| 0, 65535 | ARP | `Reserved opcode 0` |
+| others | ARP | `Unknown ARP opcode 0x001a` |
+
 ## Duplicate IPv4 warnings in ARP summaries (#521)
 
 In `tools/oracle/text_summary.py`, append an announcement for 10.0.0.1 by
@@ -3142,6 +3163,8 @@ summary and bytes. See `tools/oracle/text_summary.py` on 4.0.17,
 - 4.6 writes `2023-11-04T17:13:20.000000000-0500` in `-T fields`, `json`, `ek` and `pdml`.
 
 `oxishark` has it as a column only. It is no name of a display filter here (tshark compares it with dates).
+
+A `TZ` that names no zone (`Foo/Bar`, `garbage`, `posix/Europe/Paris`, `:`) is no error: tshark shows UTC, and 4.2.2 takes the letters at the start of `TZ` as the name (`Foo`); a number after them is the offset in hours to the west (`foo5bar` is `foo`, five hours behind). `oxishark` does the same (#1442). Not the same: `TZ=` (empty) is `Universal` with 4.2.2 and `UTC` here, and a name of more than seven letters is `UTC` here; a rule for summer time after the offset is ignored in that case.
 
 ## UDP summary timestamps (#59)
 
@@ -3697,6 +3720,25 @@ length 12 gives version 3 even with only one byte captured. The group
 address remains absent through byte 11. A type 0x22 report with no
 group records has no multicast address. The named dissector list in
 4.2 and later also contains igmp_v0, igmp_v1 and igmp_v2.
+
+**Other types (#1452).** The same on 4.0.17, 4.2.2, 4.4.19 and 4.6.10, for every type with one to 24 bytes:
+
+| type | `igmp.version` | `igmp.maddr` | bytes needed |
+| --- | --- | --- | --- |
+| 0x00 to 0x0f | 0 | bytes 8 to 11 | 20 |
+| 0x11 (v1, v2), 0x12, 0x16, 0x17 | 1 or 2 | bytes 4 to 7 | 8 |
+| 0x11 (v3) | 3 | bytes 4 to 7 | 12 and the sources |
+| 0x1e, 0x1f (traceroute) | none | bytes 4 to 7 | 24 |
+| 0x22 | 3 | one per record | 8 and the records |
+| 0x13, 0x14, 0x40 to 0x42 | DVMRP, PIM 1 and IGAP: no `igmp` field | | |
+| 0x23 to 0x25 to 224.0.0.22, 0xfc to 0xff to 224.0.0.25 | MSNIP and RGMP: no `igmp` field | | |
+| others | none | none | 2 |
+
+A message with fewer bytes is malformed (`_ws.malformed`), one that the capture cut is short (`_ws.short`). If it is both, the first field
+that is not there decides: it is short if the message has that field. The fields end at byte 2, 4 and 8 (and 12, 20 for version 0; 12, 16, 20, 21
+and 24 for a traceroute; 2, 4, 6 and 8 for a v3 report, then 1, 4 and 8 in each record), and each source is one.
+`oxishark` names the five other protocols in
+`-z io,phs`, and does not read them: it has no such mark for theirs. IGMP is read behind IPv6 too.
 
 ### IGMPv3 group records (#555)
 
@@ -5512,7 +5554,7 @@ scapy (`tools/corpus/gen_tls_dissect.py`); command `-r f -o tcp.desegment_tcp_st
   starts with a record of the port rule above (an alert, say) is `tls` too. Source port 40000 hits another
   heuristic (SAP) in the test setup, so the captures avoid it.
 - Records follow each other in a segment until one is not valid or does not end inside the segment (the rest
-  is `tls.segment.data` only).
+  is `tls.segment.data` only; 4.0.17 does not show that field at all).
 - `tls.record.opaque_type` replaces `tls.record.content_type` for type 23 records once a ServerHello with the
   supported_versions extension 0x0304 was seen in the conversation, in the same segment too. Types 20, 21, 22 keep
   `content_type`. Type 24 in a TLS 1.3 conversation adds an expert info (not modelled).
@@ -5632,6 +5674,8 @@ ServerHellos of seven cipher suites and of TLS 1.3, with nothing or another reco
 - **An expert item of the group "malformed"** makes `-Y _ws.malformed` match too, but it is not in `-z io,phs` and what follows is shown. In TLS these
   are `tls.malformed.buffer_too_small` and `tls.heartbeat_message.payload_length.invalid`. The other two items,
   `tls.malformed.vector_length` and `tls.malformed.trailing_data`, are not of that group.
+- **Extensions that 4.0 does not know.** 24 (token binding), 35 (session ticket) and 65037 (encrypted ClientHello) show only their bytes as
+  `tls.handshake.extension.data` in 4.0.17, `<MISSING>` without any, as an unknown extension does in every release.
 - *Heartbeat.* The type and the length are read together before the type is shown, for unknown types too. In TLS 1.3 a heartbeat record is
   never read.
 - *ServerKeyExchange with a curve.* When the message ends in front of the length of the point, nothing more is read. Otherwise the point and the
@@ -5811,6 +5855,9 @@ records.
 Input: `corpus/synthetic/tls_x509.pcap` (95 certificates: key algorithms, name attributes and string types, dates, every extension with
 fields), `tls_x509_bad.pcap` and `tls_ocsp.pcap` (`tools/corpus/gen_tls_x509.py`), and once the 115 certificates of a system's store. Command:
 `tshark -r tls_x509.pcap -T pdml` and `-T fields` with every field below. Same on 4.2.2, 4.4.7 and 4.6.4 unless it says otherwise.
+4.0.17 has the same fields with the same values, except that every flag (`x509af.critical`, `x509ce.cA`, `x509ce.KeyUsage.*`,
+`x509ce.ReasonFlags.*`) is `1` or `0` and not `True` or `False` (328 fields of TLS and certificates on 31 captures). It keeps a character that
+UTF-8 cannot hold (half of a surrogate pair, a value above 0x10FFFF) as bytes; oxishark writes U+FFFD for it as the other releases do.
 
 - `tls.handshake.certificate` is the DER element at the start of the certificate, header included, whatever the length before it says; if
   the segment ends inside that element nothing more of the segment is shown.
@@ -6013,7 +6060,7 @@ either, as before.
 
 ### Bare protocol filters over the whole corpus (#43)
 
-Observation (`tools/oracle/presence.py`: every protocol that `frame.protocols` lists, compared with `-Y <protocol>` frame by frame on `corpus/synthetic`, `generated`, `loopback` and `tls_reasm`): on 4.2.2, 4.2.6, 4.4.19, 4.6.4 and 4.6.10 oxishark and tshark select the same frames for every protocol that oxishark knows, apart from three known gaps: `http` in seven or eleven cut or quoted segments of `edge_seed*` (#264), `tls` on data that is not TLS on a TLS port (#796), and `udp` on the ICMP error that completes a fragmented datagram (#934). The differences are pinned per release with their exact frames in `tools/oracle/presence.py`, and an entry that no longer differs fails the script. tshark 4.0.17 is not part of this oracle: its DNS heuristic additionally claims some cut datagrams (#1030).
+Observation (`tools/oracle/presence.py`: every protocol that `frame.protocols` lists, compared with `-Y <protocol>` frame by frame on `corpus/synthetic`, `generated`, `loopback` and `tls_reasm`): on 4.2.2, 4.2.6, 4.4.19, 4.6.4 and 4.6.10 oxishark and tshark select the same frames for every protocol that oxishark knows, apart from three known gaps: `http` in seven or eleven cut or quoted segments of `edge_seed*` (#264), `tls` on data that is not TLS on a TLS port (#796), and `udp` on the ICMP error that completes a fragmented datagram (#934). The differences are pinned per release with their exact frames in `tools/oracle/presence.py`, and an entry that no longer differs fails the script. tshark 4.0.17 is not part of this oracle: its DNS heuristic is weaker (see the UDP section, #1030); `edge_seed1` and `edge_seed2` agree with it frame by frame for `-Y dns`.
 
 ### The time in `geninfo` of `-T pdml` (#1428)
 

@@ -44,6 +44,7 @@ pub struct Context {
 
 /// The fields that the lines are made from.
 const FIELDS: &[&str] = &[
+    "arp.dst.hw_mac",
     "arp.dst.proto_ipv4",
     "arp.src.hw_mac",
     "arp.src.proto_ipv4",

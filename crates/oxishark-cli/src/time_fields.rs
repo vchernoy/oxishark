@@ -158,11 +158,7 @@ fn local(now: i128, zone: &tz::TimeZone, iso: bool) -> String {
         )
     } else {
         let name = usize::try_from(month - 1).ok().and_then(|m| MONTHS.get(m));
-        // (an empty `TZ` is UTC without a name)
-        let zone = kind
-            .map(tz::LocalTimeType::time_zone_designation)
-            .filter(|name| !name.is_empty())
-            .unwrap_or("UTC");
+        let zone = kind.map_or("UTC", tz::LocalTimeType::time_zone_designation);
         write!(
             text,
             "{} {day:2}, {year} {time} {zone}",
