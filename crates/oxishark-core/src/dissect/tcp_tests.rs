@@ -3,7 +3,8 @@
 //! can move between modules without changing a field. Each hand-built frame is dissected as
 //! captured, in the mode the flow table uses (taps on), cut at every length and with other
 //! reported lengths; a port sweep covers the choice of the owner of a payload. The output is
-//! compared with `tcp_golden.txt`, which was recorded from the code before it moved.
+//! compared with `tcp_golden.txt`, which was recorded from the code before it moved; then
+//! `http.request.full_uri` was added (#1241), the only difference.
 
 use super::{Compat, Fields, dissect_into, fill, tunnelled};
 use crate::capture::Frame;
