@@ -6188,6 +6188,8 @@ The `value` of the `timestamp` in `geninfo` is a signed 32-bit number of seconds
 
 `show` is in the local time, with the name of the zone: with `TZ=EST5` it is `Nov 14, 2023 17:13:20.000000000 EST` for 1700000000, on 4.0.17, 4.2.2, 4.4.19, 4.6.4 and 4.6.10 in the same form (only `frame.time` has another one from 4.6 on). A packet without a time has the moment 0 there (#1478; `tools/oracle/time_fields.py` compares both attributes in eleven zones).
 
+With an empty `TZ` the name depends on the machine: the C library looks for a zone file `Universal`. Where there is one, tshark writes `UTC`, and where there is none (as on the CI machine), `Universal`. `oxishark` always writes `UTC`.
+
 ## TLCP records (#1317)
 
 Observed on tshark 4.2.2, 4.2.6, 4.4.19 and 4.6.10 with `corpus/synthetic/tls_tlcp.pcap` (port 443) and `tls_tlcp_port.pcap` (port 5001, after a three-way handshake), made by `tools/corpus/gen_tls_ext.py`: a record with version `0x0101` (TLCP, GB/T 38636: the record format of TLS, cipher suites such as `0xe013`) is dissected as `tls` on a TLS port and, once the conversation has started with a handshake or application data record of that version, on any other port too (as for the versions SSL 3.0 to TLS 1.2). `tls.record.version` and `tls.handshake.version` are `0x0101`; the protocol column says `TLCP`, and the hello, `Certificate`, `ServerKeyExchange`, `ServerHelloDone`, `ClientKeyExchange`, `ChangeCipherSpec`, alert and application data records show the same fields as for TLS 1.2. JA3 has the version 257 and JA4 the version `00`. A later record of another version (`0x0303`) in the same conversation is still a record. tshark 4.0.17 names the protocol `GMTLSv1` instead of `TLCP`.

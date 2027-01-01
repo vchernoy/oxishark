@@ -100,6 +100,9 @@ def check_local():
                 actual = subprocess.check_output([CLI, *args], input=data, env=here)
                 # Only the values: the head of PDML and `_index` of JSON have a time of their own.
                 expected, actual = (value.findall(text) for text in (expected, actual))
+                if zone == "":
+                    # The C library reads the zone file `Universal`; without one, that is the name.
+                    expected = [line.replace(b" Universal", b" UTC") for line in expected]
                 if not expected:
                     raise SystemExit(f"No time in the output of tshark for {extra}")
                 if expected != actual:
