@@ -62,7 +62,8 @@ pub(crate) fn handle(args: &[String]) -> Option<ExitCode> {
             if cmd == "--list-fields" {
                 oxishark_filter::registry::completions(|name, _, _| emit(name));
                 if cli {
-                    for name in crate::time_fields::NAMES
+                    // (`frame.time` is a column, not a name for filters)
+                    for name in oxishark_filter::registry::CAPTURE_TIMES
                         .iter()
                         .chain(crate::args::PACKET_COLUMNS)
                     {

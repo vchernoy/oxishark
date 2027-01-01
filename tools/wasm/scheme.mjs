@@ -40,6 +40,40 @@ function measure() {
   };
 }
 
+/** No button on screen has the browser's own look, and buttons and hints are readable in both schemes (#1421). */
+export async function checkButtons(page, tag) {
+  try {
+    for (const colorScheme of ["light", "dark"]) {
+      await page.emulateMedia({ colorScheme });
+      await page.waitForFunction(want => getComputedStyle(document.documentElement).colorScheme === want, colorScheme);
+      const bad = await page.evaluate(() => {
+        const lum = (c) => c.match(/[\d.]+/g).slice(0, 3).map(Number).reduce((sum, n, i) => {
+          const v = n / 255;
+          return sum + [0.2126, 0.7152, 0.0722][i] * (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+        }, 0);
+        const ground = (n) => { // the first fill behind the text
+          for (; n; n = n.parentElement) {
+            const c = getComputedStyle(n).backgroundColor;
+            if (!/, 0\)$|transparent/.test(c)) return c;
+          }
+          return "rgb(255, 255, 255)";
+        };
+        return [...document.querySelectorAll("button, #stats .hint")].filter((b) => b.getClientRects().length && !b.closest("th")).flatMap((b) => {
+          const { borderTopStyle, color } = getComputedStyle(b);
+          const name = (b.id || b.className) + ": " + b.textContent.trim().slice(0, 30);
+          if (borderTopStyle === "outset") return [name + ": the browser's own border"];
+          const [a, z] = [lum(color), lum(ground(b))];
+          const ratio = (Math.max(a, z) + 0.05) / (Math.min(a, z) + 0.05);
+          return !b.disabled && ratio < 4.5 ? [`${name}: contrast ${ratio.toFixed(1)}`] : [];
+        });
+      });
+      assert.deepEqual(bad, [], `[${tag}] ${colorScheme}: buttons`);
+    }
+  } finally {
+    await page.emulateMedia({ colorScheme: null });
+  }
+}
+
 export async function checkScheme(page, tag) {
   const scheme0 = await page.evaluate(() => matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
   const seen = {};

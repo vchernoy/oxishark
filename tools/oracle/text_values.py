@@ -14,6 +14,7 @@ HTTP = [
     "http.host",
     "http.request.method",
     "http.request.uri",
+    "http.request.full_uri",
     "http.request.version",
     "http.user_agent",
     "http.server",

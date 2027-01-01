@@ -3,10 +3,19 @@
 use crate::output::Selector;
 use oxishark_core::{Compat, Fields, Frame};
 
-pub(crate) use oxishark_filter::registry::CAPTURE_TIMES as NAMES;
+use oxishark_filter::registry::CAPTURE_TIMES;
+use std::fmt::Write as _;
+
+/// The capture time in the local zone: only a column, the filter language has no dates.
+const LOCAL: &str = "frame.time";
+
+/// Every column of this module.
+pub(crate) const NAMES: [&str; 4] = [LOCAL, CAPTURE_TIMES[0], CAPTURE_TIMES[1], CAPTURE_TIMES[2]];
 
 pub(crate) fn needed(filter: &oxishark_filter::Filter) -> bool {
-    NAMES.iter().any(|name| filter.references_field(name))
+    CAPTURE_TIMES
+        .iter()
+        .any(|name| filter.references_field(name))
 }
 
 #[derive(Default)]
@@ -17,6 +26,7 @@ pub(crate) struct Times {
     displayed: Option<i128>,
     legacy_untimed: bool,
     empty_delta: bool,
+    zone: Option<tz::TimeZone>,
 }
 
 impl Times {
@@ -24,17 +34,20 @@ impl Times {
         selectors: &[Selector<'_>],
         compat: Compat,
         filtering: bool,
-    ) -> Option<Self> {
-        (filtering
-            || selectors
-                .iter()
-                .flatten()
-                .any(|(_, s)| NAMES.contains(&s.name)))
-        .then(|| Self {
+    ) -> Result<Option<Self>, tz::Error> {
+        let wants = |names: &[&str]| {
+            let mut specs = selectors.iter().flatten();
+            specs.any(|(_, s)| names.contains(&s.name))
+        };
+        if !filtering && !wants(&NAMES) {
+            return Ok(None);
+        }
+        Ok(Some(Self {
             legacy_untimed: crate::reports::family(compat) == "4.0",
             empty_delta: matches!(compat, Compat::V46 | Compat::V46Early),
+            zone: wants(&[LOCAL]).then(crate::hex::local_zone).transpose()?,
             ..Self::default()
-        })
+        }))
     }
 
     /// The capture origin survives rejection by the read filter.
@@ -88,7 +101,14 @@ impl Times {
     pub(crate) fn add_fields(&self, fields: &mut Fields) {
         let prior = self.displayed;
         let Some(now) = self.current else { return };
-        for (name, reference) in NAMES.into_iter().zip([self.previous, prior, self.first]) {
+        if let Some(zone) = &self.zone {
+            let text = local(now, zone, self.empty_delta);
+            fields.0.insert(0, (LOCAL, text));
+        }
+        for (name, reference) in CAPTURE_TIMES
+            .into_iter()
+            .zip([self.previous, prior, self.first])
+        {
             if reference.is_none() && self.empty_delta {
                 continue;
             }
@@ -104,6 +124,52 @@ impl Times {
             );
         }
     }
+}
+
+/// Nanoseconds since 1970 as tshark writes an absolute time in a zone: `Nov  4, 2023 17:13:20.000000000 EST`,
+/// from 4.6 `2023-11-04T17:13:20.000000000-0500`.
+fn local(now: i128, zone: &tz::TimeZone, iso: bool) -> String {
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let seconds = u64::try_from(now / 1_000_000_000).unwrap_or_default();
+    let nanos = now % 1_000_000_000;
+    let kind = i64::try_from(seconds)
+        .ok()
+        .and_then(|at| zone.find_local_time_type(at).ok());
+    let offset = kind.map_or(0, tz::LocalTimeType::ut_offset);
+    let (year, month, day, _) = crate::calendar::parts(seconds, offset);
+    let of_day = (i128::from(seconds) + i128::from(offset)).rem_euclid(86_400);
+    let time = format!(
+        "{:02}:{:02}:{:02}.{nanos:09}",
+        of_day / 3600,
+        of_day / 60 % 60,
+        of_day % 60
+    );
+    let mut text = String::new();
+    let _ = if iso {
+        let sign = if offset < 0 { '-' } else { '+' };
+        let minutes = offset.unsigned_abs() / 60;
+        write!(
+            text,
+            "{year:04}-{month:02}-{day:02}T{time}{sign}{:02}{:02}",
+            minutes / 60,
+            minutes % 60
+        )
+    } else {
+        let name = usize::try_from(month - 1).ok().and_then(|m| MONTHS.get(m));
+        // (an empty `TZ` is UTC without a name)
+        let zone = kind
+            .map(tz::LocalTimeType::time_zone_designation)
+            .filter(|name| !name.is_empty())
+            .unwrap_or("UTC");
+        write!(
+            text,
+            "{} {day:2}, {year} {time} {zone}",
+            name.copied().unwrap_or_default()
+        )
+    };
+    text
 }
 
 fn timestamp(frame: &Frame<'_>, timed: bool) -> Option<i128> {

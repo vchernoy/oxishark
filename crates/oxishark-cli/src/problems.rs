@@ -261,7 +261,7 @@ fn run(
                 data.scoped += u64::from(pass);
                 data.problems.count(&frame, &fields, pass);
                 if let Some(overview) = &mut overview {
-                    overview.observe(&frame, &info, &fields, note.as_ref(), compat);
+                    overview.observe(&frame, &info, &fields);
                 }
             }
             Ok(None) => break,

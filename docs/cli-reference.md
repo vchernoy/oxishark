@@ -137,6 +137,12 @@ and then packets at least one second after the last displayed packet, use
 These three fields require sequential history and are unavailable in
 statistics filters and the browser.
 
+`-e frame.time` is the date and time in the zone of the machine (set `TZ` for
+another one), as the imitated release writes it: `2023-11-04T17:13:20.000000000-0500`
+by default, `Nov  4, 2023 17:13:20.000000000 EST` up to 4.4. Without `TZ` and
+`/etc/localtime`, as on Windows, it is UTC. It is an output column only: in a
+filter use `frame.time_epoch`.
+
 ### Compressed CLI input
 
 The CLI detects gzip, Zstandard and standard LZ4 frames from their first
@@ -991,10 +997,13 @@ select a few more frames, such as those with a damaged header. Malformed and cut
 packets are only among the Problems, not in this list.
 
 Connection counts use OxiWatch's connection rows (same metrics as web Capture
-Overview). The connection pass accepts up to 100,000 records, 64 MiB of
-captured bytes and 20,000 connection rows. Above any limit, the connection counts
-become unavailable, not zero; other streaming facts and Problems continue
-through the whole capture. TCP failed attempts (S0, REJ, RSTOS0) do not prove
+Overview): `oxiwatch -r FILE --stdout --log conn` lists the connections behind them.
+They cover the whole capture whatever its size, because a connection is counted when
+it ends and not kept. The memory follows the connections that are open at the same
+time, about 4 KB for each. Above 100,000 of them, as in a flood of SYN packets, the
+counts become unavailable, not zero; other streaming facts and Problems continue
+through the whole capture. (Release 0.3.0 stops counting at 100,000 records, 64 MiB of
+captured bytes or 20,000 connections.) TCP failed attempts (S0, REJ, RSTOS0) do not prove
 network loss. Separate OxiWatch rules/notices are not evaluated (null, not zero).
 Problems uses the same named filters and matching-frame catalog as the Web
 Problems view, with five representative frame numbers per group independent of
@@ -1002,11 +1011,11 @@ the total; copy its selector into `oxishark -r FILE -Y 'SELECTOR' -T fields -e f
 
 An empty complete capture reports zero counts with unavailable duration.
 Partial reads report the observed subset; lost conversation or reassembly
-state is disclosed and the analysis is marked incomplete. Connection counts are
-unavailable if the capture or analysis is incomplete. Diagnostics remain on
-stderr, and exit statuses follow the existing reader/Problems conventions.
+state is disclosed and the analysis is marked incomplete. Connection counts do not
+depend on that state: they are unavailable only if the capture was not read to its
+end, or for too many open connections. Diagnostics remain on stderr, and exit statuses follow the existing reader/Problems conventions.
 `--ox-strict` returns status 20 only when analysis state was lost and the read
-otherwise succeeded; the input/row budget is separately reported, not state loss.
+otherwise succeeded; too many open connections are reported separately, not as state loss.
 
 ## Problems
 

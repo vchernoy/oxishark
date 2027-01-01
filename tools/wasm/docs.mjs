@@ -13,6 +13,7 @@ const pages = new Map([["README.md", "index.html"]]);
 for (const file of readdirSync("docs").sort()) {
   if (file.endsWith(".md")) pages.set("docs/" + file, basename(file, ".md") + ".html");
 }
+const site = "https://oxishark.org/";
 const titles = new Map([...pages.keys()].map(path => [path, read(path).match(/^# (.+)$/m)[1]]));
 const contents = navigation([...pages].slice(1).map(([path, output]) => [output, titles.get(path)]));
 
@@ -84,7 +85,8 @@ for (const [source, output] of pages) {
 ${csp}
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${escape(titles.get(source))} · oxishark</title>
+<title>${source === "README.md" ? "OxiShark documentation" : escape(titles.get(source)) + " · OxiShark"}</title>
+<link rel="canonical" href="${site}docs/${output === "index.html" ? "" : output}">
 <link rel="stylesheet" href="../docs.css">
 </head><body>
 <nav><a href="../index.html">Analyzer</a> · <a href="index.html">Documentation</a> · <a href="privacy.html">Privacy</a></nav>
@@ -99,7 +101,8 @@ writeFileSync("web/docs/" + indexPage, `<!doctype html>
 ${csp}
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Documentation topic index · oxishark</title>
+<title>Documentation topic index · OxiShark</title>
+<link rel="canonical" href="${site}docs/${indexPage}">
 <link rel="stylesheet" href="../docs.css">
 </head><body>
 <nav><a href="index.html">Documentation</a> · <a href="../index.html">Analyzer</a></nav>
@@ -116,6 +119,14 @@ ${csp}
 ${topicIndex(indexed)}
 </main>
 </body></html>\n`);
+
+// For search engines; web/robots.txt names it. The same addresses as the canonical links above.
+writeFileSync("web/sitemap.xml", `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+${["", "docs/", ...[...pages.values()].filter(p => p !== "index.html").map(p => "docs/" + p), "docs/" + indexPage]
+  .map(path => `<url><loc>${site}${path}</loc></url>`).join("\n")}
+</urlset>
+`);
 
 // Validate the generated links and the analyzer's entry points on every build.
 const files = new Map(["index.html", "docs/" + indexPage, ...Array.from(pages.values(), p => "docs/" + p)]

@@ -3,6 +3,7 @@
 
 use crate::dissect::{Compat, Fields, bool_text};
 use crate::info::body::{Kind, Packed, Start};
+use std::borrow::Cow;
 use std::num::NonZeroU32;
 
 /// The start of every HTTP/2 connection, sent in the clear (RFC 9113, section 3.4).
@@ -103,6 +104,8 @@ pub(crate) struct Switch {
     /// Where the value of the last `Content-Type` of the message being read is, and whether a
     /// `Content-Encoding` keeps the dissector of the body from seeing the bytes as they are.
     media: (u32, u32),
+    /// Where the value of the last `Host` of the message being read is.
+    host: (u32, u32),
     coded: bool,
     /// It is packed with gzip.
     gzip: bool,
@@ -421,6 +424,10 @@ impl Switch {
         self.upgrade = false;
         self.ctype = 0;
         self.media = (0, 0);
+        // (a start line among the headers keeps the `Host` in front of it)
+        if !self.within {
+            self.host = (0, 0);
+        }
         self.coded = false;
         self.gzip = false;
         self.open_body = 0;
@@ -593,9 +600,14 @@ pub(crate) fn ascii(f: &mut Fields, name: &'static str, b: &[u8]) {
 /// The text of an ASCII string: up to a NUL, with U+FFFD for each byte above 0x7f. Control
 /// characters stay as they are: what writes the value escapes them, as each release does.
 fn plain(b: &[u8]) -> String {
+    plain_text(b).into_owned()
+}
+
+/// The same, borrowed when the bytes are the text.
+fn plain_text(b: &[u8]) -> Cow<'_, str> {
     let b = b.split(|&c| c == 0).next().unwrap_or_default();
     match std::str::from_utf8(b) {
-        Ok(text) if text.is_ascii() => text.to_owned(),
+        Ok(text) if text.is_ascii() => Cow::Borrowed(text),
         _ => b
             .iter()
             .map(|&c| {
@@ -614,9 +626,9 @@ fn plain(b: &[u8]) -> String {
 /// response (observed on 4.4.19, 4.6.4 and 4.6.10; 4.0 and 4.2 do not).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Msg {
-    /// A request line, with the URI as the field has it.
+    /// A request line, with what it asks for.
     /// `tracked`: a response can answer it (`NOTIFY` and its kin are not).
-    Request { uri: String, tracked: bool },
+    Request { target: Target, tracked: bool },
     /// A status line. `shown`: its header section was read to the end, the only response that
     /// takes a request. `interim`: a 1xx code, which leaves the request for the next response.
     /// `at`: where the URI goes among the fields (the end of the message's).
@@ -627,11 +639,90 @@ pub(crate) enum Msg {
     },
 }
 
+/// The URI of a request as the field has it, and its `http.request.full_uri` if the headers name a
+/// host. Both are parts of one text, so that noting the second one costs no string of its own.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Target {
+    text: String,
+    /// Where the URI starts.
+    uri: usize,
+    /// Where the full URI ends, which starts the text.
+    full: Option<usize>,
+}
+
+impl Target {
+    fn new(uri: String) -> Self {
+        Self {
+            text: uri,
+            uri: 0,
+            full: None,
+        }
+    }
+
+    pub(crate) fn uri(&self) -> &str {
+        self.text.get(self.uri..).unwrap_or_default()
+    }
+
+    pub(crate) fn full(&self) -> Option<&str> {
+        self.full.and_then(|end| self.text.get(..end))
+    }
+
+    /// The fields of a response to the request.
+    pub(crate) fn fields(&self) -> impl Iterator<Item = (&'static str, &str)> {
+        let full = self.full().map(|text| ("http.request.full_uri", text));
+        std::iter::once(("http.request.uri", self.uri())).chain(full)
+    }
+
+    /// Whether the URI starts with a scheme that has a host behind it.
+    fn names_host(&self) -> bool {
+        let starts = |scheme: &str| {
+            self.uri()
+                .get(..scheme.len())
+                .is_some_and(|v| v.eq_ignore_ascii_case(scheme))
+        };
+        starts("http://") || starts("https://")
+    }
+
+    /// The URI is the full one.
+    fn is_full(&mut self) {
+        self.full = Some(self.text.len());
+    }
+
+    /// The full URI is the one of `host`.
+    fn at_host(&mut self, host: &str) {
+        const SCHEME: &str = "http://";
+        let mut text = String::with_capacity(SCHEME.len() + host.len() + self.text.len());
+        text.push_str(SCHEME);
+        text.push_str(host);
+        self.uri = text.len();
+        text.push_str(&self.text);
+        self.text = text;
+        self.is_full();
+    }
+
+    /// The request comes in the place of `other`, whose full URI stays when it has none.
+    pub(crate) fn in_place_of(self, other: &Self) -> Self {
+        match other.full() {
+            Some(full) if self.full.is_none() => Self {
+                text: format!("{full}{}", self.uri()),
+                uri: full.len(),
+                full: Some(full.len()),
+            },
+            _ => self,
+        }
+    }
+
+    /// Heap bytes it owns (the capacity).
+    pub(crate) fn owned(&self) -> usize {
+        self.text.capacity()
+    }
+}
+
 impl Msg {
     /// Heap bytes the strings of the message own (their capacities).
     fn owned(&self) -> usize {
         match self {
-            Self::Request { uri, .. } => uri.capacity(),
+            Self::Request { target, .. } => target.owned(),
             Self::Response { .. } => 0,
         }
     }
@@ -725,7 +816,7 @@ fn request_line(l: &[u8], truncated: bool, f: &mut Fields) -> bool {
     ascii(f, "http.request.uri", uri);
     if f.tracks_uris() {
         f.5.http.push(Msg::Request {
-            uri: plain(uri),
+            target: Target::new(plain(uri)),
             tracked: !untracked(l),
         });
     }
@@ -735,6 +826,51 @@ fn request_line(l: &[u8], truncated: bool, f: &mut Fields) -> bool {
         ascii(f, "http.request.version", parts.next().unwrap_or(&[]));
     }
     true
+}
+
+/// `http.request.full_uri` of a request whose headers were read: the last `Host` with the URI behind
+/// it, or the URI alone when it names its host or the method is CONNECT. Without a `Host` there is
+/// none. From 4.4 on NOTIFY and its kin do not show it, only the response to them (observed, #1241).
+/// It is noted for that response whether or not this dissection keeps the field: another one, of the
+/// frame that passes a filter, may.
+fn full_uri(d: &[u8], l: &[u8], tracked: bool, f: &mut Fields) {
+    const NAME: &str = "http.request.full_uri";
+    let (at, len) = f.7.host;
+    if at == 0 || !f.tracks_uris() && !f.wants_field(NAME) {
+        return;
+    }
+    let host = d.get(at as usize..).and_then(|v| v.get(..len as usize));
+    let host = host.unwrap_or_default().trim_ascii();
+    // (among the methods only these two start so)
+    let connect = l.starts_with(b"CONNECT") || l.starts_with(b"M-CONNECT");
+    let set = |target: &mut Target, host: &str| {
+        if connect || target.names_host() {
+            target.is_full();
+        } else {
+            target.at_host(host);
+        }
+    };
+    if f.tracks_uris() {
+        let shown = tracked && f.wants_field(NAME);
+        let Some(Msg::Request { target, .. }) = f.5.http.last_mut() else {
+            return;
+        };
+        set(target, &plain_text(host));
+        let text = target.full().filter(|_| shown).map(str::to_owned);
+        if let Some(text) = text {
+            f.set_text(NAME, || text);
+        }
+    } else {
+        let uri = l.split(|&c| c == b' ').nth(1).unwrap_or_default();
+        let mut target = Target::new(plain(uri));
+        if f.compat() == Compat::V40 {
+            // 4.0 writes the bytes of the host as they are.
+            set(&mut target, &String::from_utf8_lossy(host));
+        } else {
+            set(&mut target, &plain_text(host));
+        }
+        f.set_text(NAME, || target.text);
+    }
 }
 
 /// Status line `HTTP/x.y SP code ...` (or shoutcast `ICY code`). Any such line starts a response
@@ -1115,6 +1251,8 @@ fn headers(
         }
         if name.eq_ignore_ascii_case(b"host") {
             ascii(f, "http.host", value);
+            let at = (value.as_ptr() as usize).wrapping_sub(d.as_ptr() as usize);
+            f.7.host = (at as u32, value.len() as u32);
         } else if name.eq_ignore_ascii_case(b"content-length") {
             let parsed = content_length(value);
             if desegment {
@@ -1575,6 +1713,10 @@ fn message(
     let cut_short = matches!(end, End::Cut) || in_method;
     let whole = !cut_short && !matches!(end, End::Next(_));
     name_kind(f, (kind_request && !notify, kind_response), whole, code);
+    // (4.0 shows it for a method the data ends in too, behind the `Host` of another start line)
+    if kind_request && (whole || in_method && f.compat() == Compat::V40) {
+        full_uri(d, first, !notify, f);
+    }
     let body = match end {
         End::Stop => return Step::Incomplete(Need::OneMore),
         // Only without reassembly: tshark takes the packet for malformed.

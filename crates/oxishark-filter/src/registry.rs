@@ -5642,6 +5642,11 @@ static FIELDS: &[FieldDef] = &[
         source: Source::Direct("http.request.method"),
     },
     FieldDef {
+        name: "http.request.full_uri",
+        ty: FieldType::Str,
+        source: Source::Direct("http.request.full_uri"),
+    },
+    FieldDef {
         name: "http.request.uri",
         ty: FieldType::Str,
         source: Source::Direct("http.request.uri"),

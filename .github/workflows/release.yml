@@ -453,6 +453,9 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      # For the attestation: the signature is made with the identity of this run, no key is stored.
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v4
         with:
@@ -466,6 +469,11 @@ jobs:
         with:
           name: release-standalone
           path: assets
+      # Before the release exists, so that no published file is without one (docs/releasing.md).
+      - name: Attest where the files come from
+        uses: actions/attest@v4
+        with:
+          subject-path: assets/*
       - name: Create or update the release
         env:
           GH_TOKEN: ${{ github.token }}
