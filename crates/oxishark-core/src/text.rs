@@ -79,8 +79,25 @@ impl Text for &str {
     }
 }
 
+/// Appends `text`, by words of eight bytes when it is short.
+pub(crate) fn push(out: &mut String, text: &str) {
+    if text.len() > 32 || !text.is_ascii() {
+        out.push_str(text);
+        return;
+    }
+    out.reserve(text.len());
+    let mut rest = text;
+    while let Some((word, behind)) = rest.split_at_checked(8) {
+        out.push_str(word);
+        rest = behind;
+    }
+    for byte in rest.bytes() {
+        out.push(char::from(byte));
+    }
+}
+
 /// Appends `value` in decimal, with leading zeros up to `width` digits (at most 20).
-fn push_decimal(out: &mut String, mut value: u64, width: usize) {
+pub(crate) fn push_decimal(out: &mut String, mut value: u64, width: usize) {
     let mut digits = [b'0'; 20];
     let mut used = 0;
     for slot in digits.iter_mut().rev() {
@@ -179,6 +196,19 @@ mod tests {
         assert_eq!(kept, 256);
         assert_eq!(decimal(0), "0");
         assert_eq!(decimal(1234), "1234");
+    }
+
+    #[test]
+    fn appended_text_is_the_same_at_every_length() {
+        let long = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGH";
+        for text in (0..=long.len()).filter_map(|end| long.get(..end)) {
+            let mut out = "x".to_owned();
+            push(&mut out, text);
+            assert_eq!(out, format!("x{text}"));
+        }
+        let mut out = String::new();
+        push(&mut out, "1234567→é");
+        assert_eq!(out, "1234567→é");
     }
 
     #[test]
