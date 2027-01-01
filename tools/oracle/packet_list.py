@@ -622,6 +622,28 @@ def other_protocols():
     return bytes(pcap.out)
 
 
+def dns_types():
+    """A question for every record type and answers with and without data, in three classes, and
+    every operation and response code."""
+    pcap = Pcap()
+    name = b"\1a\1b\0"
+    datas = (b"", bytes(range(4)), name * 2 + bytes(60), b"\0\1" * 3 + name, b"\3abc" * 3 + name)
+    for kind in (*range(270), 32768, 32769, *range(65280, 65284), 65422, 65535):
+        question = name + struct.pack("!HH", kind, 1)
+        for port in (53, 5353):
+            pcap.udp(port, struct.pack("!6H", 7, 0x100, 1, 0, 0, 0) + question, answer=False)
+        for data in datas:
+            for port, group in ((53, 1), (53, 3), (5353, 0x8001)):
+                answer = name + struct.pack("!HHIH", kind, group, 60, len(data)) + data
+                head = struct.pack("!6H", 7, 0x8180, 1, 2, 0, 0)
+                pcap.udp(port, head + question + answer * 2, answer=False)
+    for flags in range(0, 0x10000, 0x800):
+        for code in range(16):
+            head = struct.pack("!6H", 7, flags | code, 1, 0, 0, 0)
+            pcap.udp(53, head + name + b"\0\1\0\1", answer=False)
+    return bytes(pcap.out)
+
+
 def first_bytes(seed):
     """Every first byte, with several fillings behind it, between ports that no protocol has."""
     rng = random.Random(seed)
@@ -662,6 +684,7 @@ def captures():
     yield "odd records", odd_records
     yield "neighbors", neighbors
     yield "other protocols", other_protocols
+    yield "dns types", dns_types
     yield "first bytes", lambda: first_bytes(1)
     yield "details", details
     yield "fragments", fragments
