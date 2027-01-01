@@ -335,7 +335,9 @@ impl<'a> Out<'a> {
 #[must_use]
 pub fn line<'a>(frame: &'a Frame<'_>, fields: &'a Fields, context: Context) -> Line<'a> {
     let chain = fields.chain();
-    let thrown = chain.last().filter(|n| n.starts_with("_ws.")).copied();
+    // (the segments of a message stand behind what ended its dissection)
+    let last = chain.iter().rev().find(|n| **n != "tcp.segments");
+    let thrown = last.filter(|n| n.starts_with("_ws.")).copied();
     let mut out = Out {
         data: frame.data,
         fields,

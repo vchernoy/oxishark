@@ -6,7 +6,7 @@
 //! RFC 8446, 5246, 6066 and the other documents named below, and from the observed output of
 //! tshark 4.2.2, 4.4.7 and 4.6.4 (`docs/tshark-behaviour.md`, "TLS handshake messages").
 
-use crate::dissect::Compat;
+use crate::dissect::{Compat, Fields};
 use crate::tls::{LATER, Sink, State, be16, be24, bytes, hex, utc};
 use crate::tls_ja::{Hello, fingerprints};
 use crate::x509::{Der, Structure, Tree};
@@ -214,6 +214,8 @@ pub(crate) struct Msg<'d, 'o, 's> {
     compat: Compat,
     /// What the fingerprints of a hello need, when one of them is asked for.
     hello: Option<Box<Hello>>,
+    /// How far the data would have to go for the value at which the reading ended.
+    reach: Cell<usize>,
 }
 
 impl<'d, 'o, 's> Msg<'d, 'o, 's> {
@@ -229,15 +231,23 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
             out,
             compat,
             hello: None,
+            reach: Cell::new(0),
         }
     }
 
     fn u8(&self, at: usize) -> Read<u8> {
-        self.d.get(at).copied().ok_or(Cut)
+        self.d.get(at).copied().ok_or_else(|| self.cut(at, 1))
     }
 
     fn u16(&self, at: usize) -> Read<u16> {
-        be16(self.d, at).ok_or(Cut)
+        be16(self.d, at).ok_or_else(|| self.cut(at, 2))
+    }
+
+    /// The reading ends at a value of `len` bytes. (tshark looks first whether its start is there.)
+    fn cut(&self, at: usize, len: usize) -> Cut {
+        let whole = at <= self.d.len();
+        self.reach.set(if whole { at + len } else { at });
+        Cut
     }
 
     fn u32(&self, at: usize) -> Read<u32> {
@@ -246,7 +256,8 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
     }
 
     fn slice(&self, at: usize, len: usize) -> Read<&'d [u8]> {
-        self.d.get(at..at.checked_add(len).ok_or(Cut)?).ok_or(Cut)
+        let end = at.checked_add(len).ok_or(Cut)?;
+        self.d.get(at..end).ok_or_else(|| self.cut(at, len))
     }
 
     /// Whether the capture holds a message of the key exchange or a ticket up to its `end`. 4.2 reads
@@ -1281,57 +1292,73 @@ impl<'d, 'o, 's> Msg<'d, 'o, 's> {
         Ok(())
     }
 
+    /// A list of configurations (RFC 9849, section 4). The list has to fit in what holds it; the
+    /// length of a configuration only tells where the next one starts.
     fn ech_configs(&mut self, at: usize, end: usize) -> Read<usize> {
         let len = "tls.ech.echconfiglist_length";
         let Some((mut at, stop)) = self.vector(len, at, end, Bounds(2, 1, 0xffff))? else {
             return Ok(end);
         };
+        let bounded = self.compat == Compat::V46;
         while at < stop {
+            if self.out.full() {
+                self.reach.set(usize::MAX);
+                return Err(Cut);
+            }
+            self.u8(at)?;
             self.node("tls.ech.echconfig");
             let version = self.put_hex16("tls.ech.echconfig.version", at)?;
-            let len = "tls.ech.echconfig.length";
-            let Some((s, e)) = self.vector(len, at + 2, stop, Bounds(2, 1, 0xffff))? else {
-                return Ok(stop);
-            };
+            let len = usize::from(self.put_u16("tls.ech.echconfig.length", at + 2)?);
+            let next = at + 4 + len;
             if version == 0xfe0d {
-                self.ech_config(s, e)?;
+                // (the vectors inside are checked against the configuration from 4.6.10 on)
+                self.ech_config(at + 4, if bounded { next.min(end) } else { end })?;
             } else {
                 self.node("tls.ech_echconfig_invalid_version");
             }
-            at = e;
+            at = next;
         }
-        Ok(at)
+        // The bytes behind the list that its last configuration claims are marked. Releases before
+        // 4.6.10 want them all there, 4.2 before it marks them.
+        let lost = at > stop && at > self.d.len() && !bounded;
+        if !(lost && stop > self.d.len() && self.compat.is_40_or_42()) {
+            self.finish(at, stop);
+        }
+        if lost {
+            return Err(self.cut(stop, at - stop));
+        }
+        Ok(stop)
     }
 
+    /// What a configuration holds. The public key and the name are read whatever the length of the
+    /// configuration says, and a vector that does not fit takes the rest of it.
     fn ech_config(&mut self, at: usize, end: usize) -> Read<()> {
+        self.u8(at)?;
         self.node("tls.ech.hpke.keyconfig");
         self.put_u8("tls.ech.hpke.keyconfig.config_id", at)?;
         self.put_u16("tls.ech.hpke.keyconfig.kem_id", at + 1)?;
-        let len = "tls.ech.hpke.keyconfig.public_key_length";
-        let Some((s, e)) = self.vector(len, at + 3, end, Bounds(2, 1, 0xffff))? else {
-            return Ok(());
-        };
-        self.put_bytes("tls.ech.hpke.keyconfig.public_key", s, e - s)?;
-        let len = "tls.ech.hpke.keyconfig.cipher_suites_length";
-        let Some((s, e)) = self.vector(len, e, end, Bounds(2, 4, 0xfffc))? else {
-            return Ok(());
-        };
-        self.node("tls.ech.hpke.keyconfig.cipher_suites");
-        for i in 0..(e - s) / 4 {
-            self.cipher_suite(s + i * 4)?;
+        let len = usize::from(self.put_u16("tls.ech.hpke.keyconfig.public_key_length", at + 3)?);
+        self.put_bytes("tls.ech.hpke.keyconfig.public_key", at + 5, len)?;
+        let name = "tls.ech.hpke.keyconfig.cipher_suites_length";
+        let suites = self.vector(name, at + 5 + len, end, Bounds(2, 4, 0xfffc))?;
+        if let Some((mut s, e)) = suites {
+            self.node("tls.ech.hpke.keyconfig.cipher_suites");
+            while e - s >= 4 {
+                self.cipher_suite(s)?;
+                s += 4;
+            }
+            self.finish(s, e);
         }
-        self.put_u8("tls.ech.echconfigcontents.maximum_name_length", e)?;
-        let len = "tls.ech.echconfigcontents.public_name_length";
-        let Some((s, e)) = self.vector(len, e + 1, end, Bounds(1, 1, 0xff))? else {
-            return Ok(());
-        };
-        self.put_str("tls.ech.echconfigcontents.public_name", s, e - s)?;
-        let len = "tls.ech.echconfigcontents.extensions_length";
-        let Some((s, e)) = self.vector(len, e, end, Bounds(2, 0, 0xffff))? else {
-            return Ok(());
-        };
-        if e > s {
-            self.put_bytes("tls.ech.echconfigcontents.extensions", s, e - s)?;
+        let at = suites.map_or(end, |(_, e)| e);
+        self.put_u8("tls.ech.echconfigcontents.maximum_name_length", at)?;
+        let name = "tls.ech.echconfigcontents.public_name_length";
+        let len = usize::from(self.put_u8(name, at + 1)?);
+        self.put_str("tls.ech.echconfigcontents.public_name", at + 2, len)?;
+        let name = "tls.ech.echconfigcontents.extensions_length";
+        if let Some((s, e)) = self.vector(name, at + 2 + len, end, Bounds(2, 0, 0xffff))? {
+            if e > s {
+                self.put_bytes("tls.ech.echconfigcontents.extensions", s, e - s)?;
+            }
         }
         Ok(())
     }
@@ -1780,6 +1807,32 @@ const HELLO_RETRY: [u8; 32] = [
     0xcf, 0x21, 0xad, 0x74, 0xe5, 0x9a, 0x61, 0x11, 0xbe, 0x1d, 0x8c, 0x02, 0x1e, 0x65, 0xb8, 0x91,
     0xc2, 0xa2, 0x11, 0x16, 0x7a, 0xbb, 0x8c, 0x5e, 0x07, 0x9e, 0x09, 0xe2, 0xc8, 0xa8, 0x33, 0x9c,
 ];
+
+/// The configurations of Encrypted Client Hello in the `ech` parameter of an HTTPS or SVCB record
+/// (RFC 9848), which has `at` and `end` in the DNS message `d`: where they end.
+pub(crate) fn ech_configs(d: &[u8], (at, end): (usize, usize), f: &mut Fields) -> Option<usize> {
+    let (mut st, compat) = (State::default(), f.compat());
+    let before = f.is_tls_malformed();
+    // Nothing behind the value of the parameter is read, nor behind a message that ends first.
+    let value = d.get(..end).unwrap_or(d);
+    let mut out = Sink::Frame(f);
+    let mut msg = Msg::new(value, &mut st, &mut out, compat);
+    let next = msg.ech_configs(at, end).ok();
+    let reach = msg.reach.get();
+    if f.is_tls_malformed() && !before {
+        // (a mark that stays with the fields when the message is put together from segments)
+        f.forget_tls_malformed();
+        f.malformed_item();
+    }
+    if next.is_none() {
+        if reach > end && end <= f.12 {
+            f.exception(false);
+        } else {
+            f.check((d.len(), f.12), reach);
+        }
+    }
+    next
+}
 
 /// Reads the bytes of a certificate into its fields.
 pub(crate) fn certificate(d: &[u8], compat: Compat, out: &mut Sink<'_>) {

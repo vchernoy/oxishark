@@ -4,7 +4,7 @@
 
 #![allow(clippy::expect_used)]
 
-use oxishark_core::{Compat, Flows, Frame, Limits, Prefs};
+use oxishark_core::{Compat, Fields, Flows, Frame, Limits, Prefs};
 
 /// A DNS query for `www.example.com` with the given id (33 bytes).
 fn msg(id: u16) -> Vec<u8> {
@@ -53,6 +53,21 @@ fn run(segments: &[Vec<u8>], desegment: bool) -> Vec<String> {
 }
 
 fn run_with(segments: &[Vec<u8>], desegment: bool, analyze: bool) -> Vec<String> {
+    let names = ["dns.id", "tcp.reassembled.length", "tcp.segment"];
+    let show = |f: &Fields| {
+        let join = |n: &&str| f.get_all(n).collect::<Vec<_>>().join(",");
+        names.iter().map(join).collect::<Vec<_>>().join("|")
+    };
+    dissect(segments, desegment, analyze, show)
+}
+
+/// What `show` says of each segment.
+fn dissect(
+    segments: &[Vec<u8>],
+    desegment: bool,
+    analyze: bool,
+    show: impl Fn(&Fields) -> String,
+) -> Vec<String> {
     let mut flows = Flows::new(
         Prefs {
             desegment,
@@ -74,14 +89,7 @@ fn run_with(segments: &[Vec<u8>], desegment: bool, analyze: bool) -> Vec<String>
             linktype: 101,
             data: &data,
         };
-        let f = flows.dissect(&fr, Compat::V46);
-        let join = |n: &str| f.get_all(n).collect::<Vec<_>>().join(",");
-        out.push(format!(
-            "{}|{}|{}",
-            join("dns.id"),
-            join("tcp.reassembled.length"),
-            join("tcp.segment")
-        ));
+        out.push(show(&flows.dissect(&fr, Compat::V46)));
     }
     out
 }
@@ -148,5 +156,39 @@ fn reassembly_shows_a_message_in_the_frame_that_completes_it() {
     assert_eq!(
         run(&[cat(&[&p, &[0]]), cat(&[&q[1..], &r])], true),
         ["0x1111||", "0x2222,0x3333|70|1,2"]
+    );
+}
+
+/// The configurations of Encrypted Client Hello in a record and the mark of a wrong length among
+/// them move with the message to the frame that completes it.
+#[test]
+fn what_a_record_holds_of_tls_is_shown_once() {
+    let config = b"\x07\x00\x20\x00\x01\x09\x00\x04\x00\x01\x00\x01\x40\x01a\x00\x00";
+    let message = |list: u8| {
+        let size = config.len() as u8 + 4;
+        let mut m = vec![0, 7, 0x81, 0x80, 0, 0, 0, 1, 0, 0, 0, 0, 0];
+        m.extend([0, 65, 0, 1, 0, 0, 0, 60, 0, size + 9]);
+        m.extend([0, 1, 0, 0, 5, 0, size + 2, 0, list]);
+        m.extend([0xfe, 0x0d, 0, size - 4]);
+        m.extend(config);
+        cat(&[&(m.len() as u16).to_be_bytes(), &m])
+    };
+    let show = |f: &Fields| {
+        let names = f.get_all("tls.ech.echconfigcontents.public_name");
+        let names = names.collect::<Vec<_>>().join(",");
+        format!("{names}|{}", f.fieldless_protocol("_ws.malformed"))
+    };
+    let run = |segments: &[Vec<u8>]| dissect(segments, true, true, show);
+    let (good, bad) = (message(21), message(40));
+    let (first, second) = good.split_at(50);
+    assert_eq!(run(std::slice::from_ref(&good)), ["a|false"]);
+    assert_eq!(run(std::slice::from_ref(&bad)), ["|true"]);
+    assert_eq!(
+        run(&[first.to_vec(), second.to_vec()]),
+        ["|false", "a|false"]
+    );
+    assert_eq!(
+        run(&[cat(&[&good, first]), cat(&[second, &bad])]),
+        ["a|false", "a|true"]
     );
 }
