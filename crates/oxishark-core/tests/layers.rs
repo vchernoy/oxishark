@@ -351,6 +351,57 @@ fn a_relayed_dhcpv6_message_counts_by_itself() {
     assert_eq!(dhcpv6(&deep, deep.len()).split(' ').count(), 33);
 }
 
+/// In the browser a filter comes when the conversations were read already. It gets the same bytes as
+/// one that was there before.
+#[test]
+fn bytes_for_a_filter_that_comes_later() {
+    let asks = FieldPlan::new(LAYERS.iter().map(|(_, note)| *note));
+    let corpus = concat!(env!("CARGO_MANIFEST_DIR"), "/../../corpus/synthetic");
+    let (mut noted, mut joined) = (0, 0);
+    for entry in std::fs::read_dir(corpus).expect("the corpus") {
+        let path = entry.expect("an entry").path();
+        let data = std::fs::read(&path).expect("a file");
+        let Ok(capture) = oxishark_core::read_capture(&data) else {
+            continue;
+        };
+        let [mut before, mut after] = [asks.clone(), FieldPlan::certificates_later()].map(|plan| {
+            let mut flows = Flows::new(Prefs::default(), Limits::default());
+            flows.set_ip_defrag(true);
+            flows.set_plan(plan);
+            flows
+        });
+        for frame in &capture.frames {
+            let extract = |plan: &FieldPlan| {
+                let mut f = Fields::default();
+                plan.extract(frame, Compat::V46, &mut f, false);
+                f
+            };
+            let all = extract(&FieldPlan::default());
+            let known = before.annotate(frame, &all);
+            let later = after.annotate(frame, &all);
+            let [want, got] = [&known, &later].map(|note| {
+                let mut f = extract(&asks);
+                let alone = f.0.len();
+                if let Some(note) = note {
+                    note.apply(&mut f);
+                }
+                joined += usize::from(f.0.len() > alone);
+                f.0
+            });
+            assert_eq!(got, want, "{} {}", path.display(), frame.number);
+            noted += got.len();
+            // Who asks for the fields does not get them.
+            let mut f = all;
+            if let Some(note) = &later {
+                note.apply(&mut f);
+            }
+            let bytes = f.0.iter().find(|(name, _)| name.ends_with(".@"));
+            assert_eq!(bytes, None, "{} {}", path.display(), frame.number);
+        }
+    }
+    assert!(noted > 5_000 && joined > 20, "{noted} {joined}");
+}
+
 #[test]
 fn nothing_is_noted_unless_a_filter_asks() {
     let data = eth(0x800, &ipv4(0x45, 17, 36, &udp()));

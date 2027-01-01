@@ -261,9 +261,10 @@ impl Fields {
         }
     }
 
+    /// A conversation whose notes are kept holds the bytes of its messages for a filter to come.
     #[cold]
     fn push_layer(&mut self, name: &'static str, length: usize, data: &[u8]) {
-        if self.wants(name) {
+        if self.wants(name) || self.reads_later() {
             self.0.push((name, format!("{length}:{}", hex_text(data))));
         }
     }
