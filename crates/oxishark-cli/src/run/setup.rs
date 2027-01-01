@@ -46,6 +46,8 @@ pub(crate) struct RowPlan {
     pub services: Option<reports::Services>,
     /// The list is printed, or a column of it that tshark may have another value for.
     pub judged: bool,
+    /// The columns of the list that the filters read.
+    pub columns: crate::columns::Read,
 }
 
 impl RowPlan {
@@ -83,7 +85,13 @@ impl RowPlan {
                     crate::Stat::Phs(_) | crate::Stat::Io(..) | crate::Stat::HostList
                 ) || filters.iter().any(Option::is_some)
             });
+        let filters = tables
+            .iter()
+            .flat_map(|(_, filters)| filters.iter().flatten());
+        let filters: Vec<_> = display_filter.into_iter().chain(filters).collect();
+        let columns = crate::columns::Read::by(&filters);
         Self {
+            columns,
             protocols,
             packet_columns,
             comments,
