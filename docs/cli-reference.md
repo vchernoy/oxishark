@@ -234,9 +234,10 @@ From 4.2 on both names mean one field, and the output (the header row, the keys 
 
 The mark `[oxishark] ` stands in front of an Info text as in the list, and in front of a protocol where tshark may name another one: it is not read by
 oxishark (tshark writes `SSHv2` for `SSH`), or the packet is damaged, cut or not followed. Addresses have no mark. What is certain are the values of a
-packet whose Info text has no mark. Next to a marked Info text, an address or a protocol without a mark is still right in all but 5 of 10,000
-packets of the corpora (50 with `OXISHARK_COMPAT=4.0`); the exceptions are frames of 802.11, which have no address here, IPv4 packets with a source route and HTTP/2
-without TLS. So ask for `_ws.col.info` too, or look at standard error: it says at the end in how many packets a column may differ, if an
+packet whose Info text has no mark. Next to a marked Info text, an address or a protocol without a mark is still right in all but 7 of 10,000
+packets of the corpora (60 with `OXISHARK_COMPAT=4.0`). In some traffic it is wrong much more often: tshark shows the addresses inside tunnels that oxishark does not
+read (VXLAN, GTP-U, Geneve, MPLS, PPPoE), those of 802.11 frames, source routes and IPv6 routing headers, from 4.6 on the host of an HTTP
+`CONNECT` in place of an address, and it names HTTP/2 without TLS. So ask for `_ws.col.info` too, or look at standard error: it says at the end in how many packets a column may differ, if an
 address, the protocol or the Info text was asked for (`-Q` drops that message).
 
 With `-E separator=/s` the releases from 4.4 on write a space in a value as `\ `, and so the mark is `[oxishark]\ `.

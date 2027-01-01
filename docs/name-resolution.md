@@ -71,10 +71,10 @@ many labels are equal, because tshark's vendor data changes between releases.
 
 `-N t` names a port with the first service name the IANA registry lists for that single port
 and transport. Ranges are skipped except x11 (6000-6063, TCP and UDP) and ircu (6665-6669, TCP), of which tshark
-4.2.2 names the two end ports, and 4.4.19, 4.6.4 and 4.6.10 all. In the Info text of the packet list, the names of all 65 535 TCP and UDP
-ports are those of tshark 4.6.10. 4.4.19 differs in 2 TCP and 3 UDP ports that were registered or renamed later (4416, 4930, 8011, 8024), 4.6.4 in 9 and 12, and the
-data of 4.2.2 in about 20 such as 11434 (ollama). Text summaries keep numeric
-ports in Info, as tshark does.
+4.2.2 names the two end ports, and 4.4.19, 4.6.4 and 4.6.10 all. The registry changes: 4.2.2 has another name, or none, for 42 ports, such
+as `compressnet` for 2 and no name for 11434 (`ollama`), 4.6.4 for 14 and 4.4.19 for 4. The names follow the release of `OXISHARK_COMPAT`, and those of
+all 65 535 TCP, UDP and SCTP ports are equal on 4.2.2, 4.4.19, 4.6.4 and 4.6.10 (`tools/oracle/name_resolution.py`). One thing is different: 4.4 has one
+entry for a port, so a port that came with UDP first has no name in TCP. Text summaries keep numeric ports in Info, as tshark does.
 
 ## Sources and terms
 
