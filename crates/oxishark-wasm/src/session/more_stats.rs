@@ -107,7 +107,7 @@ impl More {
             Kind::Dns(t) => t.add(fr, fields, pass),
             Kind::Lengths(t) => t.add(fr, !fields.io_tap_skipped() && pass),
             Kind::Hosts(names, _) => {
-                if !oxishark_core::stats::learn_dns_names(names, fr, fields, self.limit) {
+                if !oxishark_core::stats::learn_dns_names(names, fields, self.limit) {
                     return Err("too many DNS address mappings".to_owned());
                 }
             }

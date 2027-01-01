@@ -6426,6 +6426,35 @@ fn text_tree_display_filter_and_stats() {
 }
 
 #[test]
+fn stats_names_by_default() {
+    check(
+        &Case {
+            args: &["-r", "{IN}", "-q", "-z", "hosts"],
+            src: Src::File("corpus/synthetic/dns_records.pcap"),
+            stdin: false,
+            env: &[],
+            sink: Sink::Pipe,
+            logs: false,
+        },
+        &Expect {
+            code: 0,
+            stdout: [
+                &b"# TShark hosts output\n"[..],
+                &b"#\n"[..],
+                &b"# Host data gathered from {IN}\n"[..],
+                &b"\n"[..],
+                &b"1.2.3.4\thost.example.com\n"[..],
+                &b"2001:db8::1\twww.example.com\n"[..],
+            ]
+            .concat(),
+            stderr: Vec::new(),
+            files: vec![],
+            listing: None,
+        },
+    );
+}
+
+#[test]
 fn stats_names_dns() {
     check(
         &Case {
@@ -6443,7 +6472,7 @@ fn stats_names_dns() {
                 &b"#\n"[..],
                 &b"# Host data gathered from {IN}\n"[..],
                 &b"\n"[..],
-                &b"1.2.3.4\twww.example.com\n"[..],
+                &b"1.2.3.4\thost.example.com\n"[..],
                 &b"2001:db8::1\twww.example.com\n"[..],
             ]
             .concat(),
@@ -6472,7 +6501,7 @@ fn stats_names_dns_network() {
                 &b"#\n"[..],
                 &b"# Host data gathered from {IN}\n"[..],
                 &b"\n"[..],
-                &b"1.2.3.4\twww.example.com\n"[..],
+                &b"1.2.3.4\thost.example.com\n"[..],
                 &b"2001:db8::1\twww.example.com\n"[..],
             ]
             .concat(),

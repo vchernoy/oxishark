@@ -121,7 +121,7 @@ at the end, after a comma):
                            ip_srcdst, ip_ttl, dests; for IPv6 ipv6_ptype,
                            ipv6_hosts, ipv6_srcdst, ipv6_hop, ipv6_dests
   -z icmp,srt              response times of ping; icmpv6,srt for IPv6
-  -z hosts[,ipv4|ipv6]     names of addresses, from -H or -N d
+  -z hosts[,ipv4|ipv6]     names of addresses, from DNS and -H
   --stats-interval <time>
                          + report the progress on stderr this often
   --stats-file <file>    + append the progress to this file as JSON lines

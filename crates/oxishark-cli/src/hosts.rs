@@ -1,11 +1,14 @@
 //! Explicit hosts files or captured DNS records. No resolver, system configuration or network access.
-use std::collections::HashMap;
+use oxishark_core::Compat;
+use std::collections::{HashMap, HashSet};
 use std::io::{self, BufRead};
 use std::net::IpAddr;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Hosts {
     names: HashMap<IpAddr, String>,
+    /// Addresses of hosts files: since 4.4 no DNS record renames them.
+    fixed: HashSet<IpAddr>,
     families: Option<(bool, bool)>,
     pub(crate) numeric_only: bool,
 }
@@ -31,6 +34,7 @@ impl Hosts {
 
     pub(crate) fn clear_names(&mut self) {
         self.names = HashMap::new();
+        self.fixed = HashSet::new();
     }
 
     pub(crate) fn report(&self, path: &str) -> String {
@@ -38,7 +42,7 @@ impl Hosts {
         oxishark_core::stats::hosts_report(path, &self.names, v4, v6)
     }
 
-    pub(crate) fn load(&mut self, path: &str) -> io::Result<()> {
+    pub(crate) fn load(&mut self, path: &str, compat: Compat) -> io::Result<()> {
         let file = std::fs::File::open(path)?;
         for line in io::BufReader::new(file).lines() {
             let line = line?;
@@ -51,6 +55,9 @@ impl Hosts {
                 parts.next(),
             ) {
                 self.names.insert(addr, name.to_owned());
+                if compat != Compat::V40 {
+                    self.fixed.insert(addr);
+                }
             }
         }
         Ok(())
@@ -64,13 +71,13 @@ impl Hosts {
         true
     }
 
-    pub(crate) fn observe(
-        &mut self,
-        frame: &oxishark_core::Frame<'_>,
-        fields: &oxishark_core::Fields,
-        limit: usize,
-    ) -> bool {
-        oxishark_core::stats::learn_dns_names(&mut self.names, frame, fields, limit)
+    pub(crate) fn observe(&mut self, fields: &oxishark_core::Fields, limit: usize) -> bool {
+        oxishark_core::stats::dns_answer_names(fields)
+            .into_iter()
+            .filter(|(addr, _)| !self.fixed.contains(addr))
+            .all(|(addr, name)| {
+                oxishark_core::stats::learn_name(&mut self.names, addr, name, limit)
+            })
     }
 
     /// The fields that show a name instead of an address, whenever one was learned (the names come

@@ -28,10 +28,12 @@ pub(super) fn name_flags(opts: &mut Options, arg: &str) -> Result<bool, CliError
     Ok(network && !opts.capture_dns)
 }
 
+/// Reads the hosts files and checks what the other options allow. `resolve`: `-N n` without `d`;
+/// `named`: `-N` or `-n` says what to resolve.
 pub(super) fn load_hosts(
     opts: &mut Options,
     hosts: Vec<&str>,
-    resolve: bool,
+    (resolve, named): (bool, bool),
     compat: Compat,
 ) -> Result<(), CliError> {
     // Port names appear in protocol labels and conversation tables. Text summaries keep
@@ -48,7 +50,14 @@ pub(super) fn load_hosts(
     }
     let report = opts.hosts.requested();
     opts.capture_dns &= report || !opts.hosts.numeric_only;
+    if report && !named {
+        // tshark reads the names of the capture unless it is told what to resolve (#1486).
+        opts.capture_dns = true;
+        opts.hosts.numeric_only = true;
+    }
+    // A list of names alone changes no address of the other output.
     if opts.capture_dns
+        && !opts.hosts.numeric_only
         && (!hosts.is_empty()
             || opts.stats.iter().any(|s| !matches!(s, StatArg::HostList))
             || (!report && opts.fields.is_empty())
@@ -82,7 +91,7 @@ pub(super) fn load_hosts(
     }
     for path in hosts {
         opts.hosts
-            .load(path)
+            .load(path, compat)
             .map_err(|_| bad(format!("Can't read host entries from \"{path}\"")))?;
     }
     if (!resolve && !report) || crate::reports::family(compat) == "4.2" {

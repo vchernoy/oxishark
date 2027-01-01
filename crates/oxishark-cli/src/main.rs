@@ -208,7 +208,7 @@ fn opened(path: &str, input: Result<Reader, (String, OpenFailure)>) -> Result<Re
 /// follow, which do their own.
 fn new_flows(o: &Options, limits: oxishark_core::Limits) -> oxishark_core::Flows {
     let mut flows = o.decoding.flows(limits);
-    let run_own = (!o.stats.is_empty() && !o.phs_only()) || o.follow.is_some();
+    let run_own = (!o.stats.is_empty() && !o.narrow_stats()) || o.follow.is_some();
     // Statistics runs do not defragment here, but the hierarchy hides what defragmentation hides
     // (`first_fragments`) by the same preference, so a quoted whole first fragment agrees.
     if run_own {
@@ -300,7 +300,6 @@ impl<'f> Dissection<'f> {
             filter.is_some() || needs_flows(o) || o.text_summary()
         };
         let plan = if track_ssdp
-            || o.capture_dns
             || o.write_names
             || o.udp_fragments()
             || (filter.is_some() && lazy_filter.is_none())
@@ -310,7 +309,12 @@ impl<'f> Dissection<'f> {
                 FieldPlan::default().union(&filter::plan(f))
             })
         } else {
-            field_plan(format, selectors)
+            let plan = field_plan(format, selectors);
+            if o.capture_dns {
+                plan.union(&dns_names())
+            } else {
+                plan
+            }
         };
         let lazy = lazy_filter.map(|f| {
             filter::Lazy::new(
@@ -402,18 +406,22 @@ fn read_plan<'f>(
     // io,phs reads only protocol chains, taps and SSDP's two HTTP fields (included in every
     // selective FieldPlan); other taps read fields that no list has, except TLS and the scaled
     // window and the times of TCP (the packet list asks for its own).
-    let phs_plan = o.phs_only()
+    let phs_plan = o.narrow_stats()
         && !o.reference
         && format.is_none()
         && selectors.is_empty()
-        && !o.capture_dns
         && !o.write_names
         && !o.text_summary()
         && !o.ox_log.on();
     let filters = filters.map(filter::plan);
     let plan = if phs_plan {
+        let own = if o.capture_dns {
+            dns_names()
+        } else {
+            FieldPlan::new(std::iter::empty())
+        };
         filters
-            .fold(FieldPlan::new(std::iter::empty()), |acc, f| acc.union(&f))
+            .fold(own, |acc, f| acc.union(&f))
             .with_narrow_stats()
     } else {
         let shown = (format.is_some() && !o.text_summary() || !selectors.is_empty())
@@ -421,6 +429,11 @@ fn read_plan<'f>(
         FieldPlan::all_but_unread(filters.chain(shown))
     };
     (phs_plan, plan)
+}
+
+/// What `-z hosts` and `-N d` read of a frame.
+fn dns_names() -> FieldPlan {
+    FieldPlan::new(oxishark_core::stats::DNS_NAME_FIELDS.into_iter())
 }
 
 fn field_plan(format: Option<&str>, selectors: &[output::Selector<'_>]) -> FieldPlan {
@@ -1281,7 +1294,7 @@ fn stream_run(
                 }
                 // Learn only after the current row, even for hidden responses.
                 if let Some(opts) = resolved.as_mut().filter(|opts| opts.capture_dns) {
-                    if !opts.hosts.observe(&fr, &dissected, limits.max_flows) {
+                    if !opts.hosts.observe(&dissected, limits.max_flows) {
                         eprintln!("oxishark: too many DNS address mappings");
                         return ExitCode::from(2);
                     }
