@@ -122,6 +122,9 @@ async function pick(page, file, layout, timeout = 30000) {
   await openCapture(page, file, timeout);
   await page.evaluate(() => { for (const id of ["view", "columns"]) document.getElementById(id).open = true; });
   await page.selectOption("#preset", layout);
+  // The worker applies it: the first rows in this layout are the sign that it did.
+  const grid = layout === "summary" ? "#grid.summary" : "#grid:not(.summary)";
+  await page.waitForSelector(`${grid} #rows .r`, { state: "attached", timeout });
   await page.evaluate(() => { document.getElementById("columns").open = false; document.getElementById("rules").open = true; });
 }
 
