@@ -1554,9 +1554,10 @@ def cmd_unsupported():
         for e in UNSUPPORTED:
             orc, _ = ours(path, e)
             trc, _ = tshark(data, e)
-            if orc != 2:
+            # (an expression that this release does not know either has the exit code 4)
+            if orc != 2 and not orc == trc == 4:
                 bad.append((e, f"our exit code {orc} (tshark {trc}), expected 2"))
-    print(f"filters/unsupported: {len(UNSUPPORTED) - len(bad)}/{len(UNSUPPORTED)} exit with code 2")
+    print(f"filters/unsupported: {len(UNSUPPORTED) - len(bad)}/{len(UNSUPPORTED)} are refused")
     for e, why in bad:
         print(f"   {e!r}: {why}")
     if bad:

@@ -858,6 +858,73 @@ fn a_message_with_very_many_questions_is_listed_in_time() {
     assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
 }
 
+/// A capture with one DNS message over UDP.
+fn dns_capture(message: &[u8]) -> Vec<u8> {
+    let length = u32::try_from(42 + message.len()).unwrap().to_le_bytes();
+    let mut frame = Vec::new();
+    for word in [0xa1b2_c3d4_u32, 0x0004_0002, 0, 0, 65535, 1, 0, 0] {
+        frame.extend(word.to_le_bytes());
+    }
+    frame.extend([length, length].concat());
+    frame.extend([0; 12]);
+    frame.extend([8, 0, 0x45, 0]);
+    let size = u16::try_from(28 + message.len()).unwrap();
+    frame.extend(size.to_be_bytes());
+    frame.extend([
+        0, 0, 0, 0, 64, 17, 0, 0, 10, 0, 0, 1, 10, 0, 0, 2, 0, 53, 0, 90,
+    ]);
+    frame.extend((size - 20).to_be_bytes());
+    frame.extend([0, 0]);
+    frame.extend(message);
+    frame
+}
+
+#[test]
+fn the_list_names_every_dns_type() {
+    let text = |release: &str, flags: u16, kind: u16, class: u16, data: &[u8]| {
+        let mut message = vec![0, 7];
+        message.extend(flags.to_be_bytes());
+        message.extend([0, 0, 0, 1, 0, 0, 0, 0, 1, b'a', 0]);
+        message.extend(kind.to_be_bytes());
+        message.extend(class.to_be_bytes());
+        message.extend([0, 0, 0, 60, 0, u8::try_from(data.len()).unwrap()]);
+        message.extend(data);
+        let (code, out, err) = run_as(release, &["-nr", "-"], &dns_capture(&message));
+        assert_eq!(code, Some(0), "{err}");
+        let (_, info) = out.trim_end().split_once("DNS ").unwrap();
+        info.split_once(' ').unwrap().1.to_owned()
+    };
+    let name = b"\x01b\0";
+    for (release, kind, data, want) in [
+        ("4.6.10", 51, &[1, 0, 0, 1, 0][..], "NSEC3PARAM a"),
+        ("4.6.10", 51, &[], "NSEC3PARAM"),
+        ("4.6.10", 250, &[], "TSIG"),
+        ("4.6.10", 11, &[1, 2, 3, 4, 6], "WKS 1.2.3.4"),
+        ("4.6.10", 39, name, "DNAME b"),
+        ("4.6.10", 66, &[], "DSYNC"),
+        ("4.4.19", 66, &[], "Unknown (66)"),
+        ("4.4.19", 262, &[], "WALLET"),
+        ("4.2.2", 262, &[], "Unknown (262)"),
+        ("4.2.2", 253, &[], "MAILB"),
+        ("4.0.17", 253, &[], "MAILA"),
+        ("4.0.17", 258, &[], "Unknown (258)"),
+        ("4.6.10", 65534, b"data", "Unknown (65534)"),
+    ] {
+        let want = format!("Standard query response 0x0007 {want}");
+        assert_eq!(text(release, 0x8180, kind, 1, data), want, "{release}");
+    }
+    let chaos = text("4.6.10", 0x8180, 1, 3, b"\x01b\0\x01\x02");
+    assert_eq!(chaos, "Standard query response 0x0007 A b/0402");
+    let unknown = text("4.6.10", 0x980c, 1, 1, &[1, 2, 3, 4]);
+    assert_eq!(
+        unknown,
+        "Unknown operation (3) response 0x0007 Unknown error (12) A 1.2.3.4"
+    );
+    // The values of this type are not read.
+    let kx = text("4.6.10", 0x8180, 36, 1, b"\0\x05\x01b\0");
+    assert_eq!(kx, "[oxishark] Standard query response 0x0007 KX");
+}
+
 #[test]
 fn the_list_shows_tcp_http_and_tls() {
     // As printed by tshark 4.6.10 (`tools/oracle/packet_list.py` compares all captures).
