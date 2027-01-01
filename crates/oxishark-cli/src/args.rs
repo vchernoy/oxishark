@@ -261,7 +261,7 @@ fn bad(message: impl Into<String>) -> CliError {
     }
 }
 
-fn unsupported(message: impl Into<String>) -> CliError {
+pub(crate) fn unsupported(message: impl Into<String>) -> CliError {
     CliError {
         code: 2,
         message: message.into(),
@@ -543,6 +543,7 @@ pub(crate) fn field_spec(raw: &str, compat: Compat) -> Option<FieldSpec<'_>> {
         let bits = flags(raw);
         return (bits.is_some()
             || crate::time_fields::NAMES.contains(&raw)
+            || crate::columns::names(compat).any(|column| column == raw)
             || PACKET_COLUMNS.contains(&raw)
             || matches!(raw, IF_NAME | IF_DESCRIPTION | COMMENT)
             || is_output_protocol(raw)
@@ -575,6 +576,16 @@ pub(crate) fn field_spec(raw: &str, compat: Compat) -> Option<FieldSpec<'_>> {
         }
         None => (text, None),
     };
+    if crate::columns::names(compat).any(|column| column == name) {
+        return Some(FieldSpec {
+            direct_tsv: false,
+            direct_json: false,
+            bits: None,
+            name,
+            nth,
+            endpoint: false,
+        });
+    }
     let bits = flags(name);
     (bits.is_some()
         || crate::time_fields::NAMES.contains(&name)
@@ -1007,9 +1018,13 @@ pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError
         opts.format = Some("text".to_string()); // the packet list
     }
     output_codec(&mut opts, compat)?;
+    crate::columns::rename(&mut opts.fields, compat);
     validation::check_layers(&opts, &layers, compat)?;
     validation::check_hex(&mut opts)?;
     validation::check(&opts, compat)?;
+    if !opts.text_summary() && opts.needs_lines() {
+        crate::columns::check(&opts, resolve || !hosts.is_empty())?;
+    }
     load_hosts(&mut opts, hosts, (resolve, named), compat)?;
     Ok(Command::Run(Box::new(opts)))
 }
@@ -1018,6 +1033,15 @@ impl Options {
     pub(crate) fn text_summary(&self) -> bool {
         matches!(self.format.as_deref(), Some("tabs" | "text" | "psml"))
             && (self.hex.is_none() || self.print_packets)
+    }
+
+    /// The output has what the packet list shows: the list, or its columns as fields.
+    pub(crate) fn needs_lines(&self) -> bool {
+        self.text_summary()
+            || self
+                .fields
+                .iter()
+                .any(|name| crate::columns::is_column(name))
     }
 }
 

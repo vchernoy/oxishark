@@ -6,7 +6,7 @@ Terms (each column counts something different, so the percentages are not interc
 
 - **registered**: fields tshark registers for the protocol (`tshark -G fields`).
 - **supported**: registered fields oxishark can emit.
-- **observed**: registered fields tshark fills on the tracked captures (118 files: `corpus/`, `docs/samples/`, `web/examples/`).
+- **observed**: registered fields tshark fills on the tracked captures (120 files: `corpus/`, `docs/samples/`, `web/examples/`).
 - **supported of observed**: observed fields that oxishark also emits.
 - **untested**: supported fields with no populated cell on the tracked captures, so their agreement is not measured here.
 - **cells**: populated cells (either side) that are byte-identical, `-n -T fields` with the same selection on both sides, stage-0 and flows modes added together. Written `matched/compared (agreement, differing cells)`. An unqualified `100%` means exactly zero differing cells; a near-perfect result is shown as a bound (`>99.99%`) with the count of differing cells, and `no sample` means nothing was compared.
@@ -24,16 +24,16 @@ Measured with TShark (Wireshark) 4.2.2 (Git v4.2.2 packaged as 4.2.2-1.1build3);
 | DHCPv6 (`dhcpv6`) | 211 | 2 | 0.9% | 0 | 0 | – | 2 | 0/0 (no sample) |
 | DNS (`dns`) | 334 | 177 | 53.0% | 179 | 173 | 96.6% | 4 | 161318/161318 (100%, 0 differ) |
 | ESP (`esp`) | 15 | 2 | 13.3% | 0 | 0 | – | 2 | 0/0 (no sample) |
-| Ethernet (`eth`) | 30 | 22 | 73.3% | 28 | 22 | 78.6% | 0 | 400076/400076 (100%, 0 differ) |
-| Frame (`frame`) | 149 | 28 | 18.8% | 17 | 10 | 58.8% | 18 | 180144/180144 (100%, 0 differ) |
-| HTTP (`http`) | 98 | 15 | 15.3% | 39 | 12 | 30.8% | 3 | 1542/1542 (100%, 0 differ) |
+| Ethernet (`eth`) | 30 | 22 | 73.3% | 28 | 22 | 78.6% | 0 | 403596/403596 (100%, 0 differ) |
+| Frame (`frame`) | 149 | 29 | 19.5% | 17 | 11 | 64.7% | 18 | 207614/207614 (100%, 0 differ) |
+| HTTP (`http`) | 98 | 20 | 20.4% | 39 | 14 | 35.9% | 6 | 1736/1736 (100%, 0 differ) |
 | ICMP (`icmp`) | 97 | 64 | 66.0% | 63 | 60 | 95.2% | 4 | 3538/3538 (100%, 0 differ) |
-| ICMPv6 (`icmpv6`) | 450 | 86 | 19.1% | 89 | 82 | 92.1% | 4 | 4216/4216 (100%, 0 differ) |
+| ICMPv6 (`icmpv6`) | 450 | 86 | 19.1% | 107 | 82 | 76.6% | 4 | 7122/7122 (100%, 0 differ) |
 | IEEE 802.11 (`wlan`) | 3744 | 7 | 0.2% | 68 | 7 | 10.3% | 0 | 308/308 (100%, 0 differ) |
 | IEEE 802.1AD (`ieee8021ad`) | 5 | 5 | 100.0% | 3 | 3 | 100.0% | 2 | 510/510 (100%, 0 differ) |
 | IGMP (`igmp`) | 44 | 3 | 6.8% | 0 | 0 | – | 3 | 0/0 (no sample) |
-| IPv4 (`ip`) | 131 | 33 | 25.2% | 61 | 27 | 44.3% | 11 | 503750/503750 (100%, 0 differ) |
-| IPv6 (`ipv6`) | 238 | 32 | 13.4% | 36 | 21 | 58.3% | 11 | 21446/21446 (100%, 0 differ) |
+| IPv4 (`ip`) | 131 | 33 | 25.2% | 61 | 27 | 44.3% | 11 | 505398/505398 (100%, 0 differ) |
+| IPv6 (`ipv6`) | 238 | 32 | 13.4% | 36 | 21 | 58.3% | 11 | 23574/23574 (100%, 0 differ) |
 | IPv6 Destination (`ipv6.dstopts`) | 3 | 3 | 100.0% | 3 | 3 | 100.0% | 0 | 6/6 (100%, 0 differ) |
 | IPv6 Fragment (`ipv6.fraghdr`) | 6 | 6 | 100.0% | 6 | 6 | 100.0% | 0 | 180/180 (100%, 0 differ) |
 | IPv6 Hop-by-Hop (`ipv6.hopopts`) | 4 | 3 | 75.0% | 3 | 3 | 100.0% | 0 | 102/102 (100%, 0 differ) |
@@ -57,16 +57,17 @@ Measured with TShark (Wireshark) 4.2.2 (Git v4.2.2 packaged as 4.2.2-1.1build3);
 | Short frame (`_ws.short`) | 0 | 0 | – | 0 | 0 | – | 0 | 0/0 (no sample) |
 | SLL (`sll`) | 12 | 8 | 66.7% | 10 | 8 | 80.0% | 0 | 430/430 (100%, 0 differ) |
 | SSDP (`ssdp`) | 0 | 0 | – | 0 | 0 | – | 0 | 0/0 (no sample) |
-| TCP (`tcp`) | 249 | 59 | 23.7% | 111 | 55 | 49.5% | 9 | 419372/419372 (100%, 0 differ) |
-| TLS (`tls`) | 339 | 236 | 69.6% | 197 | 197 | 100.0% | 38 | 28502/28502 (100%, 0 differ) |
+| TCP (`tcp`) | 249 | 60 | 24.1% | 111 | 56 | 50.5% | 9 | 433532/433532 (100%, 0 differ) |
+| TLS (`tls`) | 339 | 236 | 69.6% | 197 | 197 | 100.0% | 38 | 28910/28910 (100%, 0 differ) |
 | UDP (`udp`) | 27 | 10 | 37.0% | 14 | 10 | 71.4% | 0 | 71066/71066 (100%, 0 differ) |
+| Unreassembled fragmented packet (`_ws.unreassembled`) | 0 | 0 | – | 0 | 0 | – | 0 | 0/0 (no sample) |
 | VLAN (`vlan`) | 10 | 6 | 60.0% | 7 | 6 | 85.7% | 0 | 2122/2122 (100%, 0 differ) |
 | VRRP (`vrrp`) | 17 | 6 | 35.3% | 0 | 0 | – | 6 | 0/0 (no sample) |
 | X509AF (`x509af`) | 71 | 29 | 40.8% | 29 | 29 | 100.0% | 0 | 4610/4610 (100%, 0 differ) |
 | X509CE (`x509ce`) | 203 | 81 | 39.9% | 77 | 77 | 100.0% | 4 | 512/512 (100%, 0 differ) |
 | X509IF (`x509if`) | 123 | 5 | 4.1% | 5 | 5 | 100.0% | 0 | 1006/1006 (100%, 0 differ) |
 | X509SAT (`x509sat`) | 157 | 15 | 9.6% | 15 | 15 | 100.0% | 0 | 534/534 (100%, 0 differ) |
-| **Total** | 9654 | 1205 | 12.5% | 1290 | 989 | 76.7% | 227 | 1809606/1809606 (100%, 0 differ) |
+| **Total** | 9654 | 1212 | 12.6% | 1308 | 993 | 75.9% | 230 | 1862040/1862040 (100%, 0 differ) |
 
 Protocols with no field seen above do not occur in the tracked captures. Their fields are checked on generated captures by the per-protocol scripts in `make oracle` instead.
 Protocols with zero tshark fields reuse another protocol's fields (mDNS and LLMNR use `dns.*`, SSDP uses `http.*`).
@@ -74,5 +75,5 @@ Results on captures from outside the repository are in [blind checks](blind-chec
 Not in the tracked captures: AH, DCCP, DHCPv6, ESP, IGMP, LLDP, MPLS, OSPF, SCTP, VRRP.
 Emitted by oxishark but not registered in tshark 4.2.2 (left out of the counts): `dns.opt.agent_domain`, `dns.opt.zoneversion.labelcount`, `dns.opt.zoneversion.soa`, `dns.opt.zoneversion.type`, `dns.opt.zoneversion.version`, `dns.svcb.svcparam.echconfig`, `icmpv6.nd.ra.flag.s`, `icmpv6.opt.prefix.flag.p`, `pkix1explicit.oid`, `pkixalgs.ECParameters`, `pkixalgs.HashAlgorithm_element`, `pkixalgs.Prime_p`, `pkixalgs.RSASSA_PSS_params_element`, `pkixalgs.a`, `pkixalgs.b`, `pkixalgs.base`, `pkixalgs.cofactor`, `pkixalgs.curve_element`, `pkixalgs.fieldID_element`, `pkixalgs.fieldType`, `pkixalgs.hashAlgorithm_element`, `pkixalgs.maskGenAlgorithm_element`, `pkixalgs.modulus`, `pkixalgs.namedCurve`, `pkixalgs.order`, `pkixalgs.publicExponent`, `pkixalgs.saltLength`, `pkixalgs.seed`, `pkixalgs.specifiedCurve_element`, `pkixalgs.trailerField`, `pkixalgs.version`, `tcp.analysis.ambiguous_ack`, `tcp.analysis.partial_ack`, `tls.handshake.extension`, `tls.handshake.extensions.psk.binder`, `tls.handshake.extensions.psk.binder.binder`, `tls.handshake.extensions.psk.binder.binder_length`, `tls.handshake.extensions_ech_outer_extensions`, `tls.handshake.extensions_ech_outer_extensions_length`, `tls.handshake.legacy_version`, `tls.handshake.trusted_ca.key`, `tls.handshake.trusted_ca.key_dname`, `tls.handshake.trusted_ca.key_dname_len`, `tls.handshake.trusted_ca.key_hash`, `tls.handshake.trusted_ca.key_type`, `tls.handshake.trusted_ca.keys`, `tls.handshake.trusted_ca.keys_length`, `tls.stream`, `x509af.subjectPublicKey.dsa`, `x509af.subjectPublicKey.rsa`, `x509ce.IPAddress.ipv4_mask`, `x509ce.IPAddress.ipv6_mask`, `x509ce.IPAddress.unknown`.
 
-Measured on 2026-12-30 at checkout `c566d702`.
-Previous measurement: 2026-12-30 at checkout `d2cf75cf`.
+Measured on 2027-01-01 at checkout `8fdaad3`.
+Previous measurement: 2026-12-30 at checkout `c566d702`.

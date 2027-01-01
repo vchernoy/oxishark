@@ -45,8 +45,13 @@ pub(crate) fn psml_start(out: &mut Vec<u8>) {
     );
 }
 
-/// What standard error says at the end of a list with marked lines.
-pub(crate) fn note(marked: u64, all: u64) -> String {
+/// What standard error says at the end of a list with marked lines, or of rows with its columns.
+pub(crate) fn note(marked: u64, all: u64, list: bool) -> String {
+    if !list {
+        return format!(
+            "oxishark: tshark may have other values in the columns (_ws.col.*) of {marked} of {all} packets"
+        );
+    }
     let (verb, them) = if marked == 1 {
         ("has", "it")
     } else {
@@ -58,20 +63,40 @@ pub(crate) fn note(marked: u64, all: u64) -> String {
     )
 }
 
-/// Appends the line of a frame. Returns whether it is known to be what tshark prints.
-pub(crate) fn packet(
-    out: &mut Vec<u8>,
-    frame: &Frame<'_>,
-    fields: &Fields,
-    time: &str,
-    format: &str,
-    (context, mac_names): (Context, bool),
-) -> bool {
-    let mut line = info::line(frame, fields, context);
-    if mac_names && line.hardware {
-        line.source = oxishark_core::names::resolve_mac_text(&line.source);
-        line.destination = oxishark_core::names::resolve_mac_text(&line.destination);
+/// A frame in the list, without its time.
+pub(crate) struct Row {
+    pub(crate) number: u64,
+    /// The length on the wire.
+    pub(crate) length: u32,
+    pub(crate) line: info::Line,
+}
+
+impl Row {
+    pub(crate) fn new(
+        frame: &Frame<'_>,
+        fields: &Fields,
+        (context, mac_names): (Context, bool),
+    ) -> Self {
+        let mut line = info::line(frame, fields, context);
+        if mac_names && line.hardware {
+            line.source = oxishark_core::names::resolve_mac_text(&line.source);
+            line.destination = oxishark_core::names::resolve_mac_text(&line.destination);
+        }
+        Self {
+            number: frame.number,
+            length: frame.orig_len,
+            line,
+        }
     }
+}
+
+/// Appends the line of a frame. Returns whether it is known to be what tshark prints.
+pub(crate) fn packet(out: &mut Vec<u8>, row: &Row, time: &str, format: &str) -> bool {
+    let Row {
+        number,
+        length,
+        line,
+    } = row;
     let mark = if line.exact { "" } else { MARK };
     let info::Line {
         source,
@@ -79,18 +104,18 @@ pub(crate) fn packet(
         protocol,
         info,
         ..
-    } = &line;
+    } = line;
     if format == "psml" {
         sections(
             out,
             "packet",
             [
-                &frame.number.to_string(),
+                &number.to_string(),
                 time,
                 source,
                 destination,
                 protocol,
-                &frame.orig_len.to_string(),
+                &length.to_string(),
                 &format!("{mark}{info}"),
             ],
         );
@@ -99,8 +124,7 @@ pub(crate) fn packet(
     let sep = if format == "tabs" { '\t' } else { ' ' };
     let _ = writeln!(
         out,
-        "{:>5}{sep}{time:>10}{sep}{source:>12}{sep}→{sep}{destination:<12}{sep}{protocol}{sep}{}{sep}{mark}{info}",
-        frame.number, frame.orig_len
+        "{number:>5}{sep}{time:>10}{sep}{source:>12}{sep}→{sep}{destination:<12}{sep}{protocol}{sep}{length}{sep}{mark}{info}"
     );
     line.exact
 }

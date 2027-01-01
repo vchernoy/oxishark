@@ -22,8 +22,7 @@ pub(super) fn describe(top: &str, out: &mut Out<'_>) {
         "dhcp" => misc::dhcp(out),
         other => {
             header(out);
-            out.protocol = Cow::Owned(other.to_uppercase());
-            out.exact = false;
+            out.guess(other.to_uppercase());
         }
     }
 }
@@ -31,9 +30,9 @@ pub(super) fn describe(top: &str, out: &mut Out<'_>) {
 /// `5000 → 5001 Len=4`
 fn header(out: &mut Out<'_>) {
     let ports = ["udp.srcport", "udp.dstport"];
-    out.ports(Transport::Udp, out.services, ports);
+    out.ports(Transport::Udp, out.context.services, ports);
     // (tshark begins to use the names of ports only after the first datagram)
-    out.exact &= !out.services;
+    out.exact &= !out.context.services;
     let Some(udp) = out.fields.5.udp.last().filter(|udp| !udp.error) else {
         out.exact = false;
         return;

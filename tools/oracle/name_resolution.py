@@ -29,9 +29,9 @@ CAPTURES = sorted(
 )
 FLAGS = ([], ["-n"], ["-Nm"], ["-Nt"], ["-Nmt"], ["-N", "mtd"], ["-Nm", "-n"], ["-n", "-Nm"])
 FIELDS = ["eth", "eth.src_resolved", "eth.dst_resolved", "eth.addr_resolved", "udp", "tcp", "sctp"]
-# Labels that differ only because tshark's data differs from the IEEE and IANA tables
+# Labels that differ only because tshark's data differs from the IEEE tables
 # (docs/name-resolution.md lists them).
-DATA = {"00:00:00_": "Xerox_", "compressnet (2)": "2 (2)", "compressnet (3)": "3 (3)"}
+DATA = {"00:00:00_": "Xerox_"}
 # Broadcast, multicast and locally administered addresses: compared exactly.
 MACS = [
     "ff:ff:ff:ff:ff:ff",
@@ -62,6 +62,8 @@ VENDORS = [
     "70:b3:d5:f2:f1:23",
     "00:50:c2:7d:51:23",
 ]
+# The releases whose name of every port was compared (docs/name-resolution.md).
+RELEASES = ["4.0.17", "4.2.2", "4.4.19", "4.6.4", "4.6.10"]
 PORTS = [7, 22, 53, 80, 123, 443, 1000, 2000, 2905, 3868, 5060, 8080, 40000, 65000]
 
 
@@ -88,7 +90,7 @@ def squeezed(text):
     return re.sub(r" +", " ", text)
 
 
-def synthetic(macs, ports):
+def synthetic(macs, ports, protos=(17, 6, 132)):
     """One Ethernet/IPv4 frame per address and per port: UDP, TCP and SCTP."""
     data = bytearray(struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
 
@@ -105,10 +107,12 @@ def synthetic(macs, ports):
         frames.append(frame(src, dst, 17, struct.pack(">HHHH", 1000, 2000, 8, 0)))
     local = bytes.fromhex("020000000001")
     for port in ports:
-        frames.append(frame(local, local, 17, struct.pack(">HHHH", port, 9, 8, 0)))
-        tcp = struct.pack(">HHIIHHHH", port, 9, 0, 0, 0x5002, 1024, 0, 0)
-        frames.append(frame(local, local, 6, tcp))
-        frames.append(frame(local, local, 132, struct.pack(">HHII", port, 9, 0, 0)))
+        bodies = {
+            17: struct.pack(">HHHH", port, 9, 8, 0),
+            6: struct.pack(">HHIIHHHH", port, 9, 0, 0, 0x5002, 1024, 0, 0),
+            132: struct.pack(">HHII", port, 9, 0, 0),
+        }
+        frames += [frame(local, local, proto, bodies[proto]) for proto in protos]
     for n, f in enumerate(frames):
         data += struct.pack("<IIII", n, 0, len(f), len(f)) + f
     return bytes(data)
@@ -168,13 +172,20 @@ def check():
             data,
             squeezed,
         )
+    version = env["OXISHARK_COMPAT"]
+    if version in RELEASES:
+        # Each transport by itself: 4.4 has one entry for a port, whatever used it first.
+        for name, proto in (("udp", 17), ("tcp", 6), ("sctp", 132)):
+            data = synthetic([], range(1, 65536), [proto])
+            compare("every port", ["-Nt", "-r", "-", "-T", "fields", "-e", name], data)
+    else:
+        print(f"The names of the ports of {version} are not compared")
     vendors = synthetic(VENDORS, [])
     args = ["-r", "-", "-T", "fields", "-e", "eth.src_resolved"]
     want = mapped(run(tshark, args, vendors)[1]).splitlines()
     got = run([str(CLI)], args, vendors, env)[1].splitlines()
     pairs = list(zip_longest(want, got, fillvalue=""))
     same = sum(w == g for w, g in pairs)
-    version = env["OXISHARK_COMPAT"]
     print(f"Vendor labels: {same}/{len(VENDORS)} equal on {version} (informational)")
     for w, g in pairs:
         if w != g:

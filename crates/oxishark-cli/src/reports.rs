@@ -35,6 +35,7 @@ fn listed(name: &str) -> bool {
         name,
         crate::args::IF_NAME | crate::args::IF_DESCRIPTION | crate::args::COMMENT
     ) || crate::time_fields::NAMES.contains(&name)
+        || crate::columns::is_column(name)
         || table::is_supported_field(name)
         || oxishark_filter::registry::lookup(name)
             .is_some_and(oxishark_filter::registry::FieldDef::is_header_flag)
@@ -81,16 +82,17 @@ fn versioned(out: &mut impl Write, version: &str, rows: &str) -> io::Result<()> 
 /// numbers: its labels repeat the port in both places.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Services {
-    names: bool,
+    /// Nothing for numbers only.
+    names: Option<oxishark_core::Compat>,
 }
 
 impl Services {
     /// Numbers only: a label that always shows the number twice.
-    pub(crate) const NONE: Self = Self { names: false };
+    pub(crate) const NONE: Self = Self { names: None };
 
     pub(crate) fn for_profile(compat: oxishark_core::Compat) -> Self {
         Self {
-            names: compat != oxishark_core::Compat::V40,
+            names: Some(compat).filter(|compat| *compat != oxishark_core::Compat::V40),
         }
     }
 
@@ -100,8 +102,7 @@ impl Services {
         port: u16,
     ) -> Option<&'static str> {
         self.names
-            .then(|| oxishark_core::names::service_name(transport, port))
-            .flatten()
+            .and_then(|compat| oxishark_core::names::service_name_in(compat, transport, port))
     }
 }
 

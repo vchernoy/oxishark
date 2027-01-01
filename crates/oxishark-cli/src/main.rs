@@ -7,6 +7,7 @@
 
 mod args;
 mod calendar;
+mod columns;
 mod completion;
 mod filter;
 mod flush;
@@ -272,7 +273,7 @@ impl<'f> Dissection<'f> {
                 .udp_ports
                 .as_ref()
                 .is_some_and(oxishark_core::dissect::UdpPorts::has_ssdp);
-        let taps = !tables.is_empty() || track_ssdp || o.capture_dns || o.text_summary();
+        let taps = !tables.is_empty() || track_ssdp || o.capture_dns || o.needs_lines();
         let filters = filter.into_iter().chain(
             tables
                 .iter()
@@ -297,7 +298,7 @@ impl<'f> Dissection<'f> {
             // Without Lazy, a filter alone can need the first pass's TCP or echo answers.
             output_flows || filter.is_some_and(|f| f.needs().flows)
         } else {
-            filter.is_some() || needs_flows(o) || o.text_summary()
+            filter.is_some() || needs_flows(o) || o.needs_lines()
         };
         let plan = if track_ssdp
             || o.write_names
@@ -334,9 +335,10 @@ impl<'f> Dissection<'f> {
         let plan = tapped
             .filter(|_| plan.keeps_everything() || phs_plan)
             .unwrap_or(plan);
-        let (plan, flow_plan) = if o.text_summary() {
+        let (plan, flow_plan) = if o.needs_lines() {
             // Without anything else that reads the packets, only what the lines need is kept.
-            let alone = tables.is_empty()
+            let alone = o.text_summary()
+                && tables.is_empty()
                 && filter.is_none()
                 && !track_ssdp
                 && !o.capture_dns
@@ -438,8 +440,8 @@ fn dns_names() -> FieldPlan {
 
 fn field_plan(format: Option<&str>, selectors: &[output::Selector<'_>]) -> FieldPlan {
     // A layer number counts runs of protocol names, and a protocol is shown from its fields:
-    // both read fields outside the requested columns.
-    let plain = format == Some("fields")
+    // both read fields outside the requested columns. So does jsonraw.
+    let plain = matches!(format, Some("fields" | "json" | "ek" | "pdml"))
         && selectors.iter().flatten().all(|(_, spec)| {
             spec.nth.is_none()
                 && (matches!(spec.name, "frame" | "ip" | "ipv6")
@@ -805,7 +807,7 @@ fn run(o: &Options) -> ExitCode {
         Ok(logs) => logs,
         Err(code) => return code,
     };
-    let clock = match hex::Clock::new(o.time_format.filter(|_| o.hex_time || o.text_summary())) {
+    let clock = match hex::Clock::new(o.time_format.filter(|_| o.hex_time || o.needs_lines())) {
         Ok(clock) => clock,
         Err(e) => return no_zone(&e),
     };
@@ -1038,9 +1040,10 @@ fn stream_run(
         Err(e) => return no_zone(&e),
     };
     let summary = o.text_summary();
-    let mut echoes = summary.then(oxishark_core::stats::EchoHistory::default);
-    let mut claims = summary.then(oxishark_core::info::Claims::default);
-    let mut arp = summary.then(text::ArpHistory::default);
+    let lines = o.needs_lines();
+    let mut echoes = lines.then(oxishark_core::stats::EchoHistory::default);
+    let mut claims = lines.then(oxishark_core::info::Claims::default);
+    let mut arp = lines.then(text::ArpHistory::default);
     let mut history = json::History::default();
     // A live capture counts the frames that pass the filter, whatever else is done with them.
     let filtering = capture.is_some() || o.live.is_some();
@@ -1161,7 +1164,7 @@ fn stream_run(
                     }
                     times.observe(&fr, info.precision.is_some(), o.two_pass);
                 }
-                if o.hex_time || summary {
+                if o.hex_time || lines {
                     let precision = info
                         .precision
                         .map(|digits| o.time_precision.unwrap_or(digits));
@@ -1270,6 +1273,7 @@ fn stream_run(
                         plan: &plan,
                         selectors: &selectors,
                         format,
+                        lines,
                         summary,
                         packet_metadata: dissection.metadata.packet,
                     };
@@ -1579,5 +1583,31 @@ mod state_message_tests {
             text.contains("UDP and IP fragment limits are fixed"),
             "{text}"
         );
+    }
+}
+
+#[cfg(test)]
+mod plan_tests {
+    use super::{args::Options, field_plan, output};
+    use oxishark_core::Compat;
+
+    /// The other fields are not rendered for any of these formats, least of all whole payloads.
+    #[test]
+    fn an_output_of_named_fields_reads_only_those() {
+        let all = |format: &str, field: &str| {
+            let options = Options {
+                fields: vec![field.to_owned()],
+                ..Options::default()
+            };
+            let (selectors, _) = output::resolve(&options, Compat::V46);
+            field_plan(Some(format), &selectors).keeps_everything()
+        };
+        for format in ["fields", "json", "ek", "pdml"] {
+            assert!(!all(format, "tcp.srcport"), "{format}");
+            // (the number of a layer and a whole protocol depend on other fields)
+            assert!(all(format, "tcp.srcport#2"), "{format}");
+            assert!(all(format, "tcp"), "{format}");
+        }
+        assert!(all("jsonraw", "tcp.srcport"));
     }
 }

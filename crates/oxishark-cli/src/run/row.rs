@@ -3,7 +3,7 @@
 
 use super::setup::RowPlan;
 use crate::args::Options;
-use crate::{hex, json, output, pdml, text};
+use crate::{columns, hex, json, output, pdml, text};
 use oxishark_core::{Compat, Fields, Frame};
 use std::process::ExitCode;
 
@@ -16,14 +16,16 @@ pub(crate) struct RowEnv<'a> {
     pub plan: &'a RowPlan,
     pub selectors: &'a [output::Selector<'a>],
     pub format: Option<&'a str>,
+    /// The output is the packet list, or its columns among other fields.
+    pub lines: bool,
     pub summary: bool,
     /// The packet fields were added to the fields before filtering.
     pub packet_metadata: bool,
 }
 
 /// Adds the output-only fields to `dissected` and writes the row of the frame into `row`, which
-/// the caller has to write. `Ok(Some(exact))` for a line of the text summary (`exact`: tshark
-/// words it the same), `Ok(None)` for any other format; `Err` is the exit status of a failure that
+/// the caller has to write. `Ok(Some(exact))` for a line of the packet list or its columns (`exact`:
+/// tshark words it the same), `Ok(None)` for anything else; `Err` is the exit status of a failure that
 /// ends the run. `notes`: what the frames before this one add to its line (`conflict`, `request`,
 /// `claimed`, `forgotten`); the rest of the context is set here.
 ///
@@ -49,6 +51,7 @@ pub(crate) fn render(
         plan,
         selectors,
         format,
+        lines,
         summary,
         ..
     } = *env;
@@ -74,22 +77,22 @@ pub(crate) fn render(
     let o = env.resolved.unwrap_or(o);
     row.clear();
     let mut line = None;
-    if summary {
+    if lines {
         let stamp = clock.summary_time(o, compat);
         let context = oxishark_core::info::Context {
             services: o.services,
             tree: plan.tree,
             ..notes
         };
-        let exact = text::packet(
-            row,
-            fr,
-            dissected,
-            &stamp,
-            format.unwrap_or_default(),
-            (context, o.mac_names),
-        );
-        line = Some(exact);
+        let listed = text::Row::new(fr, dissected, (context, o.mac_names));
+        line = Some(listed.line.exact || !plan.judged);
+        if summary {
+            text::packet(row, &listed, &stamp, format.unwrap_or_default());
+        } else {
+            columns::add(dissected, listed, stamp, compat);
+        }
+    }
+    if summary {
         if let Some(mode) = o.hex {
             row.push(b'\n');
             clock.packet(row, fr.data, mode, o);

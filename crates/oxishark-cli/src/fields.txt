@@ -1,6 +1,14 @@
 *|P|Short Frame|_ws.short
 *|P|Malformed Packet|_ws.malformed
 *|P|Unreassembled Fragmented Packet|_ws.unreassembled
+4.2,4.4,4.6|P|Wireshark Columns|_ws.col
+4.2,4.4,4.6|F|Number|_ws.col.number|FT_STRING|_ws.col||0x0|
+4.2,4.4,4.6|F|Time (format as specified)|_ws.col.cls_time|FT_STRING|_ws.col||0x0|
+4.2,4.4,4.6|F|Source address|_ws.col.def_src|FT_STRING|_ws.col||0x0|
+4.2,4.4,4.6|F|Destination address|_ws.col.def_dst|FT_STRING|_ws.col||0x0|
+4.2,4.4,4.6|F|Protocol|_ws.col.protocol|FT_STRING|_ws.col||0x0|
+4.2,4.4,4.6|F|Packet length (bytes)|_ws.col.packet_length|FT_STRING|_ws.col||0x0|
+4.2,4.4,4.6|F|Information|_ws.col.info|FT_STRING|_ws.col||0x0|
 *|P|Address Resolution Protocol|arp
 *|F|Hardware type|arp.hw.type|FT_UINT16|arp|BASE_DEC|0x0|
 *|F|Protocol type|arp.proto.type|FT_UINT16|arp|BASE_HEX|0x0|

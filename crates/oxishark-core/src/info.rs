@@ -19,7 +19,7 @@ mod udp;
 
 use crate::capture::Frame;
 use crate::dissect::{FieldPlan, Fields, mac};
-use crate::names::{Transport, service_name};
+use crate::names::{Transport, service_name_in};
 pub use claims::Claims;
 use std::borrow::Cow;
 
@@ -122,6 +122,8 @@ const FIELDS: &[&str] = &[
     "ipv6.src",
     "ntp.flags.mode",
     "ntp.flags.vn",
+    "sll.src.eth",
+    "sll.src.ipv4",
     "tcp.ack",
     "tcp.ack_raw",
     "tcp.analysis.ack_lost_segment",
@@ -201,10 +203,13 @@ pub struct Line {
     pub source: String,
     /// The destination, likewise.
     pub destination: String,
-    /// Whether the two addresses are Ethernet addresses.
+    /// Whether the addresses are Ethernet addresses, or one of them (in a packet that is cut).
     pub hardware: bool,
     /// The protocol column.
     pub protocol: Cow<'static, str>,
+    /// The protocol is one that is not read here, or the packet is damaged or cut: tshark may write
+    /// the name in another way, or name a protocol above or below.
+    pub guessed: bool,
     /// The Info column; control characters are escaped.
     pub info: String,
     /// The whole line is known to be what tshark prints.
@@ -219,15 +224,21 @@ struct Out<'a> {
     /// The protocols of the frame (see [`Fields::chain`]).
     chain: &'a [&'static str],
     protocol: Cow<'static, str>,
+    /// See [`Line::guessed`].
+    guessed: bool,
     info: String,
     exact: bool,
-    /// See [`Context::tree`].
-    tree: bool,
-    /// See [`Context::services`].
-    services: bool,
+    context: Context,
 }
 
 impl<'a> Out<'a> {
+    /// Names a protocol that is not read here.
+    fn guess(&mut self, protocol: String) {
+        self.protocol = Cow::Owned(protocol);
+        self.guessed = true;
+        self.exact = false;
+    }
+
     /// Appends `text`, which may come from the packet.
     fn push(&mut self, text: &str) {
         if text.bytes().all(|b| (0x20..0x7f).contains(&b)) {
@@ -277,7 +288,9 @@ impl<'a> Out<'a> {
         for (field, arrow) in fields.into_iter().zip([" → ", ""]) {
             let port = self.field(field);
             let service = port.parse().ok().filter(|_| named);
-            if let Some(service) = service.and_then(|port| service_name(transport, port)) {
+            let compat = self.fields.compat();
+            let service = service.and_then(|port| service_name_in(compat, transport, port));
+            if let Some(service) = service {
                 self.info.extend([service, "(", &port, ")"]);
             } else {
                 self.info.push_str(&port);
@@ -318,13 +331,15 @@ pub fn line(frame: &Frame<'_>, fields: &Fields, context: Context) -> Line {
         fields,
         chain,
         protocol: Cow::Borrowed(""),
+        guessed: false,
         info: String::new(),
         exact: true,
-        tree: context.tree,
-        services: context.services,
+        context,
     };
     describe(frame, &mut out, context);
     out.exact &= !context.claimed;
+    // (one of them has a name of its own then)
+    out.guessed |= context.claimed && matches!(&*out.protocol, "TCP" | "UDP");
     // Where the IP packet ends in an Ethernet frame.
     let end = (frame.linktype == 1).then(|| {
         let tags = chain
@@ -353,10 +368,13 @@ pub fn line(frame: &Frame<'_>, fields: &Fields, context: Context) -> Line {
     // What is written of a packet that ends too early depends on where it ends. It is known for an
     // ICMP error whose length points past its end, which comes behind all the texts.
     out.exact &= thrown.is_none() || thrown == Some("_ws.malformed") && fields.5.past_end;
-    out.exact &= !["(odd)", "(http.odd)", "(tls.odd)"]
+    let odd = ["(odd)", "(http.odd)", "(tls.odd)"]
         .iter()
         .any(|note| fields.get(note).is_some());
+    out.exact &= !odd;
     out.exact &= !fields.io_tap_skipped();
+    let broken = odd || thrown.is_some() || matches!(&*out.protocol, "SSL" | "SSDP");
+    out.guessed |= broken && !out.exact;
     let short = thrown == Some("_ws.short") || thrown.is_none() && fields.io_tap_skipped();
     if short {
         out.info.push_str("[Packet size limited during capture]");
@@ -375,6 +393,7 @@ pub fn line(frame: &Frame<'_>, fields: &Fields, context: Context) -> Line {
         destination,
         hardware,
         protocol: out.protocol,
+        guessed: out.guessed,
         info: out.info,
         exact: out.exact,
     }
@@ -458,13 +477,54 @@ fn addresses(frame: &Frame<'_>, out: &mut Out<'_>) -> (String, String, bool) {
     if let (Some(src), Some(dst)) = (nth(names.0), nth(names.1)) {
         return (src, dst, false);
     }
-    out.exact &= last.is_empty();
-    if let (1, Some(dst), Some(src)) = (frame.linktype, frame.data.get(..6), frame.data.get(6..12))
-    {
-        return (mac(src), mac(dst), true);
+    let data = frame.data;
+    let (whole, modern) = (data.len() >= 12, out.fields.compat().is_46());
+    out.exact &= last.is_empty() && frame.linktype == 1 && whole;
+    // A header that is cut can have the source alone. Without it, the addresses below count.
+    let below = match frame.linktype {
+        1 => [data.get(6..12).map(mac), data.get(..6).map(mac)],
+        113 | 276 => {
+            // (an address of four bytes is one of IPv4 for tshark)
+            let sender = out.fields.get("sll.src.eth");
+            let sender = sender.or_else(|| out.fields.get("sll.src.ipv4"));
+            [sender.map(str::to_owned), None]
+        }
+        // (no address at all, and 4.6 does not say so of raw IP)
+        0 if data.len() < 2 => [None, None],
+        9 if data.is_empty() => [None, None],
+        12 | 14 | 101 if modern => [None, None],
+        0 | 9 | 12 | 14 | 101 | 108 => [0, 1].map(|_| Some("N/A".to_owned())),
+        _ => [None, None],
+    };
+    let [source, destination] = below;
+    let source = innermost(out, ["ip.src", "ipv6.src"]).or(source);
+    let destination = innermost(out, ["ip.dst", "ipv6.dst"]).or(destination);
+    let hardware = frame.linktype == 1;
+    (
+        source.unwrap_or_default(),
+        destination.unwrap_or_default(),
+        hardware,
+    )
+}
+
+/// The address of the last IP header of the frame's own that has one.
+fn innermost(out: &Out<'_>, names: [&str; 2]) -> Option<String> {
+    let own = out
+        .chain
+        .iter()
+        .take_while(|p| !matches!(**p, "icmp" | "icmpv6"));
+    let (mut seen, mut found) = ([0, 0], None);
+    for version in own.filter_map(|p| ["ip", "ipv6"].iter().position(|name| name == p)) {
+        let value = names
+            .get(version)
+            .zip(seen.get(version))
+            .and_then(|(name, at)| out.fields.get_all(name).nth(*at));
+        found = value.or(found);
+        if let Some(count) = seen.get_mut(version) {
+            *count += 1;
+        }
     }
-    out.exact = false;
-    (String::new(), String::new(), false)
+    found.map(str::to_owned)
 }
 
 #[cfg(test)]

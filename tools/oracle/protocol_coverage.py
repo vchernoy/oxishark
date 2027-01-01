@@ -50,6 +50,8 @@ FLOWS = [
 ]
 DATE_PREFIX = "Measured on "
 PREVIOUS_PREFIX = "Previous measurement: "
+# The columns of the packet list are no protocol: packet_list.py compares them, with their marks.
+COLUMNS = "_ws.col"
 
 
 def protocols(version=None):
@@ -69,7 +71,7 @@ def protocols(version=None):
         head, _, _ = cols[0].partition("|")
         if "|" in cols[0] and series and series not in head.split(","):
             continue
-        if cols[2] in seen:
+        if cols[2] in seen or cols[2] == COLUMNS:
             continue
         seen.add(cols[2])
         out.append((cols[2], cols[1]))
@@ -90,7 +92,7 @@ def implemented():
     fields = {}
     for line in (ROOT / "crates/oxishark-cli/src/fields.txt").read_text().splitlines():
         parts = line.split("|")
-        if len(parts) > 5 and parts[1] == "F":
+        if len(parts) > 5 and parts[1] == "F" and parts[5] != COLUMNS:
             fields[parts[3]] = parts[5]
     return fields
 
