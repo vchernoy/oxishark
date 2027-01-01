@@ -4,6 +4,8 @@
 //! captured, in the mode the flow table uses (taps on), cut at every length and with other
 //! reported lengths; a port sweep covers the choice of the owner of a payload. The output is
 //! compared with `tcp_golden.txt`, which was recorded from the code before it moved.
+//! (The 125 lines with an HTTP request were recorded again after #1439, which notes
+//! `http.request.full_uri` for every request. Without that field they are as before.)
 
 use super::{Compat, Fields, dissect_into, fill, tunnelled};
 use crate::capture::Frame;
