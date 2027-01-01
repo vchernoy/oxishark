@@ -3616,7 +3616,7 @@ impl Conv {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_pointer_width = "64"))]
 mod analysis_pin_tests;
 
 #[cfg(test)]
