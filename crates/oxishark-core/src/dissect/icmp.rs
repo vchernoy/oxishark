@@ -903,6 +903,12 @@ fn dnssl_names(d: &[u8], at: usize, end: usize, sizes: (usize, usize), f: &mut F
         if byte(d, pos) == Some(0) {
             break;
         }
+        // A label byte of 0x80 to 0xbf is malformed as soon as it is captured, also in a message
+        // cut by the snapshot length (#1103).
+        if bad_label(d, pos) {
+            f.exception(false);
+            return false;
+        }
         let Some((name, next, _, _)) = crate::dns::name_labels(d, pos) else {
             return f.check(sizes, d.len() + 1);
         };
@@ -910,6 +916,23 @@ fn dnssl_names(d: &[u8], at: usize, end: usize, sizes: (usize, usize), f: &mut F
         pos = next;
     }
     true
+}
+
+/// Whether the name at `pos` reaches a label byte of 0x80 to 0xbf in the captured bytes, before
+/// its end or a pointer. Bytes from 0x40 up to 0x7f are extended labels, which the name reader
+/// knows.
+fn bad_label(d: &[u8], mut pos: usize) -> bool {
+    loop {
+        match byte(d, pos) {
+            Some(len @ 0x01..=0x3f) => pos += 1 + usize::from(len),
+            Some(0x41) => match byte(d, pos + 1) {
+                Some(bits) => pos += 2 + (usize::from(bits).max(1) - 1) / 8 + 1,
+                None => return false,
+            },
+            Some(0x80..=0xbf) => return true,
+            _ => return false,
+        }
+    }
 }
 
 /// Prefix information (type 3): the fields at fixed offsets, whatever the option's length.
@@ -953,6 +976,8 @@ fn option_fields(ty: u8, units: u8, o: &[u8], f: &mut Fields) {
     let consumed = match ty {
         3 => 32,
         5 | 7 | 8 => 8,
+        6 => 7,
+        13 => 16,
         24 => 8 + if units <= 3 { (length - 8).min(16) } else { 0 },
         1 | 2 | 25 | 31 | 37 | 38 => length,
         _ => 0,
@@ -1052,9 +1077,20 @@ fn option_fields(ty: u8, units: u8, o: &[u8], f: &mut Fields) {
                 f.set("icmpv6.opt.rdnss", a);
             }
         }
+        // Options whose layout tshark shows only as reserved bytes (from where they start).
+        4 | 9 | 10 | 12 | 13 => reserved(f, 2),
+        11 | 16 => reserved(f, 3),
+        17 | 18 => reserved(f, 4),
+        6 => {
+            // The shortcut limit, then two reserved items.
+            if o.len() >= 3 {
+                f.set("icmpv6.opt.reserved", 1);
+                f.set("icmpv6.opt.reserved", 1);
+            }
+        }
         _ => {}
     }
-    let decoded = matches!(ty, 1..=3 | 5 | 7 | 8 | 24 | 25 | 31 | 37 | 38);
+    let decoded = matches!(ty, 1..=3 | 5..=8 | 13 | 24 | 25 | 31 | 37 | 38);
     if !decoded && undecoded(ty, f.compat()) {
         f.set("icmpv6.undecoded.option", 1);
     } else if decoded && length > consumed && o.len() >= length && ty != 25 {
@@ -1189,6 +1225,47 @@ mod tests {
         over.truncate(16);
         over.extend_from_slice(&[0; 2]);
         assert_eq!(search(&over), ["a.b.cde"]);
+    }
+
+    #[test]
+    fn options_that_show_reserved_bytes_list_one_item_per_reserved_field() {
+        // (type, captured bytes from which `icmpv6.opt.reserved` is shown, items shown)
+        for (ty, from, items) in [
+            (4u8, 2usize, 1usize),
+            (6, 3, 2),
+            (9, 2, 1),
+            (10, 2, 1),
+            (11, 3, 1),
+            (12, 2, 1),
+            (13, 2, 1),
+            (14, 0, 0),
+            (15, 0, 0),
+            (16, 3, 1),
+            (17, 4, 1),
+            (18, 4, 1),
+        ] {
+            let option = [ty, 1, 0, 0, 0, 0, 0, 0];
+            for have in 2..=8 {
+                let mut f = Fields::scratch(Compat::V42);
+                let mut d = vec![134, 0, 0, 0];
+                d.extend_from_slice(&[0; 12]);
+                d.extend_from_slice(&option[..have]);
+                neighbor_options(&d, d.len(), 134, &mut f);
+                let shown = f.get_all("icmpv6.opt.reserved").count();
+                assert_eq!(shown, if have >= from { items } else { 0 }, "{ty} {have}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_search_list_label_byte_of_0x80_is_malformed_in_a_cut_message() {
+        let mut d = vec![134, 0, 0, 0];
+        d.extend_from_slice(&[0; 12]);
+        d.extend_from_slice(&[31, 3, 0, 0, 0, 0, 0x0e, 0x10, 0x80, b'a', b'b', b'c']);
+        let mut f = Fields::scratch(Compat::V42);
+        // 24 bytes announced and captured up to the label byte: malformed, not short.
+        neighbor_options(&d, d.len() + 12, 134, &mut f);
+        assert_eq!(f.11.last(), Some(&"_ws.malformed"));
     }
 
     #[test]

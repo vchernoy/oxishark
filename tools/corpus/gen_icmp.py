@@ -541,6 +541,12 @@ def dnssl_options():
     whole = dnssl(3, "example.com", "a.b")
     out += [v6_message(134, ra + whole[:n]) for n in (2, 3, 4, 7, 8, 9, 14, 20)]
     out.append(v6_message(134, ra + dnssl(2, "a.b")[:12]))
+    # A label byte of 0x80 to 0xbf is malformed as soon as it is captured, also in a frame cut
+    # by the snapshot length (#1103).
+    for label in (0x3F, 0x41, 0x80, 0xBF):
+        body = bytes([31, 3, 0, 0]) + struct.pack(">I", 3600) + bytes([label]) + b"abc"
+        out.append(v6_message(134, ra + body.ljust(24, b"\0")))
+    out.append(v6_message(134, ra + dnssl(3, "a") + bytes([0x80]) + b"xyz"))
     return out
 
 
@@ -564,6 +570,13 @@ def edge_options():
         v6_message(134, ra + bytes([38, 1, 0, 0]) + bytes(4) + bytes([1, 0])),
         v6_message(134, ra + bytes([38, 1, 0, 1]) + bytes(4) + bytes([1, 1]) + bytes(6)),
         v6_message(134, ra + bytes([38, 2, 0, 2]) + bytes(12) + bytes([1, 0])),
+        # Options that show only reserved bytes, with zero and with other content (#1105).
+        *(
+            v6_message(134, ra + bytes([ty, units]) + fill[: units * 8 - 2])
+            for ty in (4, 6, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18)
+            for units in (1, 2, 3)
+            for fill in (bytes(24), bytes(range(1, 25)))
+        ),
     ]
 
 
