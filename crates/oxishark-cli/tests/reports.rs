@@ -55,7 +55,7 @@ fn reports_follow_the_profile_and_registry() {
         .lines()
         .filter(|line| !line.starts_with('#'))
         .collect();
-    assert_eq!(unread.len(), 404);
+    assert_eq!(unread.len(), 231);
     for version in ["4.0", "4.2", "4.4", "4.6"] {
         let rows = report(version, &["-G", "fields"]);
 
