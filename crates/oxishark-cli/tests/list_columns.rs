@@ -25,9 +25,10 @@ const SERVER: [u8; 4] = [10, 0, 0, 2];
 struct Cap(Vec<u8>);
 
 impl Cap {
-    fn new(link: u8) -> Self {
+    fn new(link: u16) -> Self {
         let mut head = vec![0xd4, 0xc3, 0xb2, 0xa1, 2, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-        head.extend([0xff, 0xff, 0, 0, link, 0, 0, 0]);
+        head.extend([0xff, 0xff, 0, 0]);
+        head.extend(u32::from(link).to_le_bytes());
         Self(head)
     }
 
@@ -113,7 +114,7 @@ fn every_column_is_that_of_the_list() {
     ];
     for (i, cap) in captures.iter().enumerate() {
         for release in ["4.0.17", "4.2.2", "4.4.19", "4.6.10"] {
-            for time in ["r", "d", "dd", "e"] {
+            for time in ["r", "d", "dd", "e", "ad"] {
                 let list = ["-nr", "-", "-Q", "-T", "tabs", "-t", time];
                 let (code, list, err) = run_as(release, &list, cap);
                 assert_eq!((code, err.as_str()), (Some(0), ""));
@@ -168,6 +169,23 @@ fn a_protocol_has_a_mark_of_its_own() {
         protocol == "NTP" && info.starts_with(MARK),
         "{protocol} {info}"
     );
+    // tshark also names BOOTP and MPTCP, and has other texts for them: a request without options,
+    // and a SYN with option 30.
+    let mut request = vec![0, 68, 0, 67, 1, 52, 0, 0, 1, 1, 6, 0];
+    request.resize(308, 0);
+    let mut syn = vec![0xc3, 0x50, 0x1f, 0x90, 0, 0, 0, 1, 0, 0, 0, 0];
+    syn.extend([0x80, 2, 0x20, 0, 0, 0, 0, 0, 30, 12, 0, 0x81]);
+    syn.extend([1, 2, 3, 4, 5, 6, 7, 8]);
+    for (protocol, payload) in [(17, request), (6, syn)] {
+        let mut cap = Cap::new(1);
+        let packet = ip(protocol, 0, [CLIENT, SERVER], &payload);
+        cap.ethernet(0x800, &packet, usize::MAX);
+        for release in ["4.2.2", "4.6.10"] {
+            let [protocol, info] = &texts(release, &cap.0)[0];
+            let marked = [protocol, info].map(|text| text.starts_with(MARK));
+            assert_eq!(marked, [true; 2], "{protocol} {info}");
+        }
+    }
     // A part of a longer message that was sent again: tshark names TCP or the protocol of that.
     let cap = include_bytes!("../../../web/examples/retransmission.pcap");
     assert!(texts("4.6.10", cap)[13][0].starts_with(MARK));
@@ -301,12 +319,19 @@ fn addresses_of_cut_packets() {
         assert_eq!(ends("4.2.2", &cap), [[old, old]]);
         assert_eq!(ends("4.6.10", &cap), [[new, new]]);
     }
-    let mut cap = Cap::new(113);
-    cap.frame(
-        &[0, 0, 0, 1, 0, 6, 2, 0, 0, 0, 0, 1, 0, 0, 0x12, 0x34, 9],
-        17,
-    );
-    assert_eq!(ends("4.6.10", &cap), [[hardware[0], ""]]);
+    // Linux cooked frames have the sender alone; one of four bytes is taken for IPv4.
+    let address = [2, 0, 0, 0, 0, 1, 0, 0];
+    for (len, sender) in [(6, hardware[0]), (4, "2.0.0.0"), (8, "")] {
+        let old = [&[0, 0, 0, 1, 0, len], &address[..], &[0x12, 0x34, 9]].concat();
+        let new = [0x12, 0x34, 0, 0, 0, 0, 0, 3, 0, 1, 0, len];
+        let new = [&new, &address[..], &[9]].concat();
+        for (link, frame) in [(113, old), (276, new)] {
+            let mut cap = Cap::new(link);
+            cap.frame(&frame, usize::MAX);
+            assert_eq!(ends("4.2.2", &cap), [[sender, ""]]);
+            assert_eq!(ends("4.6.10", &cap), [[sender, ""]]);
+        }
+    }
 }
 
 #[test]

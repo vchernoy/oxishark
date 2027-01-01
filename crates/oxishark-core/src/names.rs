@@ -212,7 +212,7 @@ fn services() -> &'static Services {
 }
 
 /// Names tshark prints for the two end ports of a registry range, and where it has another name
-/// than the registry or none, observed with `-N t` on tshark 4.2.2, 4.4.19 and 4.6.10
+/// than the registry or none, observed with `-N t` on tshark 4.2.2, 4.4.19, 4.6.4 and 4.6.10
 /// (docs/tshark-behaviour.md): `(port, transport bits, name)`. The other transports of a range stay
 /// numeric.
 const OTHER_NAMES: &[(u16, u8, &str)] = &[
@@ -226,23 +226,99 @@ const OTHER_NAMES: &[(u16, u8, &str)] = &[
     (7151, 1, ""),
 ];
 
-/// [`service_name`] as a release prints it: from 4.4 on also the ports inside a range have a name
-/// (4.4.19, 4.6.4 and 4.6.10), up to 4.2 only the two at its ends.
+/// Releases in [`OLDER_NAMES`]: 4.2.2, 4.4.19 and 4.6.4.
+const R42: u8 = 1;
+const R44: u8 = 2;
+const R464: u8 = 4;
+
+/// The names (or none) that older releases have where 4.6.10 has another or a newer one, from the
+/// same observation of every port: `(port, transport bits, releases, name)`. 4.2.2 cuts two names
+/// after 15 bytes.
+#[rustfmt::skip]
+const OLDER_NAMES: &[(u16, u8, u8, &str)] = &[
+    (2, 3, R42, "compressnet"),
+    (3, 3, R42, "compressnet"),
+    (300, 1, R42, ""),
+    (831, 3, R42, "netconf-beep"),
+    (832, 3, R42, "netconfsoaphttp"),
+    (833, 3, R42, "netconfsoapbeep"),
+    (1980, 3, R42, "pearldoc-xact"),
+    (2794, 3, R42, ""),
+    (3157, 3, R42, "e3consultants"),
+    (3283, 3, R42, "Apple-Remote-De"),
+    (3679, 3, R42, "Escale-(Newton"),
+    (4319, 3, R42, "fox-skytale"),
+    (4413, 1, R42, "avi-nms"),
+    (4413, 2, R42, "avi-nms-disc"),
+    (4416, 1, R42 | R44 | R464, "pjj-player"),
+    (4416, 2, R42 | R44 | R464, "pjj-player-disc"),
+    (4480, 3, R42 | R464, ""),
+    (4503, 2, R42, ""),
+    (4793, 2, R42, ""),
+    (4794, 2, R42 | R464, ""),
+    (4930, 1, R42 | R44 | R464, ""),
+    (5319, 3, R42 | R464, ""),
+    (5543, 1, R42, ""),
+    (5543, 1, R464, "qftest-licserve"),
+    (5914, 7, R42, ""),
+    (6318, 1, R42, ""),
+    (6610, 3, R42 | R464, ""),
+    (7123, 2, R42 | R464, ""),
+    (7575, 1, R42, ""),
+    (7668, 1, R42, ""),
+    (8011, 2, R42 | R44 | R464, ""),
+    (8024, 2, R42 | R44 | R464, ""),
+    (8077, 1, R42, "mles"),
+    (9183, 3, R42 | R464, ""),
+    (9986, 1, R42, ""),
+    (11434, 1, R42, ""),
+    (21337, 1, R42, ""),
+    (24601, 2, R42, ""),
+    (25100, 1, R42, ""),
+    (27016, 1, R42, ""),
+    (30939, 3, R42 | R464, ""),
+    (34965, 3, R42 | R464, ""),
+    (34966, 2, R42 | R464, ""),
+    (44322, 3, R42, "pmcdproxy"),
+    (45185, 3, R42, ""),
+];
+
+/// [`service_name`] as a release prints it. From 4.4 on also the ports inside a range have a name,
+/// up to 4.2 only the two at its ends.
 #[must_use]
 pub fn service_name_in(compat: Compat, transport: Transport, port: u16) -> Option<&'static str> {
+    let release = match compat {
+        Compat::V40 | Compat::V42 => R42,
+        Compat::V44 => R44,
+        Compat::V46Early => R464,
+        Compat::V46 => 0,
+    };
+    let older = OLDER_NAMES
+        .iter()
+        .find(|&&(p, mask, releases, _)| {
+            p == port && mask & transport.bit() != 0 && releases & release != 0
+        })
+        .map(|&(.., name)| name);
+    if let Some(name) = older {
+        return Some(name).filter(|name| !name.is_empty());
+    }
     let end = match port {
+        _ if release == R42 => port,
         6001..=6062 => 6000,
         6666..=6668 => 6665,
         _ => port,
     };
-    let whole = !matches!(compat, Compat::V40 | Compat::V42);
-    service_name(transport, if whole { end } else { port })
+    registered(transport, end)
 }
 
-/// The IANA service name of `port` on `transport`, if the registry names that single port
-/// (or `port` is an end of a range that tshark names).
+/// The name that tshark 4.6.10 has for `port` on `transport`: that of the IANA registry for this
+/// single port, with the exceptions of tshark.
 #[must_use]
 pub fn service_name(transport: Transport, port: u16) -> Option<&'static str> {
+    service_name_in(Compat::V46, transport, port)
+}
+
+fn registered(transport: Transport, port: u16) -> Option<&'static str> {
     if let Some(&(_, _, name)) = OTHER_NAMES
         .iter()
         .find(|&&(p, mask, _)| p == port && mask & transport.bit() != 0)
@@ -348,22 +424,32 @@ mod tests {
         assert_eq!(service_name(Transport::Tcp, 6665), Some("ircu"));
         assert_eq!(service_name(Transport::Udp, 6665), None);
         assert_eq!(service_name(Transport::Sctp, 6000), None);
-        assert_eq!(service_name(Transport::Tcp, 6001), None);
-        assert_eq!(service_name(Transport::Tcp, 6062), None);
         for (port, old, new) in [
             (6000, Some("x11"), Some("x11")),
             (6001, None, Some("x11")),
             (6062, None, Some("x11")),
+            (6064, Some("ndl-ahp-svc"), Some("ndl-ahp-svc")),
             (6667, None, Some("ircu")),
             (465, Some("urd"), Some("urd")),
             (7151, None, None),
+            (2, Some("compressnet"), None),
+            (11434, None, Some("ollama")),
         ] {
             let name = |compat| service_name_in(compat, Transport::Tcp, port);
             assert_eq!(name(Compat::V42), old, "{port}");
             for compat in [Compat::V44, Compat::V46Early, Compat::V46] {
                 assert_eq!(name(compat), new, "{port}");
             }
+            assert_eq!(service_name(Transport::Tcp, port), new, "{port}");
         }
+        let names = |port| {
+            [Compat::V42, Compat::V44, Compat::V46Early, Compat::V46]
+                .map(|compat| service_name_in(compat, Transport::Tcp, port))
+        };
+        let (old, new) = (Some("pjj-player"), Some("newmood-player"));
+        assert_eq!(names(4416), [old, old, old, new]);
+        let (old, new) = (Some("qftest-licserve"), Some("qftest-lic-mcp"));
+        assert_eq!(names(5543), [None, new, old, new]);
         assert_eq!(service_name_in(Compat::V46, Transport::Udp, 6667), None);
     }
 }

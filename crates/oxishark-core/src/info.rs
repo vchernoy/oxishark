@@ -123,6 +123,7 @@ const FIELDS: &[&str] = &[
     "ntp.flags.mode",
     "ntp.flags.vn",
     "sll.src.eth",
+    "sll.src.ipv4",
     "tcp.ack",
     "tcp.ack_raw",
     "tcp.analysis.ack_lost_segment",
@@ -488,7 +489,12 @@ fn addresses<'a>(frame: &Frame<'_>, out: &mut Out<'a>) -> (Cow<'a, str>, Cow<'a,
     // A header that is cut can have the source alone. Without it, the addresses below count.
     let below = match frame.linktype {
         1 => [data.get(6..12), data.get(..6)].map(|at| at.map(|at| Cow::Owned(mac(at)))),
-        113 | 276 => [out.fields.get("sll.src.eth").map(Cow::Borrowed), None],
+        113 | 276 => {
+            // (an address of four bytes is one of IPv4 for tshark)
+            let sender = out.fields.get("sll.src.eth");
+            let sender = sender.or_else(|| out.fields.get("sll.src.ipv4"));
+            [sender.map(Cow::Borrowed), None]
+        }
         // (no address at all, and 4.6 does not say so of raw IP)
         0 if data.len() < 2 => [None, None],
         9 if data.is_empty() => [None, None],

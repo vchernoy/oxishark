@@ -38,6 +38,8 @@ Workloads (`tools/bench/regress.py`, all generated, deterministic, 20,000 frames
 | workload | capture | command line |
 |---|---|---|
 | `fields13` | `gen.py`, mixed TCP/UDP/ICMP/ARP/IPv6 | the 13-field `-T fields` line of the speed benchmark |
+| `json13` | the same | the same fields with `-T json` |
+| `packet_list` | the same | the packet list, `-n -r` |
 | `flows_tcp_analysis` | `gen_flows.py`, 1000 open conversations | `-o tcp.analyze_sequence_numbers:TRUE -o tcp.relative_sequence_numbers:TRUE`, fields `tcp.stream tcp.seq tcp.ack tcp.analysis.flags` |
 | `http_reassembly` | `gen_flows.py ... http`, 1000 endless chunked messages | `-e http.request.method` |
 | wasm open | `gen.py`, via `tools/bench/wasm_node.mjs` | `new Session(bytes)`, three filter scans, 5000 rows |

@@ -440,8 +440,8 @@ fn dns_names() -> FieldPlan {
 
 fn field_plan(format: Option<&str>, selectors: &[output::Selector<'_>]) -> FieldPlan {
     // A layer number counts runs of protocol names, and a protocol is shown from its fields:
-    // both read fields outside the requested columns.
-    let plain = format == Some("fields")
+    // both read fields outside the requested columns. So does jsonraw.
+    let plain = matches!(format, Some("fields" | "json" | "ek" | "pdml"))
         && selectors.iter().flatten().all(|(_, spec)| {
             spec.nth.is_none()
                 && (matches!(spec.name, "frame" | "ip" | "ipv6")
@@ -1583,5 +1583,31 @@ mod state_message_tests {
             text.contains("UDP and IP fragment limits are fixed"),
             "{text}"
         );
+    }
+}
+
+#[cfg(test)]
+mod plan_tests {
+    use super::{args::Options, field_plan, output};
+    use oxishark_core::Compat;
+
+    /// The other fields are not rendered for any of these formats, least of all whole payloads.
+    #[test]
+    fn an_output_of_named_fields_reads_only_those() {
+        let all = |format: &str, field: &str| {
+            let options = Options {
+                fields: vec![field.to_owned()],
+                ..Options::default()
+            };
+            let (selectors, _) = output::resolve(&options, Compat::V46);
+            field_plan(Some(format), &selectors).keeps_everything()
+        };
+        for format in ["fields", "json", "ek", "pdml"] {
+            assert!(!all(format, "tcp.srcport"), "{format}");
+            // (the number of a layer and a whole protocol depend on other fields)
+            assert!(all(format, "tcp.srcport#2"), "{format}");
+            assert!(all(format, "tcp"), "{format}");
+        }
+        assert!(all("jsonraw", "tcp.srcport"));
     }
 }
