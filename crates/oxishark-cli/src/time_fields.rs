@@ -147,6 +147,11 @@ impl Times {
     }
 }
 
+/// The capture time of a frame in the general information of PDML, which every release writes so.
+pub(crate) fn captured(frame: &Frame<'_>, zone: Option<&tz::TimeZone>) -> String {
+    absolute(nanoseconds(frame), zone, false)
+}
+
 /// Nanoseconds since 1970 as tshark writes an absolute time in a zone: `Nov  4, 2023 17:13:20.000000000 EST`,
 /// from 4.6 `2023-11-04T17:13:20.000000000-0500`. Without a zone it is UTC, which ends in `Z` there.
 fn absolute(now: i128, zone: Option<&tz::TimeZone>, iso: bool) -> String {
@@ -191,6 +196,10 @@ fn absolute(now: i128, zone: Option<&tz::TimeZone>, iso: bool) -> String {
     text
 }
 
+fn nanoseconds(frame: &Frame<'_>) -> i128 {
+    i128::from(frame.ts_sec) * 1_000_000_000 + i128::from(frame.ts_nsec)
+}
+
 fn timestamp(frame: &Frame<'_>, timed: bool) -> Option<i128> {
-    timed.then(|| i128::from(frame.ts_sec) * 1_000_000_000 + i128::from(frame.ts_nsec))
+    timed.then(|| nanoseconds(frame))
 }

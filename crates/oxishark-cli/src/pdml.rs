@@ -1,4 +1,4 @@
-//! Selected-field PDML. Dates are rendered in UTC, independent of the host locale.
+//! Selected-field PDML. The date in its first line is in UTC; the packets have the local time.
 use crate::args::Options;
 use crate::output::{Selector, occurrences, put, put_number, selected};
 use oxishark_core::{Fields, Frame};
@@ -173,7 +173,7 @@ impl TreeWriter<'_> {
         self.out.extend(b">\n");
     }
 
-    fn general_information(&mut self, fr: &Frame<'_>) {
+    fn general_information(&mut self, fr: &Frame<'_>, time: &str) {
         let size = fr.data.len() as u64;
         self.branch(
             Tag::Protocol,
@@ -206,7 +206,7 @@ impl TreeWriter<'_> {
                     &[
                         Attr::Text("name", "timestamp"),
                         Attr::Decimal("pos", 0),
-                        Attr::Text("show", &stamp(fr.ts_sec, fr.ts_nsec)),
+                        Attr::Text("show", time),
                         Attr::Text("showname", "Captured Time"),
                         Attr::Epoch("value", fr.ts_sec, fr.ts_nsec),
                         Attr::Decimal("size", size),
@@ -219,14 +219,14 @@ impl TreeWriter<'_> {
 
 pub(crate) fn packet(
     out: &mut Vec<u8>,
-    fr: &Frame<'_>,
+    (fr, time): (&Frame<'_>, &str),
     fields: &Fields,
     o: &Options,
     selectors: &[Selector<'_>],
 ) {
     out.extend(b"<packet>\n");
     let mut tree = TreeWriter { out, depth: 1 };
-    tree.general_information(fr);
+    tree.general_information(fr, time);
     for (name, values) in selected(fr, fields, selectors, o).flatten() {
         for value in occurrences(&values, o.occurrence) {
             tree.leaf(
@@ -269,7 +269,7 @@ fn general_information_preserves_selected_pdml_bytes() {
         out: &mut out,
         depth: 1,
     }
-    .general_information(&frame);
+    .general_information(&frame, "Nov 14, 2023 17:13:20.123456789 EST");
     assert_eq!(
         out,
         concat!(
@@ -280,7 +280,7 @@ fn general_information_preserves_selected_pdml_bytes() {
             "value=\"7b\" size=\"9\"/>\n",
             "    <field name=\"caplen\" pos=\"0\" show=\"9\" showname=\"Captured Length\" ",
             "value=\"9\" size=\"9\"/>\n",
-            "    <field name=\"timestamp\" pos=\"0\" show=\"Nov 14, 2023 22:13:20.123456789 UTC\" ",
+            "    <field name=\"timestamp\" pos=\"0\" show=\"Nov 14, 2023 17:13:20.123456789 EST\" ",
             "showname=\"Captured Time\" value=\"1700000000.123456789\" size=\"9\"/>\n",
             "  </proto>\n",
         )

@@ -67,7 +67,8 @@ def check():
 
 
 def check_local():
-    """`frame.time` in several zones: across a change of the clock, before and after 1970 there."""
+    """`frame.time` and the time of a packet in PDML in several zones: across a change of the clock,
+    before and after 1970 there."""
     env = tshark_table.our_env()
     seconds = [0, 4, 86399, 951_782_400, 1_699_163_999, 1_699_164_000, 1_710_054_000, 1_730_595_600]
     seconds += [2**31 - 1, 2**32 - 1]
@@ -77,7 +78,7 @@ def check_local():
         None, "", "UTC", "America/New_York", "Europe/Moscow", "Asia/Kolkata", "Australia/Lord_Howe",
         ":Asia/Tokyo", "Etc/GMT+3", "EST5EDT,M3.2.0,M11.1.0", "<+0330>-3:30",
     ]  # fmt: skip
-    value = re.compile(rb"^(?!.*(?:<pdml|_index|timestamp\" pos)).*\d\d:\d\d:\d\d.*$", re.MULTILINE)
+    value = re.compile(rb"^(?!.*(?:<pdml|_index)).*\d\d:\d\d:\d\d.*$", re.MULTILINE)
     old = env["OXISHARK_COMPAT"].startswith("4.0")
     utc = [[f"-T{f}", "-eframe.time_utc"] for f in ("fields", "json", "ek", "pdml")]
     count = 0

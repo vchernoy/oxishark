@@ -46,6 +46,8 @@ pub(crate) struct RowPlan {
     pub services: Option<reports::Services>,
     /// The list is printed, or a column of it that tshark may have another value for.
     pub judged: bool,
+    /// The zone of the machine, for PDML.
+    pub zone: Option<tz::TimeZone>,
 }
 
 impl RowPlan {
@@ -55,7 +57,7 @@ impl RowPlan {
         selectors: &[output::Selector<'_>],
         display_filter: Option<&oxishark_filter::Filter>,
         tables: &[StatTable],
-    ) -> Self {
+    ) -> Result<Self, tz::Error> {
         let protocols: Vec<_> = args::output_protocols()
             .filter(|name| {
                 selectors
@@ -83,7 +85,9 @@ impl RowPlan {
                     crate::Stat::Phs(_) | crate::Stat::Io(..) | crate::Stat::HostList
                 ) || filters.iter().any(Option::is_some)
             });
-        Self {
+        let local = o.format.as_deref() == Some("pdml");
+        Ok(Self {
+            zone: local.then(crate::hex::local_zone).transpose()?,
             protocols,
             packet_columns,
             comments,
@@ -92,6 +96,6 @@ impl RowPlan {
             tree,
             services,
             judged: o.text_summary() || o.fields.iter().any(|name| crate::columns::is_judged(name)),
-        }
+        })
     }
 }

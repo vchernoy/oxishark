@@ -1034,7 +1034,10 @@ fn stream_run(
     let (selectors, record_fields) = output::resolve(o, compat);
     let mut rows = output::Rows::new(&selectors);
     let format = o.format.as_deref();
-    let plan = run::setup::RowPlan::new(o, compat, &selectors, display_filter, &tables);
+    let plan = match run::setup::RowPlan::new(o, compat, &selectors, display_filter, &tables) {
+        Ok(plan) => plan,
+        Err(e) => return no_zone(&e),
+    };
     let mut times = match time_fields::Times::selected(&selectors, compat, plan.filter_times) {
         Ok(times) => times,
         Err(e) => return no_zone(&e),

@@ -239,6 +239,16 @@ fn the_frame_time_is_local() {
             "{version} {zone}"
         );
     }
+    // The packets of PDML have the local time too, in one form for all releases (#1478).
+    for (version, zone, want) in [
+        ("4.2.2", "EST5", "Dec 31, 1969 19:00:01.000000000 EST"),
+        ("4.6.10", "EST5", "Dec 31, 1969 19:00:01.000000000 EST"),
+        ("4.6.10", "", "Jan  1, 1970 00:00:01.000000000 UTC"),
+    ] {
+        let (_, out, _) = time(version, zone, &["-Tpdml", "-eframe.number"]);
+        let want = format!("show=\"{want}\" showname=\"Captured Time\" value=\"1.000000000\"");
+        assert!(out.contains(&want), "{version} {zone} {out}");
+    }
     let utc = ["-Tfields", "-eframe.time_utc"];
     for (version, want) in [
         ("4.2.2", "Jan  1, 1970 00:00:01.000000000 UTC\n"),
