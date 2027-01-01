@@ -99,6 +99,26 @@ pub enum Calc {
     Rem,
 }
 
+/// Which value a function picks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Extreme {
+    /// The largest one.
+    Max,
+    /// The smallest one.
+    Min,
+}
+
+/// How a function writes the value of a field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Written {
+    /// `string`: as it is shown, an integer always in decimal.
+    Plain,
+    /// `dec`: an integer in decimal.
+    Dec,
+    /// `hex`: an integer in hexadecimal, with a digit for every four bits of the field.
+    Hex,
+}
+
 /// A value to test or to compare with: a field, a literal or something computed from them.
 #[derive(Debug, Clone)]
 pub enum Operand {
@@ -122,6 +142,12 @@ pub enum Operand {
     Upper(Box<Operand>),
     /// `lower(a)`.
     Lower(Box<Operand>),
+    /// `max(a, b)` or `min(a, b)` with the type of the result: one value of all that they have.
+    Extreme(Extreme, Vec<Operand>, FieldType),
+    /// `abs(a)`, with the type of the result.
+    Abs(Box<Operand>, FieldType),
+    /// `string(field)`, `dec(field)` or `hex(field)`.
+    Written(Written, &'static FieldDef),
 }
 
 impl Operand {
@@ -131,12 +157,12 @@ impl Operand {
         match self {
             Self::Field(d) => d.ty,
             Self::Const(v) => v.ty(),
-            Self::Calc(.., ty) => *ty,
+            Self::Calc(.., ty) | Self::Extreme(.., ty) | Self::Abs(_, ty) => *ty,
             Self::Neg(a) => a.ty(),
             Self::Slice(a, _, Unit::Chars) if a.ty() == FieldType::Str => FieldType::Str,
             Self::Frame | Self::Slice(..) => FieldType::Bytes,
             Self::Len(..) | Self::Count(_) => FieldType::Uint(32),
-            Self::Upper(_) | Self::Lower(_) => FieldType::Str,
+            Self::Upper(_) | Self::Lower(_) | Self::Written(..) => FieldType::Str,
         }
     }
 
@@ -146,20 +172,29 @@ impl Operand {
             Self::Slice(a, ranges, _) => a.copies().saturating_mul(ranges.len()),
             Self::Calc(_, a, b, _) => a.copies().max(b.copies()),
             Self::Neg(a) | Self::Upper(a) | Self::Lower(a) => a.copies(),
-            Self::Field(_) | Self::Frame | Self::Const(_) | Self::Len(..) | Self::Count(_) => 1,
+            Self::Extreme(_, of, _) => of.iter().map(Self::copies).max().unwrap_or(1),
+            Self::Field(_)
+            | Self::Frame
+            | Self::Const(_)
+            | Self::Len(..)
+            | Self::Count(_)
+            | Self::Abs(..)
+            | Self::Written(..) => 1,
         }
     }
 
     /// Calls `f` on every field the operand reads.
     pub fn each_field(&self, f: &mut impl FnMut(&'static FieldDef)) {
         match self {
-            Self::Field(d) | Self::Count(d) => f(d),
+            Self::Field(d) | Self::Count(d) | Self::Written(_, d) => f(d),
             Self::Frame | Self::Const(_) => {}
             Self::Calc(_, a, b, _) => {
                 a.each_field(f);
                 b.each_field(f);
             }
+            Self::Extreme(_, of, _) => of.iter().for_each(|a| a.each_field(f)),
             Self::Neg(a)
+            | Self::Abs(a, _)
             | Self::Slice(a, ..)
             | Self::Len(a, _)
             | Self::Upper(a)
@@ -172,9 +207,11 @@ impl Operand {
     pub fn reads_frame(&self) -> bool {
         match self {
             Self::Frame => true,
-            Self::Field(_) | Self::Count(_) | Self::Const(_) => false,
+            Self::Field(_) | Self::Count(_) | Self::Const(_) | Self::Written(..) => false,
             Self::Calc(_, a, b, _) => a.reads_frame() || b.reads_frame(),
+            Self::Extreme(_, of, _) => of.iter().any(Self::reads_frame),
             Self::Neg(a)
+            | Self::Abs(a, _)
             | Self::Slice(a, ..)
             | Self::Len(a, _)
             | Self::Upper(a)

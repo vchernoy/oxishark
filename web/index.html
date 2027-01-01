@@ -430,6 +430,7 @@
     <p>Take part of an address or text with <code>eth.src[0:3] == 00:00:5e</code> (offset and length), measure with
       <code>len(http.host) &gt; 20</code> and <code>count(ip.addr) &gt; 2</code>, and ignore case with <code>lower(http.host) contains "example"</code>.
       Calculate with <code>+ - * / %</code> and braces, with spaces around the signs: <code>frame.len - ip.len &gt; 14</code>, <code>{ip.ttl + 1} * 2 == 130</code>.
+      <code>max(…)</code> and <code>min(…)</code> pick one of several values, <code>abs(…)</code> drops a minus, and <code>string(ip.ttl) matches "4$"</code> searches a number as text.
       Search all bytes of the packets with <code>frame contains "GET"</code>, <code>frame contains 47:45:54</code> or <code>frame matches "get.*http"</code>.</p>
     <p>For TCP ports, <code>== 80</code> tests either end, <code>=== 80</code> requires both.
       <code>!= 80</code> requires both ports to differ from 80. With <code>!== 80</code> one different port is enough.</p>

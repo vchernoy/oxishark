@@ -16,10 +16,11 @@
 //! protocol, products of times, date strings) fails with [`ErrorKind::Unsupported`], never
 //! silently.
 
+mod functions;
 mod terms;
 
 use self::terms::{Kind, Term};
-use crate::ast::{Calc, CmpOp, Expr, Operand, Quant, SetItem, Test, Unit};
+use crate::ast::{Calc, CmpOp, Expr, Extreme, Operand, Quant, SetItem, Test, Unit, Written};
 use crate::error::{ErrorKind, FilterError};
 use crate::regex::Regex;
 use crate::registry::{CaptureFields, FieldDef, PROTOCOLS, lookup_as};
@@ -300,14 +301,6 @@ fn starts_side(t: &Tok) -> bool {
     )
 }
 
-fn only_fields<T>(function: &str, pos: usize) -> Result<T, FilterError> {
-    err(
-        ErrorKind::Type,
-        pos,
-        format!("Only fields can be used as parameter for {function}()"),
-    )
-}
-
 fn looks_like_name(word: &str) -> bool {
     !word.contains(':') && !word.starts_with(|c: char| c.is_ascii_digit())
 }
@@ -574,7 +567,7 @@ impl Parser {
     /// A field or a function call with its slices.
     fn sliced(&mut self) -> Result<Operand, FilterError> {
         let pos = self.pos();
-        let mut a = match self.field() {
+        let a = match self.field() {
             Some(def) => {
                 self.i += 1;
                 Operand::Field(def)
@@ -585,6 +578,11 @@ impl Parser {
             }
             None => self.function()?,
         };
+        self.slices(a, pos)
+    }
+
+    /// The slices behind the operand `a`, which starts at `pos`.
+    fn slices(&mut self, mut a: Operand, pos: usize) -> Result<Operand, FilterError> {
         while let Some(Tok::Slice(ranges)) = self.peek().cloned() {
             self.deeper()?;
             if !is_sequence(a.ty()) {
@@ -616,110 +614,6 @@ impl Parser {
         }
     }
 
-    fn function(&mut self) -> Result<Operand, FilterError> {
-        let pos = self.pos();
-        let Some(Tok::Word(f)) = self.peek().cloned() else {
-            return self.unexpected();
-        };
-        if matches!(
-            f.as_str(),
-            "max" | "min" | "abs" | "string" | "float" | "double"
-        ) {
-            return err(
-                ErrorKind::Unsupported,
-                pos,
-                format!("the function {f}() is not supported yet"),
-            );
-        }
-        if !matches!(f.as_str(), "len" | "count" | "upper" | "lower") {
-            return err(
-                ErrorKind::Syntax,
-                pos,
-                format!("Function '{f}' does not exist"),
-            );
-        }
-        self.i += 2;
-        self.deeper()?;
-        let apos = self.pos();
-        if matches!(self.peek(), Some(Tok::RParen)) {
-            return err(
-                ErrorKind::Syntax,
-                apos,
-                format!("Function {f} needs at least 1 arguments."),
-            );
-        }
-        let whole = self.word_is("frame") && f != "count";
-        if matches!(self.peek(), Some(Tok::Word(w)) if !whole && PROTOCOLS.contains(&w.as_str())) {
-            return err(
-                ErrorKind::Unsupported,
-                apos,
-                format!("{f}() of a protocol is not supported yet"),
-            );
-        }
-        // Up to 4.2 a function takes a field alone, `count` does in every release.
-        let nested = f != "count" && !self.compat.is_40_or_42();
-        let grouped = matches!(self.peek(), Some(Tok::LBrace | Tok::Plus));
-        let arg = if grouped || nested && self.starts_operand() {
-            self.argument(&f, nested)?
-        } else if let Some(def) = self.field() {
-            self.i += 1;
-            Operand::Field(def)
-        } else if whole {
-            self.i += 1;
-            Operand::Frame
-        } else {
-            return match self.peek() {
-                Some(Tok::Word(w)) if looks_like_name(w) => unknown_name(w, apos),
-                _ => err(
-                    ErrorKind::Type,
-                    apos,
-                    format!("Only fields can be used as parameter for {f}()"),
-                ),
-            };
-        };
-        if !matches!(self.peek(), Some(Tok::RParen)) {
-            return match self.peek() {
-                Some(Tok::Comma) => err(
-                    ErrorKind::Syntax,
-                    self.pos(),
-                    format!("Function {f} can only accept 1 arguments."),
-                ),
-                Some(
-                    Tok::Slice(_)
-                    | Tok::Amp
-                    | Tok::Plus
-                    | Tok::Minus
-                    | Tok::Star
-                    | Tok::Slash
-                    | Tok::Percent,
-                ) => only_fields(&f, apos),
-                _ => self.unexpected(),
-            };
-        }
-        self.i += 1;
-        let ty = arg.ty();
-        if let (true, Operand::Field(def)) = (f != "count" && no_value(&arg), &arg) {
-            return self.valueless(def, &format!("{f}()"), apos);
-        }
-        match (f.as_str(), arg) {
-            ("count", Operand::Field(def)) => Ok(Operand::Count(def)),
-            ("upper", arg) if ty == FieldType::Str => Ok(Operand::Upper(Box::new(arg))),
-            ("lower", arg) if ty == FieldType::Str => Ok(Operand::Lower(Box::new(arg))),
-            ("len", arg) if is_sequence(ty) => Ok(Operand::Len(Box::new(arg), self.unit())),
-            // tshark 4.0 gives a number that has nothing to do with the value.
-            ("len", arg) if self.compat == Compat::V40 => err(
-                ErrorKind::Unsupported,
-                apos,
-                format!("len() of {} is not supported", name(&arg)),
-            ),
-            (_, arg) => err(
-                ErrorKind::Type,
-                apos,
-                format!("{} does not support the {f}() function", name(&arg)),
-            ),
-        }
-    }
-
     /// A field or something computed, on its own or in a test.
     fn test(&mut self) -> Result<Expr, FilterError> {
         let pos = self.pos();
@@ -732,9 +626,12 @@ impl Parser {
         if let Some(op) = self.cmp_op() {
             return self.comparisons(side, op);
         }
-        let Kind::Value(lhs) = side.kind else {
-            let a = self.resolve(&side, None)?;
-            return self.alone(a, pos);
+        let lhs = match &side.kind {
+            Kind::Value(_) | Kind::Call(..) => self.resolve(&side, None)?,
+            _ => {
+                let a = self.resolve(&side, None)?;
+                return self.alone(a, pos);
+            }
         };
         let op_pos = self.pos();
         let next = self.toks.get(self.i + 1).map(|(t, _)| t);
@@ -773,7 +670,13 @@ impl Parser {
         match a {
             Operand::Field(def) => Ok(Expr::Test(Test::Present(def))),
             Operand::Frame => Ok(Expr::Proto("frame")),
-            Operand::Len(..) | Operand::Count(_) | Operand::Upper(_) | Operand::Lower(_)
+            Operand::Len(..)
+            | Operand::Count(_)
+            | Operand::Upper(_)
+            | Operand::Lower(_)
+            | Operand::Extreme(..)
+            | Operand::Abs(..)
+            | Operand::Written(..)
                 if self.compat.is_40_or_42() =>
             {
                 err(
@@ -809,6 +712,7 @@ impl Parser {
     }
 
     fn comparison(&mut self, l: &Term, op: CmpOp, r: &Term) -> Result<Expr, FilterError> {
+        self.check_left(l)?;
         let (lhs, rhs) = if l.is_constant() {
             self.constant_first(l, r)?;
             let rhs = self.resolve(r, None)?;
@@ -864,8 +768,11 @@ impl Parser {
         }
         let pos = self.pos();
         self.nested = 0;
-        let rhs = self.sliced()?;
-        self.check_sides(lhs, &rhs, pos)?;
+        let t = self.atom()?;
+        let rhs = self.resolve(&t, Some(lhs))?;
+        if !t.is_constant() {
+            self.check_sides(lhs, &rhs, pos)?;
+        }
         Ok(rhs)
     }
 
@@ -1201,6 +1108,23 @@ fn name(a: &Operand) -> String {
         Operand::Count(d) => format!("count({})", d.name),
         Operand::Upper(a) => format!("upper({})", name(a)),
         Operand::Lower(a) => format!("lower({})", name(a)),
+        Operand::Abs(a, _) => format!("abs({})", name(a)),
+        Operand::Written(how, d) => {
+            let f = match how {
+                Written::Plain => "string",
+                Written::Dec => "dec",
+                Written::Hex => "hex",
+            };
+            format!("{f}({})", d.name)
+        }
+        Operand::Extreme(which, of, _) => {
+            let f = match which {
+                Extreme::Max => "max",
+                Extreme::Min => "min",
+            };
+            let of: Vec<String> = of.iter().map(name).collect();
+            format!("{f}({})", of.join(", "))
+        }
     }
 }
 
