@@ -60,6 +60,8 @@ pub(crate) struct Clock {
     displayed: Option<i128>,
     current: Option<i128>,
     digits: u32,
+    /// The time in the line of the packet list, here for its room.
+    stamp: Vec<u8>,
 }
 
 /// The zone of `TZ`, or of the system without it.
@@ -166,7 +168,7 @@ impl Clock {
         &mut self,
         opts: &crate::args::Options,
         compat: oxishark_core::Compat,
-    ) -> String {
+    ) -> &str {
         let modern = crate::reports::family(compat) == "4.6";
         let time = opts.time_format.unwrap_or_default();
         let hms = opts.hms == Some(true)
@@ -175,10 +177,12 @@ impl Clock {
         if !modern && self.previous.is_some() && self.current.is_none() {
             self.current = Some(0);
         }
-        let mut bytes = Vec::new();
+        let mut bytes = std::mem::take(&mut self.stamp);
+        bytes.clear();
         self.write(&mut bytes, time, hms, modern);
         bytes.pop();
-        String::from_utf8(bytes).unwrap_or_default()
+        self.stamp = bytes;
+        std::str::from_utf8(&self.stamp).unwrap_or_default()
     }
 
     pub(crate) fn packet(
@@ -239,6 +243,8 @@ impl Clock {
                     local / 60 % 60,
                     local % 60
                 );
+            } else if let Ok(seconds) = u64::try_from(seconds) {
+                crate::output::put_number(out, seconds, 1, b'0');
             } else {
                 let _ = write!(out, "{seconds}");
             }
@@ -246,9 +252,11 @@ impl Clock {
                 // TShark 4.6.10 prints only seven digits for time-only UTC.
                 let _ = write!(out, ".{:07}Z", fraction / 100);
             } else if self.digits > 0 {
-                let width = self.digits as usize;
-                let value = fraction / 10u128.pow(9 - self.digits);
-                let _ = write!(out, ".{value:0width$}");
+                // (below a second, so nothing is lost)
+                let value =
+                    u64::try_from(fraction).unwrap_or_default() / 10u64.pow(9 - self.digits);
+                out.push(b'.');
+                crate::output::put_number(out, value, self.digits as usize, b'0');
             }
             if hms {
                 out.push(b's');
