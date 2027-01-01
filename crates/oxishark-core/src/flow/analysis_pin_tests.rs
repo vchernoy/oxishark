@@ -808,8 +808,7 @@ fn report_more(out: &mut String) {
     lists.extend(
         hand_more()
             .into_iter()
-            .filter(|(name, _)| name == "many" || name == "fast_20ms")
-            .map(|(n, e)| (n, e)),
+            .filter(|(name, _)| name == "many" || name == "fast_20ms"),
     );
     for (name, events) in lists {
         for compat in [Compat::V42, Compat::V44, Compat::V46] {
@@ -844,17 +843,12 @@ fn report_more(out: &mut String) {
             .filter(|(name, _)| *name != "burst")
             .map(|(n, e)| (n.to_owned(), e)),
     );
-    lists.extend(
-        hand_more()
-            .into_iter()
-            .filter(|(name, _)| {
-                name.ends_with("20ms")
-                    || name.starts_with("ecn")
-                    || name.ends_with("_sack")
-                    || name == "many"
-            })
-            .map(|(n, e)| (n, e)),
-    );
+    lists.extend(hand_more().into_iter().filter(|(name, _)| {
+        name.ends_with("20ms")
+            || name.starts_with("ecn")
+            || name.ends_with("_sack")
+            || name == "many"
+    }));
     for (name, events) in lists {
         for compat in COMPATS {
             let mut line = format!("view {name} {compat:?}");
