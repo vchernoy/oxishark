@@ -18,7 +18,16 @@ pub const LAYERS: &[(&str, &str)] = &[
     ("icmpv6", "icmpv6.@"),
     ("tcp", "tcp.@"),
     ("udp", "udp.@"),
+    ("dns", "dns.@"),
+    ("mdns", "mdns.@"),
+    ("llmnr", "llmnr.@"),
+    ("dhcp", "dhcp.@"),
+    ("dhcpv6", "dhcpv6.@"),
+    ("ntp", "ntp.@"),
 ];
+
+/// How many `DHCPv6` messages inside each other are noted. A real one passes at most 32 relays.
+const MAX_RELAYS: usize = 32;
 
 /// Whether `name` is the name of a note.
 #[must_use]
@@ -153,6 +162,24 @@ fn extensions(
     (at, true)
 }
 
+/// Collects the `DHCPv6` messages in the options of `d`, in the order in which they start, down to
+/// the given depth. An option that is not all there ends the list.
+fn relayed<'a>(d: &'a [u8], depth: usize, found: &mut Vec<&'a [u8]>) {
+    // (behind the addresses of a relay or the number of a transaction)
+    let relay = d.first().is_some_and(|kind| matches!(kind, 12 | 13));
+    let mut at = if relay { 34 } else { 4 };
+    while let Some((code, length)) = length_at(d, at).zip(length_at(d, at + 2)) {
+        let Some(option) = d.get(at + 4..at + 4 + length) else {
+            return;
+        };
+        if code == 9 && !option.is_empty() && depth > 0 {
+            found.push(option);
+            relayed(option, depth - 1, found);
+        }
+        at += 4 + length;
+    }
+}
+
 impl Fields {
     /// Corrects the length of the last IPv6 layer, whose packet is a fragment that waits for the
     /// others or completes its datagram: then `whole` is the protocol in the fragment header and
@@ -203,6 +230,26 @@ impl Fields {
         let whole = header < 20 || self.1 == Compat::V44;
         let length = if whole { d.len() } else { header.min(d.len()) };
         self.note_layer("tcp.@", length, d);
+    }
+
+    /// Notes a DNS message of `length` bytes that came over TCP, and the two bytes in front of it
+    /// that say so. `d` is what is there of it.
+    #[cold]
+    pub(crate) fn note_dns_over_tcp(&mut self, d: &[u8], length: usize) {
+        let prefix = u16::try_from(length).unwrap_or(u16::MAX).to_be_bytes();
+        self.push_layer("dns.@", d.len() + 2, &[&prefix, d].concat());
+    }
+
+    /// Notes a `DHCPv6` message, which the datagram has `reported` bytes of, and the ones that relays
+    /// put into it, each in the option 9 of the one around it.
+    #[cold]
+    pub(crate) fn note_dhcpv6(&mut self, d: &[u8], reported: usize) {
+        self.push_layer("dhcpv6.@", reported, d);
+        let mut found = Vec::new();
+        relayed(d, MAX_RELAYS, &mut found);
+        for message in found {
+            self.push_layer("dhcpv6.@", message.len(), message);
+        }
     }
 
     /// Notes the data that the dissector of a protocol was given, if a filter reads such notes;

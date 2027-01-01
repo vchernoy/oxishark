@@ -912,6 +912,24 @@ COMPUTED = [
     "udp == udp[0:]",
     "udp contains udp.payload[0:2]",
     "tcp contains 47",
+    'dns contains "example"',
+    "dns contains 03:77:77:77",
+    'dns matches "www|mail"',
+    "dns[2:2] == 01:00",
+    "dns[2] & 0x80",
+    "len(dns) > 40",
+    "count(dns) == 2",
+    "dns[-4:] == 00:01:00:01",
+    "dns < 10:00 or mdns > 00:01",
+    'mdns contains "local"',
+    "len(llmnr) < 60",
+    "dhcp[236:4] == 63:82:53:63",
+    "len(dhcp) >= 240",
+    "dhcp contains 35:01:01",
+    "dhcpv6[0] == 01:",
+    "count(dhcpv6) == 1",
+    "ntp[0] == 23: or ntp[1] == 02:",
+    "len(ntp) == 48",
     "tcp.payload",
     'tcp.payload contains "GET"',
     "tcp.payload[0:4] == 48:54:54:50",
@@ -1589,7 +1607,21 @@ def hex_of(ty, value):
 
 
 # The protocols whose bytes a filter can read.
-LAYERS = ["eth", "vlan", "arp", "ip", "ipv6", "icmp", "icmpv6", "tcp", "udp"]
+LAYERS = [
+    "eth",
+    "vlan",
+    "arp",
+    "ip",
+    "ipv6",
+    "icmp",
+    "icmpv6",
+    "tcp",
+    "udp",
+    "dns",
+    "mdns",
+    "llmnr",
+]
+LAYERS += ["dhcp", "dhcpv6", "ntp"]
 
 
 def frame_bytes(rng, pool):

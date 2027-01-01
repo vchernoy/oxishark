@@ -2314,18 +2314,22 @@ dissected frame; `-Y` runs an optimized evaluator that must give the same answer
     On 4.0 an IPv6 address next to bytes gives no stable answer (`ipv6.src == frame[22:16]`), so the oracle does not ask.
   - `&`, `upper()` and `lower()` do not take the whole frame; `frame[0] & 1` works.
 - **The bytes of a protocol:** `tcp contains "GET"`, `udp[0:2] == 13:88`, `len(ip) > 20`, `count(ip) == 2`. They work for `eth`, `vlan`, `arp`,
-  `ip`, `ipv6`, `icmp`, `icmpv6`, `tcp` and `udp`; the operators and types are those of the whole frame (above). Measured on the same five releases:
+  `ip`, `ipv6`, `icmp`, `icmpv6`, `tcp`, `udp`, `dns`, `mdns`, `llmnr`, `dhcp`, `dhcpv6` and `ntp`; the operators and types are those of the whole frame (above). Measured on the same five releases:
   - **Two lengths.** `contains` and `matches` search everything that the dissector of the protocol was given: its header and what comes behind it,
     up to the end that the protocol below says (`udp contains "x"` finds a text in the payload, `ip contains` nothing in the Ethernet trailer). All
     other operators have the header alone: `udp[8]` does not exist, `len(tcp)` is the length of the header with its options. ICMP and ICMPv6 are
     a header to their end; on 4.4 `tcp` and `arp` are too.
+  - The protocols above UDP are the whole payload, with anything behind their message: `len(dns)` is `len(udp.payload)`. Over TCP each DNS message
+    counts with the two bytes in front of it that say its length, and one in several segments is whole in the frame that completes it. A message
+    in a DHCPv6 relay option is a `dhcpv6` of its own, so `count(dhcpv6) == 2` finds what one relay passed on. `oxishark` goes 32 relays deep, and
+    does not look for relay options inside other options.
   - An IPv6 header counts its extension headers (48 with one of 8 bytes), on 4.4 never. A fragment header counts if the datagram is put together;
     from 4.6 on in any case.
   - On the right side of `contains` a protocol is everything it was given too (`arp contains vlan`). On 4.0 a slice there is searched in the header
     alone.
   - **Cut by the capture:** `len()` is what the header says, also if the capture has less of it (`tcp`, `arp` and from 4.6 on `ipv6` count what is
-    there). Two values of the same length are then equal whatever their bytes are, so `udp == 13:88:00:35:00:20:00:00` is true for every cut UDP
-    header; a slice gives the ranges that are there completely.
+    there). `dns`, `dhcp` and `ntp` are as long as what is there, `dhcpv6` as the datagram says. Two values of the same length are then equal
+    whatever their bytes are, so `udp == 13:88:00:35:00:20:00:00` is true for every cut UDP header; a slice gives the ranges that are there completely.
     Only 4.0 takes a slice on the right of a comparison (`udp == udp[0:]`), and compares the bytes of the header with it: none if it is cut.
   - An ICMPv6 message of which not even the type is there counts, with a length of 0. Behind IPv4 it does so only if the frame has room for it.
   - **Broken headers:** `ip` is as long as its second digit says, even 0. Behind anything but an Ethernet type, a version other than 4 makes it one
