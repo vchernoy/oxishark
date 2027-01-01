@@ -8,7 +8,7 @@ use std::net::{Ipv4Addr, Ipv6Addr};
 
 use crate::Compat;
 use crate::dissect::{Fields, be16, byte, slice};
-use crate::dns::name_labels;
+use crate::dns::owner;
 use crate::dns_rr::{hex, text};
 
 /// The data of a record of type `rtype`, when this module reads it.
@@ -26,7 +26,7 @@ fn record(d: &[u8], (at, rdlen): (usize, usize), f: &mut Fields) -> bool {
         return false;
     };
     f.set("dns.svcb.svcpriority", priority);
-    let Some((target, mut pos, _, _)) = name_labels(d, at + 2) else {
+    let Some((target, mut pos, _, _)) = owner(d, at + 2, f) else {
         return false;
     };
     f.set("dns.svcb.targetname", target);
@@ -72,13 +72,15 @@ fn param(d: &[u8], pos: usize, f: &mut Fields) -> Option<usize> {
             |d, p, f| {
                 let n = byte(d, p)?;
                 f.set("dns.svcb.svcparam.alpn.length", n);
-                let s = slice(d, p + 1, usize::from(n))?;
+                let s = f.take(d, p + 1, usize::from(n))?;
                 f.set("dns.svcb.svcparam.alpn", text(s));
                 Some(p + 1 + usize::from(n))
             },
             f,
         ),
         2 => Some(start),
+        // (`ohttp`, RFC 9540: a parameter without a value)
+        8 if matches!(f.compat(), Compat::V46 | Compat::V46Early) => Some(start),
         3 => {
             f.set("dns.svcb.svcparam.port", be16(d, start)?);
             Some(start + 2)
@@ -106,12 +108,12 @@ fn param(d: &[u8], pos: usize, f: &mut Fields) -> Option<usize> {
             f,
         ),
         7 if f.compat() != Compat::V40 => {
-            let v = slice(d, start, usize::from(len))?;
+            let v = f.take(d, start, usize::from(len))?;
             f.set("dns.svcb.svcparam.dohpath", text(v));
             Some(end)
         }
         32769 => {
-            let v = slice(d, start, usize::from(len))?;
+            let v = f.take(d, start, usize::from(len))?;
             f.set(
                 "dns.svcb.svcparam.odohconfig",
                 if v.is_empty() {
@@ -123,7 +125,7 @@ fn param(d: &[u8], pos: usize, f: &mut Fields) -> Option<usize> {
             Some(end)
         }
         _ => {
-            let v = slice(d, start, usize::from(len))?;
+            let v = f.take(d, start, usize::from(len))?;
             if !v.is_empty() {
                 f.set("dns.svcb.svcparam.value", hex(v));
             }

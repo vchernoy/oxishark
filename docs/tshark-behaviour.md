@@ -212,6 +212,15 @@ Rules found by cross-checking (all in `crates/oxishark-core/src/dissect.rs` with
     - Type bit maps: each type is one more `dns.resp.type`, so the column of an NSEC record reads `47,1,15,46,47`. A block is read
       to its end, and only after that found to be longer than the data, which makes the record malformed with its types shown.
       When the data is shorter than what was read before the bit map, blocks are read until the message ends.
+      Behind a block that is longer than the data the next blocks are read as well, until the message ends.
+    - Records of the other types (#1488, `tools/oracle/dns_records.py`; 4.0.17, 4.2.2, 4.4.19, 4.6.4 and 4.6.10). Their data is read to
+      its end although no field of it is shown here, because the message is malformed when a read leaves it, and then the records
+      behind it are missing: MD, MF, RP, AFSDB, X25, ISDN, RT, NSAP, NSAP-PTR, SIG, KEY, PX, GPOS, LOC, NXT, KX, CERT, A6, APL, SSHFP,
+      IPSECKEY, DHCID, NSEC3PARAM, TLSA, HIP, OPENPGPKEY, CSYNC, ZONEMD, NID, L32, L64, LP, EUI48, EUI64, TKEY, TSIG, DLV, WINS and
+      WINS-R, and from 4.6 on DSYNC (66). A type that tshark does not know is skipped by its length.
+    - URI (256): besides its data tshark wants as many bytes of the message behind the weight as the name in front of the record
+      takes, and four: a short target at the end of a message is malformed, and the same one with more records behind it is not.
+    - HTTPS and SVCB: parameter 8 (`ohttp`) has no value from 4.6 on; before, its bytes are shown like those of an unknown kind.
   - **SVCB and HTTPS records** (#674, `corpus/synthetic/dns_svcb.pcap`, `tools/corpus/gen_dns_types.py svcb`; byte for byte on 4.0.17,
     4.2.6, 4.4.19 and 4.6.x, fields and `io,phs`). `dns.svcb.svcpriority`, `dns.svcb.targetname`, then parameters while the position is
     before the end of the data (on 4.4 and later the end of the message, if that is earlier). Each parameter adds `dns.svcb.svcparam`

@@ -29,7 +29,7 @@ pub(crate) fn options(d: &[u8], (at, rdlen): (usize, usize), f: &mut Fields) -> 
         f.set("dns.opt.code", code);
         f.set("dns.opt.len", len);
         let len = usize::from(len);
-        let Some(data) = slice(d, pos + 4, len) else {
+        let Some(data) = f.take(d, pos + 4, len) else {
             return false;
         };
         f.set("dns.opt.data", bytes(data));
