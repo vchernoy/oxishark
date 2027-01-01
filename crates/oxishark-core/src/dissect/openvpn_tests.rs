@@ -1,6 +1,6 @@
 //! Tests of `dissect.rs`: see the module name.
 
-use super::{Compat, Fields, openvpn_udp};
+use super::{Compat, Fields, udp::openvpn_udp};
 
 fn control() -> [u8; 83] {
     let mut payload = [0; 83];

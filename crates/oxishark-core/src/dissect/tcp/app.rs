@@ -2,7 +2,8 @@
 //! NTP, DNS and the others by port), and the entries `tunnelled` and `reads_on` that the flow
 //! table uses.
 
-use super::super::{Compat, FieldPlan, Fields, Quote, UdpProtocol, Waits, be32, byte, ntp_udp};
+use super::super::udp::ntp_udp;
+use super::super::{Compat, FieldPlan, Fields, Quote, UdpProtocol, Waits, be32, byte};
 use crate::flow::TcpSeg;
 
 /// Whether the dissector of ports 30013 and 30015 takes a payload: 14 bytes, or a header of 32 with
