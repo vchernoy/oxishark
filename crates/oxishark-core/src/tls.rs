@@ -122,7 +122,8 @@ impl State {
     /// Whether the connection has settled on SSL 3.0 to TLS 1.2: from then on a record of any version
     /// is taken.
     pub(crate) fn settled(&self) -> bool {
-        (0x0300..=0x0303).contains(&self.server_version) && !self.v13
+        (self.server_version == 0x0101 || (0x0300..=0x0303).contains(&self.server_version))
+            && !self.v13
     }
 
     /// Whether the server has said which version it speaks.
@@ -1099,6 +1100,23 @@ mod tests {
             assert!(starts_hello(&hello(ty, 1023)));
             assert!(!starts_hello(&hello(ty, 1024)));
         }
+    }
+
+    /// #1317: once a server hello chose TLCP, a record of any version is taken; 4.0 names it GMTLSv1.
+    #[test]
+    fn tlcp_settles_the_connection() {
+        let mut st = State::on_port(443, Compat::V46);
+        assert!(!st.settled());
+        st.set_version(false, 0x0101);
+        assert!(st.settled());
+        assert!(starts_record(&[23, 0x01, 0x02, 0, 1, 0], st.settled()));
+        assert!(starts_record(&[20, 0, 0, 0, 1, 1], st.settled()));
+        assert_eq!(st.name(0), "TLCP");
+        let mut old = State::on_port(443, Compat::V40);
+        old.set_version(false, 0x0101);
+        assert_eq!(old.name(0), "GMTLSv1");
+        assert_eq!(State::on_port(443, Compat::V44).name(0x0101), "TLCP");
+        assert_eq!(State::on_port(443, Compat::V40).name(0x0101), "GMTLSv1");
     }
 
     /// #1317: TLCP uses the record format of TLS with version 0x0101.
