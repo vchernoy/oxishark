@@ -1,6 +1,6 @@
-//! Tests of `dissect.rs`: see the module name.
+//! Tests of the MPLS label stack (`dissect/link.rs`).
 
-use super::{Fields, mpls};
+use super::{Fields, link::mpls};
 
 #[test]
 fn unterminated_stack_has_bounded_field_count() {
