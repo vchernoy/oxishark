@@ -336,7 +336,7 @@ pub(super) fn eth_payload(d: &[u8], rem: usize, mut t: u16, mut off: usize, f: &
     match t {
         0x0800 => ipv4(rest, rem, false, f),
         0x86dd => ipv6(rest, rem, false, f),
-        0x0806 => arp(rest, rem, f),
+        0x0806 | 0x8035 => arp(rest, rem, f),
         0x88cc | 0x8942 => lldp(rest, f),
         0x8847 | 0x8848 => mpls(rest, f),
         // Nothing captured of an unknown payload is no exception here.

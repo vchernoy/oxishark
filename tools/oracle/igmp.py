@@ -17,6 +17,12 @@ def membership():
                 data.extend(record(False, 2, msg, cut))
                 data.extend(record(False, 2, msg[:cut], cut))
             data.extend(record(False, 253, msg, len(msg)))
+    # Types without a layout here (#1452): only `igmp.type`, and a group for 0x1e and 0x1f.
+    for kind in (0x00, 0x01, 0x10, 0x15, 0x1E, 0x1F, 0x21, 0x23, 0x77, 0xFF):
+        msg = bytes([kind, 100, 0, 0]) + bytes(range(1, 13))
+        for cut in range(len(msg) + 1):
+            data.extend(record(False, 2, msg, cut))
+            data.extend(record(False, 2, msg[:cut], cut))
     # The reported length distinguishes v3 queries even at a one-byte cut.
     for length in (11, 12, 16):
         query = bytes([0x11, 0]) + bytes(length - 2)

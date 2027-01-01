@@ -1994,7 +1994,29 @@ fn igmp_membership(data: &[u8], reported: usize, f: &mut Fields) {
         0x12 => 1,
         0x16 | 0x17 => 2,
         0x22 => 3,
-        _ => return,
+        // DVMRP and PIM version 1 are other protocols carried in the same packets.
+        0x13 | 0x14 => return,
+        // A type that is not known shows only its number (0x1e and 0x1f, the traceroute
+        // messages, also a group address from the fifth byte; types below 0x10 are version 0 with a
+        // group at the ninth byte).
+        _ => {
+            f.set_text("igmp.type", || hex_number(kind, 2));
+            match kind {
+                0..=0x0f => {
+                    f.set("igmp.version", 0);
+                    if let Some(group) = data.get(8..12) {
+                        f.set_text("igmp.maddr", || ipv4_addr(group));
+                    }
+                }
+                0x1e | 0x1f if data.len() >= 8 => {
+                    if let Some(group) = data.get(4..8) {
+                        f.set_text("igmp.maddr", || ipv4_addr(group));
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
     };
     f.set_text("igmp.type", || hex_number(kind, 2));
     f.set("igmp.version", version);

@@ -97,7 +97,9 @@ pub(super) fn payload_end(d: &[u8], mut t: u16, mut off: usize) -> Option<(usize
         0x86dd => off + 40 + usize::from(be16(d, off + 4)?),
         // XNS IDP: the length at byte 2 counts the whole datagram.
         0x0600 => off + usize::from(be16(d, off + 2)?),
-        0x0806 => off + 8 + 2 * (usize::from(byte(d, off + 4)?) + usize::from(byte(d, off + 5)?)),
+        0x0806 | 0x8035 => {
+            off + 8 + 2 * (usize::from(byte(d, off + 4)?) + usize::from(byte(d, off + 5)?))
+        }
         _ => return None,
     };
     Some((end, tag, tags))
