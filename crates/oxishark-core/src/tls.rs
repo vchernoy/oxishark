@@ -1102,7 +1102,7 @@ mod tests {
         }
     }
 
-    /// #1317: once a server hello chose TLCP, a record of any version is taken; 4.0 names it GMTLSv1.
+    /// #1317: once a server hello chose TLCP, a record of any version is taken; 4.0 names it `GMTLSv1`.
     #[test]
     fn tlcp_settles_the_connection() {
         let mut st = State::on_port(443, Compat::V46);
