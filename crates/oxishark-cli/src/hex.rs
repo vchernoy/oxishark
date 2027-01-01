@@ -65,14 +65,59 @@ pub(crate) struct Clock {
 /// The zone of `TZ`, or of the system without it.
 pub(crate) fn local_zone() -> Result<tz::TimeZone, tz::Error> {
     match std::env::var("TZ") {
-        Ok(zone) if zone.is_empty() => Ok(tz::TimeZone::utc()),
-        Ok(zone) => tz::TimeZone::from_posix_tz(&zone),
+        // (tshark 4.2.2 calls it `Universal`: the name is too long for this crate.)
+        Ok(zone) if zone.is_empty() => tz::TimeZone::from_posix_tz("UTC0"),
+        // A `TZ` that names nothing is not an error for the C library: the time is UTC, and the
+        // letters at its start are the name of the zone.
+        Ok(zone) => Ok(tz::TimeZone::from_posix_tz(&zone).unwrap_or_else(|_| unnamed(&zone))),
         // A small container has no zone file; the C library takes UTC there.
-        Err(_) if cfg!(unix) && !std::path::Path::new("/etc/localtime").exists() => {
-            Ok(tz::TimeZone::utc())
-        }
+        Err(_) if cfg!(unix) && !std::path::Path::new("/etc/localtime").exists() => Ok(named_utc()),
         Err(_) => tz::TimeZone::local(),
     }
+}
+
+/// The zone that the C library makes of a `TZ` that names no zone: its name is the letters at the
+/// start (three to seven, else none or `UTC`) and its offset is the number after them, when there is one,
+/// else zero. What follows is left out, as are rules for summer time.
+fn unnamed(text: &str) -> tz::TimeZone {
+    let text = text.strip_prefix(':').unwrap_or(text);
+    if text.is_empty() {
+        return named_utc();
+    }
+    let name: String = text.chars().take_while(char::is_ascii_alphabetic).collect();
+    if name.len() < 3 {
+        return nameless();
+    }
+    if name.len() > 7 {
+        return named_utc();
+    }
+    let offset: String = text[name.len()..]
+        .chars()
+        .enumerate()
+        .take_while(|&(at, c)| {
+            c.is_ascii_digit() || c == ':' || (at == 0 && matches!(c, '+' | '-'))
+        })
+        .map(|(_, c)| c)
+        .collect();
+    let offset = if offset.chars().any(|c| c.is_ascii_digit()) {
+        offset
+    } else {
+        "0".to_owned()
+    };
+    tz::TimeZone::from_posix_tz(&format!("{name}{offset}")).unwrap_or_else(|_| named_utc())
+}
+
+/// UTC with the name `UTC`.
+fn named_utc() -> tz::TimeZone {
+    tz::TimeZone::from_posix_tz("UTC0").unwrap_or_else(|_| tz::TimeZone::utc())
+}
+
+/// UTC that has no name.
+fn nameless() -> tz::TimeZone {
+    tz::LocalTimeType::new(0, false, None)
+        .ok()
+        .and_then(|kind| tz::TimeZone::new(Vec::new(), vec![kind], Vec::new(), None).ok())
+        .unwrap_or_else(tz::TimeZone::utc)
 }
 
 impl Clock {

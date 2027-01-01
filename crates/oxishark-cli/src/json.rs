@@ -26,6 +26,19 @@ impl std::fmt::Display for Day {
     }
 }
 
+/// The offset from UTC of the date of the index: the fixed `--index-offset`, else that of the zone
+/// of the machine at the time of the packet, as tshark takes the date of the packet in local time.
+fn index_offset(fixed: Option<i32>, seconds: u64) -> i32 {
+    static ZONE: std::sync::OnceLock<Option<tz::TimeZone>> = std::sync::OnceLock::new();
+    if let Some(offset) = fixed {
+        return offset;
+    }
+    ZONE.get_or_init(|| crate::hex::local_zone().ok())
+        .as_ref()
+        .and_then(|zone| zone.find_local_time_type(i64::try_from(seconds).ok()?).ok())
+        .map_or(0, tz::LocalTimeType::ut_offset)
+}
+
 /// One field of the layers object: its name and the array of its values. `false` when there is
 /// none, as then nothing is written. `any`: a field came before.
 fn field(
@@ -145,7 +158,7 @@ pub(crate) fn packet(
 ) -> Result<(), std::process::ExitCode> {
     let ek = opts.format.as_deref() == Some("ek");
     let typed = matches!(compat, Compat::V40 | Compat::V42 | Compat::V44);
-    let day = Day::new(fr.ts_sec, opts.index_offset.unwrap_or_default());
+    let day = Day::new(fr.ts_sec, index_offset(opts.index_offset, fr.ts_sec));
     if ek {
         let _ = write!(out, r#"{{"index":{{"_index":"packets-{day}""#);
         if typed {
