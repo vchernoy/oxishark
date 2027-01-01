@@ -52,7 +52,7 @@ EXAMPLES = {
     "crates/oxishark-mcp/Cargo.toml": ALL,
     "crates/oxishark-core/src/dissect.rs": ALL,
     "crates/oxishark-cli/src/main.rs": ALL,
-    "crates/oxishark-cli/tests/cli.rs": ALL,
+    "crates/oxishark-cli/tests/cli_usage.rs": ALL,
     "crates/oxishark-cli/tests/live.rs": ALL,
     "crates/oxishark-cli/completions/oxishark.bash": ALL,
     "crates/oxishark-filter/src/lib.rs": ALL,
