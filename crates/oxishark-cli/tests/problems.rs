@@ -528,3 +528,65 @@ fn every_group_has_the_expected_frames() {
     let ids = oxishark_filter::problems::GROUPS.iter().map(|g| g.id);
     assert_eq!(seen, ids.collect());
 }
+
+/// The text of a command on an example, which must succeed.
+fn text(args: &[&str], example: &str) -> String {
+    let (name, more) = args.split_first().unwrap();
+    let mut cmd = command();
+    let out = cmd.arg(name).arg(fixture(example)).args(more).output();
+    let out = out.unwrap();
+    assert!(out.status.success(), "{args:?} {out:?}");
+    String::from_utf8(out.stdout).unwrap()
+}
+
+#[test]
+fn the_text_lists_the_checks_that_found_something() {
+    let some = text(&["problems"], "nxdomain.pcap");
+    let listed: Vec<&str> = some.lines().filter(|l| l.contains(" frames (")).collect();
+    assert_eq!(listed.len(), 3, "{some}");
+    let end = "16 other checks found nothing (--all lists them).\n\
+        Groups can overlap; these are frame counts, not a total of distinct problem frames.\n";
+    assert!(some.ends_with(end), "{some}");
+    assert!(some.lines().count() <= 24, "{some}");
+
+    let none = text(&["problems"], "small.pcap");
+    let end = "analysis: complete\nNo problems found by 19 checks (--all lists them).\n";
+    assert!(none.ends_with(end), "{none}");
+    // No claim about packets that are not there.
+    let scope = text(&["problems", "-Y", "sctp"], "small.pcap");
+    assert!(scope.ends_with("No frames in scope.\n"), "{scope}");
+
+    let all = text(&["problems", "--all"], "nxdomain.pcap");
+    assert_eq!(all.matches(" frames (").count(), 19, "{all}");
+    assert!(!all.contains("--all"), "{all}");
+    // A check that was asked for is listed, with its zero.
+    let one = text(&["problems", "--group", "rst"], "nxdomain.pcap");
+    assert!(one.contains("Warning rst: 0 frames"), "{one}");
+    assert!(!one.contains("--all"), "{one}");
+
+    for name in ["problems", "analyze"] {
+        let file = fixture("small.pcap");
+        let out = command()
+            .arg(name)
+            .arg(file)
+            .args(["--all", "--json"])
+            .output();
+        let out = out.unwrap();
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        assert!(String::from_utf8_lossy(&out.stderr).contains("--all"));
+    }
+}
+
+#[test]
+fn the_overview_fits_on_a_screen() {
+    let some = text(&["analyze"], "nxdomain.pcap");
+    assert!(some.lines().count() <= 24, "{some}");
+    assert!(some.contains("\nNotices: not evaluated.\n"), "{some}");
+    let all = text(&["analyze", "--all"], "nxdomain.pcap");
+    assert_eq!(all.matches(" frames (").count(), 19, "{all}");
+    // The remark on failed attempts is for a capture that has some.
+    let failed = text(&["analyze"], "bad.pcap");
+    let remark = "Notices: not evaluated. Failed TCP attempts do not prove packet loss.\n";
+    let attempts = !failed.contains(" 0 failed TCP attempts");
+    assert_eq!(failed.contains(remark), attempts, "{failed}");
+}
