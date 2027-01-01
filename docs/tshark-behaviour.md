@@ -3386,7 +3386,7 @@ udp.len 8 with nothing captured is `_ws.short`; with nothing reported `_ws.malfo
 
 **Port tables.** Which application protocol tshark names for a port (`tcp:ssh`, `udp:ntp`, `mdns`,
 `llmnr`, `ssdp`, ...) is scanned from the binary by `tools/oracle/scan_protocols.py`, which writes
-`crates/oxishark-core/src/protoports.rs` (per version bits 4.2, 4.4, 4.6). The lower port is tried
+`crates/oxishark-core/src/protoports.rs` (per version bits 4.0, 4.2, 4.4, 4.6.0 to 4.6.9, 4.6.10). The lower port is tried
 first; an unnamed claimed port ends the search. `ssh` with 4 or fewer reported bytes is malformed.
 
 **Cut payloads of these protocols (#1286).** Swept on 4.2.2, 4.4.19 and 4.6.10 with every protocol of the tables, eight payloads
@@ -6069,3 +6069,11 @@ Observation (`tools/oracle/presence.py`: every protocol that `frame.protocols` l
 ### The time in `geninfo` of `-T pdml` (#1428)
 
 The `value` of the `timestamp` in `geninfo` is a signed 32-bit number of seconds with tshark 4.0.17, 4.2.2, 4.4.19 and 4.6.10: from 2038-01-19 03:14:08 UTC on it is negative (`-2147483648.000005000`, at 2^32 - 1 s `-1.000005000`), and the fraction stays positive. `oxishark` writes the same; `show` is the true date in both.
+
+## Ports of 4.0 and of early 4.6 (#1475)
+
+`tools/oracle/scan_protocols.py` (three payloads on every port) and DNS-shaped datagrams of seven lengths on every UDP port, each as destination and as source port:
+
+- tshark 4.0.17 has no dissector on TCP 9, 631, 3200, 5201, 7000, 7680, 9389, 16321, 30013, 30015, 34980, 40000 and 48898, and on UDP 9, 902, 4937, 5201, 17224, 17225, 21105, 21106, 34962 and 34980; 4.2.2 has. A DNS message on such a UDP port is `dns` on 4.0.17. Only 4.0.17 has `bgp` on TCP 179, `zebra` on 2600 and `woww` on 8085.
+- tshark 4.6.4 has none on TCP 34980 and 48898 and on UDP 34962 and 34980; 4.2.2, 4.4.19 and 4.6.10 have. TCP 7000 is `uci` on 4.6.4 and `gryphon` on the other three.
+- UDP 500 is `isakmp` only for a datagram of 28 bytes and more, the length of its header, on 4.0.17, 4.2.2, 4.4.19, 4.6.4 and 4.6.10. A shorter DNS message there is `dns`.
