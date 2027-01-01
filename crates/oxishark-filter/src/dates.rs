@@ -149,12 +149,13 @@ fn zone(t: &mut Text<'_>, compat: Compat) -> Option<Where> {
         return Some(Where::Local);
     }
     if t.0.starts_with(['+', '-']) {
-        let sign = if t.take('-') { -1 } else { 1 };
-        t.take('+');
+        let (sign, rest) = t.0.split_at(1);
+        t.0 = rest;
         let hour = t.number(2, 0..=99)?;
         let more = t.take(':') || t.0.starts_with(|c: char| c.is_ascii_digit());
         let minute = if more { t.number(2, 0..=99)? } else { 0 };
-        return Some(Where::Offset(sign * (hour * 60 + minute) * 60));
+        let offset = (hour * 60 + minute) * 60;
+        return Some(Where::Offset(if sign == "-" { -offset } else { offset }));
     }
     let name = t.run(|c| c.is_ascii_alphabetic());
     match (name, name.as_bytes()) {
@@ -218,7 +219,7 @@ pub(crate) fn parse(text: &str, compat: Compat, local: Zone<'_>) -> Option<i128>
     if strict && t.0.starts_with(|c: char| c.is_ascii_alphabetic()) && t.0 != "Z" {
         return None;
     }
-    let attached = form == Form::Numbers && timed && !t.0.starts_with(' ');
+    let attached = form == Form::Numbers && timed && t.0 == t.0.trim_ascii_start();
     if !strict {
         t.blanks();
     }
@@ -289,7 +290,9 @@ mod tests {
             let old = matches!(zone, "" | " " | "Z" | " UTC" | "+02:00" | "-05");
             assert_eq!(at(&text, Compat::V40).is_some(), old, "{text}");
         }
-        for zone in [" K", " CET", " gmt", " UTC+1", "+", "+12345", " UTCx", "x"] {
+        for zone in [
+            " K", " CET", " gmt", " UTC+1", "+", "+12345", " UTCx", "x", "-+05", "+-05",
+        ] {
             let text = format!("2023-01-01 10:11:12{zone}");
             assert_eq!(at(&text, Compat::V46), None, "{text}");
         }

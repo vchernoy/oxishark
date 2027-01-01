@@ -1083,7 +1083,6 @@ BAD = [
 
 # Wireshark syntax we do not implement: exit 2 ("not supported yet"); tshark accepts it.
 UNSUPPORTED = [
-    'frame.time_epoch > "Jan  1, 2020 00:00:00"',
     'http matches "x"',
     'http contains "x"',
     "http[0:4] == 47:45:54:20",
