@@ -3709,6 +3709,19 @@ once its four address bytes are captured, and a count larger than the
 records present stops at the last captured one. `tools/oracle/igmp.py`
 covers every capture cut of five synthetic reports.
 
+### RARP frames and IGMP messages of an unknown type (#1452)
+
+An Ethernet frame of type 0x8035 (RARP) is dissected like one of type 0x0806: `frame.protocols` is
+`eth:ethertype:arp`, the fields are those of ARP, a message cut short is malformed the same way, and
+`-Y arp` selects it (tshark 4.0.17, 4.2.2, 4.4.19, 4.6.4, 4.6.10; `tools/oracle/link_fields.py`). Only
+the Protocol and Info columns name the opcode (RARP, DRARP, Inverse ARP); those are not reproduced.
+
+An IGMP message (IP protocol 2) of a type that no layout is known for shows `igmp.type` (`0x77`, as
+soon as the first byte is captured). Types 0x00 to 0x0f are version 0: `igmp.version` is `0` and
+`igmp.maddr` is bytes 8 to 11 when captured. Types 0x1e and 0x1f (traceroute) show `igmp.maddr` from
+bytes 4 to 7 of a message of at least eight bytes. Types 0x13 (DVMRP) and 0x14 (PIM version 1) show no
+`igmp.type` (`tools/oracle/igmp.py`, the five releases above).
+
 ## UDP DNS hierarchy (#275)
 
 With 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10, run
