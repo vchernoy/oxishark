@@ -3,6 +3,7 @@
 //! The Info text comes from [`oxishark_core::info`]. A line that is not known to be tshark's says so
 //! itself, with [`MARK`] in front of the Info text, so that it cannot be taken for one that was
 //! compared, also in a saved list.
+use crate::output::put_number;
 use oxishark_core::info::{self, Context};
 use oxishark_core::{Fields, Frame};
 use std::io::Write as _;
@@ -64,23 +65,23 @@ pub(crate) fn note(marked: u64, all: u64, list: bool) -> String {
 }
 
 /// A frame in the list, without its time.
-pub(crate) struct Row {
+pub(crate) struct Row<'a> {
     pub(crate) number: u64,
     /// The length on the wire.
     pub(crate) length: u32,
-    pub(crate) line: info::Line,
+    pub(crate) line: info::Line<'a>,
 }
 
-impl Row {
+impl<'a> Row<'a> {
     pub(crate) fn new(
-        frame: &Frame<'_>,
-        fields: &Fields,
+        frame: &'a Frame<'_>,
+        fields: &'a Fields,
         (context, mac_names): (Context, bool),
     ) -> Self {
         let mut line = info::line(frame, fields, context);
         if mac_names && line.hardware {
-            line.source = oxishark_core::names::resolve_mac_text(&line.source);
-            line.destination = oxishark_core::names::resolve_mac_text(&line.destination);
+            line.source = oxishark_core::names::resolve_mac_text(&line.source).into();
+            line.destination = oxishark_core::names::resolve_mac_text(&line.destination).into();
         }
         Self {
             number: frame.number,
@@ -90,8 +91,26 @@ impl Row {
     }
 }
 
+fn put(out: &mut Vec<u8>, text: &str) {
+    crate::output::put(out, text.as_bytes());
+}
+
+/// Appends `text` in a column of this width, at its right end or its left.
+fn cell(out: &mut Vec<u8>, text: &str, width: usize, right: bool) {
+    let used = text.chars().count();
+    if !right {
+        put(out, text);
+    }
+    for _ in used..width {
+        out.push(b' ');
+    }
+    if right {
+        put(out, text);
+    }
+}
+
 /// Appends the line of a frame. Returns whether it is known to be what tshark prints.
-pub(crate) fn packet(out: &mut Vec<u8>, row: &Row, time: &str, format: &str) -> bool {
+pub(crate) fn packet(out: &mut Vec<u8>, row: &Row<'_>, time: &str, format: &str) -> bool {
     let Row {
         number,
         length,
@@ -121,10 +140,47 @@ pub(crate) fn packet(out: &mut Vec<u8>, row: &Row, time: &str, format: &str) -> 
         );
         return line.exact;
     }
-    let sep = if format == "tabs" { '\t' } else { ' ' };
-    let _ = writeln!(
-        out,
-        "{number:>5}{sep}{time:>10}{sep}{source:>12}{sep}→{sep}{destination:<12}{sep}{protocol}{sep}{length}{sep}{mark}{info}"
-    );
+    let sep = if format == "tabs" { b'\t' } else { b' ' };
+    put_number(out, *number, 5, b' ');
+    out.push(sep);
+    cell(out, time, 10, true);
+    out.push(sep);
+    cell(out, source, 12, true);
+    out.push(sep);
+    out.extend("→".as_bytes());
+    out.push(sep);
+    cell(out, destination, 12, false);
+    out.push(sep);
+    put(out, protocol);
+    out.push(sep);
+    put_number(out, u64::from(*length), 1, b' ');
+    out.push(sep);
+    put(out, mark);
+    put(out, info);
+    out.push(b'\n');
     line.exact
+}
+
+#[cfg(test)]
+mod tests {
+    use super::cell;
+
+    /// Letters count, not bytes.
+    #[test]
+    fn a_cell_is_as_wide_as_with_format() {
+        for text in [
+            "",
+            "0.000000",
+            "10.0.0.1",
+            "twelve chars",
+            "Büro→Küche",
+            "fe80::1:2:3:4",
+        ] {
+            let mut out = vec![];
+            cell(&mut out, text, 12, true);
+            cell(&mut out, text, 12, false);
+            let want = format!("{text:>12}{text:<12}");
+            assert_eq!(String::from_utf8(out).unwrap_or_default(), want);
+        }
+    }
 }

@@ -83,23 +83,27 @@ pub(crate) fn check(o: &Options, named: bool) -> Result<(), CliError> {
     )))
 }
 
-/// Adds the columns of a frame to its fields. A line that tshark may word differently says so in the
-/// Info text, as in the list, and a protocol that is not read here in its name.
-pub(crate) fn add(fields: &mut Fields, row: Row, time: String, compat: Compat) {
+/// The columns of a frame. A line that tshark may word differently says so in the Info text, as in
+/// the list, and a protocol that is not read here in its name.
+pub(crate) fn values(row: Row<'_>, time: &str) -> [String; 7] {
     let line = row.line;
     let marked = |text: String, sure: bool| {
         if sure { text } else { format!("{MARK}{text}") }
     };
     let info = marked(line.info, line.exact);
-    let values = [
+    [
         row.number.to_string(),
-        time,
-        line.source,
-        line.destination,
+        time.to_owned(),
+        line.source.into_owned(),
+        line.destination.into_owned(),
         marked(line.protocol.into_owned(), !line.guessed),
         row.length.to_string(),
         info,
-    ];
+    ]
+}
+
+/// Adds the columns of a frame to its fields.
+pub(crate) fn add(fields: &mut Fields, values: [String; 7], compat: Compat) {
     for (name, value) in names(compat).zip(values) {
         fields.0.push((name, value));
     }
