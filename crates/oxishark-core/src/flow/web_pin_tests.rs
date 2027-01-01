@@ -404,6 +404,108 @@ fn scripts() -> Vec<Script> {
             ]
             .concat(),
         ),
+        s("connect_nested_16", nest(MAX_NESTED)),
+        s("connect_nested_17", nest(MAX_NESTED + 1)),
+        at(
+            "connect_heuristic",
+            3128,
+            vec![
+                req("CONNECT far.example:8888 HTTP/1.1\r\nHost: far.example:8888\r\n\r\n"),
+                rsp(CONNECTED),
+                req(GET_A),
+                rsp(OK_5),
+                raw(true, b"\x00\x01 no"),
+                req(GET_B),
+                rsp(OK_0),
+            ],
+        ),
+        at(
+            "connect_heuristic_tls",
+            3128,
+            vec![
+                req("CONNECT far.example:8888 HTTP/1.1\r\nHost: far.example:8888\r\n\r\n"),
+                rsp(CONNECTED),
+                raw(true, HELLO),
+                raw(false, SERVER_HELLO),
+                req(GET_A),
+            ],
+        ),
+        s(
+            "connect_http_port",
+            vec![
+                req("CONNECT far.example:80 HTTP/1.1\r\nHost: far.example:80\r\n\r\n"),
+                rsp(CONNECTED),
+                req(GET_A),
+                req(CONNECT_TLS),
+                rsp(OK_5),
+                rsp(CONNECTED),
+                raw(true, HELLO),
+            ],
+        ),
+        s(
+            "after_switch",
+            vec![
+                req(UPGRADE_WS),
+                rsp(SWITCHING),
+                req(GET_A),
+                rsp(OK_5),
+                req(POST_5),
+                raw(false, b"\x81\x02hi"),
+            ],
+        ),
+        s(
+            "after_h2c",
+            vec![
+                req(UPGRADE_H2C),
+                rsp(SWITCHING),
+                req(GET_B),
+                rsp(OK_5),
+                raw(true, H2_PREFACE),
+            ],
+        ),
+        s(
+            "notify_after",
+            vec![
+                req(&format!("{GET_A}{NOTIFY}{GET_B}")),
+                rsp(OK_5),
+                rsp(CONTINUE),
+                req(&format!("{NOTIFY}{GET_A}")),
+                rsp(&format!("{CONTINUE}{OK_0}{OK_5}")),
+                rsp(OK_0),
+            ],
+        ),
+        s(
+            "notify_interim",
+            vec![
+                req(NOTIFY),
+                rsp(CONTINUE),
+                req(&format!("{NOTIFY}{NOTIFY}")),
+                rsp(&format!("{CONTINUE}{CONTINUE}")),
+                req(GET_A),
+                rsp(OK_0),
+            ],
+        ),
+        at(
+            "ssh",
+            22,
+            vec![
+                raw(true, b"SSH-2.0-client\r\n"),
+                raw(false, b"SSH-2.0-server\r\n"),
+                raw(true, b"\x00\x00\x01\x0c\x0a\x14abcdefghijklmnopqrstuvwxyz"),
+                raw(true, &[0x41; 300]),
+                raw(false, b"GET /x HTTP/1.1\r\n\r\n"),
+            ],
+        ),
+        at(
+            "ssh_http",
+            22,
+            vec![
+                req(GET_A),
+                rsp(OK_5),
+                raw(true, b"SSH-2.0-late\r\n"),
+                req(GET_B),
+            ],
+        ),
         s(
             "data_only",
             vec![raw(true, b"just some bytes"), raw(false, b"more of them")],
