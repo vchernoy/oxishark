@@ -901,6 +901,7 @@ fn listed(arg: &str) -> Result<(), CliError> {
 pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError> {
     let mut opts = Options::default();
     let mut resolve = false;
+    let mut named = false;
     let mut hosts = Vec::new();
     let mut layers = Vec::new();
     let mut verbose = false;
@@ -946,7 +947,10 @@ pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError
                 match c {
                     'O' => verbose = true,
                     'H' => hosts.push(arg),
-                    'N' => resolve = name_flags(&mut opts, arg)?,
+                    'N' => {
+                        resolve = name_flags(&mut opts, arg)?;
+                        named = true;
+                    }
                     'j' | 'J' => layers.push((c, arg)),
                     'i' | 'f' | 's' | 'B' | 'y' | 'a' | 'b' => live.option(c, arg, compat)?,
                     _ => apply(&mut opts, c, arg, compat)?,
@@ -960,6 +964,7 @@ pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError
                 'p' | 'I' | 'D' | 'L' => live.flag(c),
                 'n' => {
                     resolve = false;
+                    named = true;
                     opts.services = false;
                     opts.mac_names = false;
                     opts.capture_dns = false;
@@ -1005,7 +1010,7 @@ pub(crate) fn parse(args: &[String], compat: Compat) -> Result<Command, CliError
     validation::check_layers(&opts, &layers, compat)?;
     validation::check_hex(&mut opts)?;
     validation::check(&opts, compat)?;
-    load_hosts(&mut opts, hosts, resolve, compat)?;
+    load_hosts(&mut opts, hosts, (resolve, named), compat)?;
     Ok(Command::Run(Box::new(opts)))
 }
 
