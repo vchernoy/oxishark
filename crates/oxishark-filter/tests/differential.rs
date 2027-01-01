@@ -8,7 +8,8 @@
 //!
 //! The same comparison runs under libFuzzer in `fuzz/fuzz_targets/filter_eval.rs`.
 
-use oxishark_core::{Compat, Fields, Frame, dissect::dissect_as, read_capture};
+use oxishark_core::dissect::FieldPlan;
+use oxishark_core::{Compat, Fields, Frame, read_capture};
 use oxishark_filter::value::FieldType;
 use oxishark_filter::{Filter, registry};
 use std::collections::BTreeMap;
@@ -80,6 +81,9 @@ fn corpus_files() -> Vec<std::path::PathBuf> {
 /// Dissected frames of the committed captures and of mutated copies of them.
 fn frames(rng: &mut Rng) -> Vec<Packet> {
     let mut out = Vec::new();
+    // Every field, and the bytes of protocols.
+    let notes = oxishark_core::layers::LAYERS.iter().map(|(_, note)| *note);
+    let plan = FieldPlan::all_but_unread([FieldPlan::new(notes), FieldPlan::default()]);
     for path in corpus_files() {
         let Ok(bytes) = std::fs::read(&path) else {
             continue;
@@ -103,10 +107,10 @@ fn frames(rng: &mut Rng) -> Vec<Packet> {
                 continue;
             };
             for fr in cap.frames.iter().take(FRAMES_PER_FILE) {
-                out.push(Packet {
-                    data: fr.data.to_vec(),
-                    fields: dissect_as(fr, Compat::default()),
-                });
+                let mut fields = Fields::default();
+                plan.extract(fr, Compat::default(), &mut fields, false);
+                let data = fr.data.to_vec();
+                out.push(Packet { data, fields });
             }
         }
     }
@@ -178,6 +182,8 @@ fn odd_frames(rng: &mut Rng) -> Vec<Packet> {
         "443",
         "1900",
         "99999999999999999999",
+        "8:0035003500080000",
+        "20:4500",
     ];
     let names: Vec<&'static str> = registry::fields()
         .iter()
@@ -186,6 +192,7 @@ fn odd_frames(rng: &mut Rng) -> Vec<Packet> {
             d.each_dependency(|n| deps.push(n));
             deps
         })
+        .chain(oxishark_core::layers::LAYERS.iter().map(|(_, note)| *note))
         .collect();
     let mut out = vec![Packet {
         data: Vec::new(),
@@ -209,7 +216,8 @@ fn odd_frames(rng: &mut Rng) -> Vec<Packet> {
 fn pool(frames: &[Packet]) -> BTreeMap<&'static str, Vec<String>> {
     let mut pool: BTreeMap<&'static str, Vec<String>> = BTreeMap::new();
     for f in frames {
-        for (n, v) in &f.fields.0 {
+        let fields = f.fields.0.iter();
+        for (n, v) in fields.filter(|(n, _)| !oxishark_core::layers::is_note(n)) {
             let e = pool.entry(*n).or_default();
             if e.len() < 6 && !e.contains(v) {
                 e.push(v.clone());
@@ -227,6 +235,22 @@ fn atoms(pool: &BTreeMap<&'static str, Vec<String>>) -> Vec<String> {
         .map(|p| (*p).to_owned())
         .collect();
     out.push(String::new());
+    for (name, _) in oxishark_core::layers::LAYERS {
+        out.extend(
+            [
+                "@ contains 00:01",
+                "@ contains \"a\"",
+                "@ matches \"^[a-m]\"",
+                "@[0:2] == 00:11",
+                "@[-1]",
+                "len(@) > 20",
+                "count(@) > 1",
+                "all @ > 45:00",
+                "@ in {00:00..08:00}",
+            ]
+            .map(|test| test.replace('@', name)),
+        );
+    }
     let all = registry::fields();
     for d in all {
         out.push(d.name.to_owned());

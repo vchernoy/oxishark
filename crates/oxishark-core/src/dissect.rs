@@ -190,13 +190,27 @@ pub struct FieldPlan(
     bool,
     /// Keep taps enabled without promoting a narrow statistics plan to all fields.
     bool,
-    /// The fields of [`ON_REQUEST`] are left out: nothing reads them.
-    bool,
+    Asked,
 );
 
+/// What is made only for an output or a filter that has it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Asked {
+    /// The fields of [`ON_REQUEST`] are left out: nothing reads them.
+    fewer: bool,
+    /// A filter reads the bytes of protocols (see [`crate::layers`]).
+    layers: bool,
+}
+
 /// What a conversation adds to nearly every TCP segment and neither a statistic nor the summary of a
-/// frame reads: their texts are only made for an output or a filter that has one of them.
-const ON_REQUEST: [&str; 3] = ["tcp.window_size", "tcp.time_relative", "tcp.time_delta"];
+/// frame reads, and the payload of a segment: their texts are only made for an output or a filter
+/// that has one of them.
+const ON_REQUEST: [&str; 4] = [
+    "tcp.window_size",
+    "tcp.time_relative",
+    "tcp.time_delta",
+    "tcp.payload",
+];
 
 /// What a [`FieldPlan`] leaves out although it keeps everything else.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -253,6 +267,8 @@ impl Selection {
     fn keeps(&self, hash: u32, name: &str) -> bool {
         self.fields.find(hash, name).is_some()
             || (!self.protocols.is_empty()
+                // (long to write, and never the only field of its protocol)
+                && !matches!(name, "tcp.payload" | "udp.payload")
                 && self
                     .protocols
                     .number(name.split('.').next().unwrap_or(name))
@@ -275,8 +291,8 @@ impl FieldPlan {
     }
 
     /// Like [`FieldPlan::new`], and also keeps every field of the protocols in `protocols`
-    /// (`tcp` keeps `tcp.*`): what a bare protocol name in a display filter needs, since it
-    /// is true when the frame has any field of that protocol.
+    /// (`tcp` keeps `tcp.*`, but not `tcp.payload`): what a bare protocol name in a display filter
+    /// needs, since it is true when the frame has any field of that protocol.
     #[must_use]
     pub fn with_protocols<'a>(
         names: impl Iterator<Item = &'a str>,
@@ -290,12 +306,16 @@ impl FieldPlan {
         let asked = ON_REQUEST
             .iter()
             .any(|name| selection.keeps(name_hash(name), name));
+        let layers = selection.fields.iter().any(crate::layers::is_note);
         Self(
             Some(Arc::new(selection)),
             Unread::Nothing,
             false,
             false,
-            !asked,
+            Asked {
+                fewer: !asked,
+                layers,
+            },
         )
     }
 
@@ -303,7 +323,7 @@ impl FieldPlan {
     #[must_use]
     pub fn union(&self, other: &Self) -> Self {
         let (Some(a), Some(b)) = (&self.0, &other.0) else {
-            return Self::default();
+            return Self::default().with_layers(self.4.layers || other.4.layers);
         };
         Self::with_protocols(
             a.fields.iter().chain(b.fields.iter()),
@@ -363,7 +383,7 @@ impl FieldPlan {
     /// same result.
     #[must_use]
     pub fn certificates_later() -> Self {
-        Self(None, Unread::Later, false, false, false)
+        Self(None, Unread::Later, false, false, Asked::default())
     }
 
     /// Whether a field of TLS is kept.
@@ -373,7 +393,7 @@ impl FieldPlan {
 
     /// Whether the plan keeps a field of [`ON_REQUEST`].
     pub(crate) fn wants_on_request(&self) -> bool {
-        !self.4
+        !self.4.fewer
     }
 
     /// The plan for the summary of a frame. It keeps every field but those of certificates (see
@@ -381,7 +401,11 @@ impl FieldPlan {
     /// the scaled window and the times of a TCP segment.
     #[must_use]
     pub fn for_summary() -> Self {
-        Self(None, Unread::Certificates, false, false, true)
+        let asked = Asked {
+            fewer: true,
+            layers: false,
+        };
+        Self(None, Unread::Certificates, false, false, asked)
     }
 
     /// The plan that keeps every field, those of TLS only when one of `readers` keeps any, and those
@@ -389,14 +413,25 @@ impl FieldPlan {
     /// likewise. For what reads other fields than the plans say, but none of these (statistics do).
     #[must_use]
     pub fn all_but_unread(readers: impl IntoIterator<Item = Self>) -> Self {
+        let start = Asked {
+            fewer: true,
+            layers: false,
+        };
         let (unread, asked) =
-            readers
-                .into_iter()
-                .fold((Unread::Tls, false), |(unread, asked), plan| {
-                    let asked = asked || plan.wants_on_request();
-                    (unread.min(plan.unread()), asked)
-                });
-        Self(None, unread, false, false, !asked)
+            (readers.into_iter()).fold((Unread::Tls, start), |(unread, asked), plan| {
+                let asked = Asked {
+                    fewer: asked.fewer && !plan.wants_on_request(),
+                    layers: asked.layers || plan.4.layers,
+                };
+                (unread.min(plan.unread()), asked)
+            });
+        Self(None, unread, false, false, asked)
+    }
+
+    /// The same plan that also keeps the bytes of protocols (see [`crate::layers`]) if `on`.
+    fn with_layers(mut self, on: bool) -> Self {
+        self.4.layers = on;
+        self
     }
 
     /// The same plan for a run that prints the packet list ([`crate::info`]).
@@ -894,6 +929,12 @@ impl Fields {
             || name == "_ws.malformed" && self.get(crate::http::MALFORMED).is_some()
     }
 
+    /// Notes an `ICMPv6` message of which not even the type is there.
+    fn empty_icmpv6(&mut self) {
+        self.9.mark(HeaderPresence::ICMPV6);
+        self.note_layer("icmpv6.@", 0, &[]);
+    }
+
     /// The protocols of the frame, outermost first, as tshark's protocol hierarchy statistics see
     /// them (`frame` is not part of it).
     #[must_use]
@@ -1054,6 +1095,11 @@ impl Fields {
     /// See [`FieldPlan::wants_on_request`].
     pub(crate) fn wants_on_request(&self) -> bool {
         self.8.wants_on_request()
+    }
+
+    /// Whether a filter reads the bytes of protocols (see [`crate::layers`]).
+    pub(crate) fn reads_layers(&self) -> bool {
+        self.8.4.layers
     }
 
     /// Notes a text for the packet list among the fields, when the plan is for one. No field has a
@@ -2126,6 +2172,9 @@ fn ipv4_layer<'a>(
         f.layer("ip", (d.len(), rem), 1, 1);
     }
     let b0 = byte(d, 0)?;
+    if f.reads_layers() {
+        f.note_ipv4(d, quoted);
+    }
     f.set("ip.version", b0 >> 4);
     if b0 >> 4 == 6 && !quoted {
         // Ethernet type 0x0800 carrying an IPv6 packet: the `ip` dissector hands it over to `ipv6`.
@@ -2344,7 +2393,8 @@ pub(crate) fn dissect_reassembled(
     on: [bool; 2],
     data: &[u8],
 ) -> Reassembled {
-    let mut f = Fields::scratch(like.1);
+    let plan = FieldPlan::default().with_layers(like.8.4.layers);
+    let mut f = Fields::scratch_for(like.1, &plan);
     f.13 = like.13.as_ref().map(|_| Box::default());
     f.10.clone_from(&like.10);
     f.3 = like.3;
@@ -2357,7 +2407,6 @@ pub(crate) fn dissect_reassembled(
                 rest,
                 Some(rest.len()),
                 (false, false, false, false),
-                false,
                 &mut f,
             ),
             None => None,
@@ -2476,8 +2525,9 @@ fn ipv4_upper<'a>(
         }
         // (tshark reads either ICMP behind either version of IP)
         1 | 58 => {
-            if proto == 58 && !quoted && payload.is_empty() && reported.is_some_and(|n| n > 0) {
-                f.9.mark(HeaderPresence::ICMPV6);
+            let behind = outer == 51 || !quoted && reported.is_some_and(|n| n > 0);
+            if proto == 58 && payload.is_empty() && behind && !f.thrown() {
+                f.empty_icmpv6();
             }
             let context = (quoted, more_fragments, whole_fragment);
             icmp(payload, reported, context, f, proto == 58);
@@ -2899,6 +2949,9 @@ fn ipv6_headers<'a>(
     } else {
         f.layer("ipv6", (d.len(), rem), 0, 40);
     }
+    if f.reads_layers() {
+        f.note_ipv6(d, rem, quoted);
+    }
     let b0 = byte(d, 0)?;
     f.set("ipv6.version", b0 >> 4);
     f.set("ip.version", b0 >> 4); // tshark also sets this generated field for IPv6
@@ -3076,21 +3129,11 @@ fn ipv6_headers<'a>(
         // The reported size excludes extension headers and is bounded by the wire.
         check_udp_length(payload, reported, true, f);
     }
-    // A complete header can select ICMPv6 before even the type byte arrives. Limit extension
-    // handling to the observed case of one destination header filled with a single PadN option.
-    let icmp_presence = payload.is_empty()
-        && off == end
-        && (ext == 0
-            || (nxt == Some(60)
-                && byte(d, 40) == Some(58)
-                && byte(d, 42) == Some(1)
-                && byte(d, 43).is_some_and(|n| usize::from(n) + 4 == ext)));
     ipv6_upper(
         nh,
         payload,
         reported,
         (quoted, off > end, first_fragment.is_some(), had_ah),
-        icmp_presence,
         f,
     )
 }
@@ -3101,7 +3144,6 @@ fn ipv6_upper<'a>(
     payload: &'a [u8],
     reported: Option<usize>,
     (quoted, past_end, fragmented, had_ah): (bool, bool, bool, bool),
-    icmp_presence: bool,
     f: &mut Fields,
 ) -> Option<(&'a [u8], usize, bool)> {
     let outer = if had_ah { 51 } else { nh };
@@ -3138,8 +3180,9 @@ fn ipv6_upper<'a>(
         ),
         17 => udp(payload, reported, (true, quoted), f),
         58 => {
-            if icmp_presence || (outer == 51 && payload.is_empty()) {
-                f.9.mark(HeaderPresence::ICMPV6);
+            // A complete header can select ICMPv6 before even the type byte arrives.
+            if payload.is_empty() && !past_end && !f.thrown() {
+                f.empty_icmpv6();
             }
             let context = (quoted, fragmented, fragmented);
             icmp(payload, reported, context, f, true);
@@ -3226,6 +3269,7 @@ fn icmp(d: &[u8], reported: Option<usize>, context: (bool, bool, bool), f: &mut 
     } else {
         ("icmp.type", "icmp.code")
     };
+    f.note_layer(if v6 { "icmpv6.@" } else { "icmp.@" }, d.len(), d);
     let kind = byte(d, 0);
     if let Some(v) = kind {
         f.set(tn, v);

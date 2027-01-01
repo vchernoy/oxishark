@@ -68,9 +68,13 @@ struct Dissector {
 }
 
 impl Dissector {
-    fn new(settings: &Settings) -> Self {
+    fn new(settings: &Settings, filter: Option<&Filter>) -> Self {
+        let decoder = Decoder::new(settings);
         Self {
-            decoder: Decoder::new(settings),
+            decoder: match filter {
+                Some(filter) => decoder.for_filter(filter),
+                None => decoder,
+            },
             compat: settings.compat,
             first: None,
             before: None,
@@ -293,7 +297,7 @@ pub(super) fn call(root: &Root, settings: &Settings, limits: &Limits, args: &Arg
     let after = cursor.read(args.text("cursor")?)?;
 
     let mut pass = Pass::new(opened, limits)?;
-    let mut dissector = Dissector::new(settings);
+    let mut dissector = Dissector::new(settings, filter.as_ref());
     let names = fields.iter().map(|f| (*f).to_owned()).collect();
     let mut table = Table::new(names, limit, bytes.saturating_sub(500), CELL);
     let (mut matched, mut last, mut more) = (0_u64, after, false);
@@ -360,7 +364,7 @@ pub(super) fn one(root: &Root, settings: &Settings, limits: &Limits, args: &Args
     let from = usize::try_from(cursor.read(args.text("cursor")?)?).unwrap_or(usize::MAX);
 
     let mut pass = Pass::new(opened, limits)?;
-    let mut dissector = Dissector::new(settings);
+    let mut dissector = Dissector::new(settings, None);
     let mut frames = 0;
     while let Some((frame, info)) = pass.next_frame()? {
         frames = frame.number;

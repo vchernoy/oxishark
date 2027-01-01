@@ -4,8 +4,10 @@
 //! The registry reads the dissected [`Fields`] of a frame and nothing else, so a new dissector
 //! field becomes filterable by adding one line here (and its name to `oxishark-core`'s `COLUMNS`).
 
-use crate::value::{FieldType, Val, Value, parse_field_text, parse_field_val};
+use crate::value::{FieldType, Layer, Val, Value, parse_field_text, parse_field_val};
 use oxishark_core::Fields;
+use oxishark_core::layers::{self, LAYERS, is_note};
+use std::sync::LazyLock;
 
 /// Where a field's values come from.
 #[derive(Debug, Clone, Copy)]
@@ -22,6 +24,8 @@ pub(crate) enum Source {
     True(&'static str),
     /// Values of several dissector fields, in order (`ip.addr` = `ip.src` then `ip.dst`).
     Union(&'static [&'static str]),
+    /// The bytes of a protocol, which the dissector notes under this name: see [`data_of`].
+    Layer(&'static str),
     /// `(value of base & mask) >> shift`, one value per value of `base`. A [`FieldType::Bool`]
     /// field yields whether the masked bits are non-zero; it exists whenever `base` does.
     Bits(&'static str, u64, u32),
@@ -67,9 +71,11 @@ impl FieldDef {
     pub fn each_dependency(&self, mut f: impl FnMut(&'static str)) {
         match self.source {
             Source::FrameNumber => {}
-            Source::Direct(n) | Source::Present(n) | Source::True(n) | Source::Bits(n, _, _) => {
-                f(n);
-            }
+            Source::Direct(n)
+            | Source::Present(n)
+            | Source::True(n)
+            | Source::Layer(n)
+            | Source::Bits(n, _, _) => f(n),
             Source::Union(names) => names.iter().for_each(|n| f(n)),
             Source::DnsBits { .. } => {
                 for n in ["dns.flags", "udp.srcport", "udp.dstport"] {
@@ -103,6 +109,8 @@ impl FieldDef {
                 fields.get_all(n).next().is_some() && f(Val::Bool(true))
             }
             Source::Union(names) => names.iter().any(|n| direct(n, f)),
+            // (a test of a protocol's bytes runs on the values)
+            Source::Layer(_) => false,
             Source::Bits(base, mask, shift) => any_bits(ty, fields, base, mask, shift, 0, false, f),
             Source::DnsBits {
                 mask,
@@ -128,6 +136,9 @@ impl FieldDef {
                 .iter()
                 .flat_map(|n| direct(self.ty, n, fields))
                 .collect(),
+            Source::Layer(note) => (fields.get_all(note).filter_map(layers::read))
+                .map(|(length, data)| Value::Layer(Layer { length, data }))
+                .collect(),
             Source::Bits(base, mask, shift) => bits(self.ty, fields, base, mask, shift, 0, false),
             Source::DnsBits {
                 mask,
@@ -149,7 +160,7 @@ impl FieldDef {
     /// How many values the frame has: a field without a value counts each time it is there.
     pub(crate) fn count(&self, frame_number: u64, fields: &Fields) -> usize {
         match self.source {
-            Source::Present(n) | Source::True(n) => fields.get_all(n).count(),
+            Source::Present(n) | Source::True(n) | Source::Layer(n) => fields.get_all(n).count(),
             _ => self.values(frame_number, fields).len(),
         }
     }
@@ -345,6 +356,7 @@ fn has_prefix(fields: &Fields, name: &str) -> bool {
             // The extension headers carried by IPv4 (protocols 0, 43, 44, 60) record
             // `ipv6.*` fields without an IPv6 layer: they do not make `ipv6` present.
             r.starts_with('.')
+                && !is_note(n)
                 && !(name == "ipv6"
                     && ["opt", "hopopts", "routing", "fraghdr", "dstopts"]
                         .iter()
@@ -457,6 +469,26 @@ static PACKET_FIELDS: [FieldDef; 16] = [
     link_error(PACKET[14], 30),
     link_error(PACKET[15], 31),
 ];
+
+/// The frame itself, which every frame has once.
+pub(crate) static FRAME: FieldDef = FieldDef {
+    name: "frame",
+    ty: FieldType::Bytes,
+    source: Source::FrameNumber,
+};
+
+/// The bytes of the protocol `name` as a field, if the dissector notes them.
+pub(crate) fn data_of(name: &str) -> Option<&'static FieldDef> {
+    static ALL: LazyLock<Vec<FieldDef>> = LazyLock::new(|| {
+        let field = |&(name, note): &(&'static str, &'static str)| FieldDef {
+            name,
+            ty: FieldType::Bytes,
+            source: Source::Layer(note),
+        };
+        LAYERS.iter().map(field).collect()
+    });
+    ALL.iter().find(|def| def.name == name)
+}
 
 // Keep both operands on the same profile, including field-to-field comparisons.
 pub(crate) fn lookup_as(
@@ -4627,6 +4659,11 @@ static FIELDS: &[FieldDef] = &[
         source: Source::Direct("tcp.time_relative"),
     },
     FieldDef {
+        name: "tcp.payload",
+        ty: FieldType::Bytes,
+        source: Source::Direct("tcp.payload"),
+    },
+    FieldDef {
         name: "tcp.time_delta",
         ty: FieldType::Time,
         source: Source::Direct("tcp.time_delta"),
@@ -4820,6 +4857,11 @@ static FIELDS: &[FieldDef] = &[
         name: "udp.dstport",
         ty: FieldType::Uint(16),
         source: Source::Direct("udp.dstport"),
+    },
+    FieldDef {
+        name: "udp.payload",
+        ty: FieldType::Bytes,
+        source: Source::Direct("udp.payload"),
     },
     FieldDef {
         name: "udp.length",
@@ -5937,7 +5979,8 @@ mod tests {
                 f.name
             );
             let names: Vec<&str> = match f.source {
-                Source::FrameNumber => vec![],
+                // (a protocol is no field)
+                Source::FrameNumber | Source::Layer(_) => vec![],
                 Source::Direct(n)
                 | Source::Present(n)
                 | Source::True(n)

@@ -832,6 +832,9 @@ struct ReasmNote {
     show_flagged: bool,
     /// The segment is inside a CONNECT tunnel: nothing of the plain dissection above TCP stays.
     tunnel: bool,
+    /// The FIN of the segment ends the message: `tcp.payload` is left out (observed on 4.0.17 to
+    /// 4.6.10).
+    by_fin: bool,
     /// The protocols of the messages, as the chain shows them. They replace those of the plain
     /// dissection, also when empty: a segment that only waits for the rest shows none above TCP.
     chain: Vec<&'static str>,
@@ -1090,6 +1093,9 @@ impl Annotation {
         f.0.splice(at..at, out.drain(..));
         Wanted::keep(out);
         self.apply_tls(f, at, tunnel, show_flagged);
+        if reasm.is_some_and(|r| r.by_fin) && f.wants("tcp.payload") {
+            f.0.retain(|(name, _)| *name != "tcp.payload");
+        }
         if let Some(r) = reasm.filter(|r| !self.drop_payload || r.show_flagged) {
             add_wanted(f, &r.http);
         }
@@ -1279,6 +1285,7 @@ pub fn depends_on_flows(name: &str) -> bool {
             | "tcp.window_size"
             | "tcp.time_relative"
             | "tcp.time_delta"
+            | "tcp.payload"
             | "udp.stream"
             | "udp.time_relative"
             | "udp.time_delta"
@@ -2515,6 +2522,7 @@ impl Conv {
                         pairs: Vec::new(),
                         show_flagged: o.show_flagged,
                         tunnel: false,
+                        by_fin: o.by_fin,
                         chain: o.chain,
                         only_pairs: false,
                         ends_in: 0,

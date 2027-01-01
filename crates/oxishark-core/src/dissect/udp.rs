@@ -115,6 +115,7 @@ pub(super) fn udp(d: &[u8], on_wire: Option<usize>, (v6, quoted): (bool, bool), 
     // Like TCP, the ports show up together: neither is emitted from a 2 or 3 byte header.
     let ports = be16(d, 0).zip(be16(d, 2));
     if let Some((src, dst)) = ports {
+        f.note_layer("udp.@", 8, d);
         f.set("udp.srcport", src);
         f.set("udp.dstport", dst);
     }

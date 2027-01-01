@@ -358,14 +358,14 @@ fn unsupported_syntax_is_reported_as_such() {
     for e in [
         "tcp.time_relative * 2 == 1",
         "tcp.time_relative == 3 / 2",
-        "{tcp} contains \"x\"",
-        "+tcp",
-        "tcp contains \"x\"",
-        "tcp matches \"x\"",
-        "tcp[0:2] == 00:50",
-        "ip.src[0:1] == ip",
+        "{http} contains \"x\"",
+        "+http",
+        "http contains \"x\"",
+        "dns matches \"x\"",
+        "http[0:2] == 47:45",
+        "ip.src[0:1] == dns",
         "eth.src[0] == ff",
-        "count(tcp) == 1",
+        "count(dns) == 1",
         "max(tcp) == 1",
         "max(frame) == 1",
         "max(tcp.flags.syn, ip.ttl) == 1",
@@ -896,6 +896,74 @@ fn bytes_of_the_frame() {
             ("frame matches \"^$\"", [NO; 3]),
             ("frame contains \"a\" or frame[0:]", [NO; 3]),
             ("len(frame) == 0", [YES; 3]),
+        ],
+    );
+}
+
+#[test]
+fn bytes_of_a_protocol() {
+    // A datagram to port 53 with six bytes, and one that was cut in its header.
+    let whole = &[
+        ("eth.src", "13:88:00:35:00:0e"),
+        ("udp.srcport", "5000"),
+        ("udp.@", "8:13880035000e000047455420000a"),
+        ("udp.payload", "47455420000a"),
+    ];
+    by_release(
+        whole,
+        &[
+            // A search goes through everything behind the header too.
+            ("udp contains \"GET\"", [YES; 3]),
+            ("udp contains 00:0e:00:00:47", [YES; 3]),
+            ("udp contains \"get\" or udp contains \"\"", [NO; 3]),
+            ("udp matches \"get\" and udp ~ r\"^\\x13\"", [YES; 3]),
+            ("udp contains udp and all udp contains \"T \"", [YES; 3]),
+            // All other operators have the header alone.
+            ("len(udp) == 8", [YES; 3]),
+            ("udp == 13:88:00:35:00:0e:00:00", [YES; 3]),
+            ("udp > 14:00 and not udp < 14:00", [YES; 3]),
+            ("udp[0:2] == 13:88 and udp[2:2] == 00:35", [YES; 3]),
+            ("udp[-2:] == 00:00 and udp[4:] == 00:0e:00:00", [YES; 3]),
+            ("udp[8] or udp[8:] or udp[7:2]", [NO; 3]),
+            ("udp[0] & 2", [YES; 3]),
+            ("eth.src == udp[0:6]", [YES; 3]),
+            ("udp in {13:00..14:00} or udp in {13:88}", [NO; 3]),
+            ("count(udp) == 1", [YES; 3]),
+            ("udp.payload contains \"GET\"", [YES; 3]),
+            ("len(udp.payload) == 6", [YES; 3]),
+            ("udp == eth.src", [None; 3]),
+            ("udp.payload == udp", [None; 3]),
+            ("udp & 1", [None; 3]),
+            ("lower(udp) == \"a\"", [None; 3]),
+            // 4.0 takes a slice on the right, and looks for it in the header.
+            ("udp contains udp[0:4]", [YES, None, None]),
+            ("udp contains udp.payload[0:3]", [NO, None, None]),
+            // A protocol that the frame does not have is no match, whatever is asked.
+            ("tcp contains \"GET\" or len(tcp) < 100", [NO; 3]),
+            (
+                "!(tcp contains \"GET\") and count(tcp) == 0",
+                [NO, YES, YES],
+            ),
+            ("!(tcp contains \"GET\")", [YES; 3]),
+        ],
+    );
+    let cut = &[("udp.@", "8:13880035"), ("udp.srcport", "5000")];
+    by_release(
+        cut,
+        &[
+            ("udp contains 00:35 and udp matches \"5$\"", [YES; 3]),
+            ("len(udp) == 8", [YES; 3]),
+            // Nothing is known about the bytes, so the length decides.
+            ("udp == 01:02:03:04:05:06:07:08", [YES; 3]),
+            ("udp != 01:02:03:04:05:06:07:08", [NO; 3]),
+            ("udp > 99:99:99:99:99:99:99", [YES; 3]),
+            ("udp[0:4] == 13:88:00:35", [YES; 3]),
+            ("udp[3:2] or udp[4]", [NO; 3]),
+            ("udp[0:2,3:2] == 13:88", [YES; 3]),
+            // Next to a slice 4.0 compares the bytes of the header, and has none of them here.
+            ("udp == udp[0:] and udp == udp[1:]", [YES, None, None]),
+            ("udp < udp[0:4] and not udp > udp[0:2]", [YES, None, None]),
+            ("udp[0:] == udp", [YES; 3]),
         ],
     );
 }
