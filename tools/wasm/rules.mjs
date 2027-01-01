@@ -117,10 +117,12 @@ async function clearFilter(page, frames) {
   await showsAll(page, frames, true);
 }
 
-/** Opens the capture and unfolds the rules editor. */
-async function pick(page, file, timeout = 30000) {
+/** Opens the capture in this layout of the table and unfolds the rules editor. */
+async function pick(page, file, layout, timeout = 30000) {
   await openCapture(page, file, timeout);
-  await page.evaluate(() => { document.getElementById("view").open = true; document.getElementById("rules").open = true; });
+  await page.evaluate(() => { for (const id of ["view", "columns"]) document.getElementById(id).open = true; });
+  await page.selectOption("#preset", layout);
+  await page.evaluate(() => { document.getElementById("columns").open = false; document.getElementById("rules").open = true; });
 }
 
 const countsDone = (page, n) => page.waitForFunction((k) => {
@@ -128,7 +130,11 @@ const countsDone = (page, n) => page.waitForFunction((k) => {
   return bs.length === k && bs.every((b) => b.dataset.count !== "");
 }, n, { timeout: 30000 });
 
-export async function checkRules(page, file, tag) {
+/**
+ * In the layout that a visitor gets. The one with every field ("all") draws about 1,150 cells for a row, and this check
+ * scrolls through the whole table nine times: that is for a small capture (#1201).
+ */
+export async function checkRules(page, file, tag, layout = "summary") {
   const foreign = [];
   const onRequest = (r) => { if (!(r.method() === "GET" && /^(http:\/\/127\.0\.0\.1|blob:)/.test(r.url()))) foreign.push(`${r.method()} ${r.url()}`); };
   page.on("request", onRequest);
@@ -141,7 +147,7 @@ export async function checkRules(page, file, tag) {
   const sets = new Map(candidates.map((e) => [e, new Set(matches(file, e) ?? [])]));
   await page.evaluate((k) => localStorage.removeItem(k), STORAGE_KEY);
   await page.reload();
-  await pick(page, file);
+  await pick(page, file, layout);
   assert.equal((await listed(page)).length, 0);
   assert.equal((await ruleChips(page)).length, 0);
   assert.ok(await page.$eval("#highlight", (b) => !b.disabled), "Highlight is enabled once a capture is open");
@@ -231,7 +237,7 @@ export async function checkRules(page, file, tag) {
   await page.reload();
   assert.deepEqual((await listed(page)).map((r) => [r.expr, r.color, r.on]), order.map((r) => [r.expr, r.color, true]));
   assert.ok(await page.$eval("#highlight", (b) => b.disabled), "Highlight needs an open capture");
-  await pick(page, file);
+  await pick(page, file, layout);
   await countsDone(page, order.length);
   await rowsAre(page, file, order, sets2, builtin, tag, "after reload");
   assert.deepEqual((await ruleChips(page)).map((c) => c.count), order.map((r) => String(sets2.get(r.expr).size)));
@@ -240,7 +246,7 @@ export async function checkRules(page, file, tag) {
   const many = Array.from({ length: MAX_RULES }, (_, i) => ({ name: `r${i}`, filter: i % 2 ? "udp" : "tcp", color: i % PALETTE.length, on: false }));
   await page.evaluate(([k, v]) => localStorage.setItem(k, v), [STORAGE_KEY, JSON.stringify({ v: 1, rules: many })]);
   await page.reload();
-  await pick(page, file);
+  await pick(page, file, layout);
   assert.equal((await listed(page)).length, MAX_RULES);
   await highlight(page, "tcp", 1);
   assert.match(await page.textContent("#rules-msg"), new RegExp(`At most ${MAX_RULES}`));
@@ -249,7 +255,7 @@ export async function checkRules(page, file, tag) {
   // Delete them all: the storage is empty again and the built-in colors are back.
   await page.evaluate((k) => localStorage.removeItem(k), STORAGE_KEY);
   await page.reload();
-  await pick(page, file);
+  await pick(page, file, layout);
   await highlight(page, made[0].expr, 4);
   await clearFilter(page, frames);
   await page.click("#rules-list .rule:nth-child(1) .del");
@@ -259,7 +265,7 @@ export async function checkRules(page, file, tag) {
   await rowsAre(page, file, [], sets2, builtin, tag, "all rules deleted");
   page.off("request", onRequest);
   assert.deepEqual(foreign, [], `[${tag}] requests left the page`);
-  console.log(`[${tag}] rules: ${made.map((r) => `${r.expr} ${sets.get(r.expr).size}`).join(", ")}; colors, precedence, chips, counts, edit, invalid, reload, cap and no network as -Y`);
+  console.log(`[${tag}] rules in the layout ${layout}: ${made.map((r) => `${r.expr} ${sets.get(r.expr).size}`).join(", ")}; colors, precedence, chips, counts, edit, invalid, reload, cap and no network as -Y`);
 }
 
 /** A large capture: the counts of the chips are a cancelable pass; the display filter works while it runs. */
@@ -267,7 +273,7 @@ export async function checkRulesBig(page, file, tag) {
   const frames = table(file).length - 1;
   await page.evaluate((k) => localStorage.removeItem(k), STORAGE_KEY);
   await page.reload();
-  await pick(page, file, 120000);
+  await pick(page, file, "all", 120000);
   await page.evaluate(() => {
     window.__rgaps = [];
     let t = performance.now();
