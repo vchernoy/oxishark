@@ -12,6 +12,9 @@ on:
       captures:
         description: "Captures of repro.py (compare)"
         default: "gen100,gen500,bigflows"
+      release:
+        description: "Tag of the release to measure beside the source build, such as v0.3.1-rc.1 (compare). Empty: the latest official one"
+        default: ""
       mawi_mb:
         description: "MB of the pinned MAWI trace to use"
         default: "100"
@@ -44,13 +47,14 @@ jobs:
           else
             sudo apt-get update -q && sudo apt-get install -y -q tshark
           fi
-      - name: Download the latest release
+      - name: Download the release
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE: ${{ inputs.release }}
           ASSET: ${{ matrix.asset }}.tar.gz
         run: |
           mkdir released
-          gh release download --dir released --pattern "$ASSET" --pattern SHA256SUMS
+          gh release download ${RELEASE:+"$RELEASE"} --dir released --pattern "$ASSET" --pattern SHA256SUMS
           cd released
           grep " .*$ASSET\$" SHA256SUMS | shasum -a 256 -c -
           tar xzf "$ASSET"
