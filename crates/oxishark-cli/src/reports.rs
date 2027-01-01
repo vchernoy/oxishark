@@ -336,7 +336,7 @@ pub(crate) fn handle(args: &[String], compat: Compat) -> Option<ExitCode> {
         "plugins" => Ok(()),
         "fieldcount" => field_count(&mut out, version),
         "fields" => versioned(&mut out, version, include_str!("fields.txt")),
-        "values" => versioned(&mut out, version, include_str!("values.txt")),
+        "values" => versioned(&mut out, version, oxishark_filter::names::TABLE),
         "ftypes" => versioned(&mut out, version, include_str!("ftypes.txt")),
         "dissectors" if version != "4.0" => {
             versioned(&mut out, version, include_str!("dissectors.txt"))

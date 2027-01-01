@@ -472,10 +472,29 @@ pub fn parse_literal(ty: FieldType, text: &str, quoted: bool) -> Result<Value, L
     }
 }
 
+/// Reads a text in quotes as a literal of type `ty`. For a flag that is no field's, only 4.2 and
+/// 4.4 take one.
+pub(crate) fn quoted_as(compat: Compat, ty: FieldType, text: &str) -> Result<Value, LiteralError> {
+    if ty == FieldType::Bool && !matches!(compat, Compat::V42 | Compat::V44) {
+        return bad("a boolean cannot be converted from a text");
+    }
+    parse_literal(ty, text, true)
+}
+
 /// Reads an unquoted word as a literal of type `ty`, as the release `compat` does: from 4.4 on a
 /// number is no text, and see [`parse_bytes`].
 pub(crate) fn literal_as(compat: Compat, ty: FieldType, word: &str) -> Result<Value, LiteralError> {
     match ty {
+        // (4.0 knows `True` and `TRUE`, but not `true`)
+        FieldType::Bool
+            if compat == Compat::V40
+                && ["true", "false"]
+                    .iter()
+                    .any(|t| word.eq_ignore_ascii_case(t))
+                && !matches!(word, "True" | "TRUE" | "False" | "FALSE") =>
+        {
+            bad(format!("\"{word}\" is not a valid boolean"))
+        }
         FieldType::Bytes => parse_bytes(compat, word)
             .map(Value::Bytes)
             .map_err(LiteralError::Bad),

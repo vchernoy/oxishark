@@ -62,6 +62,7 @@ pub mod closures;
 mod compiled;
 pub mod error;
 pub mod eval;
+pub mod names;
 pub mod parser;
 pub mod partial;
 pub mod problems;

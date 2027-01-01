@@ -114,6 +114,11 @@ pub(crate) fn operand_values(op: &Operand, fr: &Frame<'_>) -> Vec<Value> {
             let texts = values.filter_map(|v| written(*how, &v, d.ty));
             texts.map(|s| Value::Str(s.into_bytes())).collect()
         }
+        Operand::Name(d, names) => {
+            let values = d.values(fr.number, fr.fields).into_iter();
+            let texts = values.filter_map(|v| names.text(&v).map(|s| Value::Str(s.into_bytes())));
+            texts.collect()
+        }
     }
 }
 
@@ -219,9 +224,11 @@ fn missing(op: &Operand, fr: &Frame<'_>) -> bool {
         Operand::Written(_, d) => {
             fr.compat == Compat::V40 && d.values(fr.number, fr.fields).is_empty()
         }
-        Operand::Field(_) | Operand::Count(_) | Operand::Extreme(..) | Operand::Abs(..) => {
-            operand_values(op, fr).is_empty()
-        }
+        Operand::Field(_)
+        | Operand::Count(_)
+        | Operand::Extreme(..)
+        | Operand::Abs(..)
+        | Operand::Name(..) => operand_values(op, fr).is_empty(),
         Operand::Frame | Operand::Const(_) => false,
     }
 }

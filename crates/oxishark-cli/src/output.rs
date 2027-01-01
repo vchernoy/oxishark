@@ -386,7 +386,7 @@ fn arp_label(fields: &Fields) -> String {
         ArpOperation::GratuitousReply => "reply/gratuitous ARP",
         ArpOperation::Opcode(code) => {
             // Reuse the version-independent opcode names printed by -G values.
-            let known = include_str!("values.txt").lines().find_map(|line| {
+            let known = oxishark_filter::names::TABLE.lines().find_map(|line| {
                 let (n, text) = line.strip_prefix("*|V|arp.opcode|")?.split_once('|')?;
                 (n.parse() == Ok(code)).then_some(text)
             });

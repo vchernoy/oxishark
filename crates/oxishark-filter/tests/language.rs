@@ -137,17 +137,11 @@ fn integer_comparisons() {
         ("tcp.flags.ack in {0, 1}", true),
         ("tcp.flags.syn == 2", true),
         ("tcp.flags.syn == 100", true),
-        ("tcp.flags.syn == \"True\"", true),
-        ("tcp.flags.syn == \"t\"", true),
-        ("tcp.flags.syn == \"\"", true),
-        ("tcp.flags.syn == \"FALSE\"", false),
-        ("tcp.flags.ack == \"f\"", true),
         ("tcp.flags.syn == tRuE", true),
         ("tcp.flags.syn == 0x10", true),
         ("tcp.flags.syn == 'a'", true),
         ("tcp.flags.ack == '\\0'", true),
         ("tcp.flags.syn != 2", false),
-        ("tcp.flags.syn in {\"True\"}", true),
         ("any tcp.flags.syn == 1", true),
         ("all tcp.flags.syn == 1", true),
         ("any ip.addr != 10.1.2.3", true),
@@ -376,7 +370,6 @@ fn unsupported_syntax_is_reported_as_such() {
         "max(frame) == 1",
         "max(tcp.flags.syn, ip.ttl) == 1",
         "float(ip.ttl) == 64",
-        "vals(ip.proto) == \"TCP\"",
         "ip_rfc1918(ip.src)",
         "tcp.port#1 == 80",
     ] {
@@ -1420,4 +1413,158 @@ fn nested_functions_are_bounded() {
     assert_eq!(kind(&format!("{sliced}:::")), ErrorKind::Type);
     let many = format!("max(ip.ttl{}) == 64", ", ip.ttl".repeat(10_000));
     assert_eq!(kind(&many), ErrorKind::Syntax);
+}
+
+/// A UDP packet with a DNS question for an address, and values that few captures have.
+const NAMED: &[(&str, &str)] = &[
+    ("eth.type", "0x0800"),
+    ("ip.proto", "17"),
+    ("ip.ttl", "64"),
+    ("dns.qry.type", "28"),
+    ("dns.qry.class", "0x0001"),
+    ("dns.flags", "0x0100"),
+    ("dns.opt.ext_error.info_code", "40"),
+    ("arp.opcode", "77"),
+    ("vlan.tci", "0x4001"),
+    ("vlan.etype", "0x1234"),
+    ("tcp.flags", "0x0002"),
+];
+
+/// Checks the answers on 4.0, 4.2, 4.4 and from 4.6 on.
+fn named(cases: &[(&str, [Option<bool>; 4])]) {
+    for (expr, want) in cases {
+        for (compat, want) in RELEASES
+            .iter()
+            .zip([want[0], want[1], want[2], want[3], want[3]])
+        {
+            assert_eq!(
+                answer(*compat, expr, &[], NAMED),
+                want,
+                "{expr} on {compat:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn names_of_values() {
+    named(&[
+        ("ip.proto == UDP", [YES; 4]),
+        ("ip.proto == \"udp\"", [YES; 4]),
+        ("ip.proto == Tcp", [NO; 4]),
+        ("ip.proto != TCP", [YES; 4]),
+        ("ip.proto > TCP", [YES; 4]),
+        ("ip.proto in {TCP, UDP}", [YES; 4]),
+        ("ip.proto in {ICMP .. TCP, 17}", [YES; 4]),
+        ("ip.proto not in {UDP}", [NO; 4]),
+        ("\"UDP\" == ip.proto", [None, YES, YES, YES]),
+        ("UDP == ip.proto", [None, YES, None, None]),
+        // A protocol name is no value, and a text has to be a whole name.
+        ("ip.proto == udp", [None; 4]),
+        ("ip.proto == pim", [None; 4]),
+        ("ip.proto == PIM", [NO; 4]),
+        ("ip.proto == \"UD\"", [None; 4]),
+        ("ip.proto == \"\"", [None; 4]),
+        ("ip.proto == \"17\"", [None; 4]),
+        ("ip.ttl == UDP", [None; 4]),
+        ("udp.srcport == domain", [None; 4]),
+        // The release decides which names there are.
+        ("dns.qry.type == AAAA", [None, YES, YES, YES]),
+        ("dns.qry.type in {A, AAAA}", [None, YES, YES, YES]),
+        ("dns.qry.class == IN", [YES; 4]),
+        ("dns.qry.class == in", [None; 4]),
+        ("http.host == any", [None; 4]),
+        ("http.host == \"any\"", [NO; 4]),
+        ("http.host in {eq}", [None; 4]),
+        ("http.host contains eq", [None; 4]),
+        ("http.host == xor", [NO, None, None, None]),
+        ("dns.qry.type == any", [None; 4]),
+        // Calculations took names in 4.0 only.
+        ("ip.proto + 1 == TCP", [NO, None, None, None]),
+        ("ip.proto + 0 == UDP", [YES, None, None, None]),
+        ("ip.proto == UDP + 1", [None; 4]),
+        ("max(ip.proto, TCP) == 17", [None; 4]),
+    ]);
+}
+
+/// From 4.4 on, a name of several values is a text that the names of the values are compared with.
+#[test]
+fn names_of_several_values() {
+    named(&[
+        ("arp.opcode == reserved", [NO; 4]),
+        // (77 has no name: the later releases differ in what that means)
+        ("arp.opcode != reserved", [YES, YES, NO, YES]),
+        ("arp.opcode < reserved", [NO, NO, None, None]),
+        ("arp.opcode in {reserved, request}", [NO; 4]),
+        ("arp.opcode in {reserved, 1}", [NO, NO, None, None]),
+        (
+            "dns.opt.ext_error.info_code == Unassigned",
+            [None, None, YES, YES],
+        ),
+        (
+            "dns.opt.ext_error.info_code == unassigned",
+            [None, None, NO, NO],
+        ),
+        ("dns.opt.ext_error.info_code > Unassigned", [None; 4]),
+        // A field with several tables: in quotes the first, without the last, then all.
+        ("vlan.priority == \"Spare\"", [YES, YES, YES, NO]),
+        ("vlan.priority == Spare", [None, None, None, NO]),
+        ("vlan.priority == \"Excellent Effort\"", [NO, NO, NO, YES]),
+        ("vlan.priority < \"Network Control\"", [YES; 4]),
+        ("\"Spare\" == vlan.priority", [None, None, None, NO]),
+        (
+            "\"Critical Applications\" > vlan.priority",
+            [None, YES, YES, None],
+        ),
+    ]);
+}
+
+#[test]
+fn searching_in_names() {
+    named(&[
+        ("ip.proto matches \"^udp$\"", [None, None, YES, YES]),
+        ("ip.proto contains \"UD\"", [None, None, None, YES]),
+        ("ip.proto contains \"ud\"", [None, None, None, NO]),
+        ("arp.opcode matches \"77\"", [None, None, NO, YES]),
+        ("vlan.etype matches \"^0x1234$\"", [None, None, NO, YES]),
+        ("vlan.priority matches \"drop\"", [None, None, YES, NO]),
+        ("ip.ttl matches \"6\"", [None; 4]),
+        ("vals(ip.proto) == \"UDP\"", [None, None, YES, YES]),
+        ("vals(ip.proto)[0:1] == \"U\"", [None, None, YES, YES]),
+        ("lower(vals(ip.proto)) == \"udp\"", [None, None, YES, YES]),
+        ("len(vals(arp.opcode)) == 2", [None, None, NO, YES]),
+        ("vals(arp.opcode)", [None, None, NO, YES]),
+        ("vals(ip.proto)", [None, None, YES, YES]),
+        ("vals(ip.ttl) == \"64\"", [None; 4]),
+        ("vals(ip.proto) in {\"UDP\"}", [None; 4]),
+        ("vals(\"a\") == \"a\"", [None; 4]),
+        ("vals(ip.proto, ip.ttl) == \"a\"", [None; 4]),
+        ("count(vals(ip.proto)) == 1", [None; 4]),
+    ]);
+}
+
+#[test]
+fn texts_of_flags() {
+    named(&[
+        ("tcp.flags.syn == Set", [YES; 4]),
+        ("tcp.flags.syn == \"set\"", [YES; 4]),
+        ("tcp.flags.ack == \"Not set\"", [YES; 4]),
+        ("tcp.flags.syn in {\"Not set\"}", [NO; 4]),
+        ("dns.flags.response == \"Message is a query\"", [YES; 4]),
+        ("tcp.flags.syn == True", [YES; 4]),
+        ("tcp.flags.syn == TRUE", [YES; 4]),
+        ("tcp.flags.syn == true", [None, YES, YES, YES]),
+        ("tcp.flags.syn == \"True\"", [None, YES, YES, None]),
+        ("tcp.flags.syn == \"tr\"", [None, YES, YES, None]),
+        ("tcp.flags.syn == \"\"", [None, YES, YES, None]),
+        ("tcp.flags.syn == \"FALSE\"", [None, NO, NO, None]),
+        ("tcp.flags.ack in {\"f\"}", [None, YES, YES, None]),
+        ("tcp.flags.syn == \"Se\"", [None; 4]),
+        ("http.request == \"True\"", [NO; 4]),
+        ("http.request == \"tr\"", [None, NO, NO, None]),
+        ("tcp.flags.syn matches \"^set\"", [None, None, NO, YES]),
+        ("tcp.flags.syn contains \"Set\"", [None, None, None, YES]),
+        ("http.request matches \"true\"", [None; 4]),
+        ("vals(tcp.flags.syn) == \"Set\"", [None, None, NO, YES]),
+    ]);
 }
