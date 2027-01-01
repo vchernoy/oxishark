@@ -498,6 +498,7 @@ pub(crate) fn lookup_as(
 ) -> Option<&'static FieldDef> {
     if compat == oxishark_core::Compat::V40 {
         match name {
+            "frame.time_utc" => return None,
             "ntp.ppoll" => {
                 return Some(&FieldDef {
                     name: "ntp.ppoll",
@@ -560,6 +561,17 @@ static FIELDS: &[FieldDef] = &[
     },
     FieldDef {
         name: "frame.time_epoch",
+        ty: FieldType::Time,
+        source: Source::Direct("frame.time_epoch"),
+    },
+    // (the same moment: the zone only matters where tshark writes it)
+    FieldDef {
+        name: "frame.time",
+        ty: FieldType::Time,
+        source: Source::Direct("frame.time_epoch"),
+    },
+    FieldDef {
+        name: "frame.time_utc",
         ty: FieldType::Time,
         source: Source::Direct("frame.time_epoch"),
     },

@@ -239,11 +239,33 @@ fn the_frame_time_is_local() {
             "{version} {zone}"
         );
     }
-    // It is a column only: no filter knows it.
-    let (code, out, err) = time("4.6.10", "UTC0", &["-Y", "frame.time"]);
-    assert_ne!(code, Some(0));
-    assert_eq!(out, "");
-    assert!(err.contains("frame.time"), "{err}");
+    let utc = ["-Tfields", "-eframe.time_utc"];
+    for (version, want) in [
+        ("4.2.2", "Jan  1, 1970 00:00:01.000000000 UTC\n"),
+        ("4.6.10", "1970-01-01T00:00:01.000000000Z\n"),
+    ] {
+        assert_eq!(time(version, "EST5", &utc).1, want, "{version}");
+    }
+    assert_ne!(time("4.0.17", "EST5", &utc).0, Some(0));
+    // A date in a filter is in that zone too, unless it names one (`tools/oracle/dates.py`).
+    for (text, there) in [
+        ("frame.time == \"1969-12-31 19:00:01\"", true),
+        ("frame.time_utc == \"1969-12-31 19:00:01\"", true),
+        ("frame.time == \"1970-01-01 00:00:01\"", false),
+        ("frame.time == \"1970-01-01 00:00:01Z\"", true),
+    ] {
+        let (code, out, err) = time(
+            "4.6.10",
+            "EST5",
+            &["-Tfields", "-eframe.number", "-Y", text],
+        );
+        assert_eq!(code, Some(0), "{err}");
+        assert_eq!(out, if there { "1\n" } else { "" }, "{text}");
+        let tap = format!("io,phs,{text}");
+        let (code, out, _) = time("4.6.10", "EST5", &["-q", "-z", &tap]);
+        assert_eq!(code, Some(0), "{tap}");
+        assert_eq!(out.contains("frames:1 "), there, "{out}");
+    }
 }
 
 /// The response shows the full URI of a request that the filter leaves out (#1241), as

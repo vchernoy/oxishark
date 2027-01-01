@@ -78,6 +78,8 @@ def check_local():
         ":Asia/Tokyo", "Etc/GMT+3", "EST5EDT,M3.2.0,M11.1.0", "<+0330>-3:30",
     ]  # fmt: skip
     value = re.compile(rb"^(?!.*(?:<pdml|_index|timestamp\" pos)).*\d\d:\d\d:\d\d.*$", re.MULTILINE)
+    old = env["OXISHARK_COMPAT"].startswith("4.0")
+    utc = [[f"-T{f}", "-eframe.time_utc"] for f in ("fields", "json", "ek", "pdml")]
     count = 0
     for data in (classic, pcapng("<", sequence=[3, 6, 6, 3])):
         for zone in zones:
@@ -87,6 +89,7 @@ def check_local():
                 ["-Tjson", "-eframe.time", "-eframe.time_delta"],
                 ["-Tek", "-eframe.time"],
                 ["-Tpdml", "-eframe.time"],
+                *([] if old else utc),
             ):
                 here = {k: v for k, v in env.items() if k != "TZ"}
                 if zone is not None:

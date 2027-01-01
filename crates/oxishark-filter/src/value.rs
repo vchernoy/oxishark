@@ -249,17 +249,12 @@ pub(crate) fn val_cmp(a: &Val<'_>, b: &Val<'_>) -> Option<Ordering> {
     }
 }
 
-/// Why a literal was refused.
+/// Why a literal was refused: it is not a valid one of that type.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum LiteralError {
-    /// Not a valid literal of that type.
-    Bad(String),
-    /// Valid in Wireshark but not implemented here.
-    Unsupported(String),
-}
+pub struct LiteralError(pub String);
 
 fn bad<T>(m: impl Into<String>) -> Result<T, LiteralError> {
-    Err(LiteralError::Bad(m.into()))
+    Err(LiteralError(m.into()))
 }
 
 /// Integer with tshark's notation: `0x` hex, leading-zero octal, decimal.
@@ -491,8 +486,8 @@ pub fn parse_literal(ty: FieldType, text: &str, quoted: bool) -> Result<Value, L
         FieldType::Bool => parse_bool_literal(text, quoted).map(Value::Bool),
         FieldType::Time => {
             if quoted {
-                return Err(LiteralError::Unsupported(
-                    "date and time strings are not supported yet".into(),
+                return bad(format!(
+                    "Time offset cannot be converted from a string (\"{text}\")"
                 ));
             }
             parse_time(text)
@@ -518,7 +513,7 @@ pub fn parse_literal(ty: FieldType, text: &str, quoted: bool) -> Result<Value, L
         FieldType::Bytes if quoted => Ok(Value::Bytes(text.as_bytes().to_vec())),
         FieldType::Bytes => parse_bytes(Compat::default(), text)
             .map(Value::Bytes)
-            .map_err(LiteralError::Bad),
+            .map_err(LiteralError),
     }
 }
 
@@ -547,7 +542,7 @@ pub(crate) fn literal_as(compat: Compat, ty: FieldType, word: &str) -> Result<Va
         }
         FieldType::Bytes => parse_bytes(compat, word)
             .map(Value::Bytes)
-            .map_err(LiteralError::Bad),
+            .map_err(LiteralError),
         FieldType::Str if word.starts_with('-') => bad("a text cannot be negated"),
         FieldType::Str if !compat.is_40_or_42() && is_number(word) => bad(format!(
             "The number {word} cannot be converted to a text: write \"{word}\""

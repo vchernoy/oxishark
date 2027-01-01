@@ -6,11 +6,26 @@ use oxishark_core::{Compat, Fields, Frame};
 use oxishark_filter::registry::CAPTURE_TIMES;
 use std::fmt::Write as _;
 
-/// The capture time in the local zone: only a column, the filter language has no dates.
+/// The capture time in the local zone.
 const LOCAL: &str = "frame.time";
+/// The same in UTC, from 4.2 on.
+const UTC: &str = "frame.time_utc";
 
 /// Every column of this module.
-pub(crate) const NAMES: [&str; 4] = [LOCAL, CAPTURE_TIMES[0], CAPTURE_TIMES[1], CAPTURE_TIMES[2]];
+pub(crate) const NAMES: [&str; 5] = [
+    LOCAL,
+    UTC,
+    CAPTURE_TIMES[0],
+    CAPTURE_TIMES[1],
+    CAPTURE_TIMES[2],
+];
+
+/// The columns of this module that a release has.
+pub(crate) fn names(compat: Compat) -> impl Iterator<Item = &'static str> {
+    NAMES
+        .into_iter()
+        .filter(move |&name| name != UTC || compat != Compat::V40)
+}
 
 pub(crate) fn needed(filter: &oxishark_filter::Filter) -> bool {
     CAPTURE_TIMES
@@ -27,6 +42,7 @@ pub(crate) struct Times {
     legacy_untimed: bool,
     empty_delta: bool,
     zone: Option<tz::TimeZone>,
+    utc: bool,
 }
 
 impl Times {
@@ -45,6 +61,7 @@ impl Times {
         Ok(Some(Self {
             legacy_untimed: crate::reports::family(compat) == "4.0",
             empty_delta: matches!(compat, Compat::V46 | Compat::V46Early),
+            utc: wants(&[UTC]),
             zone: wants(&[LOCAL]).then(crate::hex::local_zone).transpose()?,
             ..Self::default()
         }))
@@ -101,8 +118,12 @@ impl Times {
     pub(crate) fn add_fields(&self, fields: &mut Fields) {
         let prior = self.displayed;
         let Some(now) = self.current else { return };
+        if self.utc {
+            let text = absolute(now, None, self.empty_delta);
+            fields.0.insert(0, (UTC, text));
+        }
         if let Some(zone) = &self.zone {
-            let text = local(now, zone, self.empty_delta);
+            let text = absolute(now, Some(zone), self.empty_delta);
             fields.0.insert(0, (LOCAL, text));
         }
         for (name, reference) in CAPTURE_TIMES
@@ -127,8 +148,8 @@ impl Times {
 }
 
 /// Nanoseconds since 1970 as tshark writes an absolute time in a zone: `Nov  4, 2023 17:13:20.000000000 EST`,
-/// from 4.6 `2023-11-04T17:13:20.000000000-0500`.
-fn local(now: i128, zone: &tz::TimeZone, iso: bool) -> String {
+/// from 4.6 `2023-11-04T17:13:20.000000000-0500`. Without a zone it is UTC, which ends in `Z` there.
+fn absolute(now: i128, zone: Option<&tz::TimeZone>, iso: bool) -> String {
     const MONTHS: [&str; 12] = [
         "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
     ];
@@ -136,7 +157,7 @@ fn local(now: i128, zone: &tz::TimeZone, iso: bool) -> String {
     let nanos = now % 1_000_000_000;
     let kind = i64::try_from(seconds)
         .ok()
-        .and_then(|at| zone.find_local_time_type(at).ok());
+        .and_then(|at| zone?.find_local_time_type(at).ok());
     let offset = kind.map_or(0, tz::LocalTimeType::ut_offset);
     let (year, month, day, _) = crate::calendar::parts(seconds, offset);
     let of_day = (i128::from(seconds) + i128::from(offset)).rem_euclid(86_400);
@@ -147,7 +168,9 @@ fn local(now: i128, zone: &tz::TimeZone, iso: bool) -> String {
         of_day % 60
     );
     let mut text = String::new();
-    let _ = if iso {
+    let _ = if iso && zone.is_none() {
+        write!(text, "{year:04}-{month:02}-{day:02}T{time}Z")
+    } else if iso {
         let sign = if offset < 0 { '-' } else { '+' };
         let minutes = offset.unsigned_abs() / 60;
         write!(
