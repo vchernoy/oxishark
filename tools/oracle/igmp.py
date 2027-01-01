@@ -1,4 +1,4 @@
-"""Compare RFC 1112 and 2236 membership headers, including partial and absent fields."""
+"""Compare IGMP: membership, version 0, traceroute and unknown types, also cut."""
 
 import struct
 import subprocess
@@ -26,7 +26,22 @@ def membership():
     for report in v3_reports():
         for cut in range(len(report) + 1):
             data.extend(record(False, 2, report, cut))
+    # (from one byte on: a packet without data is no matter of IGMP)
+    for msg in other_messages():
+        for cut in range(1, len(msg) + 1):
+            data.extend(record(False, 2, msg, cut))
+            data.extend(record(False, 2, msg[:cut], cut))
     return data
+
+
+def other_messages():
+    """A v3 query with sources, and messages of every type but the membership ones."""
+    yield struct.pack(">BBH4sBBH", 0x11, 5, 0, bytes([224, 1, 1, 5]), 2, 5, 2) + bytes(range(1, 9))
+    for kind in range(256):
+        # (DVMRP, PIM 1 and IGAP are protocols of their own, and their fields are not ours)
+        if kind not in (0x11, 0x12, 0x13, 0x14, 0x16, 0x17, 0x22, 0x40, 0x41, 0x42):
+            tail = bytes(range(1, 17)) if kind in (0, 5, 0x0F, 0x1E, 0x1F, 0x20) else b""
+            yield bytes([kind, 0, 0, 0, 224, 1, 1, 6]) + tail
 
 
 def v3_reports():
@@ -63,6 +78,11 @@ def check():
         "igmp && !igmp.maddr",
         "igmp.type == 0x11",
         "igmp.type == 23",
+        "igmp.type > 0x22",
+        "igmp.version == 0",
+        "igmp && !igmp.version",
+        "igmp && _ws.short",
+        "igmp && _ws.malformed",
         "igmp.version == 1",
         "igmp.version == 2",
         "igmp.maddr == 233.1.2.3",

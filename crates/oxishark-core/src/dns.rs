@@ -431,7 +431,7 @@ fn known_type(t: u16) -> bool {
 }
 
 /// tshark's DNS heuristic for datagrams on ports nobody owns.
-pub(crate) fn heuristic(d: &[u8], reported: usize) -> bool {
+pub(crate) fn heuristic(d: &[u8], reported: usize, compat: crate::Compat) -> bool {
     let (Some(flags), Some(qd), Some(an), Some(ns), Some(ar)) =
         (be16(d, 2), be16(d, 4), be16(d, 6), be16(d, 8), be16(d, 10))
     else {
@@ -447,6 +447,11 @@ pub(crate) fn heuristic(d: &[u8], reported: usize) -> bool {
         usize::from(ns),
         usize::from(ar),
     );
+    if compat == crate::Compat::V40 {
+        // 4.0.17 (observed, #1030) asks only for the counts: no room for the records and no
+        // question or answer is needed (a response with every count 0 is taken).
+        return shape && ar <= 10;
+    }
     shape && ar <= 10 && qd + an != 0 && qd * 6 + (an + ns + ar) * 11 <= reported - 12
 }
 
@@ -871,6 +876,21 @@ pub(crate) fn dissect_pdus(d: &[u8], mdns: bool, f: &mut Fields) -> usize {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn heuristic_on_4_0_ignores_the_room_for_the_records() {
+        // #1030: a response header with one question and a lone label length, observed on 4.0.17.
+        let d = [0x4b, 0xd0, 0x81, 0x80, 0, 1, 0, 0, 0, 0, 0, 0, 3, b'w'];
+        assert!(heuristic(&d, 14, crate::Compat::V40));
+        assert!(heuristic(&d, 23, crate::Compat::V40));
+        assert!(!heuristic(&d, 14, crate::Compat::V42));
+        // An empty response passes on 4.0.17 only; a 13th byte is still needed.
+        let mut empty = [0u8; 13];
+        empty[2] = 0x81;
+        assert!(heuristic(&empty, 13, crate::Compat::V40));
+        assert!(!heuristic(&empty, 13, crate::Compat::V44));
+        assert!(!heuristic(&empty[..12], 12, crate::Compat::V40));
+    }
+
     use super::*;
 
     #[test]

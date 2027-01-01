@@ -18,19 +18,19 @@ Stage 0, with reassembly and sequence analysis off. Each run uses the matching
 
 | Corpus | tshark | Files | Field coverage | Non-empty cells | Exact rows | Cell diffs | Row diffs |
 |---|---|---:|---:|---:|---:|---:|---:|
-| synthetic | 4.0.17 | 87 | 835/1300 (64.23%) | 283302/283453 (99.95%) | 6935/7004 (99.01%) | 151 | 69 |
+| synthetic | 4.0.17 | 87 | 835/1281 (65.18%) | 280450/280601 (99.95%) | 6858/6927 (99.00%) | 151 | 69 |
 | loopback | 4.0.17 | 4 | 88/175 (50.29%) | 2161/2161 (100.00%) | 51/51 (100.00%) | 0 | 0 |
-| generated | 4.0.17 | 25 | 194/604 (32.12%) | 1049173/1049734 (99.95%) | 31966/32133 (99.48%) | 561 | 167 |
-| synthetic | 4.2.2 | 87 | 859/1347 (63.77%) | 284038/284038 (100.00%) | 7004/7004 (100.00%) | 0 | 0 |
+| generated | 4.0.17 | 25 | 194/604 (32.12%) | 1049311/1049734 (99.96%) | 31986/32133 (99.54%) | 423 | 147 |
+| synthetic | 4.2.2 | 87 | 859/1328 (64.68%) | 281186/281186 (100.00%) | 6927/6927 (100.00%) | 0 | 0 |
 | loopback | 4.2.2 | 4 | 88/186 (47.31%) | 2161/2161 (100.00%) | 51/51 (100.00%) | 0 | 0 |
 | generated | 4.2.2 | 25 | 196/628 (31.21%) | 1049156/1049156 (100.00%) | 32133/32133 (100.00%) | 0 | 0 |
-| synthetic | 4.2.6 | 87 | 859/1347 (63.77%) | 284038/284038 (100.00%) | 7004/7004 (100.00%) | 0 | 0 |
+| synthetic | 4.2.6 | 87 | 859/1328 (64.68%) | 281186/281186 (100.00%) | 6927/6927 (100.00%) | 0 | 0 |
 | loopback | 4.2.6 | 4 | 88/186 (47.31%) | 2161/2161 (100.00%) | 51/51 (100.00%) | 0 | 0 |
 | generated | 4.2.6 | 25 | 196/628 (31.21%) | 1049156/1049156 (100.00%) | 32133/32133 (100.00%) | 0 | 0 |
-| synthetic | 4.4.19 | 87 | 865/1416 (61.09%) | 285589/285589 (100.00%) | 7004/7004 (100.00%) | 0 | 0 |
+| synthetic | 4.4.19 | 87 | 865/1396 (61.96%) | 282737/282737 (100.00%) | 6927/6927 (100.00%) | 0 | 0 |
 | loopback | 4.4.19 | 4 | 88/186 (47.31%) | 2169/2169 (100.00%) | 51/51 (100.00%) | 0 | 0 |
 | generated | 4.4.19 | 25 | 202/731 (27.63%) | 1051675/1051675 (100.00%) | 32133/32133 (100.00%) | 0 | 0 |
-| synthetic | 4.6.10 | 87 | 887/1444 (61.43%) | 286392/286392 (100.00%) | 7004/7004 (100.00%) | 0 | 0 |
+| synthetic | 4.6.10 | 87 | 887/1424 (62.29%) | 283463/283463 (100.00%) | 6927/6927 (100.00%) | 0 | 0 |
 | loopback | 4.6.10 | 4 | 88/187 (47.06%) | 2169/2169 (100.00%) | 51/51 (100.00%) | 0 | 0 |
 | generated | 4.6.10 | 25 | 203/778 (26.09%) | 1053052/1053052 (100.00%) | 32133/32133 (100.00%) | 0 | 0 |
 
@@ -69,7 +69,7 @@ display filters and other output modes are untested here.
 <details>
 <summary>generated · tshark 4.0.17 · 194 populated fields</summary>
 
-**Mismatched cells by field** `dns.id` (20), `dns.flags` (20), `dns.count.queries` (20), `dns.count.answers` (20), `dns.a` (3), `dns.count.auth_rr` (20), `dns.count.add_rr` (20), `dns.resp.name` (3), `dns.resp.type` (3), `dns.resp.class` (3), `dns.resp.ttl` (3), `dns.resp.len` (3), `http.request.method` (63), `http.request.uri` (58), `http.request.full_uri` (27), `http.request.version` (50), `http.response.code` (29), `http.host` (44), `http.content_length` (7), `http.user_agent` (19), `http.request` (83), `http.response` (38), `tls.segment.data` (5)
+**Mismatched cells by field** `http.request.method` (63), `http.request.uri` (58), `http.request.full_uri` (27), `http.request.version` (50), `http.response.code` (29), `http.host` (44), `http.content_length` (7), `http.user_agent` (19), `http.request` (83), `http.response` (38), `tls.segment.data` (5)
 
 **Populated by tshark** `frame.number`, `frame.len`, `frame.cap_len`, `frame.time_epoch`, `frame.section_number`, `frame.interface_id`, `eth.dst`, `eth.src`, `eth.type`, `arp.opcode`, `arp.src.hw_mac`, `arp.src.proto_ipv4`, `arp.dst.proto_ipv4`, `ip.version`, `ip.hdr_len`, `ip.len`, `ip.id`, `ip.flags`, `ip.frag_offset`, `ip.ttl`, `ip.proto`, `ip.dsfield`, `ip.dsfield.dscp`, `ip.dsfield.ecn`, `ip.checksum`, `ip.checksum.status`, `ip.src`, `ip.dst`, `ipv6.version`, `ipv6.tclass`, `ipv6.tclass.dscp`, `ipv6.tclass.ecn`, `ipv6.flow`, `ipv6.plen`, `ipv6.nxt`, `ipv6.hlim`, `ipv6.src`, `ipv6.dst`, `ipv6.hopopts.nxt`, `ipv6.hopopts.len`, `ipv6.hopopts.len_oct`, `ipv6.dstopts.nxt`, `ipv6.dstopts.len`, `ipv6.dstopts.len_oct`, `ipv6.opt.type`, `ipv6.opt.type.action`, `ipv6.opt.type.change`, `ipv6.opt.type.rest`, `ipv6.opt.length`, `ipv6.opt.router_alert`, `ipv6.opt.jumbo`, `ipv6.fraghdr.nxt`, `ipv6.fraghdr.reserved_octet`, `ipv6.fraghdr.offset`, `ipv6.fraghdr.reserved_bits`, `ipv6.fraghdr.more`, `ipv6.fraghdr.ident`, `icmp.type`, `icmp.code`, `icmp.checksum`, `icmp.checksum.status`, `icmp.checksum_bad`, `icmp.ident`, `icmp.ident_le`, `icmp.seq`, `icmp.seq_le`, `icmp.unused`, `icmp.pointer`, `icmp.redir_gw`, `icmp.originate_timestamp`, `icmp.receive_timestamp`, `icmp.transmit_timestamp`, `icmp.address_mask`, `icmp.num_addrs`, `icmp.addr_entry_size`, `icmp.lifetime`, `icmpv6.type`, `icmpv6.code`, `icmpv6.checksum`, `icmpv6.checksum.status`, `icmpv6.checksum_bad.expert`, `icmpv6.echo.identifier`, `icmpv6.echo.sequence_number`, `icmpv6.reserved`, `icmpv6.nd.ns.target_address`, `icmpv6.opt`, `icmpv6.opt.type`, `icmpv6.opt.length`, `icmpv6.opt.linkaddr`, `icmpv6.opt.src_linkaddr`, `icmpv6.mtu`, `icmpv6.pointer`, `tcp.srcport`, `tcp.dstport`, `tcp.seq_raw`, `tcp.ack_raw`, `tcp.hdr_len`, `tcp.flags`, `tcp.window_size_value`, `tcp.checksum`, `tcp.urgent_pointer`, `tcp.len`, `tcp.options.mss_val`, `tcp.options.wscale.shift`, `tcp.options.timestamp.tsval`, `tcp.stream`, `tcp.seq`, `tcp.ack`, `tcp.nxtseq`, `tcp.window_size`, `tcp.time_relative`, `tcp.time_delta`, `tcp.payload`, `udp.srcport`, `udp.dstport`, `udp.length`, `udp.checksum`, `udp.checksum.status`, `udp.stream`, `udp.time_relative`, `udp.time_delta`, `udp.payload`, `dns.id`, `dns.flags`, `dns.count.queries`, `dns.count.answers`, `dns.qry.name`, `dns.qry.type`, `dns.a`, `dns.qry.class`, `dns.qry.name.len`, `dns.count.labels`, `dns.count.auth_rr`, `dns.count.add_rr`, `dns.count.zones`, `dns.count.prerequisites`, `dns.count.updates`, `dns.resp.name`, `dns.resp.type`, `dns.resp.class`, `dns.resp.ttl`, `dns.resp.len`, `dns.resp.ext_rcode`, `dns.resp.edns0_version`, `dns.resp.z`, `dns.resp.z.reserved`, `dns.rr.udp_payload_size`, `dns.aaaa`, `dns.cname`, `dns.ns`, `dns.ptr.domain_name`, `dns.mx.preference`, `dns.mx.mail_exchange`, `dns.txt`, `dns.txt.length`, `dns.soa.mname`, `dns.soa.rname`, `dns.soa.serial_number`, `dns.soa.refresh_interval`, `dns.soa.retry_interval`, `dns.soa.expire_limit`, `dns.soa.minimum_ttl`, `dns.extraneous.data`, `dns.extraneous.length`, `dns.extraneous`, `dns.opt`, `dns.opt.code`, `dns.opt.len`, `dns.opt.data`, `dns.opt.cookie.client`, `dns.opt.cookie.server`, `dns.qry.qu`, `dns.resp.cache_flush`, `dns.length`, `dns.unsolicited`, `dns.spf`, `dns.spf.length`, `http.request.method`, `http.request.uri`, `http.request.full_uri`, `http.request.version`, `http.response.code`, `http.host`, `http.content_length`, `http.user_agent`, `http.request`, `http.response`, `ntp.flags`, `ntp.flags.li`, `ntp.flags.vn`, `ntp.flags.mode`, `ntp.stratum`, `ntp.ppoll`, `ntp.precision`
 
@@ -243,7 +243,7 @@ system tshark and downloaded binaries under `target/tshark-versions` or `TSHARK_
 Run `make oracle-versions` for the full report. CI verifies the tracked captures and
 report digest and reruns both tracked sets for the installed release when available.
 
-<!-- inputs and results: 9a9c06a4f1c2a7c0e587a27fe492723908188f9a84fb7f523bf95a459ad979f6 -->
+<!-- inputs and results: 3236a25eddc2adcc33d06e85a39f9f74196664b435358acb0d09aa5badeeb14e -->
 <!-- end compatibility counts -->
 
 ## Versions
