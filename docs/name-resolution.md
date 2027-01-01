@@ -70,12 +70,11 @@ many labels are equal, because tshark's vendor data changes between releases.
 ## Port names
 
 `-N t` names a port with the first service name the IANA registry lists for that single port
-and transport; ranges are skipped except that the two end ports of x11 (6000-6063, TCP and UDP) and ircu (6665-6669, TCP) are named, as tshark does. Across all 65 535 TCP and UDP
-ports, 65 493 TCP and 65 502 UDP labels match tshark 4.2.2. The rest are registry changes
-and tshark's own data: tshark knows x11 on 6000 and 6063, ircu on 6665 and 6669, netconf on
-831-833 and compressnet on 2 and 3, prints `nfs` for 2049 where the table has `shilp`, and
-lacks about 20 newer registrations such as 11434 (ollama). Text summaries keep numeric
-ports in Info, as tshark does.
+and transport. Ranges are skipped except x11 (6000-6063, TCP and UDP) and ircu (6665-6669, TCP), of which tshark
+4.2.2 names the two end ports, and 4.4.19, 4.6.4 and 4.6.10 all. The registry changes: 4.2.2 has another name, or none, for 42 ports, such
+as `compressnet` for 2 and no name for 11434 (`ollama`), 4.6.4 for 14 and 4.4.19 for 4. The names follow the release of `OXISHARK_COMPAT`, and those of
+all 65 535 TCP, UDP and SCTP ports are equal on 4.2.2, 4.4.19, 4.6.4 and 4.6.10 (`tools/oracle/name_resolution.py`). One thing is different: 4.4 has one
+entry for a port, so a port that came with UDP first has no name in TCP. Text summaries keep numeric ports in Info, as tshark does.
 
 ## Sources and terms
 

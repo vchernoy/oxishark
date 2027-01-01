@@ -1283,6 +1283,30 @@ its payload appears as `data`. Frame 399 is unfragmented and gives
 `ipv6.hopopts:_ws.malformed` both ways. These observations cover a
 single extension and do not imply IPv4 fragment reassembly.
 
+## IP packets that end in or before the next header (#1467)
+
+Observed on 4.0.17, 4.2.2, 4.4.19, 4.6.4 and 4.6.10 for all protocol numbers, IPv4 and IPv6, with the packet or the
+capture ending after each byte (`tools/oracle/ip_payloads.py`):
+
+- **IPv4 without data** goes to no dissector: no protocol above `ip` and no mark, whatever the number is. This holds for the
+  packet, not for what an authentication header leaves. **IPv6 without data** does go to the dissector: `_ws.malformed`
+  for a number that has one, nothing for the others (59, 253 and so on).
+- **Numbers without a dissector** never get a mark. Their payload is `data` if the capture has a byte of it, and nothing if not.
+- **The others read in steps**, and the first step that does not fit decides: `_ws.malformed` when the packet ends in it,
+  `_ws.short` when the capture does. So a GRE header (steps of 2 bytes) with 1 byte captured of 3 is short, and with 2 of 3
+  malformed. The steps are in `IP_PROTOS`, `plain_header` and the functions of the protocols in `dissect.rs`.
+- **The protocol is there from some byte on**: at once for `esp`, `dsr`, `vines_frp`, `ax25`, `lwl4`, `ax4000` and `ncs`, after the whole
+  header for `nhrp` (18), `eth` (14) and `sctp` (12), after 4 bytes for `gre`, `dccp`, `ospf`, `l2tp`, `udplite` and `mpls`. `pim` is there
+  after one byte up to 4.2 and after two from 4.4 on; `pgm` after 20 on 4.0 and at once later.
+- **Too short for the protocol, so `data`**: fewer than 32 bytes for `xtp`, 4 for `dsr`, 38 for `lwl4` and 18 for `pgm`.
+- **NSH (145) and PLE (147)** have a dissector from 4.6 on.
+- **The mobility header (135) and Shim6 (140)** are extension headers to IPv6: they can be malformed or short, but `io,phs` has no
+  `mipv6` or `shim6` below `ipv6`. Below `ip` it has.
+- **An IPv6 fragment without data** goes to the protocol that it names, whatever its offset is.
+
+Not done: what the headers announce (options, lengths, the packet inside) is not read for most of these protocols, so a packet
+that ends there has no mark, and COTP (29), which tshark recognizes by its content, is `data`.
+
 ## Host lists (`-z hosts`, #57)
 
 On the A and AAAA responses in `tools/oracle/captured_dns.py` with
@@ -3059,7 +3083,7 @@ some releases do.
   an empty body and the answer to `HEAD` add nothing. Two messages that end in one frame stand one after the other. A body that cannot be uncompressed shows no type.
   The bytes count more than the type: a body that starts with `<?xml` is `HTTP/XML` under `text/html` too, one with the signature of JPEG is shown as a picture whatever its type, and an MP4 file changes the protocol to `MP4`.
 - **What else the run does can change a line.** A chunked body without data adds ` [Last Chunk]`, but only when something besides the list reads the packets: a display filter,
-  `-z io,phs`, `-z io,stat`, `-z hosts`, or a statistic with a filter. With `-z conv,tcp`, `-x` or `-T psml` it is not there.
+  `-z io,phs`, `-z io,stat`, `-z hosts`, `-T fields` and the other outputs of selected fields, or a statistic with a filter. With `-z conv,tcp`, `-x` or `-T psml` it is not there.
 - **TLS version in the Protocol column.** For a ClientHello **[4.4, 4.6]** take the last version in `supported_versions` unless the server has already
   chosen one; **[4.2]** takes the version of the record. Early data makes the stream `TLSv1.3` from the next frame on.
 - **TLS messages in parts.** A handshake record that holds only the start of a message shows `[Certificate Fragment]`, with the name of the message. An encrypted record whose first bytes happen
@@ -3086,7 +3110,31 @@ some releases do.
 - **Data on unknown ports is looked at.** Many protocols take a stream because its first data looks like theirs, and keep it. Seen with ping: 16 bytes of
   data, or a plausible time in microseconds at bytes 8 to 15, are taken by a protocol for round-trip measurements. UDP port 60001 belongs to a protocol that takes only 38 bytes or more
   and leaves the rest as UDP data. The ports that a protocol owns were read from `tshark -G decodes`.
+  **[4.6]** takes a TCP stream for SSH on any port when its data begins with `SSH-`.
   Some conversations are announced by another one: RTP by SDP or RTSP, the data of FTP by `PORT` or the answer to `PASV`.
+
+### The columns as fields (`_ws.col.*`, #1241)
+
+Observed on 4.0.17, 4.2.2, 4.4.19 and 4.6.10 with `-r web/examples/small.pcap -T fields` (and `json`, `ek`, `pdml`) and `-e` with the names of columns;
+`tools/oracle/packet_list.py` compares all seven for its captures.
+
+- **Names. [4.0]** has only names made from the titles: `_ws.col.No.`, `_ws.col.Time`, `_ws.col.Source`, `_ws.col.Destination`, `_ws.col.Protocol`,
+  `_ws.col.Length` and `_ws.col.Info`. Any other name that starts with `_ws.col.` is accepted and gives an empty value (oxishark refuses it).
+  **[4.2 and later]** the columns are `_ws.col.number`, `cls_time`, `def_src`, `def_dst`, `protocol`, `packet_length` and `info`. The names by title still
+  work and stand for these: `-E header=y`, the keys of JSON and of EK (`_ws_col_info`) and `name=` in PDML have the new name for both. Another name,
+  another case (`_ws.col.INFO`) and a number (`_ws.col.Info#1`) are refused with `Some fields aren't valid` and exit code 1.
+- **Spaces and numbers. [4.4 and later]** `-e '_ws.col.info '` and `-e '_ws.col.info#1'` give the value, `#0` and `#2` an empty one. A name by title takes
+  neither: `-e '_ws.col.Info '` is refused. With a space in front (`-e ' _ws.col.info'`) the value is empty, unless another `-e` of the command begins with the
+  name of a column: then both have their values. 4.2 refuses all of these.
+- **Values** are those of the list without padding. `-t` and `-u` change the time. The same column twice fills only the last place, also when it is given once by
+  each name.
+- **Addresses of cut packets.** Each column has the innermost address that the packet still has: an Ethernet frame that ends behind the source address of its IPv4
+  header (30 bytes) has that one as source and the Ethernet address as destination; one of 7 bytes has only a destination. Linux cooked frames without IP have the Ethernet
+  address of the sender and no destination. On links without addresses (null, loop, PPP) both are `N/A` when there is no IP header; raw IP (types 12, 14 and 101) does
+  the same up to 4.4, and has empty columns on 4.6.10. An IPv4 packet with a source route has the last four bytes of that option as destination.
+- **Reports.** `-G fields` lists the protocol `Wireshark Columns` (`_ws.col`) and the seven fields, all `FT_STRING`, from 4.2 on. With `-z io,phs` and a column, 4.2.2 and 4.4.19
+  have rows of `_ws.col` in the hierarchy.
+- `-Y '_ws.col.protocol == "TCP"'` selects packets from 4.2 on. oxishark does not have this filter.
 
 ### PSML
 
@@ -3416,7 +3464,8 @@ See `ports()` and `who()` in `tools/oracle/hierarchy.py`.
 **IP protocols** with their own name: igmp 2, igrp 9, dccp 33, xtp 36, rsvp 46/134, dsr 48, esp 50,
 swipe 53, nhrp 54, mipv6 62/135, clnp 80, vines_frp 83, eigrp 88, ospf 89, ax25 93, etherip 97,
 pim 103, lwl4 106, ipcomp 108, vrrp 112, pgm 113, l2tp 115, sctp 132, udplite 136, mpls 137, hip
-139, shim6 140, eth 143, ax4000 173, ncs 224 (4.6 also nsh 145, ple 147). Others are `data`.
+139, shim6 140, eth 143, ax4000 173, ncs 224 (4.6 also nsh 145, ple 147). Others are `data`. Behind IPv6 there
+is no mipv6 for 135 and no shim6; for short packets see "IP packets that end in or before the next header".
 
 **TCP analysis and reassembly.** A retransmission or out-of-order frame has no application layer, nor has a
 spurious retransmission. Up to 4.4 the latter is dissected with `-o tcp.desegment_tcp_streams:FALSE` (4.2.2 and 4.4.7: a `GET` sent
@@ -5376,7 +5425,7 @@ Observed on tshark 4.2.2 and 4.6.10 with `tools/oracle/icmp.py`: every message o
   router flags and narrows `.rsv` to one bit, and adds `icmpv6.opt.prefix.flag.p` (0x10) with a four-bit `.reserved`. Booleans print
   1 and 0 on 4.0. 4.6.0 to 4.6.9 are assumed to behave like 4.6.10 (not verified).
 - Options (after the fixed part, from byte 8, 16, 24 or 40): every option shows `icmpv6.opt` (one per option, value 1), `icmpv6.opt.type`
-  and `icmpv6.opt.length`; an option of length zero stops the list and is shown as soon as its two bytes are captured (also with fewer than eight bytes left in the message; #834), except right behind a DNS server list option (25) with an even number of units, where a zero-length option that ends the message is not shown. The options of a neighbor discovery message quoted inside an ICMPv6 error are listed like those of a top-level message (`tools/oracle/icmp.py`, 4.0.17 to 4.6.10 alike). Prefix information (3) and PREF64 (38) read their fixed layout (32 bytes; 4 plus the prefix bytes of the length code) whatever length the option announces: when that runs past the end of the message the message is malformed there and no further option is listed (#1008; `tools/oracle/icmp.py` with the frames of `edge_options()`, 4.0.17 to 4.6.10 alike). DNS search list options (31, RFC 8106) show `icmpv6.opt.reserved` and `icmpv6.opt.dnssl.lifetime` (read whole: an option cut inside its first eight bytes is malformed there), then `icmpv6.opt.dnssl` once per name, in the text form of a DNS name (controls escaped, labels joined by dots). The names start at byte 8 and are read until the announced end of the option; a name is not cut at that end and may run on into the bytes after the option, and the next option still starts at the announced end. A zero byte where a name should start ends the list (the padding is not shown), a name that leaves the message makes it malformed, and an option that runs past the end of the message is not malformed by itself. Observed on tshark 4.2.2 over 3,000 random frames (`tools/oracle/icmp.py`, frames of `dnssl_options()`). A label byte of 0x80 to 0xbf is malformed as soon as it is captured, also when the snapshot length cuts the message (short would be wrong there; #1103; `tools/corpus/gen_icmp.py` `dnssl_options()`, 4.0.17 to 4.6.10 alike). Compression pointers (0xc0 and up) inside a search list are followed here relative to the start of the ICMPv6 message, like a DNS name, but tshark 4.2.2 resolves them relative to some point inside the option and prints other text (`<Name contains a pointer that loops>`, `<Unknown extended label>`, partial names), so that stays a known difference (#1104). In frames cut by the snapshot length, a label byte of 0x40 to 0x7f (an extended label other than 0x41) or a pointer is malformed in tshark where oxishark shows short; the rows of fields are equal (not compared by the oracle; #1463). The neighbor discovery options 4, 6 and 9 to 18 show `icmpv6.opt.reserved` once the bytes before the reserved part are captured: from the second byte for 4, 9, 10, 12 and 13, from the third for 11 and 16, from the fourth for 17 and 18, and two items from the third byte for 6 (shortcut limit, then two reserved items and one unknown byte); 14 and 15 show none (#1105). Type 13 reads 16 bytes and shows "Unknown Data" (`icmpv6.unknown_data.expert`) for the rest, type 6 shows it for the last byte of its first unit. Observed on tshark 4.0.17, 4.2.2, 4.4.19, 4.6.4 (CI package) and 4.6.10 with `edge_options()` cut at every byte.
+  and `icmpv6.opt.length`; an option of length zero stops the list and is shown as soon as its two bytes are captured (also with fewer than eight bytes left in the message; #834), except right behind a DNS server list option (25) with an even number of units, where a zero-length option that ends the message is not shown. The options of a neighbor discovery message quoted inside an ICMPv6 error are listed like those of a top-level message (`tools/oracle/icmp.py`, 4.0.17 to 4.6.10 alike). Prefix information (3) and PREF64 (38) read their fixed layout (32 bytes; 4 plus the prefix bytes of the length code) whatever length the option announces: when that runs past the end of the message the message is malformed there and no further option is listed (#1008; `tools/oracle/icmp.py` with the frames of `edge_options()`, 4.0.17 to 4.6.10 alike). DNS search list options (31, RFC 8106) show `icmpv6.opt.reserved` and `icmpv6.opt.dnssl.lifetime` (read whole: an option cut inside its first eight bytes is malformed there), then `icmpv6.opt.dnssl` once per name, in the text form of a DNS name (controls escaped, labels joined by dots). The names start at byte 8 and are read until the announced end of the option; a name is not cut at that end and may run on into the bytes after the option, and the next option still starts at the announced end. A zero byte where a name should start ends the list (the padding is not shown), a name that leaves the message makes it malformed, and an option that runs past the end of the message is not malformed by itself. Observed on tshark 4.2.2 over 3,000 random frames (`tools/oracle/icmp.py`, frames of `dnssl_options()`). A label byte of 0x80 to 0xbf is malformed as soon as it is captured, also when the snapshot length cuts the message (short would be wrong there; #1103; `tools/corpus/gen_icmp.py` `dnssl_options()`, 4.0.17 to 4.6.10 alike). A PREF64 option (38) reads 16 bytes; what a longer option has behind them is `icmpv6.unknown_data.expert` (#1008; frames of `edge_options()`, 4.0.17 to 4.6.10 alike). Compression pointers (0xc0 and up) inside a search list are followed here relative to the start of the ICMPv6 message, like a DNS name, but tshark 4.2.2 resolves them relative to some point inside the option and prints other text (`<Name contains a pointer that loops>`, `<Unknown extended label>`, partial names), so that stays a known difference (#1104). In frames cut by the snapshot length, a label byte of 0x40 to 0x7f (an extended label other than 0x41) or a pointer is malformed in tshark where oxishark shows short; the rows of fields are equal (not compared by the oracle; #1463). `tools/oracle/icmp.py` compares `_ws.malformed`, `_ws.short` and the hierarchy of `dnssl_options()` cut at every byte (#1490). The neighbor discovery options 4, 6 and 9 to 18 show `icmpv6.opt.reserved` once the bytes before the reserved part are captured: from the second byte for 4, 9, 10, 12 and 13, from the third for 11 and 16, from the fourth for 17 and 18, and two items from the third byte for 6 (byte 2 is the shortcut limit, then two reserved items, and the last byte of the first unit is shown as unknown data); 14 and 15 show none (#1105). Type 13 reads 16 bytes and shows "Unknown Data" (`icmpv6.unknown_data.expert`) for the rest, type 6 shows it for the last byte of its first unit. Observed on tshark 4.0.17, 4.2.2, 4.4.19, 4.6.4 (CI package) and 4.6.10 with `edge_options()` cut at every byte.
   Fields sit at fixed offsets from the start of the option and are shown when their bytes are captured, even past the length the option
   announces; `icmpv6.unknown_data.expert` appears when the option is longer than what the dissector reads and all of it is captured.
   Types 1 and 2: `icmpv6.opt.linkaddr` and `.src_linkaddr`/`.target_linkaddr` (colon-separated for one unit, plain hex of `8 * length - 2`
@@ -5942,6 +5991,17 @@ ircu on 6665-6669. tshark names only the two end ports of such a range: `Dst Por
 `x11 (6063)` for UDP and TCP, `ircu (6665)` and `ircu (6669)` for TCP only. Ports inside the range
 (6001, 6062, 6666-6668), the end ports on SCTP and UDP for ircu, and 6062 stay numeric (6064 is a separate registration, ndl-ahp-svc).
 
+**4.4.19, 4.6.4 and 4.6.10** (`-N t -T fields -e _ws.col.Info`, the same capture) also name the ports inside: `x11(6001)`, and `ircu(6667)` for TCP. All releases
+from 4.2.2 on print `urd` for TCP 465, `ipp` for TCP 631 and `nfs` for 2049, and no name for TCP 7151.
+
+Whether the Info text has a name can depend on the packets before:
+
+- **4.0.17** never names a port there.
+- **4.2.2** names a TCP port only after a packet whose tree showed it: in the plain list never, with `-T fields` or `-Y` from the second packet with this port on.
+- **4.4.19** keeps one entry for a port: one that came with UDP first stays a number in later TCP segments, and the other way round. In `corpus/detect/detect_seed2.pcap`
+  port 8080 first comes with UDP (`52006 → http-alt(8080)`), and frame 47 is `51547 → 8080` of TCP.
+- **4.6.4 and 4.6.10** name it always.
+
 ## Live capture (#51)
 
 Observed with tshark and dumpcap 4.2.2 on Linux, as root, on `lo` and `eth0`, with UDP datagrams sent to one port and
@@ -6081,6 +6141,10 @@ Observation (`tools/oracle/presence.py`: every protocol that `frame.protocols` l
 ### The time in `geninfo` of `-T pdml` (#1428)
 
 The `value` of the `timestamp` in `geninfo` is a signed 32-bit number of seconds with tshark 4.0.17, 4.2.2, 4.4.19 and 4.6.10: from 2038-01-19 03:14:08 UTC on it is negative (`-2147483648.000005000`, at 2^32 - 1 s `-1.000005000`), and the fraction stays positive. `oxishark` writes the same; `show` is the true date in both.
+
+## TLCP records (#1317)
+
+Observed on tshark 4.2.2, 4.2.6, 4.4.19 and 4.6.10 with `corpus/synthetic/tls_tlcp.pcap` (port 443) and `tls_tlcp_port.pcap` (port 5001, after a three-way handshake), made by `tools/corpus/gen_tls_ext.py`: a record with version `0x0101` (TLCP, GB/T 38636: the record format of TLS, cipher suites such as `0xe013`) is dissected as `tls` on a TLS port and, once the conversation has started with a handshake or application data record of that version, on any other port too (as for the versions SSL 3.0 to TLS 1.2). `tls.record.version` and `tls.handshake.version` are `0x0101`; the protocol column says `TLCP`, and the hello, `Certificate`, `ServerKeyExchange`, `ServerHelloDone`, `ClientKeyExchange`, `ChangeCipherSpec`, alert and application data records show the same fields as for TLS 1.2. JA3 has the version 257 and JA4 the version `00`. A later record of another version (`0x0303`) in the same conversation is still a record. tshark 4.0.17 names the protocol `GMTLSv1` instead of `TLCP`.
 
 ## Ports of 4.0 and of early 4.6 (#1475)
 

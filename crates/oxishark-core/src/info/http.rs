@@ -26,7 +26,7 @@ fn lines(out: &mut Out<'_>) -> bool {
             }
             "(http.media)" => out.exact = false,
             "(http.type)" => body(value, out),
-            "(http.last)" if out.tree => out.info.push_str(" [Last Chunk]"),
+            "(http.last)" if out.context.tree => out.info.push_str(" [Last Chunk]"),
             _ => {}
         }
     }

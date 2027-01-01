@@ -109,8 +109,7 @@ fn arp_rest(
 
 /// An IP packet whose payload nothing dissected.
 pub(super) fn network(top: &str, out: &mut Out<'_>) {
-    out.protocol = Cow::Borrowed(if top == "ip" { "IPv4" } else { "IPv6" });
-    out.exact = false;
+    out.guess(if top == "ip" { "IPv4" } else { "IPv6" }.to_owned());
     let next = if top == "ip" { "ip.proto" } else { "ipv6.nxt" };
     if let Some(n) = out.fields.get(next) {
         let _ = write!(out.info, "IP protocol {n}");
@@ -150,6 +149,7 @@ pub(super) fn dhcp(out: &mut Out<'_>) {
         Some(8) => "Inform",
         _ => {
             out.exact = false;
+            out.guessed = true; // BOOTP
             "message"
         }
     };
@@ -168,8 +168,7 @@ pub(super) fn dhcp(out: &mut Out<'_>) {
 
 /// Any other protocol: only its name.
 pub(super) fn other(top: &str, out: &mut Out<'_>) {
-    out.exact = false;
-    out.protocol = Cow::Owned(match top {
+    out.guess(match top {
         "" | "eth" => "Ethernet".to_owned(),
         name => name.to_uppercase(),
     });
