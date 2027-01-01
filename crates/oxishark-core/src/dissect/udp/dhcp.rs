@@ -10,6 +10,9 @@ pub(super) fn dhcpv6_header(data: &[u8], f: &mut Fields) {
     let Some(kind) = byte(data, 0) else {
         return;
     };
+    if f.reads_layers() {
+        f.note_dhcpv6(data, f.12);
+    }
     f.set("dhcpv6.msgtype", kind);
     if !matches!(kind, 12 | 13) {
         if let Some([a, b, c]) = data.get(1..4) {
@@ -95,6 +98,7 @@ pub(super) fn dhcp_header(data: &[u8], reported: usize, f: &mut Fields) {
         return;
     }
     f.proto("dhcp");
+    f.note_layer("dhcp.@", data.len(), data);
     if dhcp_options_cut(data, reported) {
         f.9.mark(HeaderPresence::DHCP);
         f.exception(true);

@@ -28,6 +28,37 @@ fn udp_decode_as_data_keeps_transport_fields() {
     assert_eq!(run(&args, cap).1, "53124\t0x1234\n53\t0x1234\n");
 }
 
+/// The bytes of DNS and DHCP, over UDP and over TCP. The frames are those of tshark 4.2.2; 4.6 puts
+/// more retransmitted messages together, and 4.0 does not take `02:` for a byte.
+#[test]
+fn filters_read_the_bytes_of_dns_and_dhcp() {
+    let udp = &include_bytes!("../../../corpus/synthetic/dns_basic.pcap")[..];
+    let tcp = &include_bytes!("../../../corpus/synthetic/dns_tcp_retrans.pcap")[..];
+    let dhcp = &include_bytes!("../../../corpus/synthetic/dhcp_lease.pcap")[..];
+    for (cap, filter, frames) in [
+        (udp, "dns contains \"example\"", "1 2"),
+        (udp, "dns[2:2] == 01:00", "1"),
+        (udp, "len(dns) > 40 and dns matches \"EXAMPLE\"", "2"),
+        (
+            tcp,
+            "dns contains \"example\"",
+            "34 36 38 39 41 43 45 47 49",
+        ),
+        (dhcp, "dhcp contains 35:01:01", "1 9"),
+        (dhcp, "dhcp contains 35:01:05 and dhcp[0] == 02:", "4 6"),
+        (dhcp, "dns contains \"example\" or count(ntp) > 0", ""),
+    ] {
+        let args = ["-r-", "-Tfields", "-eframe.number", "-Y", filter];
+        let (code, out, err) = run(&args, cap);
+        assert_eq!(code, Some(0), "{filter}: {err}");
+        assert_eq!(
+            out.lines().collect::<Vec<_>>().join(" "),
+            frames,
+            "{filter}"
+        );
+    }
+}
+
 #[test]
 fn udp_decode_as_priority() {
     let mut capture = include_bytes!("../../../corpus/loopback/dns_loopback.pcap").to_vec();

@@ -842,6 +842,9 @@ fn framed(d: &[u8], len: usize, mdns: bool, f: &mut Fields) {
     on_its_own(f, |f| {
         // As over UDP, the identifier and the flags are read before the protocol is there.
         if f.check((d.len(), len), 2) && f.check((d.len(), len), 4) {
+            if f.reads_layers() || f.reads_later() {
+                f.note_dns_over_tcp(d, len);
+            }
             dissect_in(d, mdns, true, f);
         }
     });

@@ -665,8 +665,14 @@ impl<'o, 's> Tree<'o, 's> {
     }
 
     fn boolean(&mut self, name: &'static str, on: bool) {
-        self.out
-            .put(name, || if on { "True" } else { "False" }.to_string());
+        // 4.0 prints a flag as a number.
+        let text = match (self.compat == Compat::V40, on) {
+            (true, true) => "1",
+            (true, false) => "0",
+            (false, true) => "True",
+            (false, false) => "False",
+        };
+        self.out.put(name, || text.to_owned());
     }
 
     /// An integer field of 32 bits, which a longer value wraps around.
@@ -1615,6 +1621,22 @@ mod tests {
         let usage = seq(&[KEY_USAGE_ID, b"\x04\x04\x03\x02\x05\xa0"]);
         let subject = seq(&[&der(SET, &[&seq(&[CN, b"\x13\x04host"])])]);
         certificate(&subject, &[san, usage].concat())
+    }
+
+    /// 4.0 prints a flag as a number, the other releases as a word.
+    #[test]
+    fn flags_by_release() {
+        for (compat, on, off) in [
+            (Compat::V40, "1", "0"),
+            (Compat::V42, "True", "False"),
+            (Compat::V44, "True", "False"),
+            (Compat::V46, "True", "False"),
+        ] {
+            let (_, v) = read(&sample(), &FieldPlan::default(), compat);
+            assert_eq!(get(&v, "x509af.critical"), [on]);
+            assert_eq!(get(&v, "x509ce.KeyUsage.keyEncipherment"), [on]);
+            assert_eq!(get(&v, "x509ce.KeyUsage.decipherOnly"), [off]);
+        }
     }
 
     #[test]

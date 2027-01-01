@@ -2316,18 +2316,22 @@ dissected frame; `-Y` runs an optimized evaluator that must give the same answer
     On 4.0 an IPv6 address next to bytes gives no stable answer (`ipv6.src == frame[22:16]`), so the oracle does not ask.
   - `&`, `upper()` and `lower()` do not take the whole frame; `frame[0] & 1` works.
 - **The bytes of a protocol:** `tcp contains "GET"`, `udp[0:2] == 13:88`, `len(ip) > 20`, `count(ip) == 2`. They work for `eth`, `vlan`, `arp`,
-  `ip`, `ipv6`, `icmp`, `icmpv6`, `tcp` and `udp`; the operators and types are those of the whole frame (above). Measured on the same five releases:
+  `ip`, `ipv6`, `icmp`, `icmpv6`, `tcp`, `udp`, `dns`, `mdns`, `llmnr`, `dhcp`, `dhcpv6` and `ntp`; the operators and types are those of the whole frame (above). Measured on the same five releases:
   - **Two lengths.** `contains` and `matches` search everything that the dissector of the protocol was given: its header and what comes behind it,
     up to the end that the protocol below says (`udp contains "x"` finds a text in the payload, `ip contains` nothing in the Ethernet trailer). All
     other operators have the header alone: `udp[8]` does not exist, `len(tcp)` is the length of the header with its options. ICMP and ICMPv6 are
     a header to their end; on 4.4 `tcp` and `arp` are too.
+  - The protocols above UDP are the whole payload, with anything behind their message: `len(dns)` is `len(udp.payload)`. Over TCP each DNS message
+    counts with the two bytes in front of it that say its length, and one in several segments is whole in the frame that completes it. A message
+    in a DHCPv6 relay option is a `dhcpv6` of its own, so `count(dhcpv6) == 2` finds what one relay passed on. `oxishark` goes 32 relays deep, and
+    does not look for relay options inside other options.
   - An IPv6 header counts its extension headers (48 with one of 8 bytes), on 4.4 never. A fragment header counts if the datagram is put together;
     from 4.6 on in any case.
   - On the right side of `contains` a protocol is everything it was given too (`arp contains vlan`). On 4.0 a slice there is searched in the header
     alone.
   - **Cut by the capture:** `len()` is what the header says, also if the capture has less of it (`tcp`, `arp` and from 4.6 on `ipv6` count what is
-    there). Two values of the same length are then equal whatever their bytes are, so `udp == 13:88:00:35:00:20:00:00` is true for every cut UDP
-    header; a slice gives the ranges that are there completely.
+    there). `dns`, `dhcp` and `ntp` are as long as what is there, `dhcpv6` as the datagram says. Two values of the same length are then equal
+    whatever their bytes are, so `udp == 13:88:00:35:00:20:00:00` is true for every cut UDP header; a slice gives the ranges that are there completely.
     Only 4.0 takes a slice on the right of a comparison (`udp == udp[0:]`), and compares the bytes of the header with it: none if it is cut.
   - An ICMPv6 message of which not even the type is there counts, with a length of 0. Behind IPv4 it does so only if the frame has room for it.
   - **Broken headers:** `ip` is as long as its second digit says, even 0. Behind anything but an Ethernet type, a version other than 4 makes it one
@@ -2386,7 +2390,7 @@ dissected frame; `-Y` runs an optimized evaluator that must give the same answer
 - **tshark 4.2.2 crashes:** nested `xor` sometimes kills tshark (SIGSEGV/SIGABRT), so the oracle does not generate it.
   `frame.time_epoch < 4000000000` gives an empty result on 4.2.2 (not checked on other versions) and is not in the oracle.
 - **tshark 4.4 and later:** `http.request.uri` is also set on the response frame, the URI of the request it answers, so `-Y http.request.uri` matches responses too ("The URI on a response", #64).
-- **Not supported (exit code 2, "not supported yet"):** the bytes of protocols above UDP and TCP (`http contains "x"`, `dns[0:2]`,
+- **Not supported (exit code 2, "not supported yet"):** the bytes of protocols above UDP and TCP other than DNS, DHCP and NTP (`http contains "x"`, `http[0:4]`,
   `count(tls)`) and of other ones, `max()` and `min()` of protocols, one occurrence of a layer (`ip.src#1`), raw bytes of a field (`@ip.src`), the functions `float()`,
   `double()`, `ip_rfc1918()` and the others that start with `ip_`, `*` and `/` on times (4.4 and later), and date strings (#1397). `matches` uses
   our own matcher (a PCRE subset: classes, groups, `|`, `* + ? {n,m}`, lazy quantifiers, `\d \w \s \b`, `(?i)`; no back-references or
@@ -5554,7 +5558,7 @@ scapy (`tools/corpus/gen_tls_dissect.py`); command `-r f -o tcp.desegment_tcp_st
   starts with a record of the port rule above (an alert, say) is `tls` too. Source port 40000 hits another
   heuristic (SAP) in the test setup, so the captures avoid it.
 - Records follow each other in a segment until one is not valid or does not end inside the segment (the rest
-  is `tls.segment.data` only).
+  is `tls.segment.data` only; 4.0.17 does not show that field at all).
 - `tls.record.opaque_type` replaces `tls.record.content_type` for type 23 records once a ServerHello with the
   supported_versions extension 0x0304 was seen in the conversation, in the same segment too. Types 20, 21, 22 keep
   `content_type`. Type 24 in a TLS 1.3 conversation adds an expert info (not modelled).
@@ -5674,6 +5678,8 @@ ServerHellos of seven cipher suites and of TLS 1.3, with nothing or another reco
 - **An expert item of the group "malformed"** makes `-Y _ws.malformed` match too, but it is not in `-z io,phs` and what follows is shown. In TLS these
   are `tls.malformed.buffer_too_small` and `tls.heartbeat_message.payload_length.invalid`. The other two items,
   `tls.malformed.vector_length` and `tls.malformed.trailing_data`, are not of that group.
+- **Extensions that 4.0 does not know.** 24 (token binding), 35 (session ticket) and 65037 (encrypted ClientHello) show only their bytes as
+  `tls.handshake.extension.data` in 4.0.17, `<MISSING>` without any, as an unknown extension does in every release.
 - *Heartbeat.* The type and the length are read together before the type is shown, for unknown types too. In TLS 1.3 a heartbeat record is
   never read.
 - *ServerKeyExchange with a curve.* When the message ends in front of the length of the point, nothing more is read. Otherwise the point and the
@@ -5853,6 +5859,9 @@ records.
 Input: `corpus/synthetic/tls_x509.pcap` (95 certificates: key algorithms, name attributes and string types, dates, every extension with
 fields), `tls_x509_bad.pcap` and `tls_ocsp.pcap` (`tools/corpus/gen_tls_x509.py`), and once the 115 certificates of a system's store. Command:
 `tshark -r tls_x509.pcap -T pdml` and `-T fields` with every field below. Same on 4.2.2, 4.4.7 and 4.6.4 unless it says otherwise.
+4.0.17 has the same fields with the same values, except that every flag (`x509af.critical`, `x509ce.cA`, `x509ce.KeyUsage.*`,
+`x509ce.ReasonFlags.*`) is `1` or `0` and not `True` or `False` (328 fields of TLS and certificates on 31 captures). It keeps a character that
+UTF-8 cannot hold (half of a surrogate pair, a value above 0x10FFFF) as bytes; oxishark writes U+FFFD for it as the other releases do.
 
 - `tls.handshake.certificate` is the DER element at the start of the certificate, header included, whatever the length before it says; if
   the segment ends inside that element nothing more of the segment is shown.
