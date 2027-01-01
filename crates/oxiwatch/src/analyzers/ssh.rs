@@ -14,7 +14,7 @@
 use super::http::stream::Stream;
 use super::text::{flag, opt_string};
 use crate::analyzer::{Analyzer, ByConn, Clock, Ctx};
-use crate::conn::{Proto, Uid};
+use crate::conn::{Opening, Proto, Uid};
 use crate::log::{is_local, seconds};
 use crate::packet::{TCP_ACK, TCP_SYN, Transport};
 use crate::writer::{LogSpec, Row, UNSET};
@@ -244,16 +244,27 @@ impl Analyzer for Ssh {
         if seen.proto != Proto::Tcp {
             return;
         }
+        if seen.opening == Opening::Syn {
+            return;
+        }
         let is_orig = ctx.addrs().0 == seen.orig.0 && sport == seen.orig.1;
         // Zeek's analyzer ignores a connection whose first packet is not the originator's SYN.
         // One that begins with the responder's SYN-ACK counts too.
-        if seen.new && flags & TCP_SYN != 0 && is_orig == (flags & TCP_ACK == 0) {
-            let conn = Conn {
+        let syn = match seen.opening {
+            Opening::Now(syn) => syn,
+            _ => None,
+        };
+        let begins = seen.new && flags & TCP_SYN != 0 && is_orig == (flags & TCP_ACK == 0);
+        if syn.is_some() || begins {
+            let mut conn = Conn {
                 streams: [Stream::holding(MAX_HELD), Stream::holding(MAX_HELD)],
                 analyzer: (seen.resp.1 == PORT).then(|| Box::new(Parser::new(self.fingerprints))),
                 fingerprints: self.fingerprints,
                 ..Conn::default()
             };
+            if let Some(seq) = syn {
+                conn.streams[0].segment(TCP_SYN, seq, &[]);
+            }
             self.conns.insert(seen.index, Box::new(conn));
         }
         let Some(conn) = self.conns.get_mut(&seen.index) else {

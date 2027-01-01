@@ -13,7 +13,7 @@ pub(super) mod stream;
 
 use super::files::{Over, Transfer};
 use crate::analyzer::{Analyzer, ByConn, Clock, Ctx};
-use crate::conn::{Seen, Uid};
+use crate::conn::{Opening, Seen, Uid};
 use crate::log::seconds;
 use crate::writer::{Builder, EMPTY, LogSpec, Row, UNSET};
 use body::{Body, length, trim};
@@ -336,9 +336,18 @@ impl Analyzer for Http {
             return;
         };
         let index = ctx.conn.index;
-        if ctx.conn.new {
-            let known_port = PORTS.contains(&ctx.conn.resp.1);
-            self.conns.insert(index, Slot::Waiting(known_port, None));
+        let known_port = PORTS.contains(&ctx.conn.resp.1);
+        match ctx.conn.opening {
+            Opening::Syn => return,
+            Opening::Now(Some(syn)) => {
+                let mut conn = Conn::new(ctx.conn, known_port, None);
+                conn.streams[0].segment(TCP_SYN, syn, &[]);
+                self.conns.insert(index, Slot::Open(Box::new(conn)));
+            }
+            Opening::Now(None) => {
+                self.conns.insert(index, Slot::Waiting(known_port, None));
+            }
+            Opening::Over => {}
         }
         let Some(slot) = self.conns.get_mut(&index) else {
             // Not HTTP.

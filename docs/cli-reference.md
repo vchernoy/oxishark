@@ -1004,11 +1004,14 @@ Connection counts use OxiWatch's connection rows (same metrics as web Capture
 Overview): `oxiwatch -r FILE --stdout --log conn` lists the connections behind them.
 They cover the whole capture whatever its size, because a connection is counted when
 it ends and not kept. The memory follows the connections that are open at the same
-time, about 4 KB for each. Above 100,000 of them, as in a flood of SYN packets, the
-counts become unavailable, not zero; other streaming facts and Problems continue
-through the whole capture. (Release 0.3.0 stops counting at 100,000 records, 64 MiB of
-captured bytes or 20,000 connections.) TCP failed attempts (S0, REJ, RSTOS0) do not prove
-network loss. Separate OxiWatch rules/notices are not evaluated (null, not zero).
+time: for each about 2 KB after one SYN, 4 to 8 KB with a handshake and commands, and
+more while segments wait behind a gap, because their bytes are kept several times: with
+40 segments 20 KB when they have 1 byte each, and 210 KB when they have 1,400. Above
+100,000 connections, as in a flood of SYN packets, the counts become unavailable, not
+zero; other streaming facts and Problems continue through the whole capture. (Release
+0.3.0 stops counting at 100,000 records, 64 MiB of captured bytes or 20,000
+connections.) TCP failed attempts (S0, REJ, RSTOS0) do not prove network loss. Separate
+OxiWatch rules/notices are not evaluated (null, not zero).
 Problems uses the same named filters and matching-frame catalog as the Web
 Problems view, with five representative frame numbers per group independent of
 the total; copy its selector into `oxishark -r FILE -Y 'SELECTOR' -T fields -e frame.number`.
