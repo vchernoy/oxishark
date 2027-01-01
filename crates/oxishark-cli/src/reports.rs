@@ -41,9 +41,10 @@ fn listed(name: &str) -> bool {
 }
 
 fn selected_rows<'a>(version: &'a str, rows: &'a str) -> impl Iterator<Item = &'a str> {
+    // Once for all the rows: it reads the environment.
+    let release = release(crate::compat());
     rows.lines().filter_map(move |line| {
         let (versions, row) = line.split_once('|')?;
-        let release = release(crate::compat());
         if versions != "*"
             && !versions
                 .split(',')
@@ -168,7 +169,8 @@ fn field_prefix(version: &str, prefix: &str) -> ExitCode {
 
 fn protocols(out: &mut impl Write, version: &str) -> io::Result<()> {
     for row in include_str!("protocols.tsv").lines() {
-        // A row that not every release has starts with those that do, and a bar.
+        // A row that not every release has starts with those that do, and a bar. Only the
+        // families are compared here: this report has no row for a single release of a family.
         let row = match row.split_once('|') {
             Some((versions, _)) if !versions.split(',').any(|v| v == version) => continue,
             Some((_, row)) => row,
@@ -361,4 +363,46 @@ pub(crate) fn handle(args: &[String], compat: Compat) -> Option<ExitCode> {
         }
     };
     Some(finish(result, &mut out))
+}
+
+#[cfg(test)]
+mod tests {
+    /// The first column of the data files: `*`, or families and releases separated by commas.
+    /// A row with any other word would never be selected (and would be dropped without a word).
+    #[test]
+    fn every_first_column_is_a_star_a_family_or_a_release() {
+        const TOKENS: &[&str] = &["4.0", "4.2", "4.4", "4.6", "4.6.4", "4.6.10"];
+        let files: [(&str, &str); 9] = [
+            ("column-formats.txt", include_str!("column-formats.txt")),
+            ("decodes.txt", include_str!("decodes.txt")),
+            ("dissectors.txt", include_str!("dissectors.txt")),
+            ("fields.txt", include_str!("fields.txt")),
+            ("ftypes.txt", include_str!("ftypes.txt")),
+            ("heuristics.txt", include_str!("heuristics.txt")),
+            ("services.txt", include_str!("services.txt")),
+            ("protocols.tsv", include_str!("protocols.tsv")),
+            ("names::TABLE", oxishark_filter::names::TABLE),
+        ];
+        for (name, text) in files {
+            for (number, line) in text.lines().enumerate() {
+                // A row of protocols.tsv that every release has has no first column.
+                let Some((versions, _)) = line.split_once('|') else {
+                    assert_eq!(
+                        name,
+                        "protocols.tsv",
+                        "{name}:{}: no bar: {line}",
+                        number + 1
+                    );
+                    continue;
+                };
+                let ok =
+                    versions == "*" || versions.split(',').all(|token| TOKENS.contains(&token));
+                assert!(
+                    ok,
+                    "{name}:{}: unknown release token in {versions:?}",
+                    number + 1
+                );
+            }
+        }
+    }
 }
