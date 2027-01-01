@@ -159,18 +159,18 @@ cargo install --locked --git https://github.com/vchernoy/oxishark oxishark oxiwa
 
 ## Latest test results
 
-Recorded Linux benchmark, **2026-12-31**: the published **0.3.0** static musl binary, a source release build of `main` at `fdb4d59f` (glibc) and TShark 4.2.2. The GitHub Ubuntu runner had an AMD EPYC CPU (4 logical CPUs, 16 GB RAM). All extracted the same 38 fields with TCP sessions on; the outputs were byte-identical and OxiShark reported zero flow evictions.
+Recorded Linux benchmark, **2027-01-01**: the published **0.3.1-rc.1** static musl binary, a source release build of the same code (glibc) and TShark 4.2.2. The GitHub Ubuntu runner had an Intel Xeon CPU (4 logical CPUs, 16 GB RAM). All extracted the same 38 fields with TCP sessions on; the outputs were byte-identical and OxiShark reported zero flow evictions.
 
-| Capture | TShark 4.2.2 wall time | Released 0.3.0 (musl) wall time | OxiShark source (glibc) wall time | Peak RSS: TShark / released |
+| Capture | TShark 4.2.2 wall time | Released 0.3.1-rc.1 (musl) wall time | OxiShark source (glibc) wall time | Peak RSS: TShark / released |
 | --- | ---: | ---: | ---: | ---: |
-| `bigflows` (107 MB, subset of public real traffic) | 4.62 s | 0.34 s | 0.29 s | 330 / 11.9 MiB |
-| `gen500` (generated 500 MB HTTP/DNS/ICMP/ARP) | 13.27 s | 1.13 s | 1.05 s | 929 / 18.5 MiB |
+| `bigflows` (107 MB, subset of public real traffic) | 5.31 s | 0.36 s | 0.31 s | 330 / 12.0 MiB |
+| `gen500` (generated 500 MB HTTP/DNS/ICMP/ARP) | 15.90 s | 1.21 s | 1.06 s | 929 / 18.6 MiB |
 
 **What the subset leaves out.** `bigflows` holds only whole HTTP, DNS, ICMP and ARP conversations, protocols that OxiShark reads. On the [complete public file](docs/benchmarks.md#the-whole-bigflowspcap) (368 MB, 791,615 frames) 95.6% of the same 38 fields agree. Nearly all the rest is `tcp.stream`: TShark also numbers the TCP packets quoted inside sFlow samples, which OxiShark does not read ([#591](../../issues/591)), so later streams have shifted numbers. With TShark's sFlow decoding off, 99.99% agree.
 
 Wall times are medians of five runs (three over 200 MB); peak RSS includes the measuring helper (about 10 MiB on Linux). These are results for this workload, not for all traffic or the browser. On macOS with TShark 5.0.0 the generated captures gave equal output and `bigflows` did not.
 
-[Exact commands, 38 fields, capture generation, repetitions, output checks and additional results](docs/benchmarks.md#linux-and-macos-2026-12-31) · [Recorded benchmark and agreement notes](docs/cli-reference.md#recorded-benchmark-notes)
+[Exact commands, 38 fields, capture generation, repetitions, output checks and additional results](docs/benchmarks.md#linux-and-macos-2027-01-01) · [Recorded benchmark and agreement notes](docs/cli-reference.md#recorded-benchmark-notes)
 
 ## What works, what is next, what is out of scope
 
