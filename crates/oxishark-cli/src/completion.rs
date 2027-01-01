@@ -89,7 +89,7 @@ pub(crate) fn handle(args: &[String]) -> Option<ExitCode> {
                 emit(crate::args::COMMENT);
                 emit(crate::args::IF_NAME);
                 emit(crate::args::IF_DESCRIPTION);
-                for field in crate::time_fields::NAMES {
+                for field in crate::time_fields::names(crate::compat()) {
                     emit(field);
                 }
                 for field in crate::columns::names(crate::compat()) {

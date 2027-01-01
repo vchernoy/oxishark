@@ -12,7 +12,7 @@ use crate::ast::{Calc, Operand};
 use crate::calc::{self, Limits};
 use crate::error::{ErrorKind, FilterError};
 use crate::registry::PROTOCOLS;
-use crate::value::{FieldType, LiteralError, literal_as};
+use crate::value::{FieldType, LiteralError};
 use oxishark_core::Compat;
 
 /// One side of a comparison.
@@ -72,21 +72,30 @@ const LEVELS: [&[(Tok, Calc)]; 3] = [
 ];
 
 /// Whether a field is an absolute time; `None` for a literal, which can be either.
-fn is_absolute(a: &Operand) -> Option<bool> {
+pub(super) fn is_absolute(a: &Operand, compat: Compat) -> Option<bool> {
+    let absolute = |a| is_absolute(a, compat);
     match a {
-        Operand::Field(d) => Some(d.name == "frame.time_epoch"),
-        Operand::Calc(_, a, b, _) => is_absolute(a).or_else(|| is_absolute(b)),
-        Operand::Neg(a) | Operand::Abs(a, _) => is_absolute(a),
-        Operand::Extreme(_, of, _) => of.iter().find_map(is_absolute),
+        Operand::Field(d) => Some(match d.name {
+            "frame.time" | "frame.time_utc" => true,
+            // (4.0 has the epoch time as a duration)
+            "frame.time_epoch" => compat != Compat::V40,
+            _ => false,
+        }),
+        Operand::Calc(_, a, b, _) => absolute(a).or_else(|| absolute(b)),
+        Operand::Neg(a) | Operand::Abs(a, _) => absolute(a),
+        Operand::Extreme(_, of, _) => of.iter().find_map(absolute),
         _ => None,
     }
 }
 
 /// Whether one of the times is a date and the other a duration.
-pub(super) fn date_and_duration(a: &Operand, b: &Operand) -> bool {
+pub(super) fn date_and_duration(a: &Operand, b: &Operand, compat: Compat) -> bool {
     a.ty() == FieldType::Time
         && b.ty() == FieldType::Time
-        && matches!((is_absolute(a), is_absolute(b)), (Some(a), Some(b)) if a != b)
+        && matches!(
+            (is_absolute(a, compat), is_absolute(b, compat)),
+            (Some(a), Some(b)) if a != b
+        )
 }
 
 fn is_integer(ty: FieldType) -> bool {
@@ -106,7 +115,7 @@ pub(super) fn is_keyword(word: &str, compat: Compat) -> bool {
     }
 }
 
-impl Parser {
+impl Parser<'_> {
     /// One more slice, function, sign, brace or operator: the evaluator walks them recursively.
     pub(super) fn deeper(&mut self) -> Result<(), FilterError> {
         self.nested += 1;
@@ -259,10 +268,9 @@ impl Parser {
             match self.toks.get(a.at) {
                 Some((Tok::Word(_), _)) if matches!(like.ty(), FieldType::Uint(_)) => {}
                 Some((Tok::Word(w), _)) => {
-                    return match literal_as(self.compat, like.ty(), &format!("-{w}")) {
+                    return match self.word(like, &format!("-{w}")) {
                         Ok(v) => Ok(Operand::Const(v)),
-                        Err(LiteralError::Bad(m)) => err(ErrorKind::Type, pos, m),
-                        Err(LiteralError::Unsupported(m)) => err(ErrorKind::Unsupported, pos, m),
+                        Err(LiteralError(m)) => err(ErrorKind::Type, pos, m),
                     };
                 }
                 Some((Tok::Char(_), _)) if !self.compat.is_40_or_42() => {}
@@ -365,7 +373,10 @@ impl Parser {
         use FieldType::{Bytes, Ipv4, Ipv6, Mac, Time};
         let fits = match a.ty() {
             ty if is_integer(ty) => true,
-            Time => op != Calc::And,
+            Time => {
+                let date = is_absolute(a, self.compat) == Some(true);
+                op != Calc::And && !(date && self.compat == Compat::V40)
+            }
             Ipv4 | Ipv6 | Mac | Bytes => op == Calc::And && !a.is_protocol(),
             _ => false,
         };
@@ -387,7 +398,7 @@ impl Parser {
             (_, (l, r)) if is_integer(l) && is_integer(r) => Ok(()),
             (Calc::And, (Mac | Bytes, Mac | Bytes) | (Ipv4, Ipv4) | (Ipv6, Ipv6)) => Ok(()),
             (Calc::Add | Calc::Sub, (Time, Time))
-                if self.compat != Compat::V42 || !date_and_duration(a, b) =>
+                if self.compat != Compat::V42 || !date_and_duration(a, b, self.compat) =>
             {
                 Ok(())
             }

@@ -123,7 +123,7 @@ fn no_order<T>(name: &Operand, pos: usize) -> Result<T, FilterError> {
     )
 }
 
-impl Parser {
+impl Parser<'_> {
     /// What the term `t` stands for next to `like`, if it is the name of a value; `None` for
     /// everything else, also for a word that is no name. `left`: it is on the left of `like`.
     fn named(&self, t: &Term, like: &Operand, left: bool) -> Result<Option<Named>, FilterError> {
@@ -139,7 +139,7 @@ impl Parser {
         let text = match token {
             // (what is a number is one)
             Tok::Word(w) => match literal_as(self.compat, def.ty, w) {
-                Err(LiteralError::Bad(_)) => w.clone().into_bytes(),
+                Err(LiteralError(_)) => w.clone().into_bytes(),
                 _ if def.ty == FieldType::Bool && !w.starts_with(|c: char| c.is_ascii_digit()) => {
                     w.clone().into_bytes()
                 }

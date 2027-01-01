@@ -331,6 +331,7 @@ compares them with tshark; the other examples are not in `corpus/` and the oracl
 
 The filter box takes the Wireshark display filter language implemented by `crates/oxishark-filter` (the same engine
 as `oxishark -Y`, and the same optimized evaluator `Filter::matches`, which is held to the reference evaluator's answers by differential tests).
+A date without a zone is in UTC here, not in the zone of the browser: `frame.time >= "2023-11-14 22:13:20"`.
 
 - **Keyboard shortcuts** are listed in filter help. Press F while the packet list has focus to move
   to the filter. Enter applies it when no suggestion is open. Escape dismisses suggestions first.

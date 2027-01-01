@@ -1112,6 +1112,61 @@ fn calculations_with_times() {
 }
 
 #[test]
+fn dates() {
+    by_release(
+        // (2023-11-14 22:13:20.5 UTC)
+        &[
+            ("frame.time_epoch", "1700000000.500000000"),
+            ("tcp.time_relative", "0.000000000"),
+        ],
+        &[
+            ("frame.time", [YES; 3]),
+            ("frame.time == \"2023-11-14 22:13:20.5\"", [YES; 3]),
+            ("frame.time > 2023-11-14", [YES; 3]),
+            ("frame.time > 2023-11-14T22:13:20Z", [None, YES, YES]),
+            ("frame.time in {\"2023-11-14\" .. \"2023-11-15\"}", [YES; 3]),
+            ("frame.time < \"Nov 14, 2023 22:13:20\"", [NO; 3]),
+            ("frame.time > 1700000000", [None, YES, YES]),
+            ("frame.time > \"2023\"", [None, YES, YES]),
+            ("frame.time_utc > \"2023-11-14\"", [None, YES, YES]),
+            ("\"2023-11-14\" < frame.time", [None, YES, YES]),
+            // 4.0 has one date and takes `frame.time_epoch` for a duration.
+            ("frame.time_epoch > \"2023-11-14\"", [None, YES, YES]),
+            ("frame.time == frame.time_epoch", [None, YES, YES]),
+            ("frame.time > tcp.time_relative", [None; 3]),
+            ("tcp.time_relative > \"2023-11-14\"", [None; 3]),
+            ("tcp.time_relative > \"1.5\"", [None; 3]),
+            ("frame.time - 1 < 2023-11-14T22:13:20Z", [None, YES, YES]),
+            ("frame.time > \"2023-11-14\" + 3600", [None, None, YES]),
+            ("max(frame.time, tcp.time_relative) > 5", [None; 3]),
+            ("abs(frame.time) > 5", [None, YES, YES]),
+            ("frame.time contains \"2023\"", [None; 3]),
+            ("frame.time > \"yesterday\"", [None; 3]),
+        ],
+    );
+}
+
+#[test]
+fn a_date_without_a_zone_is_in_the_zone_of_the_caller() {
+    use oxishark_core::Compat;
+    let east = |shown: i64| Some(shown - 3600);
+    let unknown = |_: i64| None;
+    let first = fields(&[("frame.time_epoch", "1700000000.000000000")]);
+    for (text, there) in [
+        ("frame.time == \"2023-11-14 23:13:20\"", true),
+        ("frame.time == \"2023-11-14 22:13:20\"", false),
+        ("frame.time == \"2023-11-14 22:13:20Z\"", true),
+        ("frame.time == 1700000000", true),
+    ] {
+        let filter = Filter::parse_with_record_in(text, Compat::V46, &east).unwrap();
+        assert_eq!(filter.matches(&frame(1, &[]), &first), there, "{text}");
+    }
+    let read = |text| Filter::parse_with_options_in(text, Compat::V46, &unknown);
+    assert!(read("frame.time > \"2023-11-14 22:13:20\"").is_err());
+    assert!(read("frame.time > \"2023-11-14 22:13:20 UTC\"").is_ok());
+}
+
+#[test]
 fn literals_in_calculations() {
     by_release(
         HTTP,

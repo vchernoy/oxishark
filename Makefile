@@ -202,6 +202,8 @@ oracle:
 	python3 tools/oracle/isb.py
 	python3 tools/oracle/packet_fcs.py
 	python3 tools/oracle/time_fields.py
+	@# Dates in display filters, with and without a zone (#1241).
+	python3 tools/oracle/dates.py
 	python3 tools/oracle/full_uri.py
 	python3 tools/oracle/dns_flags.py
 	python3 tools/oracle/dns_records.py

@@ -542,7 +542,7 @@ pub(crate) fn field_spec(raw: &str, compat: Compat) -> Option<FieldSpec<'_>> {
     if compat.legacy_cli() {
         let bits = flags(raw);
         return (bits.is_some()
-            || crate::time_fields::NAMES.contains(&raw)
+            || crate::time_fields::names(compat).any(|time| time == raw)
             || crate::columns::names(compat).any(|column| column == raw)
             || PACKET_COLUMNS.contains(&raw)
             || matches!(raw, IF_NAME | IF_DESCRIPTION | COMMENT)
@@ -588,7 +588,7 @@ pub(crate) fn field_spec(raw: &str, compat: Compat) -> Option<FieldSpec<'_>> {
     }
     let bits = flags(name);
     (bits.is_some()
-        || crate::time_fields::NAMES.contains(&name)
+        || crate::time_fields::names(compat).any(|time| time == name)
         || PACKET_COLUMNS.contains(&name)
         || matches!(name, IF_NAME | IF_DESCRIPTION | COMMENT)
         || is_output_protocol(name)

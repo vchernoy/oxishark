@@ -140,8 +140,14 @@ statistics filters and the browser.
 `-e frame.time` is the date and time in the zone of the machine (set `TZ` for
 another one), as the imitated release writes it: `2023-11-04T17:13:20.000000000-0500`
 by default, `Nov  4, 2023 17:13:20.000000000 EST` up to 4.4. Without `TZ` and
-`/etc/localtime`, as on Windows, it is UTC. It is an output column only: in a
-filter use `frame.time_epoch`.
+`/etc/localtime`, as on Windows, it is UTC. `-e frame.time_utc` is the same in
+UTC (not on 4.0).
+
+Filters compare these times with dates: `-Y 'frame.time >= "2023-11-14 22:13:20"'`,
+`-Y 'frame.time in {"2023-11-14" .. "2023-11-15 12:00"}'`. A date without a zone is in
+the zone of the machine. Add `Z`, `UTC` or an offset for another one:
+`"2023-11-14T22:13:20Z"`, `"2023-11-14 22:13:20 +01:00"`. See "Dates in a display
+filter" in [tshark behaviour](tshark-behaviour.md) for every form.
 
 ### Compressed CLI input
 

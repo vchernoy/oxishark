@@ -203,7 +203,7 @@ pub(crate) fn command(args: &[String]) -> ExitCode {
     let scope = if request.scope.is_empty() {
         None
     } else {
-        match Filter::parse_with_options(request.scope, compat) {
+        match Filter::parse_with_options_in(request.scope, compat, &crate::filter::local) {
             Ok(f) => Some(f),
             Err(e) => {
                 eprintln!("oxishark: problems: invalid scope: {e}");

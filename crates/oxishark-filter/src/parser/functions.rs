@@ -84,7 +84,7 @@ fn first_type(t: &Term) -> Option<FieldType> {
     }
 }
 
-impl Parser {
+impl Parser<'_> {
     /// The error for a function that the release does not have or oxishark does not know.
     fn known(&self, f: &str, pos: usize) -> Result<(), FilterError> {
         let release = match f {
@@ -435,7 +435,8 @@ impl Parser {
         let old = self.compat == Compat::V40;
         let fits = match (typed.ty(), given.ty()) {
             _ if t.is_constant() => true,
-            (Uint(8), Int8) | (Int8, Uint(8)) | (Time, Time) if old => true,
+            (Uint(8), Int8) | (Int8, Uint(8)) if old => true,
+            (Time, Time) => !date_and_duration(typed, given, self.compat),
             (l, r) if old => l == r,
             (Uint(_) | Int8, Uint(_) | Int8) | (Mac | Bytes, Mac | Bytes) => true,
             (Bool, Uint(_) | Int8) => {
@@ -445,7 +446,7 @@ impl Parser {
                     "a flag and a number in one function are not supported yet",
                 );
             }
-            (l, r) => l == r && !date_and_duration(typed, given),
+            (l, r) => l == r,
         };
         if fits {
             return Ok(());

@@ -60,6 +60,7 @@ pub mod ast;
 mod calc;
 pub mod closures;
 mod compiled;
+pub mod dates;
 pub mod error;
 pub mod eval;
 pub mod names;
@@ -102,8 +103,7 @@ impl Filter {
     ///
     /// Returns the first syntax or type error as in [`Self::parse`].
     pub fn parse_as(src: &str, compat: Compat) -> Result<Self, FilterError> {
-        parser::parse_as(src, compat, registry::CaptureFields::None)
-            .map(|e| Self::compile(e, compat))
+        Self::read(src, compat, registry::CaptureFields::None, &dates::utc)
     }
 
     /// Parses a filter with [`registry::CAPTURE_TIMES`] enabled. The caller must
@@ -114,8 +114,7 @@ impl Filter {
     ///
     /// Returns the first syntax or type error as in [`Self::parse`].
     pub fn parse_with_times(src: &str, compat: Compat) -> Result<Self, FilterError> {
-        parser::parse_as(src, compat, registry::CaptureFields::Times)
-            .map(|e| Self::compile(e, compat))
+        Self::read(src, compat, registry::CaptureFields::Times, &dates::utc)
     }
 
     /// Parses a statistics filter with packet options and no displayed time history.
@@ -125,8 +124,21 @@ impl Filter {
     ///
     /// Returns the first syntax or type error as in [`Self::parse`].
     pub fn parse_with_options(src: &str, compat: Compat) -> Result<Self, FilterError> {
-        parser::parse_as(src, compat, registry::CaptureFields::Options)
-            .map(|e| Self::compile(e, compat))
+        Self::parse_with_options_in(src, compat, &dates::utc)
+    }
+
+    /// Like [`Self::parse_with_options`], with the zone of dates that do not name one
+    /// (`frame.time > "2023-11-14 22:13:20"`). Every other function without a zone takes UTC.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first syntax or type error as in [`Self::parse`].
+    pub fn parse_with_options_in(
+        src: &str,
+        compat: Compat,
+        zone: dates::Zone<'_>,
+    ) -> Result<Self, FilterError> {
+        Self::read(src, compat, registry::CaptureFields::Options, zone)
     }
 
     /// Like [`Self::parse_with_times`], also accepting pcapng packet options.
@@ -136,8 +148,29 @@ impl Filter {
     ///
     /// Returns the first syntax or type error as in [`Self::parse`].
     pub fn parse_with_record(src: &str, compat: Compat) -> Result<Self, FilterError> {
-        parser::parse_as(src, compat, registry::CaptureFields::Record)
-            .map(|e| Self::compile(e, compat))
+        Self::parse_with_record_in(src, compat, &dates::utc)
+    }
+
+    /// Like [`Self::parse_with_record`], with the zone of dates that do not name one.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first syntax or type error as in [`Self::parse`].
+    pub fn parse_with_record_in(
+        src: &str,
+        compat: Compat,
+        zone: dates::Zone<'_>,
+    ) -> Result<Self, FilterError> {
+        Self::read(src, compat, registry::CaptureFields::Record, zone)
+    }
+
+    fn read(
+        src: &str,
+        compat: Compat,
+        capture: registry::CaptureFields,
+        zone: dates::Zone<'_>,
+    ) -> Result<Self, FilterError> {
+        parser::parse_as(src, compat, capture, zone).map(|e| Self::compile(e, compat))
     }
 
     fn compile(expr: Expr, compat: Compat) -> Self {
