@@ -7,7 +7,9 @@
 //! fixed seeds and fed to a table on every compat level, with every combination of the three
 //! `tcp.*` preferences, with the default limits and with limits small enough to evict. What each
 //! call returns is hashed; the hashes are compared with `analysis_pin_golden.txt`, which was
-//! recorded from the code before it moved.
+//! recorded from the code before it moved. The golden is that of a 64-bit target and of the layout
+//! rustc gives the state: `reasm_bytes` and the evictions depend on `size_of::<Pending>()` and on
+//! how a `Vec` grows, so the test is built for 64-bit targets only.
 //!
 //! To record it again (only when the output is meant to change, never in a move): write `got` of
 //! `flow_analysis_is_unchanged` to a file for one run, run it twice to see that the bytes are the
@@ -550,6 +552,142 @@ fn hand() -> Vec<(&'static str, Vec<Event>)> {
     out
 }
 
+/// Moves an event to `ms` milliseconds after the start of a hand-built scenario.
+fn at_ms(event: &mut Event, ms: u64) {
+    event.secs = 1_700_000_000 + ms / 1000;
+    event.nanos = u32::try_from(ms % 1000 * 1_000_000).unwrap_or(0);
+}
+
+/// Three segments, three duplicate ACKs (each at a millisecond after the one before, with a SACK
+/// block when `sack` says) and the first segment again `gap` milliseconds after the last ACK.
+fn again_after(gap: u64, sack: bool) -> Vec<Event> {
+    let sequence = [
+        (0, SYN, 1000, 0, 65535, 0, 0),
+        (1, SYN | ACK, 9000, 1001, 29200, 0, 10),
+        (0, ACK, 1001, 9001, 512, 0, 10),
+        (0, ACK | PSH, 1001, 9001, 512, 100, 10),
+        (0, ACK | PSH, 1101, 9001, 512, 100, 10),
+        (0, ACK | PSH, 1201, 9001, 512, 100, 10),
+        (1, ACK, 9001, 1101, 29200, 0, 10),
+        (1, ACK, 9001, 1101, 29200, 0, 1),
+        (1, ACK, 9001, 1101, 29200, 0, 1),
+        (1, ACK, 9001, 1101, 29200, 0, 1),
+        (0, ACK | PSH, 1101, 9001, 512, 100, gap),
+    ];
+    let blocks: Vec<(usize, (u32, u32))> = if sack {
+        (7..=9).map(|n| (n, (1201, 1301))).collect()
+    } else {
+        Vec::new()
+    };
+    hand_events(&sequence, &blocks)
+}
+
+/// More of what the random scenarios rarely reach: the edges of the window of a fast
+/// retransmission, a flight that the SACK blocks of the peer cover whole, and a time that goes
+/// back between the peer's segment and the repeated one.
+fn hand_more() -> Vec<(String, Vec<Event>)> {
+    let mut out = Vec::new();
+    for gap in [1, 19, 20, 21, 40] {
+        out.push((format!("fast_{gap}ms"), again_after(gap, false)));
+        out.push((format!("fast_{gap}ms_sack"), again_after(gap, true)));
+    }
+    // accurate ECN: the offer of the SYN and what the SYN-ACK answers
+    for (offer, answer) in [
+        (7u16, 2u16),
+        (7, 3),
+        (7, 4),
+        (7, 6),
+        (7, 1),
+        (7, 5),
+        (7, 7),
+        (3, 6),
+        (0, 6),
+        (6, 6),
+        (5, 2),
+    ] {
+        let events = hand_events(
+            &[
+                (0, SYN | offer << 6, 1000, 0, 65535, 0, 0),
+                (1, SYN | ACK | answer << 6, 9000, 1001, 29200, 0, 10),
+                (0, ACK, 1001, 9001, 512, 0, 10),
+                (0, ACK | PSH, 1001, 9001, 512, 100, 10),
+                (1, ACK, 9001, 1101, 29200, 0, 10),
+            ],
+            &[],
+        );
+        out.push((format!("ecn_{offer}_{answer}"), events));
+    }
+    // the segment sent again, with a FIN, when the blocks of the peer cover all that is in flight
+    let mut covered = hand_events(
+        &[
+            (0, SYN, 1000, 0, 65535, 0, 0),
+            (1, SYN | ACK, 9000, 1001, 29200, 0, 10),
+            (0, ACK, 1001, 9001, 512, 0, 10),
+            (0, ACK | PSH, 1001, 9001, 512, 100, 10),
+            (0, ACK | PSH, 1101, 9001, 512, 100, 10),
+            (1, ACK, 9001, 1001, 29200, 0, 10),
+            (0, ACK | PSH | FIN, 1001, 9001, 512, 100, 10),
+            (1, ACK, 9001, 1001, 29200, 0, 10),
+            (0, ACK | PSH | FIN, 1101, 9001, 512, 100, 10),
+            (0, ACK | PSH, 1001, 9001, 512, 100, 10),
+        ],
+        &[(5, (1001, 1201)), (7, (1001, 1201))],
+    );
+    out.push(("flight_covered".to_owned(), covered.clone()));
+    covered[5].sack = vec![(1001, 1101)];
+    covered[7].sack = vec![(1101, 1201)];
+    out.push(("flight_half".to_owned(), covered));
+    // the time goes back: the segment sent again is stamped before the peer's last one
+    for back in [5, 15, 25] {
+        let mut events = again_after(10, false);
+        let last = events.len() - 1;
+        at_ms(&mut events[last], 70 - back);
+        out.push((format!("back_{back}ms"), events));
+        let mut events = again_after(10, true);
+        let last = events.len() - 1;
+        at_ms(&mut events[last], 70 - back);
+        out.push((format!("back_{back}ms_sack"), events));
+    }
+    // many conversations, each with a few segments unacknowledged
+    let mut many = Vec::new();
+    for round in 0..4u32 {
+        for conv in 0..30u8 {
+            let mut e = hand_events(
+                &[if round == 0 {
+                    (0, SYN, 1000, 0, 65535, 0, 0)
+                } else {
+                    (0, ACK | PSH, 1001 + (round - 1) * 50, 9001, 512, 50, 0)
+                }],
+                &[],
+            );
+            e[0].conv = conv;
+            e[0].secs += u64::from(round) * 30 + u64::from(conv);
+            if round == 1 {
+                e[0].payload = Some(TEXTS[2]);
+            }
+            many.append(&mut e);
+        }
+    }
+    out.push(("many".to_owned(), many));
+    out
+}
+
+/// The most conversations, unacknowledged segments and reassembly bytes the table holds at once
+/// while it runs `events` with no limit.
+fn peaks(compat: Compat, prefs: Prefs, events: &[Event]) -> (usize, usize, usize) {
+    let mut flows = Flows::new(prefs, Limits::default());
+    let mut peak = (0, 0, 0);
+    for (n, event) in events.iter().enumerate() {
+        let _ = table(compat, event, &mut flows, n as u64 + 1, false);
+        peak = (
+            peak.0.max(flows.len()),
+            peak.1.max(flows.segments()),
+            peak.2.max(flows.reasm_bytes()),
+        );
+    }
+    peak
+}
+
 fn limits_of(kind: usize) -> Limits {
     match kind {
         0 => Limits::default(),
@@ -561,9 +699,32 @@ fn limits_of(kind: usize) -> Limits {
     }
 }
 
+/// What else is asked of the table: nothing, the plan of the packet list, or the copy of what the
+/// HTTP reassembly is fed.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum View {
+    Plain,
+    Lines,
+    Tap,
+}
+
 fn run(compat: Compat, prefs: Prefs, limits: Limits, events: &[Event]) -> (u64, String) {
+    run_as(compat, (prefs, limits), View::Plain, events)
+}
+
+fn run_as(
+    compat: Compat,
+    (prefs, limits): (Prefs, Limits),
+    view: View,
+    events: &[Event],
+) -> (u64, String) {
     let mut hash = SEED;
     let mut flows = Flows::new(prefs, limits);
+    match view {
+        View::Plain => {}
+        View::Lines => flows.set_plan(crate::dissect::FieldPlan::default().with_lines()),
+        View::Tap => flows.tap_http(),
+    }
     let mut last = String::new();
     for (n, event) in events.iter().enumerate() {
         last = table(compat, event, &mut flows, n as u64 + 1, events.len() < 1000);
@@ -618,7 +779,98 @@ fn report() -> String {
             let _ = writeln!(out, "{line}");
         }
     }
+    // (what follows was added after the lines above were recorded)
+    report_more(&mut out);
     out
+}
+
+fn report_more(out: &mut String) {
+    for (name, events) in hand_more() {
+        for compat in COMPATS {
+            let mut line = format!("more {name} {compat:?} n={}", events.len());
+            for (i, prefs) in all_prefs().into_iter().enumerate() {
+                let (hash, _) = run(compat, prefs, Limits::default(), &events);
+                let _ = write!(line, " {i}={hash:016x}");
+            }
+            let wide = Limits {
+                max_flows: 19,
+                ..Limits::default()
+            };
+            let (hash, _) = run(compat, Prefs::default(), wide, &events);
+            let _ = write!(line, " wide={hash:016x}");
+            let _ = writeln!(out, "{line}");
+        }
+    }
+    // the limits exactly where the table is, and one below, in every combination
+    let mut lists: Vec<(String, Vec<Event>)> = (0..6u64)
+        .map(|n| (format!("seed{n}"), scenario(n)))
+        .collect();
+    lists.extend(
+        hand_more()
+            .into_iter()
+            .filter(|(name, _)| name == "many" || name == "fast_20ms"),
+    );
+    for (name, events) in lists {
+        for compat in [Compat::V42, Compat::V44, Compat::V46] {
+            let (flows, segments, reasm) = peaks(compat, Prefs::default(), &events);
+            let mut line = format!("exact {name} {compat:?} peak={flows}/{segments}/{reasm}");
+            for bits in 0..8u8 {
+                let less = |peak: usize, on: bool| {
+                    if on {
+                        peak.saturating_sub(1).max(1)
+                    } else {
+                        peak
+                    }
+                };
+                let limits = Limits {
+                    max_flows: less(flows, bits & 1 != 0),
+                    max_segments: less(segments, bits & 2 != 0),
+                    max_reasm_bytes: less(reasm, bits & 4 != 0),
+                };
+                let (hash, _) = run(compat, Prefs::default(), limits, &events);
+                let _ = write!(line, " {bits}={hash:016x}");
+            }
+            let _ = writeln!(out, "{line}");
+        }
+    }
+    // the plan of the packet list, and the copy for the object export
+    let mut lists: Vec<(String, Vec<Event>)> = (0..12u64)
+        .map(|n| (format!("seed{n}"), scenario(n)))
+        .collect();
+    lists.extend(
+        hand()
+            .into_iter()
+            .filter(|(name, _)| *name != "burst")
+            .map(|(n, e)| (n.to_owned(), e)),
+    );
+    lists.extend(hand_more().into_iter().filter(|(name, _)| {
+        name.ends_with("20ms")
+            || name.starts_with("ecn")
+            || name.ends_with("_sack")
+            || name == "many"
+    }));
+    for (name, events) in lists {
+        for compat in COMPATS {
+            let mut line = format!("view {name} {compat:?}");
+            for view in [View::Lines, View::Tap] {
+                for prefs in [
+                    Prefs::default(),
+                    Prefs {
+                        desegment: false,
+                        ..Prefs::default()
+                    },
+                    Prefs {
+                        analyze: false,
+                        ..Prefs::default()
+                    },
+                ] {
+                    let (hash, _) = run_as(compat, (prefs, Limits::default()), view, &events);
+                    let _ = write!(line, " {hash:016x}");
+                }
+            }
+            let _ = writeln!(out, "{line}");
+        }
+    }
 }
 
 #[test]
