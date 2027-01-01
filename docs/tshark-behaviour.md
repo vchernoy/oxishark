@@ -4339,6 +4339,11 @@ own element. A duplicate selector keeps its last position. See
 `tools/oracle/pdml.py` for XML comparisons with the producer name and
 generation time checked separately, including metacharacters in DNS names.
 
+Text in PDML attributes and PSML cells (#1506, `tools/oracle/xml_text.py`; the same releases and 4.6.4):
+`&`, `<`, `>` and `"` are written as entities and `'` as `&#x27;`. Tabs and line ends stay as they
+are. The other control characters and 0x7f read `\x1` to `\x1f` and `\x7f`, in hex without leading
+zeros. U+FFFE and U+FFFF are written as they are, which no XML reader takes; here they become U+FFFD.
+
 UDP Decode As also applies before PDML field selection and display filtering.
 For example, `-d udp.port==60000:1001,mdns -Y mdns -j frame -edns.qry.name`
 retains the query name on matching packets. With overlapping rules the

@@ -195,6 +195,7 @@ oracle:
 	python3 tools/oracle/filters.py all
 	python3 tools/oracle/json_output.py
 	python3 tools/oracle/pdml.py
+	python3 tools/oracle/xml_text.py
 	python3 tools/oracle/raw_json.py
 	python3 tools/oracle/record_fields.py
 	python3 tools/oracle/read_filter.py
