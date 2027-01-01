@@ -4,6 +4,7 @@
 //! The registry reads the dissected [`Fields`] of a frame and nothing else, so a new dissector
 //! field becomes filterable by adding one line here (and its name to `oxishark-core`'s `COLUMNS`).
 
+use crate::Supplied;
 use crate::value::{FieldType, Layer, Val, Value, parse_field_text, parse_field_val};
 use oxishark_core::Fields;
 use oxishark_core::layers::{self, LAYERS, is_note};
@@ -424,13 +425,35 @@ static TIME_FIELDS: [FieldDef; 3] = [
     duration(CAPTURE_TIMES[2]),
 ];
 
-#[derive(Clone, Copy)]
-pub(crate) enum CaptureFields {
-    None,
-    Times,
-    Options,
-    Record,
+/// The columns of the packet list as fields, available when the caller adds them to the fields of
+/// each frame: number, time, source, destination, protocol, length and Info. Release 4.0 has none.
+pub const COLUMNS: [&str; 7] = [
+    "_ws.col.number",
+    "_ws.col.cls_time",
+    "_ws.col.def_src",
+    "_ws.col.def_dst",
+    "_ws.col.protocol",
+    "_ws.col.packet_length",
+    "_ws.col.info",
+];
+
+const fn column(name: &'static str) -> FieldDef {
+    FieldDef {
+        name,
+        ty: FieldType::Str,
+        source: Source::Direct(name),
+    }
 }
+
+static COLUMN_FIELDS: [FieldDef; 7] = [
+    column(COLUMNS[0]),
+    column(COLUMNS[1]),
+    column(COLUMNS[2]),
+    column(COLUMNS[3]),
+    column(COLUMNS[4]),
+    column(COLUMNS[5]),
+    column(COLUMNS[6]),
+];
 
 const PACKET: [&str; 16] = oxishark_core::capture::RecordInfo::PACKET_COLUMNS;
 
@@ -494,7 +517,7 @@ pub(crate) fn data_of(name: &str) -> Option<&'static FieldDef> {
 pub(crate) fn lookup_as(
     name: &str,
     compat: oxishark_core::Compat,
-    capture: CaptureFields,
+    supplied: &Supplied<'_>,
 ) -> Option<&'static FieldDef> {
     if compat == oxishark_core::Compat::V40 {
         match name {
@@ -516,14 +539,14 @@ pub(crate) fn lookup_as(
             _ => (),
         }
     }
-    lookup(name).or_else(|| match capture {
-        CaptureFields::None => None,
-        CaptureFields::Options => PACKET_FIELDS.iter().find(|f| f.name == name),
-        CaptureFields::Times => TIME_FIELDS.iter().find(|f| f.name == name),
-        CaptureFields::Record => TIME_FIELDS
+    let columns = supplied.columns && compat != oxishark_core::Compat::V40;
+    let of = |given: bool, fields: &'static [FieldDef]| if given { fields } else { &[] };
+    lookup(name).or_else(|| {
+        of(supplied.times, &TIME_FIELDS)
             .iter()
-            .chain(&PACKET_FIELDS)
-            .find(|f| f.name == name),
+            .chain(of(supplied.packet, &PACKET_FIELDS))
+            .chain(of(columns, &COLUMN_FIELDS))
+            .find(|f| f.name == name)
     })
 }
 

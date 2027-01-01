@@ -1158,12 +1158,48 @@ fn a_date_without_a_zone_is_in_the_zone_of_the_caller() {
         ("frame.time == \"2023-11-14 22:13:20Z\"", true),
         ("frame.time == 1700000000", true),
     ] {
-        let filter = Filter::parse_with_record_in(text, Compat::V46, &east).unwrap();
+        let supplied = oxishark_filter::Supplied {
+            zone: &east,
+            ..Default::default()
+        };
+        let filter = Filter::parse_with(text, Compat::V46, supplied).unwrap();
         assert_eq!(filter.matches(&frame(1, &[]), &first), there, "{text}");
     }
-    let read = |text| Filter::parse_with_options_in(text, Compat::V46, &unknown);
+    let supplied = oxishark_filter::Supplied {
+        zone: &unknown,
+        ..Default::default()
+    };
+    let read = |text| Filter::parse_with(text, Compat::V46, supplied);
     assert!(read("frame.time > \"2023-11-14 22:13:20\"").is_err());
     assert!(read("frame.time > \"2023-11-14 22:13:20 UTC\"").is_ok());
+}
+
+#[test]
+fn columns_are_known_where_they_are_supplied() {
+    use oxishark_core::Compat;
+    let supplied = oxishark_filter::Supplied {
+        columns: true,
+        ..Default::default()
+    };
+    let row = fields(&[
+        ("_ws.col.protocol", "TCP"),
+        ("_ws.col.info", "80 → 40000 [SYN, ACK]"),
+    ]);
+    for (text, there) in [
+        (r#"_ws.col.protocol == "TCP""#, true),
+        (r#"_ws.col.protocol in {"DNS", "HTTP"}"#, false),
+        (r#"_ws.col.info contains "SYN""#, true),
+        (r#"_ws.col.info matches "^\\d+ → \\d+ ""#, true),
+        (r#"lower(_ws.col.info[-4:]) == "ack]""#, true),
+        ("_ws.col.def_src", false),
+    ] {
+        let filter = Filter::parse_with(text, Compat::V46, supplied).unwrap();
+        assert_eq!(filter.matches(&frame(1, &[]), &row), there, "{text}");
+        assert!(Filter::parse_with(text, Compat::V40, supplied).is_err());
+        assert!(Filter::parse_with_record(text, Compat::V46).is_err());
+    }
+    // The names by title are for `-e` only.
+    assert!(Filter::parse_with("_ws.col.Info", Compat::V46, supplied).is_err());
 }
 
 #[test]

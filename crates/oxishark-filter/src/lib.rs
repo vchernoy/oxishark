@@ -77,6 +77,32 @@ pub use error::{ErrorKind, FilterError};
 
 use oxishark_core::{Compat, Fields, Frame};
 
+/// What the caller of [`Filter::parse_with`] supplies besides the fields of the dissector. The
+/// default is nothing, and UTC.
+#[derive(Clone, Copy)]
+pub struct Supplied<'a> {
+    /// The times that need the frames before: [`registry::CAPTURE_TIMES`].
+    pub times: bool,
+    /// The packet options of pcapng:
+    /// [`PACKET_COLUMNS`](oxishark_core::capture::RecordInfo::PACKET_COLUMNS).
+    pub packet: bool,
+    /// The columns of the packet list: [`registry::COLUMNS`].
+    pub columns: bool,
+    /// The zone of dates that do not name one (`frame.time > "2023-11-14 22:13:20"`).
+    pub zone: dates::Zone<'a>,
+}
+
+impl Default for Supplied<'_> {
+    fn default() -> Self {
+        Self {
+            times: false,
+            packet: false,
+            columns: false,
+            zone: &dates::utc,
+        }
+    }
+}
+
 /// A parsed display filter.
 #[derive(Debug, Clone)]
 pub struct Filter {
@@ -103,7 +129,7 @@ impl Filter {
     ///
     /// Returns the first syntax or type error as in [`Self::parse`].
     pub fn parse_as(src: &str, compat: Compat) -> Result<Self, FilterError> {
-        Self::read(src, compat, registry::CaptureFields::None, &dates::utc)
+        Self::parse_with(src, compat, Supplied::default())
     }
 
     /// Parses a filter with [`registry::CAPTURE_TIMES`] enabled. The caller must
@@ -114,7 +140,11 @@ impl Filter {
     ///
     /// Returns the first syntax or type error as in [`Self::parse`].
     pub fn parse_with_times(src: &str, compat: Compat) -> Result<Self, FilterError> {
-        Self::read(src, compat, registry::CaptureFields::Times, &dates::utc)
+        let supplied = Supplied {
+            times: true,
+            ..Supplied::default()
+        };
+        Self::parse_with(src, compat, supplied)
     }
 
     /// Parses a statistics filter with packet options and no displayed time history.
@@ -124,21 +154,11 @@ impl Filter {
     ///
     /// Returns the first syntax or type error as in [`Self::parse`].
     pub fn parse_with_options(src: &str, compat: Compat) -> Result<Self, FilterError> {
-        Self::parse_with_options_in(src, compat, &dates::utc)
-    }
-
-    /// Like [`Self::parse_with_options`], with the zone of dates that do not name one
-    /// (`frame.time > "2023-11-14 22:13:20"`). Every other function without a zone takes UTC.
-    ///
-    /// # Errors
-    ///
-    /// Returns the first syntax or type error as in [`Self::parse`].
-    pub fn parse_with_options_in(
-        src: &str,
-        compat: Compat,
-        zone: dates::Zone<'_>,
-    ) -> Result<Self, FilterError> {
-        Self::read(src, compat, registry::CaptureFields::Options, zone)
+        let supplied = Supplied {
+            packet: true,
+            ..Supplied::default()
+        };
+        Self::parse_with(src, compat, supplied)
     }
 
     /// Like [`Self::parse_with_times`], also accepting pcapng packet options.
@@ -148,29 +168,26 @@ impl Filter {
     ///
     /// Returns the first syntax or type error as in [`Self::parse`].
     pub fn parse_with_record(src: &str, compat: Compat) -> Result<Self, FilterError> {
-        Self::parse_with_record_in(src, compat, &dates::utc)
+        let supplied = Supplied {
+            times: true,
+            packet: true,
+            ..Supplied::default()
+        };
+        Self::parse_with(src, compat, supplied)
     }
 
-    /// Like [`Self::parse_with_record`], with the zone of dates that do not name one.
+    /// Parses a filter that also knows what the caller supplies, which must then be among the
+    /// fields of each frame before it is evaluated.
     ///
     /// # Errors
     ///
     /// Returns the first syntax or type error as in [`Self::parse`].
-    pub fn parse_with_record_in(
+    pub fn parse_with(
         src: &str,
         compat: Compat,
-        zone: dates::Zone<'_>,
+        supplied: Supplied<'_>,
     ) -> Result<Self, FilterError> {
-        Self::read(src, compat, registry::CaptureFields::Record, zone)
-    }
-
-    fn read(
-        src: &str,
-        compat: Compat,
-        capture: registry::CaptureFields,
-        zone: dates::Zone<'_>,
-    ) -> Result<Self, FilterError> {
-        parser::parse_as(src, compat, capture, zone).map(|e| Self::compile(e, compat))
+        parser::parse_as(src, compat, supplied).map(|e| Self::compile(e, compat))
     }
 
     fn compile(expr: Expr, compat: Compat) -> Self {

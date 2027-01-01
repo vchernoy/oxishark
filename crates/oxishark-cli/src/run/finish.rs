@@ -70,6 +70,8 @@ pub(crate) struct Ending<'a> {
     pub counts: (bool, u64),
     /// The lines of the text summary, and those that tshark may word differently.
     pub listed: (u64, u64),
+    /// The packets with other values, perhaps, in the columns that a filter read, and all of them.
+    pub unsure: (u64, u64),
     /// Nothing was read.
     pub empty: bool,
 }
@@ -95,6 +97,7 @@ pub(crate) fn finalize(end: Ending<'_>) -> ExitCode {
         mut export,
         counts,
         listed: (listed, marked),
+        unsure,
         empty,
     } = end;
     stats.finish();
@@ -143,6 +146,9 @@ pub(crate) fn finalize(end: Ending<'_>) -> ExitCode {
     );
     if marked > 0 && !o.silent {
         eprintln!("{}", text::note(marked, listed, o.text_summary()));
+    }
+    if unsure.0 > 0 && !o.silent {
+        eprintln!("{}", text::filter_note(unsure));
     }
     match logs.map_or(Ok(()), ox_log::Run::finish) {
         Ok(()) => failure.unwrap_or(code),
