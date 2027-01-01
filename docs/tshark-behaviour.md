@@ -5554,7 +5554,7 @@ scapy (`tools/corpus/gen_tls_dissect.py`); command `-r f -o tcp.desegment_tcp_st
   starts with a record of the port rule above (an alert, say) is `tls` too. Source port 40000 hits another
   heuristic (SAP) in the test setup, so the captures avoid it.
 - Records follow each other in a segment until one is not valid or does not end inside the segment (the rest
-  is `tls.segment.data` only).
+  is `tls.segment.data` only; 4.0.17 does not show that field at all).
 - `tls.record.opaque_type` replaces `tls.record.content_type` for type 23 records once a ServerHello with the
   supported_versions extension 0x0304 was seen in the conversation, in the same segment too. Types 20, 21, 22 keep
   `content_type`. Type 24 in a TLS 1.3 conversation adds an expert info (not modelled).
@@ -5674,6 +5674,8 @@ ServerHellos of seven cipher suites and of TLS 1.3, with nothing or another reco
 - **An expert item of the group "malformed"** makes `-Y _ws.malformed` match too, but it is not in `-z io,phs` and what follows is shown. In TLS these
   are `tls.malformed.buffer_too_small` and `tls.heartbeat_message.payload_length.invalid`. The other two items,
   `tls.malformed.vector_length` and `tls.malformed.trailing_data`, are not of that group.
+- **Extensions that 4.0 does not know.** 24 (token binding), 35 (session ticket) and 65037 (encrypted ClientHello) show only their bytes as
+  `tls.handshake.extension.data` in 4.0.17, `<MISSING>` without any, as an unknown extension does in every release.
 - *Heartbeat.* The type and the length are read together before the type is shown, for unknown types too. In TLS 1.3 a heartbeat record is
   never read.
 - *ServerKeyExchange with a curve.* When the message ends in front of the length of the point, nothing more is read. Otherwise the point and the
@@ -5853,6 +5855,9 @@ records.
 Input: `corpus/synthetic/tls_x509.pcap` (95 certificates: key algorithms, name attributes and string types, dates, every extension with
 fields), `tls_x509_bad.pcap` and `tls_ocsp.pcap` (`tools/corpus/gen_tls_x509.py`), and once the 115 certificates of a system's store. Command:
 `tshark -r tls_x509.pcap -T pdml` and `-T fields` with every field below. Same on 4.2.2, 4.4.7 and 4.6.4 unless it says otherwise.
+4.0.17 has the same fields with the same values, except that every flag (`x509af.critical`, `x509ce.cA`, `x509ce.KeyUsage.*`,
+`x509ce.ReasonFlags.*`) is `1` or `0` and not `True` or `False` (328 fields of TLS and certificates on 31 captures). It keeps a character that
+UTF-8 cannot hold (half of a surrogate pair, a value above 0x10FFFF) as bytes; oxishark writes U+FFFD for it as the other releases do.
 
 - `tls.handshake.certificate` is the DER element at the start of the certificate, header included, whatever the length before it says; if
   the segment ends inside that element nothing more of the segment is shown.
