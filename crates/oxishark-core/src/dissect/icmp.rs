@@ -981,7 +981,8 @@ fn option_fields(ty: u8, units: u8, o: &[u8], f: &mut Fields) {
         6 => 7,
         13 => 16,
         24 => 8 + if units <= 3 { (length - 8).min(16) } else { 0 },
-        1 | 2 | 25 | 31 | 37 | 38 => length,
+        38 => 16,
+        1 | 2 | 25 | 31 | 37 => length,
         _ => 0,
     };
     // A reserved field is shown once the bytes before it are captured, even if it is not.
@@ -1255,6 +1256,23 @@ mod tests {
                 assert_eq!(shown, if have >= from { items } else { 0 }, "{ty} {have}");
             }
         }
+    }
+
+    #[test]
+    fn a_pref64_option_reads_sixteen_bytes_and_the_rest_is_unknown_data() {
+        let unknown = |units: u8| {
+            let mut d = vec![134, 0, 0, 0];
+            d.extend_from_slice(&[0; 12]);
+            d.extend_from_slice(&[38, units, 0, 0]);
+            d.resize(16 + usize::from(units) * 8, 0);
+            let mut f = Fields::scratch(Compat::V42);
+            neighbor_options(&d, d.len(), 134, &mut f);
+            f.get_all("icmpv6.unknown_data.expert").count()
+        };
+        assert_eq!(
+            [unknown(1), unknown(2), unknown(3), unknown(4)],
+            [0, 0, 1, 1]
+        );
     }
 
     #[test]

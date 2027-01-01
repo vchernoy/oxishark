@@ -570,6 +570,9 @@ def edge_options():
         v6_message(134, ra + bytes([38, 1, 0, 0]) + bytes(4) + bytes([1, 0])),
         v6_message(134, ra + bytes([38, 1, 0, 1]) + bytes(4) + bytes([1, 1]) + bytes(6)),
         v6_message(134, ra + bytes([38, 2, 0, 2]) + bytes(12) + bytes([1, 0])),
+        # PREF64 reads 16 bytes; the rest of a longer option is unknown data (#1008).
+        v6_message(134, ra + bytes([38, 3, 0, 0]) + bytes(20) + bytes([1, 0])),
+        v6_message(134, ra + bytes([38, 4, 0, 1]) + bytes(28)),
         # Options that show only reserved bytes, with zero and with other content (#1105).
         *(
             v6_message(134, ra + bytes([ty, units]) + fill[: units * 8 - 2])
