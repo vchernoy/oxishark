@@ -37,6 +37,8 @@ mod reuse_tests;
 #[cfg(test)]
 mod tcp_tests;
 mod udp_ports;
+#[cfg(test)]
+mod udp_tests;
 
 /// Whether a packet sits inside an ICMP error, and in which IP version.
 #[derive(Clone, Copy, PartialEq, Eq)]
