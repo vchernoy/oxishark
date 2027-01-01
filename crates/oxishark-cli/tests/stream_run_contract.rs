@@ -166,8 +166,27 @@ fn build_two_lines() -> Vec<u8> {
 }
 
 /// The longest comment that a block can hold, made of line ends: one more value than is allowed.
+/// `commented`, then the description of a second interface after the last packet.
+fn build_late_interface() -> Vec<u8> {
+    let mut out = commented(b"x");
+    out.extend_from_slice(&1u32.to_le_bytes());
+    out.extend_from_slice(&20u32.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&65535u32.to_le_bytes());
+    out.extend_from_slice(&20u32.to_le_bytes());
+    out
+}
+
+/// `build_late_interface`, cut inside the next block.
+fn build_late_interface_cut() -> Vec<u8> {
+    let mut out = build_late_interface();
+    out.extend_from_slice(&[6, 0, 0, 0, 0x30, 0, 0, 0, 0, 0, 0, 0]);
+    out
+}
+
 fn build_over_limit() -> Vec<u8> {
-    commented(&[b'\n'; 65535])
+    commented(&vec![b'\n'; 65535])
 }
 
 fn check(case: &Case, want: &Expect) {
@@ -7014,11 +7033,9 @@ fn sink_closed_late_row_stats() {
 /// read fails in the middle of the run (`read_failed`, exit status 2).
 struct Reset {
     args: &'static [&'static str],
-    src: &'static str,
+    src: Src,
     sent: usize,
     env: &'static [(&'static str, &'static str)],
-    /// `--ox-log-dir {DIR}`: compare the logs.
-    logs: bool,
 }
 
 /// The queues of the two ends of a loopback connection, from `/proc/net/tcp`: (bytes that the
@@ -7050,8 +7067,8 @@ fn check_reset(case: &Reset, want: &Expect) {
     fs::create_dir_all(dir.join("dir")).unwrap();
     let (output, listing) = (dir.join("out.cap"), dir.join("dir"));
     let (output, listing) = (output.to_str().unwrap(), listing.to_str().unwrap());
-    let data = fs::read(Path::new(ROOT).join(case.src)).unwrap();
-    let data = &data[..case.sent];
+    let data = source(&case.src);
+    let data = &data[..case.sent.min(data.len())];
 
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
@@ -7140,10 +7157,9 @@ fn reset_text() {
     check_reset(
         &Reset {
             args: &["-r", "-"],
-            src: "docs/samples/tcp_eviction.pcap",
+            src: Src::File("docs/samples/tcp_eviction.pcap"),
             sent: 250,
             env: &[],
-            logs: false,
         },
         &Expect {
             code: 2,
@@ -7164,10 +7180,9 @@ fn reset_text_line_buffered() {
     check_reset(
         &Reset {
             args: &["-r", "-", "-l"],
-            src: "docs/samples/tcp_eviction.pcap",
+            src: Src::File("docs/samples/tcp_eviction.pcap"),
             sent: 250,
             env: &[],
-            logs: false,
         },
         &Expect {
             code: 2,
@@ -7188,10 +7203,9 @@ fn reset_fields() {
     check_reset(
         &Reset {
             args: &["-r", "-", "-T", "fields", "-e", "frame.number", "-e", "tcp.stream"],
-            src: "docs/samples/tcp_eviction.pcap",
+            src: Src::File("docs/samples/tcp_eviction.pcap"),
             sent: 250,
             env: &[],
-            logs: false,
         },
         &Expect {
             code: 2,
@@ -7212,10 +7226,9 @@ fn reset_json() {
     check_reset(
         &Reset {
             args: &["-r", "-", "-T", "json", "-e", "frame.number"],
-            src: "docs/samples/tcp_eviction.pcap",
+            src: Src::File("docs/samples/tcp_eviction.pcap"),
             sent: 250,
             env: &[],
-            logs: false,
         },
         &Expect {
             code: 2,
@@ -7267,10 +7280,9 @@ fn reset_ek() {
     check_reset(
         &Reset {
             args: &["-r", "-", "-T", "ek", "-e", "frame.number"],
-            src: "docs/samples/tcp_eviction.pcap",
+            src: Src::File("docs/samples/tcp_eviction.pcap"),
             sent: 250,
             env: &[],
-            logs: false,
         },
         &Expect {
             code: 2,
@@ -7294,10 +7306,9 @@ fn reset_lost_state() {
     check_reset(
         &Reset {
             args: &["-r", "-", "-T", "fields", "-e", "frame.number", "-e", "tcp.stream"],
-            src: "docs/samples/tcp_eviction.pcap",
+            src: Src::File("docs/samples/tcp_eviction.pcap"),
             sent: 657,
             env: &[("OXISHARK_MAX_FLOWS", "1")],
-            logs: false,
         },
         &Expect {
             code: 2,
@@ -7326,10 +7337,9 @@ fn reset_lost_state_strict() {
     check_reset(
         &Reset {
             args: &["-r", "-", "--ox-strict", "-T", "fields", "-e", "frame.number", "-e", "tcp.stream"],
-            src: "docs/samples/tcp_eviction.pcap",
+            src: Src::File("docs/samples/tcp_eviction.pcap"),
             sent: 657,
             env: &[("OXISHARK_MAX_FLOWS", "1")],
-            logs: false,
         },
         &Expect {
             code: 2,
@@ -7358,10 +7368,9 @@ fn reset_quiet_save() {
     check_reset(
         &Reset {
             args: &["-r", "-", "-q", "-w", "{OUT}"],
-            src: "docs/samples/tcp_eviction.pcap",
+            src: Src::File("docs/samples/tcp_eviction.pcap"),
             sent: 250,
             env: &[],
-            logs: false,
         },
         &Expect {
             code: 2,
@@ -7388,10 +7397,9 @@ fn reset_save_with_output() {
     check_reset(
         &Reset {
             args: &["-r", "-", "-w", "{OUT}", "-T", "fields", "-e", "frame.number"],
-            src: "docs/samples/tcp_eviction.pcap",
+            src: Src::File("docs/samples/tcp_eviction.pcap"),
             sent: 250,
             env: &[],
-            logs: false,
         },
         &Expect {
             code: 2,
@@ -7422,10 +7430,9 @@ fn reset_save_pcapng() {
     check_reset(
         &Reset {
             args: &["-r", "-", "-q", "-w", "{OUT}"],
-            src: "docs/samples/dns_basic.pcapng",
+            src: Src::File("docs/samples/dns_basic.pcapng"),
             sent: 250,
             env: &[],
-            logs: false,
         },
         &Expect {
             code: 2,
@@ -7448,10 +7455,9 @@ fn reset_stats() {
     check_reset(
         &Reset {
             args: &["-r", "-", "-q", "-z", "conv,tcp", "-z", "io,phs"],
-            src: "docs/samples/tcp_eviction.pcap",
+            src: Src::File("docs/samples/tcp_eviction.pcap"),
             sent: 250,
             env: &[],
-            logs: false,
         },
         &Expect {
             code: 2,
@@ -7468,10 +7474,9 @@ fn reset_logs() {
     check_reset(
         &Reset {
             args: &["-r", "-", "-q", "--ox-log", "conn", "--ox-log-dir", "{DIR}"],
-            src: "docs/samples/tcp_eviction.pcap",
+            src: Src::File("docs/samples/tcp_eviction.pcap"),
             sent: 657,
             env: &[],
-            logs: true,
         },
         &Expect {
             code: 2,
@@ -7491,10 +7496,9 @@ fn reset_logs_with_output() {
     check_reset(
         &Reset {
             args: &["-r", "-", "-T", "fields", "-e", "frame.number", "--ox-log", "conn", "--ox-log-dir", "{DIR}"],
-            src: "docs/samples/tcp_eviction.pcap",
+            src: Src::File("docs/samples/tcp_eviction.pcap"),
             sent: 657,
             env: &[],
-            logs: true,
         },
         &Expect {
             code: 2,
@@ -7523,10 +7527,9 @@ fn reset_summary_note() {
     check_reset(
         &Reset {
             args: &["-r", "-"],
-            src: "corpus/synthetic/tcp_http.pcap",
+            src: Src::File("corpus/synthetic/tcp_http.pcap"),
             sent: 200,
             env: &[],
-            logs: false,
         },
         &Expect {
             code: 2,
@@ -7542,14 +7545,36 @@ fn reset_summary_note() {
 }
 
 #[test]
+fn reset_save_late_interface() {
+    check_reset(
+        &Reset {
+            args: &["-r", "-", "-q", "-w", "{OUT}"],
+            src: Src::Built(build_late_interface),
+            sent: 1000000000,
+            env: &[],
+        },
+        &Expect {
+            code: 2,
+            stdout: Vec::new(),
+            stderr: b"oxishark: Error reading the standard input: Connection reset by peer (os error 104)\n".to_vec(),
+            files: vec![("{OUT}", Some([
+&b"\n"[..],
+&b"\x0d\x0d\n"[..],
+&b"\x1c\x00\x00\x00M<+\x1a\x01\x00\x00\x00\xff\xff\xff\xff\xff\xff\xff\xff\x1c\x00\x00\x00\x01\x00\x00\x00\x14\x00\x00\x00\x01\x00\x00\x00\xff\xff\x00\x00\x14\x00\x00\x00\x06\x00\x00\x00x\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00I\x00\x00\x00I\x00\x00\x00\x02\x00\x00\x00\x00\x02\x02\x00\x00\x00\x00\x01\x08\x00E\x00\x00;\x00\x00\x00\x00@\x11\xf6\xae\xc0\x00\x02\x01\xc0\x00\x02\x02\xd9\x03\x005\x00'f\xc1\x04\xd2\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x05alpha\x07example\x00\x00\x01\x00\x01\x00\x00\x00\x01\x00\x01\x00x\x00\x00\x00\x00\x00\x00\x00x\x00\x00\x00"[..],
+].concat()))],
+            listing: None,
+        },
+    );
+}
+
+#[test]
 fn reset_header_only() {
     check_reset(
         &Reset {
             args: &["-r", "-"],
-            src: "docs/samples/tcp_eviction.pcap",
+            src: Src::File("docs/samples/tcp_eviction.pcap"),
             sent: 24,
             env: &[],
-            logs: false,
         },
         &Expect {
             code: 2,
@@ -7566,16 +7591,90 @@ fn reset_header_only_fields() {
     check_reset(
         &Reset {
             args: &["-r", "-", "-T", "fields", "-e", "frame.number"],
-            src: "docs/samples/tcp_eviction.pcap",
+            src: Src::File("docs/samples/tcp_eviction.pcap"),
             sent: 24,
             env: &[],
-            logs: false,
         },
         &Expect {
             code: 2,
             stdout: Vec::new(),
             stderr: b"oxishark: Error reading the standard input: Connection reset by peer (os error 104)\n".to_vec(),
             files: vec![],
+            listing: None,
+        },
+    );
+}
+
+#[test]
+fn save_late_interface_cut() {
+    check(
+        &Case {
+            args: &["-r", "{IN}", "-q", "-w", "{OUT}"],
+            src: Src::Built(build_late_interface_cut),
+            stdin: false,
+            env: &[],
+            sink: Sink::Pipe,
+            logs: false,
+        },
+        &Expect {
+            code: 14,
+            stdout: Vec::new(),
+            stderr: b"oxishark: The capture file appears to have been cut short: bad or truncated pcapng block at byte 188.\n".to_vec(),
+            files: vec![("{OUT}", Some([
+&b"\n"[..],
+&b"\r\r\n"[..],
+&b"\x1c\x00\x00\x00M<+\x1a\x01\x00\x00\x00\xff\xff\xff\xff\xff\xff\xff\xff\x1c\x00\x00\x00\x01\x00\x00\x00\x14\x00\x00\x00\x01\x00\x00\x00\xff\xff\x00\x00\x14\x00\x00\x00\x06\x00\x00\x00x\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00I\x00\x00\x00I\x00\x00\x00\x02\x00\x00\x00\x00\x02\x02\x00\x00\x00\x00\x01\x08\x00E\x00\x00;\x00\x00\x00\x00@\x11\xf6\xae\xc0\x00\x02\x01\xc0\x00\x02\x02\xd9\x03\x005\x00'f\xc1\x04\xd2\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x05alpha\x07example\x00\x00\x01\x00\x01\x00\x00\x00\x01\x00\x01\x00x\x00\x00\x00\x00\x00\x00\x00x\x00\x00\x00"[..],
+].concat()))],
+            listing: None,
+        },
+    );
+}
+
+#[test]
+fn save_late_interface_cut_fields() {
+    check(
+        &Case {
+            args: &["-r", "{IN}", "-T", "fields", "-e", "frame.number", "-w", "{OUT}"],
+            src: Src::Built(build_late_interface_cut),
+            stdin: false,
+            env: &[],
+            sink: Sink::Pipe,
+            logs: false,
+        },
+        &Expect {
+            code: 14,
+            stdout: b"1\n".to_vec(),
+            stderr: b"oxishark: The capture file appears to have been cut short: bad or truncated pcapng block at byte 188.\n".to_vec(),
+            files: vec![("{OUT}", Some([
+&b"\n"[..],
+&b"\r\r\n"[..],
+&b"\x1c\x00\x00\x00M<+\x1a\x01\x00\x00\x00\xff\xff\xff\xff\xff\xff\xff\xff\x1c\x00\x00\x00\x01\x00\x00\x00\x14\x00\x00\x00\x01\x00\x00\x00\xff\xff\x00\x00\x14\x00\x00\x00\x06\x00\x00\x00x\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00I\x00\x00\x00I\x00\x00\x00\x02\x00\x00\x00\x00\x02\x02\x00\x00\x00\x00\x01\x08\x00E\x00\x00;\x00\x00\x00\x00@\x11\xf6\xae\xc0\x00\x02\x01\xc0\x00\x02\x02\xd9\x03\x005\x00'f\xc1\x04\xd2\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x05alpha\x07example\x00\x00\x01\x00\x01\x00\x00\x00\x01\x00\x01\x00x\x00\x00\x00\x00\x00\x00\x00x\x00\x00\x00"[..],
+].concat()))],
+            listing: None,
+        },
+    );
+}
+
+#[test]
+fn save_late_interface_cut_stdin() {
+    check(
+        &Case {
+            args: &["-r", "{IN}", "-q", "-w", "{OUT}"],
+            src: Src::Built(build_late_interface_cut),
+            stdin: true,
+            env: &[],
+            sink: Sink::Pipe,
+            logs: false,
+        },
+        &Expect {
+            code: 14,
+            stdout: Vec::new(),
+            stderr: b"oxishark: The capture file appears to have been cut short: bad or truncated pcapng block at byte 188.\n".to_vec(),
+            files: vec![("{OUT}", Some([
+&b"\n"[..],
+&b"\r\r\n"[..],
+&b"\x1c\x00\x00\x00M<+\x1a\x01\x00\x00\x00\xff\xff\xff\xff\xff\xff\xff\xff\x1c\x00\x00\x00\x01\x00\x00\x00\x14\x00\x00\x00\x01\x00\x00\x00\xff\xff\x00\x00\x14\x00\x00\x00\x06\x00\x00\x00x\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00I\x00\x00\x00I\x00\x00\x00\x02\x00\x00\x00\x00\x02\x02\x00\x00\x00\x00\x01\x08\x00E\x00\x00;\x00\x00\x00\x00@\x11\xf6\xae\xc0\x00\x02\x01\xc0\x00\x02\x02\xd9\x03\x005\x00'f\xc1\x04\xd2\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x05alpha\x07example\x00\x00\x01\x00\x01\x00\x00\x00\x01\x00\x01\x00x\x00\x00\x00\x00\x00\x00\x00x\x00\x00\x00"[..],
+].concat()))],
             listing: None,
         },
     );
