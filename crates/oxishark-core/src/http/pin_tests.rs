@@ -6,15 +6,21 @@
 //! recorded from the code before it moved.
 
 use super::{
-    Asked, Compat, Fields, Hart, Preface, Reply, WalkFrom, ascii, by_heuristic, chunk_checkpoint,
+    Awaited, Compat, Fields, Preface, Reply, WalkFrom, ascii, by_heuristic, chunk_checkpoint,
     chunk_data_end, chunked_end, claimed, dechunk, dissect, ends_in_first_line, extent,
     first_chunk_is_empty, gif_throws, hart_reached, line, method, no_body, owns, png_throws,
-    segment_owner, starts_no_body, status_line, tcp_owner, trim_ows_start,
+    segment_owner, size_line, starts_no_body, status_line, tcp_owner, trim_ows_start,
 };
 use std::fmt::Write as _;
 
 const GOLDEN: &str = include_str!("pin_golden.txt");
-const COMPATS: [Compat; 4] = [Compat::V40, Compat::V42, Compat::V44, Compat::V46];
+const COMPATS: [Compat; 5] = [
+    Compat::V40,
+    Compat::V42,
+    Compat::V44,
+    Compat::V46,
+    Compat::V46Early,
+];
 const SEED: u64 = 0xcbf2_9ce4_8422_2325;
 
 fn fnv(hash: &mut u64, text: &str) {
@@ -89,7 +95,9 @@ fn png() -> Vec<u8> {
 /// The hand-built payloads: each name, and the bytes.
 fn payloads() -> Vec<(String, Vec<u8>)> {
     let mut out: Vec<(String, Vec<u8>)> = Vec::new();
-    let mut add = |name: &str, data: &[u8]| out.push((name.to_string(), data.to_vec()));
+    let add = |out: &mut Vec<(String, Vec<u8>)>, name: &str, data: &[u8]| {
+        out.push((name.to_string(), data.to_vec()));
+    };
     for method in [
         "GET",
         "POST",
@@ -112,6 +120,7 @@ fn payloads() -> Vec<(String, Vec<u8>)> {
         "",
     ] {
         add(
+            &mut out,
             &format!("req_{method}"),
             format!("{method} /index.html HTTP/1.1\r\nHost: example.com\r\n\r\n").as_bytes(),
         );
@@ -484,7 +493,7 @@ fn payloads() -> Vec<(String, Vec<u8>)> {
             "HTTP/1.1 200 OK\r\nCACHE-CONTROL: max-age=1800\r\nST: upnp:rootdevice\r\n\r\n",
         ),
     ] {
-        add(name, head.as_bytes());
+        add(&mut out, name, head.as_bytes());
     }
     for (name, data) in [
         (
@@ -512,7 +521,7 @@ fn payloads() -> Vec<(String, Vec<u8>)> {
             "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n",
         ),
     ] {
-        add(name, data.as_bytes());
+        add(&mut out, name, data.as_bytes());
     }
     for len in [30, 31, 32, 33, 34] {
         let name = "M".repeat(len);
@@ -527,7 +536,162 @@ fn payloads() -> Vec<(String, Vec<u8>)> {
             format!("HTTP/1.1 {code} X\r\nContent-Length: 2\r\n\r\nab").into_bytes(),
         ));
     }
+    for (name, data) in [
+        ("m_get", "M-GET / HTTP/1.1\r\n\r\n"),
+        ("m_m_search", "M-M-SEARCH * HTTP/1.1\r\n\r\n"),
+        ("icy", "ICY 200 OK\r\nicy-name: x\r\n\r\n"),
+        ("icy_only", "ICY"),
+        (
+            "icy_among_headers",
+            "GET / HTTP/1.1\r\nHost: a\r\nICY 200 OK\r\n\r\n",
+        ),
+        (
+            "icy_after_headers_cl",
+            "POST / HTTP/1.1\r\nContent-Length: 2\r\nICY 200 OK\r\n\r\nab",
+        ),
+        (
+            "ct_tab_term",
+            "HTTP/1.1 200 OK\r\nContent-Type: text/xml\t;x\r\nContent-Length: 1\r\n\r\n<",
+        ),
+        (
+            "ct_cwt",
+            "HTTP/1.1 200 OK\r\nContent-Type: application/cwt\r\nContent-Length: 1\r\n\r\n<",
+        ),
+        (
+            "ct_multipart_bare",
+            "HTTP/1.1 200 OK\r\nContent-Type: multipart\r\nContent-Length: 1\r\n\r\n<",
+        ),
+        (
+            "ct_multipart_slash",
+            "HTTP/1.1 200 OK\r\nContent-Type: multipart/\r\nContent-Length: 1\r\n\r\n<",
+        ),
+        (
+            "ct_multipart_caps",
+            "HTTP/1.1 200 OK\r\nContent-Type: MultiPart/x\r\nContent-Length: 1\r\n\r\n<",
+        ),
+        (
+            "value_tab",
+            "GET / HTTP/1.1\r\nX:\tv\r\nContent-Length:\t3\r\n\r\nabc",
+        ),
+        (
+            "value_tab_te",
+            "POST / HTTP/1.1\r\nTransfer-Encoding:\tchunked\r\n\r\n0\r\n\r\n",
+        ),
+        (
+            "te_chunked_then_te",
+            "POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\nTransfer-Encoding: identity\r\n\r\n0\r\n\r\n",
+        ),
+        (
+            "te_chunked_then_gzip",
+            "POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\nTransfer-Encoding: gzip\r\n\r\n0\r\n\r\n",
+        ),
+        (
+            "te_chunkex",
+            "POST / HTTP/1.1\r\nTransfer-Encoding: chunkex\r\n\r\n0\r\n\r\n",
+        ),
+        (
+            "te_chunke",
+            "POST / HTTP/1.1\r\nTransfer-Encoding: chunke\r\n\r\n0\r\n\r\n",
+        ),
+        (
+            "te_xchunked",
+            "POST / HTTP/1.1\r\nTransfer-Encoding: xchunked\r\n\r\n0\r\n\r\n",
+        ),
+        (
+            "te_chunked_semi",
+            "POST / HTTP/1.1\r\nTransfer-Encoding: chunked;q=1\r\n\r\n0\r\n\r\n",
+        ),
+        (
+            "chunk_size_2_31",
+            "POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n80000000\r\nabc",
+        ),
+        (
+            "chunk_size_2_31_1",
+            "POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n80000001\r\nabc",
+        ),
+        (
+            "chunk_size_2_31_m1",
+            "POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n7fffffff\r\nabc",
+        ),
+        (
+            "chunk_size_0X",
+            "POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n0X3\r\nabc\r\n0\r\n\r\n",
+        ),
+        (
+            "chunk_size_0x",
+            "POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n0x3\r\nabc\r\n0\r\n\r\n",
+        ),
+        (
+            "chunk_size_0x_bare",
+            "POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n0x\r\nabc\r\n0\r\n\r\n",
+        ),
+        (
+            "chunk_size_max",
+            "POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n7fffffffffffffff\r\nabc",
+        ),
+        (
+            "chunk_size_2_63",
+            "POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n8000000000000000\r\nabc",
+        ),
+        (
+            "chunk_size_2_64",
+            "POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n10000000000000000\r\nabc",
+        ),
+        (
+            "chunk_size_minmax",
+            "POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n-8000000000000000\r\nabc\r\n0\r\n\r\n",
+        ),
+        (
+            "chunk_size_minover",
+            "POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n-10000000000000000\r\nabc\r\n0\r\n\r\n",
+        ),
+        (
+            "chunk_size_wrap",
+            "POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n100000002\r\nab\r\n0\r\n\r\n",
+        ),
+        (
+            "chunk_size_ws",
+            "POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n \t3 \r\nabc\r\n0\r\n\r\n",
+        ),
+    ] {
+        add(&mut out, name, data.as_bytes());
+    }
+    for value in [
+        "0",
+        "-0",
+        "-1",
+        "+5",
+        "1073741823",
+        "1073741824",
+        "1073741825",
+        "2147483647",
+        "2147483648",
+        "2147483649",
+        "-2147483647",
+        "-2147483648",
+        "-2147483649",
+        "4294967295",
+        "4294967296",
+        "-4294967296",
+        "  9  ",
+        "9 9",
+        "",
+        "-",
+        "+",
+        "0x1",
+    ] {
+        out.push((
+            format!("cl_value_{value}"),
+            format!("POST / HTTP/1.1\r\nContent-Length: {value}\r\n\r\nabcdef").into_bytes(),
+        ));
+    }
     let (gif, png) = (gif(), png());
+    let mut gif87 = gif.clone();
+    gif87[4] = b'7';
+    let mut msg =
+        format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", gif87.len()).into_bytes();
+    msg.extend_from_slice(&gif87);
+    out.push(("pic_gif87".to_string(), msg));
     for (kind, ctype, body) in [
         ("gif", "image/gif", gif.clone()),
         ("png", "image/png", png.clone()),
@@ -794,7 +958,7 @@ fn pictures() -> String {
 /// The tables of ports, for every port.
 fn ports() -> String {
     let mut out = String::new();
-    let payloads: [&[u8]; 14] = [
+    let payloads: [&[u8]; 37] = [
         b"",
         b"GET / HTTP/1.1\r\n\r\n",
         b"POST / HTTP/1.1\r\n\r\n",
@@ -809,6 +973,29 @@ fn ports() -> String {
         b"\x10\x12abc",
         b"\x10\x91abc",
         b"\x02\x11",
+        b"\x00\x20abc",
+        b"\x40abc",
+        b"\x41abc",
+        b"\x44abc",
+        b"\x45abc",
+        b"\r",
+        b"x\r",
+        b"\r\n?",
+        b"\nHTTP/1.1 200",
+        b"a\nxHTTP/1.1",
+        b"\nxxxHTTP/1.1",
+        b"12345678901234567890123456\r\n",
+        b"123456789012345678901234567\r\n",
+        b"1234567890123456789012345678",
+        b"GET / HTTP/1.1\r",
+        b"a\nxxHTTP/1.",
+        b"a\nHTTP/1.",
+        b"\nHTTP/1.1",
+        b"\nxHTTP/1.",
+        b"HTTP/1.1\r\n",
+        b"HTTP/1.1\n",
+        b"xHTTP/1.1\r\n",
+        b"ICY 200 OK\r\n",
     ];
     for compat in COMPATS {
         let (mut table, mut hart) = (SEED, SEED);
@@ -839,13 +1026,12 @@ fn ports() -> String {
         for (index, d) in payloads.iter().enumerate() {
             for ntp in [false, true] {
                 let mut hash = SEED;
-                for src in (0..=u16::MAX)
-                    .step_by(7)
-                    .chain([80, 5094, 9955, 53, 123, 3128, 1900, 8080, 443, 65535])
-                {
+                for src in (0..=u16::MAX).step_by(7).chain([
+                    80, 5094, 9955, 53, 123, 3128, 1900, 8080, 443, 65535, 500, 199,
+                ]) {
                     for dst in [
                         80u16, 1234, 5094, 53, 5353, 123, 9955, 443, 3128, 1900, 8080, 0, 65535,
-                        src,
+                        500, 199, src,
                     ] {
                         fnv(
                             &mut hash,
@@ -864,6 +1050,7 @@ fn ports() -> String {
 }
 
 /// What the small pure functions say for every line of a status, a method and a code.
+#[allow(clippy::too_many_lines)]
 fn lines() -> String {
     let mut out = String::new();
     let mut hash = SEED;
@@ -903,11 +1090,89 @@ fn lines() -> String {
             );
         }
     }
+    for text in [
+        "0",
+        "1",
+        "a",
+        "A",
+        "0x5",
+        "0X5",
+        "0x",
+        "0X",
+        "0xg",
+        " 5",
+        "\t5",
+        "+5",
+        "-5",
+        "5 ",
+        "5;x",
+        "5x",
+        "5\0",
+        "",
+        "80000000",
+        "80000001",
+        "7fffffff",
+        "ffffffff",
+        "100000000",
+        "100000002",
+        "-1",
+        "-80000000",
+        "7fffffffffffffff",
+        "8000000000000000",
+        "8000000000000001",
+        "ffffffffffffffff",
+        "10000000000000000",
+        "-7fffffffffffffff",
+        "-8000000000000000",
+        "-8000000000000005",
+        "-ffffffffffffffff",
+        "-10000000000000000",
+        "0x7fffffffffffffff",
+        "-0x8000000000000000",
+    ] {
+        let got = size_line(text.as_bytes());
+        fnv(
+            &mut hash,
+            &format!("{text:?}:{:?}:{}", got.size, got.awaited),
+        );
+    }
+    for value in [
+        "0",
+        "-0",
+        "+0",
+        "5",
+        "-5",
+        "+5",
+        " 7 ",
+        "1073741823",
+        "1073741824",
+        "2147483647",
+        "2147483648",
+        "-1",
+        "-2147483647",
+        "-2147483648",
+        "-2147483649",
+        "18446744073709551615",
+        "18446744073709551616",
+        "x",
+        "",
+        "-",
+        "5x",
+        "0x5",
+        "1 2",
+    ] {
+        let mut awaited = Awaited::default();
+        awaited.header(value.as_bytes());
+        fnv(
+            &mut hash,
+            &format!("{value:?}:{awaited:?}:{:?}", awaited.get()),
+        );
+        awaited.header(b"3");
+        fnv(&mut hash, &format!("{awaited:?}"));
+    }
     let mut f = Fields::scratch(Compat::V46);
     ascii(&mut f, "http.test", b"a\x01b\xffc");
     fnv(&mut hash, &render(&f));
-    let _ = Asked::Nothing;
-    let _ = Hart::No;
     let _ = writeln!(out, "lines {hash:016x}");
     out
 }
