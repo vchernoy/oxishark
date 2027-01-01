@@ -25,7 +25,7 @@ use crate::flow::Addr;
 pub use clock::StatClock;
 pub use data::{Cell, TableData};
 pub use fragments::{UdpFragments, UdpPayloads};
-pub use hosts::{dns_answer_names, hosts_report, learn_dns_names};
+pub use hosts::{DNS_NAME_FIELDS, dns_answer_names, hosts_report, learn_dns_names, learn_name};
 use std::collections::HashMap;
 use std::fmt::Write as _;
 

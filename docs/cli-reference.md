@@ -813,19 +813,23 @@ source labels subsequent packets. Use `-N n` to ignore DNS replies.
 
 To label subsequent packets from captured DNS responses, use
 `oxishark -r file.pcap -N nd -T fields -e frame.number -e ip.host -e ipv6.host`.
-Standard UDP responses from port 53 supply A and AAAA owners even when
+A and AAAA records of any DNS message supply their owners, also over TCP
+and mDNS, and PTR records their names (not in the 4.0 profile), even when
 hidden by a display filter. Treat names as untrusted input. A later record
 replaces an earlier one, with no TTL expiry. The table is limited to
 `OXISHARK_MAX_FLOWS` distinct addresses. This mode supports selected
 fields and `-z hosts` without `-H`, `-d` or other statistics. For capture output,
 use selected fields with `-W n` and `-w` as described above. Filters stay numeric.
 
-Use `oxishark -r file.pcap -q -N d -z hosts` to list captured names
-without resolving addresses in field output. Select `-z hosts,ipv4`
+Use `oxishark -r file.pcap -q -z hosts` to list captured names. Without
+`-N` and `-n` this is the same as with `-N d`: addresses in the other
+output stay numeric, and other statistics, `-T fields` and `-H` can go
+with it. An address of a hosts file keeps the name it has there, except in
+the 4.0 profile. Names longer than 63 bytes are cut before 4.6. Select `-z hosts,ipv4`
 (or `hosts,ip`) or `-z hosts,ipv6` for one address family. If you repeat
 the report, the last family selection applies to each copy. OxiShark
 sorts each family by address. TShark can vary the order between runs.
-With `-n` the list is empty unless you supply a hosts file via `-H`
+With `-n`, or with `-N` without `d`, the list is empty unless you supply a hosts file via `-H`
 (ignored in the 4.2 profile).
 
 For offline IP names, use `oxishark -r file.pcap -N n -H hosts.txt -T fields -e ip.host`.
