@@ -312,6 +312,7 @@ fn prefaces() -> String {
 }
 
 /// The URI of a request and the messages of a frame, on their own.
+#[allow(clippy::too_many_lines)]
 fn targets() -> String {
     let mut out = String::new();
     let uris = [
@@ -371,7 +372,12 @@ fn targets() -> String {
     // (a URI that was added later: its lines come after the others, which do not depend on it)
     for uri in ["https:/x", "https:/", "http:/x"] {
         let plain = new(uri, uri.len() + 9);
-        let _ = writeln!(out, "more new {uri:?} {} cap={}", shown(&plain), plain.owned());
+        let _ = writeln!(
+            out,
+            "more new {uri:?} {} cap={}",
+            shown(&plain),
+            plain.owned()
+        );
         let mut full = plain.clone();
         full.is_full();
         let _ = writeln!(out, "more full {uri:?} {}", shown(&full));

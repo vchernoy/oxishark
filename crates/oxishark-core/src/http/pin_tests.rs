@@ -14,8 +14,8 @@ use super::{
     Awaited, Compat, Fields, Preface, Reply, WalkFrom, ascii, by_heuristic, chunk_checkpoint,
     chunk_data_end, chunked_end, claimed, dechunk, dissect, ends_in_first_line, extent,
     first_chunk_is_empty, gif_throws, hart_reached, heuristic, line, media_name, method, no_body,
-    owns, png_throws,
-    segment_owner, size_line, starts_no_body, status_line, tcp_owner, trim_ows_start,
+    owns, png_throws, segment_owner, size_line, starts_no_body, status_line, tcp_owner,
+    trim_ows_start,
 };
 use std::fmt::Write as _;
 
@@ -1199,11 +1199,14 @@ fn extras() -> String {
         "",
         " ",
     ] {
-        let _ = writeln!(out, "media_name {value:?} {:?}", media_name(value.as_bytes()));
+        let _ = writeln!(
+            out,
+            "media_name {value:?} {:?}",
+            media_name(value.as_bytes())
+        );
         for compat in COMPATS {
-            let data = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: {value}\r\nContent-Length: 1\r\n\r\n<"
-            );
+            let data =
+                format!("HTTP/1.1 200 OK\r\nContent-Type: {value}\r\nContent-Length: 1\r\n\r\n<");
             let _ = writeln!(
                 out,
                 "media_type {value:?} {compat:?} {}",
