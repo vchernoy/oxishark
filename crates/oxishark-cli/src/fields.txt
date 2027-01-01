@@ -915,6 +915,7 @@
 *|F|Timestamp value|tcp.options.timestamp.tsval|FT_UINT32|tcp|BASE_DEC|0x0|Value of sending machine's timestamp clock
 *|F|Time since first frame in this TCP stream|tcp.time_relative|FT_RELATIVE_TIME|tcp||0x0|Time relative to first frame in this TCP stream
 *|F|Time since previous frame in this TCP stream|tcp.time_delta|FT_RELATIVE_TIME|tcp||0x0|Time delta from previous frame in this TCP stream
+*|F|TCP payload|tcp.payload|FT_BYTES|tcp||0x0|The TCP payload of this packet
 *|F|This frame is a (suspected) retransmission|tcp.analysis.retransmission|FT_NONE|tcp||0x0|
 *|F|This frame is a (suspected) fast retransmission|tcp.analysis.fast_retransmission|FT_NONE|tcp||0x0|
 *|F|This frame is a (suspected) spurious retransmission|tcp.analysis.spurious_retransmission|FT_NONE|tcp||0x0|

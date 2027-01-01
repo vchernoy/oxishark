@@ -78,8 +78,10 @@ impl Session {
         if self.rules.rules.iter().flatten().all(|r| !r.enabled) {
             return NO_COLOR;
         }
-        // All the fields, as the table cells and the details get them.
-        let fields = self.store.fields(i, fr);
+        // All the fields, as the table cells and the details get them, and what else the rules read.
+        let rules = self.rules.rules.iter().flatten().filter(|r| r.enabled);
+        let plan = rules.fold(FieldPlan::default(), |plan, r| plan.union(&r.plan));
+        let fields = self.store.fields_with(&plan, i, fr);
         for (k, rule) in self.rules.rules.iter().enumerate() {
             if let Some(r) = rule.as_ref().filter(|r| r.enabled) {
                 if r.filter.matches(fr, &fields) {
@@ -270,6 +272,12 @@ mod tests {
             }
             assert_eq!(s.count_take(), want, "rule {rule}");
         }
+        // The bytes of a protocol, which are no field.
+        s.set_rules(
+            "udp[2:2] == 00:09\nudp contains \"a\" or len(udp) == 8",
+            &[1, 1],
+        );
+        assert_eq!(s.rule_colors(&[0, 1]), vec![1, 0]);
         s.set_rules("", &[]);
         assert_eq!(s.rule_colors(&[0, 1]), vec![NO_COLOR, NO_COLOR]);
     }

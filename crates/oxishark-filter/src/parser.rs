@@ -24,7 +24,7 @@ use self::terms::{Kind, Term};
 use crate::ast::{Calc, CmpOp, Expr, Extreme, Operand, Quant, SetItem, Test, Unit, Written};
 use crate::error::{ErrorKind, FilterError};
 use crate::regex::Regex;
-use crate::registry::{CaptureFields, FieldDef, PROTOCOLS, lookup_as};
+use crate::registry::{CaptureFields, FieldDef, PROTOCOLS, data_of, lookup_as};
 use crate::slice::{self, SliceRange};
 use crate::value::{FieldType, LiteralError, Value, is_number, literal_as, parse_bytes, quoted_as};
 use oxishark_core::Compat;
@@ -557,10 +557,19 @@ impl Parser {
         }
     }
 
-    /// Whether a field or a function call comes next.
+    /// The protocol at the next token, if a filter can read its bytes.
+    fn protocol(&self) -> Option<&'static FieldDef> {
+        match self.peek() {
+            Some(Tok::Word(w)) => data_of(w),
+            _ => None,
+        }
+    }
+
+    /// Whether a field, a protocol with bytes or a function call comes next.
     fn starts_operand(&self) -> bool {
         self.field().is_some()
             || self.word_is("frame")
+            || self.protocol().is_some()
             || matches!(self.peek(), Some(Tok::Word(w)) if !PROTOCOLS.contains(&w.as_str()))
                 && matches!(self.toks.get(self.i + 1), Some((Tok::LParen, _)))
     }
@@ -577,7 +586,13 @@ impl Parser {
                 self.i += 1;
                 Operand::Frame
             }
-            None => self.function()?,
+            None => match self.protocol() {
+                Some(def) => {
+                    self.i += 1;
+                    Operand::Layer(def)
+                }
+                None => self.function()?,
+            },
         };
         self.slices(a, pos)
     }
@@ -671,6 +686,7 @@ impl Parser {
         match a {
             Operand::Field(def) => Ok(Expr::Test(Test::Present(def))),
             Operand::Frame => Ok(Expr::Proto("frame")),
+            Operand::Layer(def) => Ok(Expr::Proto(def.name)),
             Operand::Len(..)
             | Operand::Count(_)
             | Operand::Upper(_)
@@ -803,14 +819,14 @@ impl Parser {
         )
     }
 
-    /// Whether the operands can be compared. The bytes of the frame are not a byte string like those
-    /// of a field: only a slice takes them, and on 4.0 they take a slice.
+    /// Whether the operands can be compared. The bytes of the frame or of a protocol are not a byte
+    /// string like those of a field: only a slice takes them, and on 4.0 they take a slice.
     fn compatible(&self, l: &Operand, r: &Operand) -> bool {
         let slice = |a: &Operand| matches!(a, Operand::Slice(..)) && a.ty() == FieldType::Bytes;
-        match (l, r) {
-            (Operand::Frame, Operand::Frame) => true,
-            (Operand::Frame, r) => self.compat == Compat::V40 && slice(r),
-            (l, Operand::Frame) => slice(l),
+        match (l.is_protocol(), r.is_protocol()) {
+            (true, true) => true,
+            (true, false) => self.compat == Compat::V40 && slice(r),
+            (false, true) => slice(l),
             // (4.0 has one type for both)
             _ if self.compat != Compat::V40 && terms::date_and_duration(l, r) => false,
             _ => self.comparable(l.ty(), r.ty()),
@@ -818,12 +834,10 @@ impl Parser {
     }
 
     /// A literal to compare with `a`. From 4.4 on a number is a byte for a field, but not for the
-    /// frame.
+    /// frame or a protocol.
     fn literal_for(&mut self, a: &Operand) -> Result<Value, FilterError> {
         match self.peek() {
-            Some(Tok::Word(w))
-                if matches!(a, Operand::Frame) && !self.compat.is_40_or_42() && is_number(w) =>
-            {
+            Some(Tok::Word(w)) if a.is_protocol() && !self.compat.is_40_or_42() && is_number(w) => {
                 err(
                     ErrorKind::Type,
                     self.pos(),
@@ -1031,7 +1045,7 @@ impl Parser {
 
     /// `lhs in { items }`, or `not in`.
     fn set(&mut self, lhs: &Operand, negated: bool) -> Result<Expr, FilterError> {
-        if !matches!(lhs, Operand::Field(_) | Operand::Frame) {
+        if !matches!(lhs, Operand::Field(_)) && !lhs.is_protocol() {
             return err(
                 ErrorKind::Syntax,
                 self.pos(),
@@ -1062,6 +1076,7 @@ impl Parser {
         let there = match &lhs {
             Operand::Field(def) => Expr::Test(Test::Present(def)),
             Operand::Name(..) => Expr::Test(Test::NonZero(lhs.clone())),
+            Operand::Layer(def) => Expr::Proto(def.name),
             _ => Expr::Always,
         };
         // Up to 4.0 `not in` is true without the field, and `all f in {a, b}` asks whether every
@@ -1088,7 +1103,7 @@ impl Parser {
     }
 }
 
-const PROTOCOL_BYTES: &str = "the bytes of a protocol are not supported yet";
+const PROTOCOL_BYTES: &str = "the bytes of this protocol are not supported yet";
 
 /// Protocol names of tshark that read like bytes. `eth.src[0] == ff` compares with the bytes of
 /// that protocol there and finds nothing.
@@ -1106,7 +1121,7 @@ fn is_sequence(ty: FieldType) -> bool {
 /// What an error calls an operand.
 fn name(a: &Operand) -> String {
     match a {
-        Operand::Field(d) => d.name.to_owned(),
+        Operand::Field(d) | Operand::Layer(d) => d.name.to_owned(),
         Operand::Frame => "frame".to_owned(),
         Operand::Const(_) => "a constant".to_owned(),
         Operand::Calc(op, a, b, _) => {

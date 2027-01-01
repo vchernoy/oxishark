@@ -17,7 +17,7 @@ use crate::calc::{self, Limits};
 use crate::regex::Regex;
 use crate::registry::protocol_present;
 use crate::slice::SliceRange;
-use crate::value::{FieldType, Value, values_cmp, values_eq};
+use crate::value::{FieldType, Layer, Value, values_cmp, values_eq};
 use oxishark_core::{Compat, Fields, dissect};
 use std::borrow::Cow;
 use std::cmp::Ordering;
@@ -62,8 +62,11 @@ pub(crate) fn operand_values(op: &Operand, fr: &Frame<'_>) -> Vec<Value> {
         operand_values(a, fr).into_iter().filter_map(f).collect()
     };
     match op {
-        Operand::Field(d) => d.values(fr.number, fr.fields),
-        Operand::Frame => vec![Value::Bytes(fr.data.to_vec())],
+        Operand::Field(d) | Operand::Layer(d) => d.values(fr.number, fr.fields),
+        Operand::Frame => vec![Value::Layer(Layer {
+            length: fr.data.len(),
+            data: fr.data.to_vec(),
+        })],
         Operand::Const(v) => vec![v.clone()],
         Operand::Calc(op, a, b, ty) => {
             let limits = Limits::new(fr.compat, *ty);
@@ -173,6 +176,7 @@ fn text(v: &Value) -> Option<&[u8]> {
 fn length(v: &Value, unit: Unit) -> Option<usize> {
     match (v, unit) {
         (Value::Str(s), Unit::Chars) => Some(String::from_utf8_lossy(s).chars().count()),
+        (Value::Layer(l), _) => Some(l.length),
         _ => v.bytes().map(|b| b.len()),
     }
 }
@@ -190,19 +194,18 @@ fn slice(v: &Value, ranges: &[SliceRange], unit: Unit) -> Option<Value> {
         let part: String = pick(&all, ranges).into_iter().collect();
         return Some(Value::Str(part.into_bytes()));
     }
+    if let Value::Layer(l) = v {
+        let found = ranges.iter().filter_map(|r| l.part(r.resolve(l.length)?));
+        return Some(Value::Bytes(found.flatten().copied().collect()));
+    }
     Some(Value::Bytes(pick(&v.bytes()?, ranges)))
 }
 
-/// Whether the longer of two byte strings is the greater one, for values of `lhs` on the left:
-/// always in tshark 4.0, and for the bytes of a whole frame in every release. Otherwise the first
-/// byte that differs decides.
-fn longer_first(lhs: &Operand, fr: &Frame<'_>) -> bool {
-    fr.compat == Compat::V40 || matches!(lhs, Operand::Frame)
-}
-
-/// The order of two values, see [`longer_first`].
+/// The order of two values. `longer_first`: the longer of two byte strings is the greater one, as
+/// in tshark 4.0; from 4.2 on the first byte that differs decides.
 fn order(a: &Value, b: &Value, longer_first: bool) -> Option<Ordering> {
     let by_length = match (a, b) {
+        (Value::Layer(_), _) => Ordering::Equal,
         (Value::Bytes(_), _) | (_, Value::Bytes(_)) if longer_first => {
             a.bytes()?.len().cmp(&b.bytes()?.len())
         }
@@ -225,6 +228,7 @@ fn missing(op: &Operand, fr: &Frame<'_>) -> bool {
             fr.compat == Compat::V40 && d.values(fr.number, fr.fields).is_empty()
         }
         Operand::Field(_)
+        | Operand::Layer(_)
         | Operand::Count(_)
         | Operand::Extreme(..)
         | Operand::Abs(..)
@@ -269,8 +273,16 @@ fn cmp(l: &Operand, op: CmpOp, r: &Operand, fr: &Frame<'_>) -> bool {
     };
     // (fields can have more values than a calculation, and are compared all the same)
     too_many(&mut lv, &mut rv);
+    // tshark 4.0 compares the bytes of the header with a slice: none if the capture cut it.
+    if fr.compat == Compat::V40 && l.is_protocol() && matches!(r, Operand::Slice(..)) {
+        for v in lv.to_mut() {
+            if let Value::Layer(layer) = v {
+                *v = Value::Bytes(layer.header().to_vec());
+            }
+        }
+    }
     let quant = if op.every() { Quant::All } else { Quant::Any };
-    let longer = longer_first(l, fr);
+    let longer = fr.compat == Compat::V40;
     quantified(quant, &lv, |a| {
         quantified(quant, &rv, |b| match mixed(a, b, fr.compat) {
             Some(true) => true,
@@ -289,18 +301,26 @@ fn quantified(q: Quant, values: &[Value], f: impl Fn(&Value) -> bool) -> bool {
     }
 }
 
+/// The bytes that `contains` and `matches` search and the ones to find: of a protocol all its data.
+fn searched(v: &Value) -> Option<Cow<'_, [u8]>> {
+    match v {
+        Value::Layer(l) => Some(Cow::Borrowed(&l.data)),
+        _ => v.bytes().map(Cow::Owned),
+    }
+}
+
 /// An empty text is found nowhere, an empty byte string in every value that is not empty.
 fn contains(hay: &Value, needle: &Value) -> bool {
     if let (Value::Str(h), Value::Str(n)) = (hay, needle) {
         return !n.is_empty() && h.windows(n.len()).any(|w| w == n);
     }
-    let (Some(h), Some(n)) = (hay.bytes(), needle.bytes()) else {
+    let (Some(h), Some(n)) = (searched(hay), searched(needle)) else {
         return false;
     };
     if n.is_empty() {
-        return matches!(needle, Value::Bytes(_)) && !h.is_empty();
+        return matches!(needle, Value::Bytes(_) | Value::Layer(_)) && !h.is_empty();
     }
-    h.windows(n.len()).any(|w| w == n)
+    h.windows(n.len()).any(|w| w == &*n)
 }
 
 /// Whether the operand is an empty literal.
@@ -312,7 +332,7 @@ fn nothing(op: &Operand) -> bool {
 fn matches(v: &Value, re: &Regex) -> bool {
     match v {
         Value::Str(s) => re.is_match(s),
-        _ => v.bytes().is_some_and(|b| !b.is_empty() && re.is_match(&b)),
+        _ => searched(v).is_some_and(|b| !b.is_empty() && re.is_match(&b)),
     }
 }
 
@@ -378,16 +398,22 @@ pub(crate) fn test(t: &Test, fr: &Frame<'_>) -> bool {
                 return false;
             };
             // `frame contains ""` finds nothing, unlike `frame[0:3] contains ""`.
-            if matches!(a, Operand::Frame) && nothing(b) {
+            if a.is_protocol() && nothing(b) {
                 return false;
             }
-            quantified(*q, &hays, |v| quantified(*q, &needles, |n| contains(v, n)))
+            // tshark 4.0 looks for a slice in the header alone; later ones refuse the test.
+            let header = a.is_protocol() && !b.is_protocol() && !matches!(b, Operand::Const(_));
+            let found = |hay: &Value| quantified(*q, &needles, |needle| contains(hay, needle));
+            quantified(*q, &hays, |hay| match hay {
+                Value::Layer(layer) if header => found(&Value::Bytes(layer.header().to_vec())),
+                _ => found(hay),
+            })
         }
         Test::Matches(a, re, q) => {
             present(a, fr).is_some_and(|values| quantified(*q, &values, |v| matches(v, re)))
         }
         Test::In(a, items, q) => {
-            let longer = longer_first(a, fr);
+            let longer = fr.compat == Compat::V40;
             present(a, fr).is_some_and(|values| {
                 let items = members(items, fr);
                 quantified(*q, &values, |v| in_set(v, &items, (*q, longer), fr))
