@@ -3618,6 +3618,8 @@ impl Conv {
 
 #[cfg(test)]
 mod analysis_pin_tests;
+#[cfg(test)]
+mod web_pin_tests;
 
 #[cfg(test)]
 mod tests {
