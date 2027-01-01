@@ -15,7 +15,7 @@ const OPEN_CONNECTIONS: usize = 100_000;
 pub(crate) fn command(args: &[String]) -> ExitCode {
     if crate::help::wanted(args) {
         return crate::print_help(
-            "usage: oxishark analyze <file|-> [--json] [--ox-strict]\n\nWhole-capture overview: capture facts, protocol counts, connection counts,\nProblems groups and representative packets. Notices are not evaluated.\n--ox-strict exits 20 on otherwise successful lost-state analysis.\n",
+            "usage: oxishark analyze <file|-> [--json | --all] [--ox-strict]\n\nWhole-capture overview: capture facts, protocol counts, connection counts,\nProblems groups and representative packets. Notices are not evaluated.\nThe text lists the Problems checks that found frames; --all lists every check.\n--json prints the versioned machine-readable report with all checks.\n--ox-strict exits 20 on otherwise successful lost-state analysis.\n",
         );
     }
     let request = match Request::parse(args) {
@@ -27,7 +27,9 @@ pub(crate) fn command(args: &[String]) -> ExitCode {
             request
         }
         _ => {
-            eprintln!("oxishark: analyze needs one capture file and optional --json / --ox-strict");
+            eprintln!(
+                "oxishark: analyze needs one capture file and optional --json or --all, --ox-strict"
+            );
             return ExitCode::from(2);
         }
     };
@@ -88,7 +90,12 @@ impl Overview {
         }
     }
 
-    pub(super) fn render(mut self, data: &ResultData, compat: Compat, json: bool) -> Vec<u8> {
+    pub(super) fn render(
+        mut self,
+        data: &ResultData,
+        compat: Compat,
+        request: &Request<'_>,
+    ) -> Vec<u8> {
         let counts = if data.read_status == "complete" {
             self.logs.take().map(|mut logs| {
                 logs.end();
@@ -107,7 +114,7 @@ impl Overview {
             "complete"
         };
         let mut out = Vec::new();
-        if json {
+        if request.json {
             let _ = write!(
                 out,
                 r#"{{"schema_version":"1","kind":"analyze","compat":"{}","scope":"whole capture","analysis_complete":{},"capture":{{"frames":{},"read_status":"{}","captured_bytes":"{}","timed_frames":{},"duration_status":"{}","span_ns":"#,
@@ -168,7 +175,7 @@ impl Overview {
             for (name, count) in self.protocols {
                 let _ = writeln!(out, "  {name}: {count}");
             }
-            if let Some(counts) = counts {
+            if let Some(counts) = &counts {
                 let _ = writeln!(
                     out,
                     "Connections: {} ({} TCP, {} failed TCP attempts)",
@@ -177,10 +184,12 @@ impl Overview {
             } else {
                 let _ = writeln!(out, "Connections unavailable: {}", self.unavailable);
             }
-            out.extend_from_slice(
-                b"Notices: not evaluated. Failed TCP attempts do not prove packet loss.\n",
-            );
-            out.extend(data.render_text("", compat));
+            out.extend_from_slice(b"Notices: not evaluated.");
+            if counts.is_some_and(|counts| counts.failed_attempts != 0) {
+                out.extend_from_slice(b" Failed TCP attempts do not prove packet loss.");
+            }
+            out.push(b'\n');
+            out.extend(data.render_text("", compat, request.all));
         }
         out
     }

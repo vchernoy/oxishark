@@ -19,6 +19,8 @@ struct Request<'a> {
     scope: &'a str,
     group: Option<&'a str>,
     json: bool,
+    /// The text lists the checks that found nothing too.
+    all: bool,
     strict: bool,
 }
 
@@ -34,6 +36,7 @@ impl<'a> Request<'a> {
         let mut scope = None;
         let mut group = None;
         let mut json = false;
+        let mut all = false;
         let mut strict = false;
         let mut rest = rest.iter();
         while let Some(arg) = rest.next() {
@@ -45,15 +48,20 @@ impl<'a> Request<'a> {
                     group = Some(rest.next().ok_or("--group requires a group ID")?.as_str());
                 }
                 "--json" if !json => json = true,
+                "--all" if !all => all = true,
                 "--ox-strict" if !strict => strict = true,
                 _ => return Err(format!("unexpected or repeated argument {arg}")),
             }
+        }
+        if all && json {
+            return Err("--all is for the text output: --json always has every check".into());
         }
         Ok(Self {
             path,
             scope: scope.unwrap_or_default(),
             group,
             json,
+            all,
             strict,
         })
     }
@@ -125,7 +133,8 @@ impl ResultData {
         out
     }
 
-    fn render_text(&self, scope: &str, compat: Compat) -> Vec<u8> {
+    /// The checks that found frames and the number of the others, or `all` of them.
+    fn render_text(&self, scope: &str, compat: Compat, all: bool) -> Vec<u8> {
         let mut out = Vec::new();
         let _ = writeln!(
             out,
@@ -148,7 +157,16 @@ impl ResultData {
         if self.scoped == 0 {
             let _ = writeln!(&mut out, "No frames in scope.");
         }
+        let (mut found, mut empty) = (0, 0);
         for (group, count) in self.problems.results() {
+            if count.frames == 0 {
+                empty += 1;
+                if !all {
+                    continue;
+                }
+            } else {
+                found += 1;
+            }
             let _ = writeln!(
                 out,
                 "{} {}: {} frames ({})\n  Selector: {}",
@@ -167,7 +185,23 @@ impl ResultData {
                 );
             }
         }
-        out.extend(b"Groups can overlap; these are frame counts, not a total of distinct problem frames.\n");
+        if !all && self.scoped != 0 {
+            let _ = match (found, empty) {
+                (_, 0) => Ok(()),
+                (0, _) => writeln!(
+                    out,
+                    "No problems found by {empty} checks (--all lists them)."
+                ),
+                (_, 1) => writeln!(out, "1 other check found nothing (--all lists it)."),
+                _ => writeln!(
+                    out,
+                    "{empty} other checks found nothing (--all lists them)."
+                ),
+            };
+        }
+        if all || found > 1 {
+            out.extend(b"Groups can overlap; these are frame counts, not a total of distinct problem frames.\n");
+        }
         out
     }
 }
@@ -286,11 +320,16 @@ fn run(
     };
     data.lost = flows.lost();
     let out = if let Some(overview) = overview {
-        overview.render(&data, compat, request.json)
+        overview.render(&data, compat, request)
     } else if request.json {
         data.render_json(request.scope, compat)
     } else {
-        data.render_text(request.scope, compat)
+        // (a check that was asked for by name is listed in any case)
+        data.render_text(
+            request.scope,
+            compat,
+            request.all || request.group.is_some(),
+        )
     };
     match super::sink(std::io::stdout().lock().write_all(&out)) {
         super::Sink::Failed(code) => return code,
