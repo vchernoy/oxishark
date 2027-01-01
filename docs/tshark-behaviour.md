@@ -1283,6 +1283,30 @@ its payload appears as `data`. Frame 399 is unfragmented and gives
 `ipv6.hopopts:_ws.malformed` both ways. These observations cover a
 single extension and do not imply IPv4 fragment reassembly.
 
+## IP packets that end in or before the next header (#1467)
+
+Observed on 4.0.17, 4.2.2, 4.4.19, 4.6.4 and 4.6.10 for all protocol numbers, IPv4 and IPv6, with the packet or the
+capture ending after each byte (`tools/oracle/ip_payloads.py`):
+
+- **IPv4 without data** goes to no dissector: no protocol above `ip` and no mark, whatever the number is. This holds for the
+  packet, not for what an authentication header leaves. **IPv6 without data** does go to the dissector: `_ws.malformed`
+  for a number that has one, nothing for the others (59, 253 and so on).
+- **Numbers without a dissector** never get a mark. Their payload is `data` if the capture has a byte of it, and nothing if not.
+- **The others read in steps**, and the first step that does not fit decides: `_ws.malformed` when the packet ends in it,
+  `_ws.short` when the capture does. So a GRE header (steps of 2 bytes) with 1 byte captured of 3 is short, and with 2 of 3
+  malformed. The steps are in `IP_PROTOS`, `plain_header` and the functions of the protocols in `dissect.rs`.
+- **The protocol is there from some byte on**: at once for `esp`, `dsr`, `vines_frp`, `ax25`, `lwl4`, `ax4000` and `ncs`, after the whole
+  header for `nhrp` (18), `eth` (14) and `sctp` (12), after 4 bytes for `gre`, `dccp`, `ospf`, `l2tp`, `udplite` and `mpls`. `pim` is there
+  after one byte up to 4.2 and after two from 4.4 on; `pgm` after 20 on 4.0 and at once later.
+- **Too short for the protocol, so `data`**: fewer than 32 bytes for `xtp`, 4 for `dsr`, 38 for `lwl4` and 18 for `pgm`.
+- **NSH (145) and PLE (147)** have a dissector from 4.6 on.
+- **The mobility header (135) and Shim6 (140)** are extension headers to IPv6: they can be malformed or short, but `io,phs` has no
+  `mipv6` or `shim6` below `ipv6`. Below `ip` it has.
+- **An IPv6 fragment without data** goes to the protocol that it names, whatever its offset is.
+
+Not done: what the headers announce (options, lengths, the packet inside) is not read for most of these protocols, so a packet
+that ends there has no mark, and COTP (29), which tshark recognizes by its content, is `data`.
+
 ## Host lists (`-z hosts`, #57)
 
 On the A and AAAA responses in `tools/oracle/captured_dns.py` with
@@ -3416,7 +3440,8 @@ See `ports()` and `who()` in `tools/oracle/hierarchy.py`.
 **IP protocols** with their own name: igmp 2, igrp 9, dccp 33, xtp 36, rsvp 46/134, dsr 48, esp 50,
 swipe 53, nhrp 54, mipv6 62/135, clnp 80, vines_frp 83, eigrp 88, ospf 89, ax25 93, etherip 97,
 pim 103, lwl4 106, ipcomp 108, vrrp 112, pgm 113, l2tp 115, sctp 132, udplite 136, mpls 137, hip
-139, shim6 140, eth 143, ax4000 173, ncs 224 (4.6 also nsh 145, ple 147). Others are `data`.
+139, shim6 140, eth 143, ax4000 173, ncs 224 (4.6 also nsh 145, ple 147). Others are `data`. Behind IPv6 there
+is no mipv6 for 135 and no shim6; for short packets see "IP packets that end in or before the next header".
 
 **TCP analysis and reassembly.** A retransmission or out-of-order frame has no application layer, nor has a
 spurious retransmission. Up to 4.4 the latter is dissected with `-o tcp.desegment_tcp_streams:FALSE` (4.2.2 and 4.4.7: a `GET` sent
