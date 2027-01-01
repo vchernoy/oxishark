@@ -95,7 +95,8 @@ pub(crate) fn render(
     } else if let Some(mode) = o.hex {
         clock.packet(row, fr.data, mode, o);
     } else if format == Some("pdml") {
-        pdml::packet(row, fr, dissected, o, selectors);
+        let time = crate::time_fields::captured(fr, plan.zone.as_ref());
+        pdml::packet(row, (fr, &time), dissected, o, selectors);
     } else if format == Some("fields") {
         rows.push(row, fr, dissected, o, compat);
     } else {
