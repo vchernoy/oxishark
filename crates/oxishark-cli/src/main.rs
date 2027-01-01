@@ -1262,7 +1262,7 @@ fn stream_run(
                         &mut row,
                         &mut rows,
                         &mut clock,
-                        (&fr, info, &mut dissected),
+                        (&fr, &info, &mut dissected),
                         (notes, pos),
                     ) {
                         Ok(Some(exact)) => {
