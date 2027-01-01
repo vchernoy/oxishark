@@ -3149,7 +3149,12 @@ Observed on 4.0.17, 4.2.2, 4.4.19 and 4.6.10 with `-r web/examples/small.pcap -T
   the same up to 4.4, and has empty columns on 4.6.10. An IPv4 packet with a source route has the last four bytes of that option as destination.
 - **Reports.** `-G fields` lists the protocol `Wireshark Columns` (`_ws.col`) and the seven fields, all `FT_STRING`, from 4.2 on. With `-z io,phs` and a column, 4.2.2 and 4.4.19
   have rows of `_ws.col` in the hierarchy.
-- `-Y '_ws.col.protocol == "TCP"'` selects packets from 4.2 on. oxishark does not have this filter.
+- **Filters. [4.2 and later]** `-Y '_ws.col.protocol == "TCP"'` selects packets, and so do `-R` (with `-2`) and the filters of `-z`. All seven are text:
+  `_ws.col.packet_length == 54` is an error from 4.4 on, and on 4.2.2 the number is taken as the text `54`. The names by title are not known to filters,
+  and 4.0 knows neither. `_ws.col.cls_time` is the time in the format of `-t`; with `-t dd` it counts from the last packet that passed the filter,
+  also when no time is printed. The fields are then also in the output of `-T json`, `ek` and `pdml` without `-e` (`"_ws.col": {...}`), and as rows of
+  `-z io,phs` on 4.2.2 and 4.4.19; oxishark adds neither. `-Y _ws.col` alone takes every packet; oxishark does not know this name.
+  `tools/oracle/packet_list.py` compares six filters for each of its captures.
 
 ### PSML
 

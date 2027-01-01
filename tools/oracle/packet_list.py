@@ -7,7 +7,9 @@ of the corpora and in the ones built here (types of HTTP bodies, long lines, pro
 does not dissect, data that starts like one). The share of lines without the mark must not fall
 either, but 4.0 has no such limit: most of its TCP lines are marked. The same holds for the columns
 of the list as fields (`-e _ws.col.Info`, issue #1241). In a row whose Info text has the mark, an
-address or a protocol without one is nearly always right too, and the check limits the rest.
+address or a protocol without one is nearly always right too, and the check limits the rest. A
+filter on columns (`-Y '_ws.col.info contains "SYN"'`) may select other packets than tshark's only
+among those with the mark.
 
   packet_list.py [name]    only captures whose name contains this
 """
@@ -42,6 +44,14 @@ ORDINARY_TCP = ("web/examples/tls.pcap", "web/examples/reassembly.pcap", "web/ex
 # The names by title, which every release knows.
 COLUMNS = ("No.", "Time", "Source", "Destination", "Protocol", "Length", "Info")
 AS_FIELDS = ["-T", "fields", *[arg for name in COLUMNS for arg in ("-e", f"_ws.col.{name}")]]
+# Filters on them, by their names of 4.2 and later.
+FILTERS = (
+    '_ws.col.info contains "ACK" || _ws.col.info matches "[02468]$"',
+    '_ws.col.protocol == "TCP" || _ws.col.protocol matches "^[A-I]"',
+    '_ws.col.def_src matches "[13579]$" && _ws.col.def_dst != "10.0.0.1"',
+    '_ws.col.cls_time contains "1" && !(_ws.col.number contains "2")',
+    'len(_ws.col.info) > 60 || _ws.col.packet_length[0:1] == "6"',
+)
 FLOWS = 5
 LEAST = {"ordinary": 90.0, "all": 50.0}
 # Rows in a hundred with a wrong address or protocol that has no mark, next to a marked Info text.
@@ -720,6 +730,21 @@ def unmarked(args, want, got):
             yield args, a, b
 
 
+def filtered(name, data, env, pairs):
+    """What the filters on columns select besides or instead of tshark's packets, apart from the
+    packets with another row (which has a mark, or `compare` reports it)."""
+    doubted = {row.split(b"\t")[0] for row, other in pairs if row != other}
+    # The time since the last packet that the filter let through.
+    texts = [(text, "r") for text in FILTERS] + [('!(_ws.col.cls_time matches "[1-3]$")', "dd")]
+    for text, time in texts:
+        args = ["-nr", "-", "-t", time, "-Y", text, "-T", "fields", "-e", "frame.number"]
+        want, got = lines("tshark", data, env, args), lines(CLI, data, env, args)
+        other = set(want) ^ set(got)
+        # Each filter takes many of the "first bytes": tshark knows it.
+        if other - doubted or name == "first bytes" and len(want) < 500:
+            yield args, sorted(set(want) - set(got)), sorted(set(got) - set(want))
+
+
 def compare(name, make, env):
     data = make()
     # Without any option the output is the list, with names in place of MAC addresses. The names of
@@ -743,6 +768,8 @@ def compare(name, make, env):
             wrong += [(args, a, b) for a, b in pairs if certain(a) != certain(b)]
             if "t" not in args:
                 doubtful = list(unmarked(args, want, got))
+                if not env["OXISHARK_COMPAT"].startswith("4.0"):
+                    wrong += filtered(name, data, env, list(zip(want, got, strict=True)))
         if wrong:
             return name, 0, 0, wrong, []
         if args is runs[0]:

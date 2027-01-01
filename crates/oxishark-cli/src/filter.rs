@@ -8,7 +8,7 @@
 use crate::args::Options;
 use oxishark_core::dissect::FieldPlan;
 use oxishark_core::{Compat, Fields, Flows, Frame};
-use oxishark_filter::{ErrorKind, Filter};
+use oxishark_filter::{ErrorKind, Filter, FilterError, Supplied};
 use std::process::ExitCode;
 
 /// The moment when a clock in the zone of the machine shows a date and time (both in seconds since
@@ -32,13 +32,24 @@ fn moment(shown: i64, offset: impl Fn(i64) -> Option<i64>) -> Option<i64> {
     Some(first.max(second))
 }
 
+/// Parses a filter of `-Y` or, without the times between shown frames, of a statistic.
+fn parse(src: &str, times: bool) -> Result<Filter, FilterError> {
+    let supplied = Supplied {
+        times,
+        packet: true,
+        columns: true,
+        zone: &local,
+    };
+    Filter::parse_with(src, crate::compat(), supplied)
+}
+
 /// Parses the `-Y` expression, if any. On failure prints tshark-style text and returns the
 /// exit code: 4 for an invalid filter (tshark's code), 2 for valid syntax not supported yet.
 pub(crate) fn compile(text: Option<&str>) -> Result<Option<Filter>, ExitCode> {
     let Some(src) = text else {
         return Ok(None);
     };
-    match Filter::parse_with_record_in(src, crate::compat(), &local) {
+    match parse(src, true) {
         Ok(f) => Ok(Some(f)),
         Err(e) => {
             if e.kind == ErrorKind::Unsupported {
@@ -188,7 +199,7 @@ pub(crate) fn compile_stat(spec: &oxishark_core::stats::Spec) -> Result<Option<F
     let Some(src) = spec.filter.as_deref() else {
         return Ok(None);
     };
-    match Filter::parse_with_options_in(src, crate::compat(), &local) {
+    match parse(src, false) {
         Ok(f) => Ok(Some(f)),
         Err(e) => {
             eprintln!(
@@ -204,7 +215,7 @@ pub(crate) fn compile_stat_text(src: &str) -> Result<Option<Filter>, ExitCode> {
     if src.is_empty() {
         return Ok(None);
     }
-    match Filter::parse_with_options_in(src, crate::compat(), &local) {
+    match parse(src, false) {
         Ok(f) => Ok(Some(f)),
         Err(e) => {
             eprintln!(
@@ -220,7 +231,7 @@ pub(crate) fn compile_phs(src: &str) -> Result<Option<Filter>, ExitCode> {
     if src.is_empty() {
         return Ok(None);
     }
-    match Filter::parse_with_options_in(src, crate::compat(), &local) {
+    match parse(src, false) {
         Ok(f) => Ok(Some(f)),
         Err(e) => {
             eprintln!("oxishark: Couldn't register io,phs tap: Filter \"{src}\" is invalid - {e}");
