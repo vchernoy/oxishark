@@ -62,7 +62,7 @@ always points at the newest full release.
 ## Check where a file comes from
 
 `SHA256SUMS` shows that a download is not damaged. It is published together with the archives, so it
-does not show who made them. From the first release after 0.3.0 every file of a release also has a
+does not show who made them. From 0.3.1 on every file of a release also has a
 [build provenance attestation](https://docs.github.com/en/actions/concepts/security/artifact-attestations):
 a signature by GitHub that names this repository, the workflow and the commit. With the
 [GitHub CLI](https://cli.github.com/):
@@ -72,8 +72,9 @@ gh attestation verify oxishark-x86_64-unknown-linux-musl.tar.gz --repo vchernoy/
   --signer-workflow vchernoy/oxishark/.github/workflows/release.yml
 ```
 
-The commit in the answer is the one that `oxishark --version` prints. The installers check only the
-SHA-256, because `gh` is not on every computer. Release 0.3.0 and earlier ones have no attestation.
+The answer names the repository and the workflow. To check the commit as well, add `--source-digest` with its
+full hash (`oxishark --version` prints the first 12 characters), or read it with `--format json`. The installers
+check only the SHA-256, because `gh` is not on every computer. Release 0.3.0 and earlier ones have no attestation.
 
 ## How releases are made
 
