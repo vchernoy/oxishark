@@ -530,7 +530,7 @@ fn add_port_labels(
 /// selector such as frame#1 only looks up ordinary fields.
 pub(crate) fn add_protocols(
     fr: &Frame<'_>,
-    info: oxishark_core::capture::RecordInfo<'_>,
+    info: &oxishark_core::capture::RecordInfo<'_>,
     fields: &mut Fields,
     compat: Compat,
     protocols: &[&'static str],
@@ -558,7 +558,7 @@ pub(crate) fn add_protocols(
             continue;
         }
         let label = match name {
-            "frame" => frame_label(fr, info, compat),
+            "frame" => frame_label(fr, *info, compat),
             "tcp" => {
                 let Some(text) = tcp_label(fields, services) else {
                     continue;
