@@ -90,8 +90,12 @@ impl G<'_> {
     }
     /// A field, or something computed from one: slices, functions and calculations in each other.
     fn operand(&mut self) -> String {
-        let whole = self.s.u8() % 16 == 0;
-        let mut a = if whole { "frame" } else { self.field() }.to_string();
+        let mut a = match self.s.u8() % 16 {
+            0 => "frame",
+            1 => ["eth", "ip", "ipv6", "tcp", "udp", "arp"][usize::from(self.s.u8()) % 6],
+            _ => self.field(),
+        }
+        .to_string();
         if self.s.u8() % 3 > 0 {
             return a;
         }

@@ -40,6 +40,15 @@ fn a_kept_last_fragment_shows_the_datagram_of_rejected_ones() {
     assert_eq!(got, ["1 4 5000"]);
 }
 
+/// The first pass has the bytes of protocols for the read filter, of a datagram too.
+#[test]
+fn a_read_filter_searches_the_bytes_of_a_protocol() {
+    let file = corpus("ipv4_fragments.pcap");
+    let found = |filter: &str| rows(&file, &["-R", filter], &["frame.number", "udp.srcport"]);
+    assert_eq!(found("udp contains 13:88 and len(udp) == 8"), ["1 5000"]);
+    assert_eq!(found("udp[0:2] == 13:89"), [""; 0]);
+}
+
 /// The count is of packets read, but only a packet that the filter keeps ends the reading (#832).
 #[test]
 fn the_count_ends_the_reading_at_a_kept_packet() {

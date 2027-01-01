@@ -34,6 +34,11 @@ pub(super) fn arp(d: &[u8], rem: usize, f: &mut Fields) {
     if (2..8).contains(&d.len()) {
         f.9.mark(HeaderPresence::ARP);
     }
+    if f.reads_layers() && d.len() >= 2 {
+        let all = f.compat() == Compat::V44;
+        let length = if all { d.len() } else { need.min(d.len()) };
+        f.note_layer("arp.@", length, d.get(..need).unwrap_or(d));
+    }
     // Each fixed field appears as soon as its bytes are captured.
     if let Some(v) = be16(d, 0) {
         f.set("arp.hw.type", v);

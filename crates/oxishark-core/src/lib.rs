@@ -29,6 +29,7 @@ pub mod info;
 pub mod investigation_report;
 pub mod iostat;
 mod ipdefrag;
+pub mod layers;
 pub mod lengths;
 mod llc;
 pub mod names;

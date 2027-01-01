@@ -873,6 +873,8 @@ pub(crate) struct Outcome {
     pub found: bool,
     /// The segment is flagged by the analysis, yet it shows the message it completes.
     pub show_flagged: bool,
+    /// Its FIN ends a message that was waiting for it.
+    pub by_fin: bool,
     /// The conversation is no longer HTTP from the next segment on (`Switch::switched`).
     pub switched: bool,
     /// A chunked message was read from this data: a `101` behind it changes nothing (observed on
@@ -1347,6 +1349,7 @@ fn take(
         p.odd |= off < p.contig || !p.ahead.is_empty();
         out.odd |= p.odd;
         let top = p.top;
+        out.by_fin = matches!(p.need, Need::Fin(_));
         let mut step = Step::Wait;
         match p.need {
             Need::OneMore | Need::Chunks => {
@@ -1455,6 +1458,7 @@ fn take(
         let end = p.start.wrapping_add(u32::try_from(length).unwrap_or(0));
         *done = Some(Built::new(p.start, end, i.frame));
         out.tcp = p.tcp_fields(length);
+        out.by_fin &= !again;
         let hands_over = !muted && !out.broken && p.hands_over(length, mode.0);
         out.switched |= hands_over;
         out.odd |= hands_over;

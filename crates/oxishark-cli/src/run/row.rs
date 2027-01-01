@@ -26,6 +26,11 @@ pub(crate) struct RowEnv<'a> {
 /// words it the same), `Ok(None)` for any other format; `Err` is the exit status of a failure that
 /// ends the run. `notes`: what the frames before this one add to its line (`conflict`, `request`,
 /// `claimed`, `forgotten`); the rest of the context is set here.
+///
+/// Every shown packet passes here from the one caller: a call of its own costs each of them 125
+/// instructions (#1456).
+#[allow(clippy::inline_always)]
+#[inline(always)]
 pub(crate) fn render(
     env: &RowEnv<'_>,
     row: &mut Vec<u8>,
@@ -33,7 +38,7 @@ pub(crate) fn render(
     clock: &mut hex::Clock,
     (fr, info, dissected): (
         &Frame<'_>,
-        oxishark_core::capture::RecordInfo<'_>,
+        &oxishark_core::capture::RecordInfo<'_>,
         &mut Fields,
     ),
     (notes, pos): (oxishark_core::info::Context, json::Position<'_>),

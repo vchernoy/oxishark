@@ -2313,6 +2313,27 @@ dissected frame; `-Y` runs an optimized evaluator that must give the same answer
     another byte field next to the whole frame is an error everywhere: `eth.dst == frame[0:6]` works, `eth.dst == frame` does not.
     On 4.0 an IPv6 address next to bytes gives no stable answer (`ipv6.src == frame[22:16]`), so the oracle does not ask.
   - `&`, `upper()` and `lower()` do not take the whole frame; `frame[0] & 1` works.
+- **The bytes of a protocol:** `tcp contains "GET"`, `udp[0:2] == 13:88`, `len(ip) > 20`, `count(ip) == 2`. They work for `eth`, `vlan`, `arp`,
+  `ip`, `ipv6`, `icmp`, `icmpv6`, `tcp` and `udp`; the operators and types are those of the whole frame (above). Measured on the same five releases:
+  - **Two lengths.** `contains` and `matches` search everything that the dissector of the protocol was given: its header and what comes behind it,
+    up to the end that the protocol below says (`udp contains "x"` finds a text in the payload, `ip contains` nothing in the Ethernet trailer). All
+    other operators have the header alone: `udp[8]` does not exist, `len(tcp)` is the length of the header with its options. ICMP and ICMPv6 are
+    a header to their end; on 4.4 `tcp` and `arp` are too.
+  - An IPv6 header counts its extension headers (48 with one of 8 bytes), on 4.4 never. A fragment header counts if the datagram is put together;
+    from 4.6 on in any case.
+  - On the right side of `contains` a protocol is everything it was given too (`arp contains vlan`). On 4.0 a slice there is searched in the header
+    alone.
+  - **Cut by the capture:** `len()` is what the header says, also if the capture has less of it (`tcp`, `arp` and from 4.6 on `ipv6` count what is
+    there). Two values of the same length are then equal whatever their bytes are, so `udp == 13:88:00:35:00:20:00:00` is true for every cut UDP
+    header; a slice gives the ranges that are there completely.
+    Only 4.0 takes a slice on the right of a comparison (`udp == udp[0:]`), and compares the bytes of the header with it: none if it is cut.
+  - An ICMPv6 message of which not even the type is there counts, with a length of 0. Behind IPv4 it does so only if the frame has room for it.
+  - **Broken headers:** `ip` is as long as its second digit says, even 0. Behind anything but an Ethernet type, a version other than 4 makes it one
+    byte long, and version 6 is no `ip`. A total length below that of the header does not cut the data. A TCP header length below 20 makes the
+    header as long as the segment.
+  - In a datagram that is put together from fragments these protocols are those of the datagram, in the frame that completes it.
+- **`tcp.payload`** is everything behind the TCP header. It is missing in a segment with RST, and in the one whose FIN ends an HTTP message that was
+  waiting for it.
 - **Bytes in a filter:** pairs with `:` or `-` between them, a text in quotes, or a character constant. Up to 4.2 a bare word is hexadecimal
   (`eth.src[0] == 10` is 0x10). From 4.4 on a number is one byte of that value (10 is 0x0a, 256 is an error); write `10:`
   for the byte 0x10. A word that is also a protocol name (`ff`, `fc`) is the protocol; write `0xff`.
@@ -2325,9 +2346,8 @@ dissected frame; `-Y` runs an optimized evaluator that must give the same answer
   dissected. On 4.2.2, 4.4.19 and 4.6.10, varying captured payload lengths after Ethernet,
   `-Y arp` starts matching at two bytes, `-Y ipv6` at zero. With next header 58,
   `-Y icmpv6` matches a complete 40-byte IPv6 header without any ICMPv6 bytes. This also
-  holds after a complete destination options header containing a single PadN option
-  (8 and 16 bytes tested), but not after the same length of Pad1 bytes. Other extension
-  chains remain outside this rule. `-Y http` also matches an HTTP segment that starts no message and a segment inside a
+  holds behind complete options and routing headers, but not if the last byte of the options
+  is a Pad1, which makes the frame malformed first. `-Y http` also matches an HTTP segment that starts no message and a segment inside a
   CONNECT tunnel that shows no `http.*` field (TLS, or data nobody reads): the frames that `-z io,phs` counts as `http`.
 - **DNS-like protocol names:** the fields are always `dns.*`, but the bare name depends on the UDP ports: 53 is `dns`,
   5353 `mdns`, 5355 `llmnr`; when a datagram has two known ports the lower one wins. `llmnr` has no
@@ -2364,8 +2384,8 @@ dissected frame; `-Y` runs an optimized evaluator that must give the same answer
 - **tshark 4.2.2 crashes:** nested `xor` sometimes kills tshark (SIGSEGV/SIGABRT), so the oracle does not generate it.
   `frame.time_epoch < 4000000000` gives an empty result on 4.2.2 (not checked on other versions) and is not in the oracle.
 - **tshark 4.4 and later:** `http.request.uri` is also set on the response frame, the URI of the request it answers, so `-Y http.request.uri` matches responses too ("The URI on a response", #64).
-- **Not supported (exit code 2, "not supported yet"):** the bytes of a protocol (`tcp[0:2]`, `tcp contains "x"`,
-  `len(tcp)`, `count(tcp)`), one occurrence of a layer (`ip.src#1`), raw bytes of a field (`@ip.src`), the functions `float()`,
+- **Not supported (exit code 2, "not supported yet"):** the bytes of protocols above UDP and TCP (`http contains "x"`, `dns[0:2]`,
+  `count(tls)`) and of other ones, `max()` and `min()` of protocols, one occurrence of a layer (`ip.src#1`), raw bytes of a field (`@ip.src`), the functions `float()`,
   `double()`, `ip_rfc1918()` and the others that start with `ip_`, `*` and `/` on times (4.4 and later), and date strings (#1397). `matches` uses
   our own matcher (a PCRE subset: classes, groups, `|`, `* + ? {n,m}`, lazy quantifiers, `\d \w \s \b`, `(?i)`; no back-references or
   look-ahead); group repetitions give up after about a thousand nested steps instead of overflowing the stack.
