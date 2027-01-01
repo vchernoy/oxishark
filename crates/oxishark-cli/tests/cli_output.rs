@@ -698,6 +698,20 @@ fn filters_on_the_columns_of_the_list() {
     let (code, out, _) = run_as("4.6.10", &["-nqr", "-", "-z", &tap], data);
     assert_eq!(code, Some(0));
     assert!(out.contains("|      2 |   252 |      2 |   108 |"), "{out}");
+    // Statistics without the list count it in the same way.
+    for (filter, want) in [("frame", "4 "), ("frame.number != 3", "3 ")] {
+        for quiet in [&["-q"][..], &[]] {
+            let tap = "plen,tree,_ws.col.cls_time == \"0.010000\"";
+            let args = ["-nr", "-", "-tdd", "-Y", filter, "-z", tap];
+            let (code, out, err) = run_as("4.6.10", &[&args[..], quiet].concat(), data);
+            assert_eq!(code, Some(0), "{err}");
+            let all = out.lines().find_map(|l| l.strip_prefix("Packet Lengths "));
+            let all = all.map(str::trim_start).unwrap_or_default();
+            assert!(all.starts_with(want), "{filter} {quiet:?} {out}");
+        }
+    }
+    let time = ["-nr", "-", "-q", "-tdd", "-z", "plen,tree,ip"];
+    assert_eq!(run_as("4.6.10", &time, data).0, Some(2));
     for more in [&["-2"][..], &["-H", "/dev/null"]] {
         let (code, out, err) = show("4.6.10", protocol, more);
         assert!(code == Some(2) && out.is_empty(), "{more:?}");

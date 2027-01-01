@@ -1254,7 +1254,10 @@ fn stream_run(
                     dissection.lazy.is_some() || filter::passes(&fr, display_filter, &dissected, o)
                 };
                 if format.is_none() && capture.is_none() {
-                    accepted += u64::from(live && pass());
+                    if (live || plan.columns.any) && pass() {
+                        accepted += 1;
+                        clock.shown();
+                    }
                 } else if pass() {
                     accepted += 1;
                     if plan.columns.any {

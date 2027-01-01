@@ -68,12 +68,14 @@ pub(super) fn check_hex(opts: &mut Options) -> Result<(), CliError> {
             opts.format.as_deref(),
             Some("fields" | "ek" | "json" | "pdml")
         );
-    if opts.hms.is_some() && !opts.hex_time && !selected && !opts.text_summary() {
+    // (a filter can read the time of the list, also when none is printed)
+    let timed = opts.hex_time || selected || opts.text_summary() || opts.filters_columns();
+    if opts.hms.is_some() && !timed {
         return Err(unsupported(
             "-u requires selected fields, text summaries or --hexdump time",
         ));
     }
-    if opts.time_format.is_some() && !opts.hex_time && !selected && !opts.text_summary() {
+    if opts.time_format.is_some() && !timed {
         return Err(unsupported(
             "-t requires selected fields, text summaries or --hexdump time",
         ));
