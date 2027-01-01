@@ -2,7 +2,11 @@
 //! bookkeeping around it (`segment`, `track`, `tick`), and the window scale (`verify_window_scaling`).
 //! These are methods of [`Conv`], moved here whole.
 
-use super::*;
+use super::{
+    ACK, Annotation, COMPLETE_ACK, COMPLETE_DATA, COMPLETE_FIN, COMPLETE_RST, COMPLETE_SYN,
+    COMPLETE_SYNACK, Compat, Conv, Dir, FIN, Loose, MAX_UNACKED, Marks, Ns, PSH, Prefs, RST, Role,
+    SYN, SegmentMarks, Ta, TaOut, TcpSeg, Unacked, flag, ge, gt, le, lt,
+};
 
 impl Conv {
     #[inline]
