@@ -169,7 +169,7 @@ fn check_session(o: &Options) -> Result<(), CliError> {
 
 /// `ip.defragment` and `ipv6.defragment` with statistics: only what the statistics follow.
 fn check_defrag_with_stats(o: &Options) -> Result<(), CliError> {
-    let v6_phs = o.phs_only() && o.decoding.defrag.v6 != Some(false);
+    let v6_phs = o.narrow_stats() && o.decoding.defrag.v6 != Some(false);
     if o.decoding.defrag.v6.is_some()
         && o.follow.is_none()
         && !o.stats.is_empty()
@@ -177,14 +177,14 @@ fn check_defrag_with_stats(o: &Options) -> Result<(), CliError> {
         && !v6_phs
     {
         return Err(unsupported(
-            "ipv6.defragment with statistics is supported for UDP follow, for unfiltered UDP and IPv6 tables and for io,phs alone",
+            "ipv6.defragment with statistics is supported for UDP follow, for unfiltered UDP and IPv6 tables and for io,phs and hosts alone",
         ));
     }
     if o.decoding.defrag.v4 == Some(true)
         && !o.stats.is_empty()
         && o.follow.is_none()
         && !o.udp_fragments()
-        && !o.phs_only()
+        && !o.narrow_stats()
     {
         return Err(unsupported(
             "ip.defragment:TRUE with statistics requires UDP statistics with at most header filters",

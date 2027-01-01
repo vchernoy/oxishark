@@ -107,14 +107,15 @@ pub(super) fn stat_option(opts: &mut Options, arg: &str, compat: Compat) -> Resu
 }
 
 impl Options {
-    /// Only protocol hierarchy statistics: they follow the IP defragmentation of the frames (#659).
-    pub(crate) fn phs_only(&self) -> bool {
+    /// Only statistics that read protocol chains (`io,phs`) or the records of DNS (`hosts`): they
+    /// follow the IP defragmentation of the frames (#659).
+    pub(crate) fn narrow_stats(&self) -> bool {
         !self.stats.is_empty()
             && self.follow.is_none()
             && self
                 .stats
                 .iter()
-                .all(|stat| matches!(stat, StatArg::Phs(_)))
+                .all(|stat| matches!(stat, StatArg::Phs(_) | StatArg::HostList))
     }
 
     /// Only conversation and endpoint tables of IPv6 and UDP without filters: the IPv6 fragments

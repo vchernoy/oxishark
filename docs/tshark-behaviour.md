@@ -1296,6 +1296,18 @@ With `-n -H hosts.txt`, a supplied but unseen address also appears
 except on 4.2. The order within a family varies. Compare the header
 and the sorted rows for this case.
 
+### Which records give a name (#1486)
+
+Measured with one message per rule (`messages` in `tools/oracle/captured_dns.py`) on 4.0.17, 4.2.2, 4.4.19, 4.6.4 and 4.6.10:
+
+- Without `-N` and `-n` the list has the names of the capture, as with `-N d`. With `-n`, `-N n`, `-N m` or `-N t` it has none, and `-n` after `-N d` empties it too.
+- A and AAAA records of class IN count in every DNS message: in a query, in an update, over TCP, over mDNS and LLMNR, on any port that DNS is dissected on, and in the message that an ICMP error quotes. The cache-flush bit of the class does not matter, except that an A record with it outside mDNS gives no name from 4.2 on (its address is not decoded there).
+- PTR records count from 4.2 on, if the owner is a whole address: four decimal numbers without leading zeros below `in-addr.arpa`, or 32 digits below `ip6.arpa`, in any case.
+- The last record that names an address wins, whichever type it has. The same name in other letter case is no new name: the first spelling stays.
+- The records of a message in several IPv4 fragments or TCP segments count once it is complete.
+- 4.0.17, 4.2.2 and 4.4.19 keep 63 bytes of a name, 4.6.4 and 4.6.10 all of it.
+- With `-H` and a name for the same address in the capture, 4.0.17 shows the name of the capture, and 4.4.19, 4.6.4 and 4.6.10 the one of the file.
+
 ## All IPv4 addresses (`-z ip_hosts,tree`, #57)
 
 On 4.2.2, 4.2.6, 4.4.19 and 4.6.10,
