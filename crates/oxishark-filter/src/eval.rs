@@ -21,6 +21,7 @@ use crate::value::{FieldType, Value, values_cmp, values_eq};
 use oxishark_core::{Compat, Fields, dissect};
 use std::borrow::Cow;
 use std::cmp::Ordering;
+use std::collections::HashSet;
 
 /// What the evaluator knows about one frame.
 #[derive(Clone, Copy)]
@@ -35,9 +36,25 @@ pub struct Frame<'a> {
     pub compat: Compat,
 }
 
-/// The most values that a calculation gives for one frame (512 values of a field with 512 of
-/// another); with more it has none.
-const MAX_PAIRS: usize = 1 << 18;
+/// The most values that a calculation gives for one frame (64 different values of a field with 64
+/// of another); with more it has none. Calculations in calculations multiply, and a comparison of
+/// two of them takes every value of one with every value of the other.
+const MAX_PAIRS: usize = 1 << 12;
+
+/// Whether `l` and `r` make more than [`MAX_PAIRS`] pairs, also without the values that are there
+/// twice, which are then removed: no test asks how often a value is there.
+fn too_many(l: &mut Cow<'_, [Value]>, r: &mut Cow<'_, [Value]>) -> bool {
+    fn once(values: &mut Cow<'_, [Value]>) {
+        let mut seen = HashSet::new();
+        values.to_mut().retain(|v| seen.insert(v.clone()));
+    }
+    let many = |l: &[Value], r: &[Value]| l.len().saturating_mul(r.len()) > MAX_PAIRS;
+    if many(l, r) {
+        once(l);
+        once(r);
+    }
+    many(l, r)
+}
 
 /// Every value of an operand.
 pub(crate) fn operand_values(op: &Operand, fr: &Frame<'_>) -> Vec<Value> {
@@ -53,8 +70,9 @@ pub(crate) fn operand_values(op: &Operand, fr: &Frame<'_>) -> Vec<Value> {
             if let Operand::Const(y) = &**b {
                 return each(a, &|x| calc::calculate(*op, &x, y, limits));
             }
-            let (l, r) = (operand_values(a, fr), operand_values(b, fr));
-            if l.len().saturating_mul(r.len()) > MAX_PAIRS {
+            let mut l = Cow::Owned(operand_values(a, fr));
+            let mut r = Cow::Owned(operand_values(b, fr));
+            if too_many(&mut l, &mut r) {
                 return Vec::new();
             }
             let pairs = l.iter().flat_map(|x| r.iter().map(move |y| (x, y)));
@@ -239,9 +257,11 @@ fn mixed(a: &Value, b: &Value, compat: Compat) -> Option<bool> {
 }
 
 fn cmp(l: &Operand, op: CmpOp, r: &Operand, fr: &Frame<'_>) -> bool {
-    let (Some(lv), Some(rv)) = (present(l, fr), present(r, fr)) else {
+    let (Some(mut lv), Some(mut rv)) = (present(l, fr), present(r, fr)) else {
         return false;
     };
+    // (fields can have more values than a calculation, and are compared all the same)
+    too_many(&mut lv, &mut rv);
     let quant = if op.every() { Quant::All } else { Quant::Any };
     let longer = longer_first(l, fr);
     quantified(quant, &lv, |a| {
@@ -289,24 +309,38 @@ fn matches(v: &Value, re: &Regex) -> bool {
     }
 }
 
-fn in_set(v: &Value, items: &[SetItem], (q, longer): (Quant, bool), fr: &Frame<'_>) -> bool {
+/// The values of an item of a set; a range has two bounds.
+type Members<'a> = (Cow<'a, [Value]>, Option<Cow<'a, [Value]>>);
+
+/// The values of the items of a set, for all the values that are looked up in it.
+fn members<'a>(items: &'a [SetItem], fr: &Frame<'_>) -> Vec<Members<'a>> {
+    let all = |op: &'a Operand| match op {
+        Operand::Const(x) => Cow::Borrowed(std::slice::from_ref(x)),
+        _ => Cow::Owned(operand_values(op, fr)),
+    };
+    let item = |it: &'a SetItem| match it {
+        SetItem::One(x) => (all(x), None),
+        SetItem::Range(lo, hi) => (all(lo), Some(all(hi))),
+    };
+    items.iter().map(item).collect()
+}
+
+fn in_set(v: &Value, items: &[Members<'_>], (q, longer): (Quant, bool), fr: &Frame<'_>) -> bool {
     // (up to 4.0 a set is a comparison with each item, and these hold for every value)
     let mixed = |b: &Value| {
         mixed(v, b, fr.compat).map(|m| m || fr.compat == Compat::V40 && q == Quant::All)
     };
-    let any = |op: &Operand, f: &dyn Fn(&Value) -> bool| match op {
-        Operand::Const(x) => f(x),
-        _ => operand_values(op, fr).iter().any(f),
-    };
-    items.iter().any(|it| match it {
-        SetItem::One(x) => any(x, &|x| mixed(x).unwrap_or_else(|| values_eq(v, x))),
-        SetItem::Range(lo, hi) => {
-            let reaches = |bound: &Operand, wrong: Ordering| {
-                any(bound, &|b| {
+    items.iter().any(|(first, last)| match last {
+        None => first
+            .iter()
+            .any(|x| mixed(x).unwrap_or_else(|| values_eq(v, x))),
+        Some(last) => {
+            let reaches = |bound: &[Value], wrong: Ordering| {
+                bound.iter().any(|b| {
                     mixed(b).unwrap_or_else(|| order(v, b, longer).is_some_and(|o| o != wrong))
                 })
             };
-            reaches(lo, Ordering::Less) && reaches(hi, Ordering::Greater)
+            reaches(first, Ordering::Less) && reaches(last, Ordering::Greater)
         }
     })
 }
@@ -348,7 +382,8 @@ pub(crate) fn test(t: &Test, fr: &Frame<'_>) -> bool {
         Test::In(a, items, q) => {
             let longer = longer_first(a, fr);
             present(a, fr).is_some_and(|values| {
-                quantified(*q, &values, |v| in_set(v, items, (*q, longer), fr))
+                let items = members(items, fr);
+                quantified(*q, &values, |v| in_set(v, &items, (*q, longer), fr))
             })
         }
     }

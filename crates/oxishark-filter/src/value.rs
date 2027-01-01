@@ -29,7 +29,7 @@ pub enum FieldType {
 }
 
 /// A value of a field or a literal.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Value {
     /// Integer.
     Uint(u64),

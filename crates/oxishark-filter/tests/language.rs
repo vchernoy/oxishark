@@ -1137,19 +1137,37 @@ fn refused_calculations() {
     );
 }
 
-/// All pairs of the values are calculated: with too many of them there is no result.
+/// All pairs of the values are calculated: with too many different ones there is no result.
 #[test]
 fn calculations_with_many_values_are_bounded() {
-    let ports = |n: usize| {
+    let frame = |ports: &mut dyn Iterator<Item = usize>| {
         let mut f = Fields::default();
-        f.0 = vec![("tcp.srcport", "1".to_owned()); n];
+        f.0 = ports.map(|p| ("tcp.srcport", p.to_string())).collect();
         f
     };
-    let sum = "tcp.srcport + tcp.srcport == 2";
-    assert!(passes(sum, 1, &ports(500)));
-    assert!(!passes(sum, 1, &ports(5_000)));
-    let doubled = format!("tcp.srcport{} == 1", " + tcp.srcport".repeat(150));
-    assert!(!passes(&doubled, 1, &ports(2)));
+    let same = frame(&mut std::iter::repeat_n(1, 5_000));
+    let (few, many) = (frame(&mut (1..65)), frame(&mut (1..66)));
+    let sum = "tcp.srcport + tcp.srcport";
+    assert!(passes(&format!("{sum} == 2"), 1, &same));
+    assert!(passes(&format!("{sum} == 128"), 1, &few));
+    assert!(!passes(&format!("{sum} == 128"), 1, &many));
+    // (fields are compared whatever they hold)
+    let all = frame(&mut (1..5_000));
+    assert!(passes("tcp.srcport == tcp.srcport", 1, &all));
+
+    let doubled = format!("tcp.srcport{}", " + tcp.srcport".repeat(150));
+    assert!(!passes(&format!("{doubled} == 1"), 1, &frame(&mut (1..3))));
+    // Every value of one calculation with every value of the other, also in sets.
+    let product = "tcp.srcport * tcp.srcport";
+    assert!(!passes(&format!("{product} === {sum}"), 1, &few));
+    let set = format!(
+        "tcp.srcport in {{{}0}}",
+        format!("{product} * 0, ").repeat(40)
+    );
+    assert!(!passes(&set, 1, &few));
+    let ands = " & tcp.srcport".repeat(7);
+    let mask = format!("tcp.srcport{ands} === tcp.srcport{ands}");
+    assert!(!passes(&mask, 1, &frame(&mut (1..40))));
 }
 
 #[test]

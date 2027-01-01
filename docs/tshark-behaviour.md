@@ -2227,7 +2227,7 @@ dissected frame; `-Y` runs an optimized evaluator that must give the same answer
   - To the right of an unsigned value, a negative one is read as the very large unsigned number with the same bits, in every release:
     `ip.ttl / -2` is 0 and `ip.ttl + -1` has no result. Write `ip.ttl - 1`.
   - Fields with several values give a result for every pair: `tcp.port + tcp.port == 1080` is true for ports 1000 and 80. oxishark
-    stops at 262,144 pairs in a frame and then has no result.
+    stops at 4,096 pairs of different values in a frame (64 of each field) and then has no result.
   - A negative number on the right of an unsigned field is compared correctly only from 4.6 on. On 4.2 every such test is true,
     even `ip.ttl == -1`. On 4.0 and 4.4 `ip.ttl > -1` and `ip.ttl == -1` are false, while `!=` and all tests of every value are true.
   - Alone, a calculation is true if the result is not 0: `ip.ttl - 64`. `{ip.ttl}` and `+ip.ttl` alone only ask for the field.
