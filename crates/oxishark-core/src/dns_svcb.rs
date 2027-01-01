@@ -79,6 +79,8 @@ fn param(d: &[u8], pos: usize, f: &mut Fields) -> Option<usize> {
             f,
         ),
         2 => Some(start),
+        // (`ohttp`, RFC 9540: a parameter without a value)
+        8 if matches!(f.compat(), Compat::V46 | Compat::V46Early) => Some(start),
         3 => {
             f.set("dns.svcb.svcparam.port", be16(d, start)?);
             Some(start + 2)

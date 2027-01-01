@@ -246,7 +246,14 @@ pub(crate) fn push_char(c: char, out: &mut String) {
 
 /// Record types whose data holds domain names: tshark parses them and a name that runs off
 /// the message ends the dissection ("Malformed Packet"); the data length does not bound it.
-fn rdata_parses(d: &[u8], rtype: u16, at: usize, rdlen: usize, fits: bool, f: &mut Fields) -> bool {
+/// (`owner`: how many bytes the name in front of the record takes)
+fn rdata_parses(
+    d: &[u8],
+    (rtype, owner): (u16, usize),
+    (at, rdlen): (usize, usize),
+    fits: bool,
+    f: &mut Fields,
+) -> bool {
     // One domain name that fills the data: shown under `field`.
     let single = |f: &mut Fields, field: &'static str| single_at(d, at, f, field);
     if let Some(ok) = crate::dns_rr::rdata(d, rtype, (at, rdlen), f)
@@ -285,7 +292,7 @@ fn rdata_parses(d: &[u8], rtype: u16, at: usize, rdlen: usize, fits: bool, f: &m
             }
             single_at(d, at + 6, f, "dns.srv.target")
         }
-        256 if f.compat() != crate::Compat::V40 => uri(d, at, rdlen, f),
+        256 if f.compat() != crate::Compat::V40 => uri(d, (at, rdlen), owner, f),
         16 | 99 => txt_fits(d, at, rdlen, f, rtype == 99),
         28 => {
             let ok = f.check((d.len(), f.12), at + 16);
@@ -300,8 +307,9 @@ fn rdata_parses(d: &[u8], rtype: u16, at: usize, rdlen: usize, fits: bool, f: &m
 }
 
 /// `URI` data: priority, weight and the target, which shows only when it is plain printable ASCII.
-/// tshark needs seven bytes of the message after the weight, whatever the target is.
-fn uri(d: &[u8], at: usize, rdlen: usize, f: &mut Fields) -> bool {
+/// tshark needs so many more bytes of the message after the weight as the name in front of the
+/// record has, and four, whatever the target is.
+fn uri(d: &[u8], (at, rdlen): (usize, usize), owner: usize, f: &mut Fields) -> bool {
     for (i, field) in ["dns.srv.priority", "dns.srv.weight"]
         .into_iter()
         .enumerate()
@@ -311,7 +319,7 @@ fn uri(d: &[u8], at: usize, rdlen: usize, f: &mut Fields) -> bool {
         };
         f.set(field, v);
     }
-    if !f.check((d.len(), f.12), at + 11) {
+    if !f.check((d.len(), f.12), at + 8 + owner) {
         return false;
     }
     // The target takes what is left of the data after the four bytes: a negative size is an error.
@@ -784,7 +792,7 @@ fn parse(d: &[u8], (mdns, tcp): (bool, bool), f: &mut Fields) -> bool {
             if t == 1 && !a_record(d, (rdata, rdlen), class, f) {
                 return false;
             }
-            if !rdata_parses(d, t, rdata, rdlen, fits, f) {
+            if !rdata_parses(d, (t, after - pos), (rdata, rdlen), fits, f) {
                 return false;
             }
         }
@@ -1013,7 +1021,7 @@ mod tests {
         for (addr, expected) in cases {
             let mut f = Fields::scratch(crate::Compat::V46);
             f.12 = addr.len();
-            assert!(rdata_parses(&addr, 28, 0, addr.len(), true, &mut f));
+            assert!(rdata_parses(&addr, (28, 1), (0, addr.len()), true, &mut f));
             assert_eq!(f.0, [("dns.aaaa", expected.to_string())]);
         }
     }

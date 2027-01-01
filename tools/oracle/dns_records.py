@@ -36,7 +36,9 @@ def message(rng, rtype):
     wrong = rng.random() < 0.4
     length = max(0, size + rng.choice((-3, -2, -1, 1, 2, 5, 20, 300))) if wrong else size
     dns_class = rng.choice((1, 1, 1, 1, 3, 255, 0))
-    record = b"\x01a\x00" + struct.pack(">HHIH", rtype, dns_class, 60, length) + data
+    # (an URI record wants more bytes behind it the longer the name in front of it is)
+    owner = rng.choice((b"\x00", b"\xc0\x0c", b"\x01a\x00", b"\x05alpha\x04beta\x00"))
+    record = owner + struct.pack(">HHIH", rtype, dns_class, 60, length) + data
     more = rng.random() < 0.3
     if more:
         record += b"\x00" + struct.pack(">HHIH", 1, 1, 60, 4) + bytes([192, 0, 2, 1])

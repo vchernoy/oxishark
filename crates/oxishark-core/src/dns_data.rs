@@ -147,7 +147,14 @@ impl Data<'_, '_> {
     /// `A6` (RFC 2874): a prefix length, the other bits of the address and the name of the prefix.
     fn address_part(&mut self) -> Option<()> {
         let prefix = self.byte()?;
-        self.bytes(128usize.saturating_sub(prefix).div_ceil(8))?;
+        let Some(bits) = 128usize.checked_sub(prefix) else {
+            // From 4.4 on it is short instead when the capture cut the message, wherever that is.
+            let cut = self.message.len() < self.fields.12;
+            let old = matches!(self.fields.compat(), Compat::V40 | Compat::V42);
+            self.fields.exception(cut && !old);
+            return None;
+        };
+        self.bytes(bits.div_ceil(8))?;
         if prefix > 0 {
             self.name()?;
         }
@@ -343,6 +350,20 @@ mod tests {
             }
         }
         assert_eq!(read(1, b"\x0a\0\0\x01", 4, 4).0, None);
+    }
+
+    /// `A6`: a prefix has 128 bits at most, and the name of the prefix is there unless it is empty.
+    #[test]
+    fn an_address_part_follows_its_prefix_length() {
+        let run = |data: &[u8], reported| {
+            let (read, fields) = read(38, data, data.len(), reported);
+            (read, fields.11.last().copied())
+        };
+        assert_eq!(run(&[0; 17], 17), (Some(true), None));
+        assert_eq!(run(b"\x80\x01a\0", 4), (Some(true), None));
+        assert_eq!(run(b"\x79\xff\x01a\0", 5), (Some(true), None));
+        assert_eq!(run(b"\x81\x01a\0", 4), (Some(false), Some("_ws.malformed")));
+        assert_eq!(run(b"\x81\x01a\0", 9), (Some(false), Some("_ws.short")));
     }
 
     #[test]
