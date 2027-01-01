@@ -73,14 +73,6 @@ pkts = [
     Ether(src=M1, dst=M2) / ARP(op=1, hwtype=6, hwlen=6, hwsrc=M1, psrc=A, hwdst=M2, pdst=B),
     Ether(src=M1, dst=M2) / ARP(op=1, ptype=0x86DD, plen=16, hwsrc=M1, psrc="::1", pdst="::2"),
     Ether(src=M1, dst=M2) / ARP(op=1, hwsrc=M1, psrc=A, hwdst=M2, pdst=B) / Raw(b"\x00" * 18),
-    # RARP frames (ethertype 0x8035) are dissected as ARP (#1452), whole and with padding
-    Ether(src=M1, dst=BC, type=0x8035) / ARP(op=3, hwsrc=M1, psrc=A, hwdst=M1, pdst=B),
-    Ether(src=M2, dst=M1, type=0x8035) / ARP(op=4, hwsrc=M2, psrc=B, hwdst=M1, pdst=A),
-    Ether(src=M1, dst=BC, type=0x8035)
-    / ARP(op=3, hwsrc=M1, psrc=A, hwdst=M1, pdst=B)
-    / Raw(b"\x00" * 18),
-    Ether(src=M1, dst=M2, type=0x8035)
-    / Raw(bytes(ARP(op=3, hwsrc=M1, psrc=A, hwdst=M2, pdst=B))[:20]),
     # ARP cut short inside the target addresses
     Ether(src=M1, dst=M2) / Raw(bytes(ARP(op=1, hwsrc=M1, psrc=A, hwdst=M2, pdst=B))[:20]),
 ]
@@ -88,6 +80,22 @@ pkts = [Ether(bytes(p)) for p in pkts]
 for i, p in enumerate(pkts):
     p.time = 1700000000.0 + i * 0.01
 wrpcap(os.path.join(OUT, "link_fields.pcap"), pkts)
+
+# RARP frames (ethertype 0x8035) are dissected as ARP (#1452), whole, padded and cut. They have a
+# capture of their own: other checks pin the counts of link_fields.pcap.
+rarp = [
+    Ether(src=M1, dst=BC, type=0x8035) / ARP(op=3, hwsrc=M1, psrc=A, hwdst=M1, pdst=B),
+    Ether(src=M2, dst=M1, type=0x8035) / ARP(op=4, hwsrc=M2, psrc=B, hwdst=M1, pdst=A),
+    Ether(src=M1, dst=BC, type=0x8035)
+    / ARP(op=3, hwsrc=M1, psrc=A, hwdst=M1, pdst=B)
+    / Raw(b"\x00" * 18),
+    Ether(src=M1, dst=M2, type=0x8035)
+    / Raw(bytes(ARP(op=3, hwsrc=M1, psrc=A, hwdst=M2, pdst=B))[:20]),
+]
+rarp = [Ether(bytes(p)) for p in rarp]
+for i, p in enumerate(rarp):
+    p.time = 1700000000.0 + i * 0.01
+wrpcap(os.path.join(OUT, "link_rarp.pcap"), rarp)
 
 
 # Trailer corpus: every payload kind followed by 0 to 24 extra bytes, so that the frame size

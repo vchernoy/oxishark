@@ -9,6 +9,7 @@ from ah import CLI
 
 ROOT = Path(__file__).resolve().parents[2]
 CAPTURE = ROOT / "corpus/synthetic/link_fields.pcap"
+RARP = ROOT / "corpus/synthetic/link_rarp.pcap"
 TRAILERS = ROOT / "corpus/synthetic/link_trailers.pcap"
 TRAILER_NAMES = [
     "frame.number",
@@ -100,6 +101,7 @@ def records(path):
 def check():
     env = tshark_table.our_env()
     link, frames = records(CAPTURE)
+    frames += records(RARP)[1]
     data = bytearray(struct.pack("<IHH4I", 0xA1B2C3D4, 2, 4, 0, 0, 65535, link))
     for sec, usec, orig, body in frames:
         data.extend(struct.pack("<4I", sec, usec, len(body), orig) + body)
