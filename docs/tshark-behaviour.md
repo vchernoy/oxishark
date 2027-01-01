@@ -3105,6 +3105,12 @@ some releases do.
 - **IPv6 extension headers.** With segments left in a routing header the destination column shows its last address (types 0, 2 and 3) or its first one (type 4);
   a home address option gives the source column. oxishark marks these lines.
 - **Pings in a tunnel** show the TTL or hop limit of the inner packet. Behind an IPv4 authentication header there is no `ttl`.
+- **DNS.** An operation, a response code or a record type without a name has its number: `Unknown operation (3)`, `Unknown error (12)`, `Unknown (53)`; all 65,536
+  types were compared. **[4.0]** knows no `AVC`, `DOA`, `AMTRELAY`, and has `MAILA` and `MAILB` the wrong way round. `RESINFO` and `WALLET` have a name from **[4.4]** on,
+  `DSYNC` from **[4.6]** on. Behind the type of an answer stand its values for the common types, nothing for others, and for 21 types (`MD`, `MF`, `MB`, `MG`, `MR`,
+  `NULL`, `MINFO`, `RP`, `AFSDB`, `X25`, `ISDN`, `RT`, `NSAP`, `NSAP-PTR`, `PX`, `GPOS`, `APL`, `DHCID`, `NSEC3PARAM`, `TLSA`, `HIP`) the name that the record belongs to, if
+  it has data: `MINFO a.example`. An `A` record of class CH is `A host.local/0402`, with the address in octal, and one of another class just `A`; **[4.0]** shows an IPv4
+  address in every class. oxishark has no fields for the values of `NXT`, `KX`, `A6`, `URI` and `WINS-R` and marks these lines.
 - **DHCP.** The transaction ID has no leading zeros: `Transaction ID 0xa1b2c3d`. With port 4011 at either end the text begins with `proxyDHCP`.
 - **HTTP headers with a token.** `Authorization` and `WWW-Authenticate` with an NTLM token add ` , NTLMSSP_NEGOTIATE` and the like to the first line.
 - **Repeated probes of a closed window** with the first byte of a message have no `[TCP segment of a reassembled PDU]` from the second one on **[4.2]**.
@@ -6190,6 +6196,10 @@ Observation (`tools/oracle/presence.py`: every protocol that `frame.protocols` l
 ### The time in `geninfo` of `-T pdml` (#1428)
 
 The `value` of the `timestamp` in `geninfo` is a signed 32-bit number of seconds with tshark 4.0.17, 4.2.2, 4.4.19 and 4.6.10: from 2038-01-19 03:14:08 UTC on it is negative (`-2147483648.000005000`, at 2^32 - 1 s `-1.000005000`), and the fraction stays positive. `oxishark` writes the same; `show` is the true date in both.
+
+`show` is in the local time, with the name of the zone: with `TZ=EST5` it is `Nov 14, 2023 17:13:20.000000000 EST` for 1700000000, on 4.0.17, 4.2.2, 4.4.19, 4.6.4 and 4.6.10 in the same form (only `frame.time` has another one from 4.6 on). A packet without a time has the moment 0 there (#1478; `tools/oracle/time_fields.py` compares both attributes in eleven zones).
+
+With an empty `TZ` the name depends on the machine: the C library looks for a zone file `Universal`. Where there is one, tshark writes `UTC`, and where there is none (as on the CI machine), `Universal`. `oxishark` always writes `UTC`.
 
 ## TLCP records (#1317)
 

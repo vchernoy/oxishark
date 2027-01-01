@@ -321,8 +321,8 @@ oxishark -nr corpus/synthetic/dns_basic.pcap -T pdml -e frame.number -e udp.port
 
 Each packet contains general information and one XML field per selected
 value. Use `-E occurrence=f` or `-E occurrence=l` to keep the first or last
-value. Display timestamps use UTC. The root identifies OxiShark and records
-the input path and generation time. Explicit fields take precedence over
+value. The time of a packet is in the zone of the machine (`TZ`), as in tshark. The root identifies OxiShark and records
+the input path and the generation time in UTC. Explicit fields take precedence over
 `-j` and `-J`. Use protocol and field names from `--list-fields`.
 With explicit fields, `-V`, `-O dns,ip` and `-P` leave the selected XML
 unchanged. Combining PDML with a hex dump is an error. Full protocol
@@ -1042,7 +1042,7 @@ numbers. See the [v1 contract and limits](summary.md).
 
 ## Analyze
 
-`oxishark analyze FILE [--json] [--ox-strict]` gives a human-readable first pass on the whole
+`oxishark analyze FILE [--json | --all] [--ox-strict]` gives a human-readable first pass on the whole
 capture (no display filter). The same command accepts standard input (`-`) and
 the compressed inputs supported by the ordinary reader. Use `--json` for the
 versioned object. It does not change `summary` v1 or TShark-compatible options.
@@ -1071,7 +1071,7 @@ connections.) TCP failed attempts (S0, REJ, RSTOS0) do not prove network loss. S
 OxiWatch rules/notices are not evaluated (null, not zero).
 Problems uses the same named filters and matching-frame catalog as the Web
 Problems view, with five representative frame numbers per group independent of
-the total; copy its selector into `oxishark -r FILE -Y 'SELECTOR' -T fields -e frame.number`.
+the total. The text lists the groups that found frames and the number of the others; `--all` lists every group. Copy a selector into `oxishark -r FILE -Y 'SELECTOR' -T fields -e frame.number`.
 
 An empty complete capture reports zero counts with unavailable duration.
 Partial reads report the observed subset; lost conversation or reassembly
@@ -1101,8 +1101,9 @@ TCP retransmission selector in the second capture finds frames 14 and 19.
 A retransmission or an unseen segment can indicate capture loss rather than
 network loss. It is an observation, not proof of the cause.
 
-Use `--group ID` to run only one check, or omit it to list every supported
-group, including zero counts. The group IDs are:
+The text lists the groups that found frames, then one line with the number of
+the others. `--all` lists every group, including zero counts, as `--json` always
+does. Use `--group ID` to run only one check. The group IDs are:
 
 - `malformed`, `short`, `checksum`, `lost`, `ack-lost`, `out-of-order`
 - `zero-window`, `window-full`, `rst`, `servfail`, `http-5xx`

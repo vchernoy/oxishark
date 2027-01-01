@@ -48,7 +48,7 @@ function cliErrors(file) {
   const out = new Map();
   for (const line of execFileSync(cli, ["-n", "-r", file], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).split("\n")) {
     const answer = /^\s*(\d+) .* Standard query response 0x[0-9a-f]{4}(.*)$/.exec(line);
-    if (answer) out.set(answer[1], /^ ?([A-Z][A-Za-z]+(?:[ -][A-Za-z]+)+|Refused)?(?= [A-Z]+ |  ?\[|$)/.exec(answer[2])?.[1] ?? "");
+    if (answer) out.set(answer[1], /^ ?([A-Z][A-Za-z]+(?:[ -][A-Za-z]+)+(?: \(\d+\))?|Refused)?(?= [A-Z]+ |  ?\[|$)/.exec(answer[2])?.[1] ?? "");
   }
   return out;
 }
@@ -87,7 +87,7 @@ export async function checkRowLabels(browser, base, root) {
   assert.deepEqual([...sample], [["2", ""], ["4", "No such name"], ["6", ""], ["8", "No such name"], ["10", "Server failure"],
     ["12", "Refused"], ["14", ""], ["16", "No such name"]]);
   assert.equal(errors.size, 17);
-  assert.equal(new Set(errors.values()).size, 13, "11 named codes, no error, unknown error");
+  assert.equal(new Set(errors.values()).size, 16, "11 named codes, no error, 4 unknown errors with their number");
   try {
     const counts = chipFiltersMatchColors(file);
     assert.deepEqual([counts.HTTP, counts.UDP, counts.DNS], [0, 2, DNS_ROWS]);
