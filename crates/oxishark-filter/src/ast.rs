@@ -82,6 +82,23 @@ pub enum Unit {
     Chars,
 }
 
+/// How two values make one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Calc {
+    /// `a & b`.
+    And,
+    /// `a + b`.
+    Add,
+    /// `a - b`.
+    Sub,
+    /// `a * b`.
+    Mul,
+    /// `a / b`, rounded towards zero.
+    Div,
+    /// `a % b`, with the sign of `a`.
+    Rem,
+}
+
 /// A value to test or to compare with: a field, a literal or something computed from them.
 #[derive(Debug, Clone)]
 pub enum Operand {
@@ -91,8 +108,10 @@ pub enum Operand {
     Frame,
     /// A literal.
     Const(Value),
-    /// `a & mask`.
-    And(Box<Operand>, Value),
+    /// `a + b` and the like, with the type of the result.
+    Calc(Calc, Box<Operand>, Box<Operand>, FieldType),
+    /// `-a`.
+    Neg(Box<Operand>),
     /// `a[0:3]`: the ranges one after the other.
     Slice(Box<Operand>, Vec<SliceRange>, Unit),
     /// `len(a)`.
@@ -112,10 +131,8 @@ impl Operand {
         match self {
             Self::Field(d) => d.ty,
             Self::Const(v) => v.ty(),
-            Self::And(a, _) => match a.ty() {
-                FieldType::Uint(_) => FieldType::Uint(64),
-                ty => ty,
-            },
+            Self::Calc(.., ty) => *ty,
+            Self::Neg(a) => a.ty(),
             Self::Slice(a, _, Unit::Chars) if a.ty() == FieldType::Str => FieldType::Str,
             Self::Frame | Self::Slice(..) => FieldType::Bytes,
             Self::Len(..) | Self::Count(_) => FieldType::Uint(32),
@@ -127,7 +144,8 @@ impl Operand {
     pub(crate) fn copies(&self) -> usize {
         match self {
             Self::Slice(a, ranges, _) => a.copies().saturating_mul(ranges.len()),
-            Self::And(a, _) | Self::Upper(a) | Self::Lower(a) => a.copies(),
+            Self::Calc(_, a, b, _) => a.copies().max(b.copies()),
+            Self::Neg(a) | Self::Upper(a) | Self::Lower(a) => a.copies(),
             Self::Field(_) | Self::Frame | Self::Const(_) | Self::Len(..) | Self::Count(_) => 1,
         }
     }
@@ -137,7 +155,11 @@ impl Operand {
         match self {
             Self::Field(d) | Self::Count(d) => f(d),
             Self::Frame | Self::Const(_) => {}
-            Self::And(a, _)
+            Self::Calc(_, a, b, _) => {
+                a.each_field(f);
+                b.each_field(f);
+            }
+            Self::Neg(a)
             | Self::Slice(a, ..)
             | Self::Len(a, _)
             | Self::Upper(a)
@@ -151,7 +173,8 @@ impl Operand {
         match self {
             Self::Frame => true,
             Self::Field(_) | Self::Count(_) | Self::Const(_) => false,
-            Self::And(a, _)
+            Self::Calc(_, a, b, _) => a.reads_frame() || b.reads_frame(),
+            Self::Neg(a)
             | Self::Slice(a, ..)
             | Self::Len(a, _)
             | Self::Upper(a)
@@ -174,7 +197,7 @@ pub enum SetItem {
 pub enum Test {
     /// A field on its own: it is present in the frame.
     Present(&'static FieldDef),
-    /// Something computed on its own (`tcp.flags & 2`, `http.host[0:3]`, `len(http.host)`): some
+    /// Something computed on its own (`tcp.flags & 2`, `ip.ttl - 1`, `len(http.host)`): some
     /// value of it is not zero or, for a slice and a text, not empty.
     NonZero(Operand),
     /// `a <op> b`.

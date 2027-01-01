@@ -33,6 +33,8 @@ pub enum FieldType {
 pub enum Value {
     /// Integer.
     Uint(u64),
+    /// Signed integer: what a minus or a calculation gives (`-1`, `ip.ttl - 100`).
+    Int(i64),
     /// Signed eight-bit integer.
     Int8(i8),
     /// Flag.
@@ -56,7 +58,7 @@ impl Value {
     #[must_use]
     pub fn ty(&self) -> FieldType {
         match self {
-            Value::Uint(_) => FieldType::Uint(64),
+            Value::Uint(_) | Value::Int(_) => FieldType::Uint(64),
             Value::Int8(_) => FieldType::Int8,
             Value::Bool(_) => FieldType::Bool,
             Value::Time(_) => FieldType::Time,
@@ -87,9 +89,28 @@ fn as_bytes(a: &Value, b: &Value) -> Option<(Vec<u8>, Vec<u8>)> {
         .then(|| Some((a.bytes()?, b.bytes()?)))?
 }
 
+/// An integer of any type.
+fn whole(v: &Value) -> Option<i128> {
+    match v {
+        Value::Uint(x) => Some(i128::from(*x)),
+        Value::Int(x) => Some(i128::from(*x)),
+        Value::Int8(x) => Some(i128::from(*x)),
+        _ => None,
+    }
+}
+
+/// Integers of which one has a sign.
+fn as_whole(a: &Value, b: &Value) -> Option<(i128, i128)> {
+    matches!((a, b), (Value::Int(_), _) | (_, Value::Int(_)))
+        .then(|| Some((whole(a)?, whole(b)?)))?
+}
+
 /// Equality as `==` sees it: addresses compare under the common netmask.
 #[must_use]
 pub fn values_eq(a: &Value, b: &Value) -> bool {
+    if let Some((x, y)) = as_whole(a, b) {
+        return x == y;
+    }
     match (a, b) {
         (Value::V4(x, mx), Value::V4(y, my)) => (x ^ y) & mx & my == 0,
         (Value::V6(x, mx), Value::V6(y, my)) => (x ^ y) & mx & my == 0,
@@ -100,6 +121,9 @@ pub fn values_eq(a: &Value, b: &Value) -> bool {
 /// Ordering for `<` `>` `<=` `>=`; `None` if the pair is not ordered (flags, mixed types).
 #[must_use]
 pub fn values_cmp(a: &Value, b: &Value) -> Option<Ordering> {
+    if let Some((x, y)) = as_whole(a, b) {
+        return Some(x.cmp(&y));
+    }
     match (a, b) {
         (Value::Uint(x), Value::Uint(y)) => Some(x.cmp(y)),
         (Value::Int8(x), Value::Int8(y)) => Some(x.cmp(y)),
@@ -114,7 +138,8 @@ pub fn values_cmp(a: &Value, b: &Value) -> Option<Ordering> {
 }
 
 /// A value borrowed from the frame's field text: [`Value`] without the allocation for text.
-/// Bytes have no variant of their own: only the reference evaluator reads them. The optimized evaluators compare these; the comparison functions below mirror
+/// Bytes and signed integers have no variant of their own: only the reference evaluator reads
+/// them. The optimized evaluators compare these; the comparison functions below mirror
 /// [`values_eq`] and [`values_cmp`] exactly (the differential tests hold them to it).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Val<'a> {
@@ -129,9 +154,10 @@ pub(crate) enum Val<'a> {
     Str(&'a [u8]),
 }
 
-impl<'a> From<&'a Value> for Val<'a> {
-    fn from(v: &'a Value) -> Self {
-        match v {
+impl Value {
+    /// The value for the optimized evaluators; `None` for one that only the reference reads.
+    pub(crate) fn borrowed(&self) -> Option<Val<'_>> {
+        Some(match self {
             Value::Uint(x) => Val::Uint(*x),
             Value::Int8(x) => Val::Int8(*x),
             Value::Bool(x) => Val::Bool(*x),
@@ -140,7 +166,8 @@ impl<'a> From<&'a Value> for Val<'a> {
             Value::V6(a, m) => Val::V6(*a, *m),
             Value::Mac(m) => Val::Mac(*m),
             Value::Str(s) | Value::Bytes(s) => Val::Str(s),
-        }
+            Value::Int(_) => return None,
+        })
     }
 }
 
@@ -396,11 +423,6 @@ pub fn parse_literal(ty: FieldType, text: &str, quoted: bool) -> Result<Value, L
                     "unsigned integer ({bits} bits) cannot be converted from a string (\"{text}\")"
                 ));
             }
-            if text.starts_with('-') {
-                return Err(LiteralError::Unsupported(
-                    "negative numbers are not supported yet".into(),
-                ));
-            }
             let Some(v) = parse_integer(text) else {
                 return bad(format!("\"{text}\" is not a valid number"));
             };
@@ -567,10 +589,8 @@ mod tests {
         );
         assert!(parse_literal(FieldType::Uint(8), "256", false).is_err());
         assert!(parse_literal(FieldType::Uint(8), "64.0", false).is_err());
-        assert!(matches!(
-            parse_literal(FieldType::Uint(8), "-1", false),
-            Err(LiteralError::Unsupported(_))
-        ));
+        // (the parser reads the minus as an operator)
+        assert!(parse_literal(FieldType::Uint(8), "-1", false).is_err());
         assert_eq!(
             parse_literal(FieldType::Ipv4, "10.0.0.0/8", false),
             Ok(Value::V4(0x0a00_0000, 0xff00_0000))

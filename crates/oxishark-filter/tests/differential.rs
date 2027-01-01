@@ -329,6 +329,11 @@ fn atoms(pool: &BTreeMap<&'static str, Vec<String>>) -> Vec<String> {
             out.push(format!("{}[0:2] == 00:11", d.name));
         }
         out.push(format!("count({}) > 1", d.name));
+        // (all back ends leave calculations to the reference: a few fields are enough)
+        if d.name.starts_with("tcp.") || d.name.starts_with("ip.") {
+            out.push(format!("{0} - {0} / 2 >= 3", d.name));
+            out.push(format!("-{0} + {0} < -1", d.name));
+        }
         if matches!(
             d.ty,
             FieldType::Str | FieldType::Bytes | FieldType::Mac | FieldType::Ipv4 | FieldType::Ipv6
@@ -376,6 +381,15 @@ fn atoms(pool: &BTreeMap<&'static str, Vec<String>>) -> Vec<String> {
         "frame.number == frame.len",
         "1 < ip.ttl <= 64",
         "ip.addr & 255.0.0.0 == 10.0.0.0",
+        "ip.src & ip.dst == ip.dst",
+        "tcp.dstport - tcp.srcport < 0",
+        "tcp.dstport - tcp.srcport",
+        "all tcp.port + udp.port > 100",
+        "tcp.port % 2 == {ip.ttl - 1} % 2",
+        "tcp.srcport !== -1",
+        "ip.ttl in {-1 .. 64, ip.ttl * 2}",
+        "frame.cap_len - ip.len == 14",
+        "ip.ttl / {ip.ttl - 64} != 1",
         "eth.src[0] & 1",
         "tcp.srcport in {tcp.dstport, 1..ip.ttl}",
         "count(ip.addr) == count(tcp.port)",
