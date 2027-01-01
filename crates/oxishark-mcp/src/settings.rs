@@ -2,9 +2,10 @@
 //! `--rules`). It is the same for every call, and no tool can change it.
 
 use oxishark_core::capture::RecordInfo;
-use oxishark_core::dissect::UdpPorts;
+use oxishark_core::dissect::{FieldPlan, UdpPorts};
 use oxishark_core::options::Decoding;
 use oxishark_core::{Compat, Fields, Flows, Frame, Limits, table};
+use oxishark_filter::Filter;
 use oxiwatch::rules::{self, Rules};
 use std::path::PathBuf;
 
@@ -83,6 +84,7 @@ pub(crate) struct Decoder {
     compat: Compat,
     udp_ports: Option<UdpPorts>,
     stats: bool,
+    plan: FieldPlan,
 }
 
 impl Decoder {
@@ -93,7 +95,19 @@ impl Decoder {
             compat: settings.compat,
             udp_ports,
             stats: false,
+            plan: FieldPlan::default(),
         }
+    }
+
+    /// The same for a question with a filter, which can read more than the fields.
+    pub(crate) fn for_filter(mut self, filter: &Filter) -> Self {
+        let needs = filter.needs();
+        let read = FieldPlan::with_protocols(
+            needs.fields.iter().copied(),
+            needs.protocols.iter().copied(),
+        );
+        self.plan = self.plan.union(&read);
+        self
     }
 
     /// For `summary`: collects the dissection facts that `Hierarchy::add_frame` (`-z io,phs`) uses.
@@ -107,7 +121,8 @@ impl Decoder {
     pub(crate) fn frame(&mut self, frame: &Frame<'_>, info: &RecordInfo<'_>) -> Fields {
         let ports = self.udp_ports.clone();
         let (flows, stats) = (&mut self.flows, self.stats);
-        table::record_fields_with(frame, info, flows, self.compat, ports, stats)
+        let how = (self.compat, &self.plan);
+        table::record_fields_with(frame, info, flows, how, ports, stats)
     }
 
     /// How many conversations were forgotten because there were too many.

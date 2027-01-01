@@ -276,6 +276,7 @@ PROTOCOLS = {
         "tcp.window_size",
         "tcp.time_relative",
         "tcp.time_delta",
+        "tcp.payload",
     ],
     # Sequence analysis (empty on both sides unless tcp.analyze_sequence_numbers is TRUE).
     "tcp_analysis": [

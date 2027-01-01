@@ -864,6 +864,60 @@ COMPUTED = [
     "frame contains 47",
     "frame contains eth.src[0:3]",
     "frame == frame[0:]",
+    # the bytes of protocols
+    'tcp contains "HTTP/1.1"',
+    'tcp contains "http/1.1"',
+    'tcp matches "host: ?[a-z]"',
+    'udp contains "example"',
+    "udp contains 01:00:00:01",
+    "ip contains 45:00 and not udp contains 45:00",
+    'tcp contains ""',
+    'udp[0:2] contains ""',
+    "all ip contains 00:50",
+    "eth contains eth",
+    "eth contains arp",
+    "arp contains ip",
+    "udp[2:2] == 00:35",
+    "udp[:2] == 00:35 or tcp[0:2] == 00:50",
+    "tcp[13] & 2",
+    "tcp[-1]",
+    "tcp[19:2]",
+    "ip[12:4] == ip.src",
+    "ip.dst == ip[16:4]",
+    "ip[0] == 45",
+    "ip[0:1] == 45: and ip[9] == 06:",
+    "eth[12:2] == 08:00",
+    "vlan[0:2] == 00:05",
+    "arp[6:2] == 00:01",
+    "ipv6[6] == 11:",
+    "ipv6[40:2]",
+    "icmp[0] == 08:",
+    "icmpv6[0:2] > 80:00",
+    "len(tcp) > 20",
+    "len(tcp) == 20 or len(udp) == 8",
+    "len(ip) != 20",
+    "len(eth) == 14 and len(ipv6) == 40",
+    "len(ipv6) > 40",
+    "len(icmp) > 8",
+    "len(arp) == 28",
+    "count(ip) == 2",
+    "count(udp) == 0",
+    "udp > 80:00",
+    "udp < 00:36 and udp",
+    "udp in {00:00..00:36}",
+    "tcp not in {00:50}",
+    "udp == udp",
+    "ip > tcp",
+    "udp contains udp[0:4]",
+    "udp == udp[0:]",
+    "udp contains udp.payload[0:2]",
+    "tcp contains 47",
+    "tcp.payload",
+    'tcp.payload contains "GET"',
+    "tcp.payload[0:4] == 48:54:54:50",
+    "len(tcp.payload) == tcp.len",
+    "udp.payload[2:2] == 01:00",
+    "len(udp.payload) > 40",
 ]
 # The units of [`COMPUTED`].
 COMPUTED_UNITS = ("synthetic", "http_seed1", "dns_seed1")
@@ -993,15 +1047,27 @@ BAD = [
     'upper(frame) == "A"',
     "frame[0:6] in {eth.dst}",
     "eth.src in {eth.dst[0:6]}",
+    "udp & 00:01",
+    "ip == ip.src",
+    "udp.payload == udp",
+    "udp contains eth.src",
+    "udp.payload contains udp",
+    "http.host contains tcp",
+    "tcp contains get",
+    "tcp contains GET",
+    'upper(udp) == "A"',
+    "udp + 1 == 2",
+    'string(udp) == "a"',
+    "udp == 1.5",
 ]
 
 # Wireshark syntax we do not implement: exit 2 ("not supported yet"); tshark accepts it.
 UNSUPPORTED = [
     'frame.time_epoch > "Jan  1, 2020 00:00:00"',
-    'tcp matches "x"',
-    'tcp contains "x"',
-    "tcp[0:2] == 00:50",
-    "count(tcp) == 1",
+    'http matches "x"',
+    'http contains "x"',
+    "dns[0:2] == 00:50",
+    "count(http) == 1",
     "float(ip.ttl) == 64",
     "tcp.port#1 == 80",
 ]
@@ -1522,8 +1588,12 @@ def hex_of(ty, value):
     return [f"{b:02x}" for b in ipaddress.ip_address(value).packed]
 
 
+# The protocols whose bytes a filter can read.
+LAYERS = ["eth", "vlan", "arp", "ip", "ipv6", "icmp", "icmpv6", "tcp", "udp"]
+
+
 def frame_bytes(rng, pool):
-    """A test of the bytes of the frame."""
+    """A test of the bytes of the frame or of a protocol."""
     f = rng.choice([n for n, ty in TYPES.items() if ty in ("s", "v4", "v6", "mac")])
     text = lit(rng, TYPES[f], f, pool).strip('"')
     pairs = [f"{b:02x}" for b in text.encode()] if TYPES[f] == "s" else hex_of(TYPES[f], text)
@@ -1531,15 +1601,17 @@ def frame_bytes(rng, pool):
     part = ":".join(pairs[at : at + 4]) or "00:01"
     part += "" if ":" in part else ":"  # (a pair on its own reads as a number)
     first, n = rng.randint(-20, 60), rng.randint(1, 6)
+    whole = rng.choice(["frame", *LAYERS])
+    size = rng.choice([8, 20, 28, 32, 40, 54, 60, 100])
     return rng.choice(
         [
-            f"frame contains {part}",
-            f"{rng.choice(['', 'any ', 'all '])}frame contains {part}",
-            f"frame[{first}:{n}] {rng.choice(['==', '!=', '<', '>='])} {part}",
-            f"frame[{first}:] contains {part}",
-            f"frame {rng.choice(['<', '>', '!=', '=='])} {part}",
-            f"len(frame) {rng.choice(['<', '>=', '=='])} {rng.choice([42, 54, 60, 66, 100])}",
-            f'frame matches "{rng.choice(["host: ?[a-c]", "^.{12}", "www|com", "[^a-z]$"])}"',
+            f"{whole} contains {part}",
+            f"{rng.choice(['', 'any ', 'all '])}{whole} contains {part}",
+            f"{whole}[{first}:{n}] {rng.choice(['==', '!=', '<', '>='])} {part}",
+            f"{whole}[{first}:] contains {part}",
+            f"{whole} {rng.choice(['<', '>', '!=', '=='])} {part}",
+            f"len({whole}) {rng.choice(['<', '>=', '=='])} {size}",
+            f'{whole} matches "{rng.choice(["host: ?[a-c]", "^.{12}", "www|com", "[^a-z]$"])}"',
         ]
     )
 

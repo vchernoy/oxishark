@@ -10,6 +10,7 @@ use super::{
 };
 use crate::ast::{Extreme, Operand, Written};
 use crate::error::{ErrorKind, FilterError};
+use crate::registry::FRAME;
 use crate::value::{FieldType, Value};
 use oxishark_core::Compat;
 
@@ -151,8 +152,10 @@ impl Parser {
         if let "string" | "dec" | "hex" | "vals" = f.as_str() {
             return self.written(&f);
         }
-        let whole = self.word_is("frame") && f != "count";
-        if matches!(self.peek(), Some(Tok::Word(w)) if !whole && PROTOCOLS.contains(&w.as_str())) {
+        let whole = self.word_is("frame");
+        let protocol = self.protocol();
+        let known = whole || protocol.is_some();
+        if matches!(self.peek(), Some(Tok::Word(w)) if !known && PROTOCOLS.contains(&w.as_str())) {
             return err(
                 ErrorKind::Unsupported,
                 apos,
@@ -170,6 +173,9 @@ impl Parser {
         } else if whole {
             self.i += 1;
             Operand::Frame
+        } else if let Some(def) = protocol {
+            self.i += 1;
+            Operand::Layer(def)
         } else {
             return match self.peek() {
                 Some(Tok::Word(w)) if looks_like_name(w) && !self.starts_operand() => {
@@ -195,7 +201,8 @@ impl Parser {
             return self.valueless(def, &format!("{f}()"), apos);
         }
         match (f.as_str(), arg) {
-            ("count", Operand::Field(def)) => Ok(Operand::Count(def)),
+            ("count", Operand::Field(def) | Operand::Layer(def)) => Ok(Operand::Count(def)),
+            ("count", Operand::Frame) => Ok(Operand::Count(&FRAME)),
             ("upper", arg) if ty == FieldType::Str => Ok(Operand::Upper(Box::new(arg))),
             ("lower", arg) if ty == FieldType::Str => Ok(Operand::Lower(Box::new(arg))),
             ("len", arg) if is_sequence(ty) => Ok(Operand::Len(Box::new(arg), self.unit())),
@@ -410,7 +417,7 @@ impl Parser {
     ) -> Result<(), FilterError> {
         use FieldType::{Bool, Bytes, Int8, Mac, Time, Uint};
         let pos = self.offset(t.at);
-        if matches!(given, Operand::Frame) || matches!(typed, Operand::Frame) {
+        if given.is_protocol() || typed.is_protocol() {
             return err(ErrorKind::Unsupported, pos, PROTOCOL_BYTES);
         }
         if let Operand::Field(def) = given {

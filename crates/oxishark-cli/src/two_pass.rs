@@ -1,6 +1,7 @@
 //! First pass for stateless selected fields. Keep only two bits per physical
 //! record and rewind the same file handle, including for compressed input.
 use crate::{Reader, args::Options, filter};
+use oxishark_core::dissect::FieldPlan;
 use oxishark_filter::Filter;
 use std::{fs::File, io::Seek, process::ExitCode};
 
@@ -177,7 +178,10 @@ pub(super) fn scan(
     let mut reader = open(file.try_clone().map_err(failure)?)?;
     let mut keep = Selection::default();
     let mut fields = oxishark_core::Fields::default();
-    let plan = oxishark_core::dissect::FieldPlan::default();
+    // Everything, and the bytes of protocols that the read filter reads.
+    let plan = read.iter().fold(FieldPlan::default(), |plan, read| {
+        plan.union(&filter::plan(read))
+    });
     // The read filter sees reassembled IP datagrams, like the display filter of a single pass.
     let mut flows = crate::new_flows(o, crate::limits());
     let compat = crate::compat();

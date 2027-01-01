@@ -366,7 +366,7 @@ impl Parser {
         let fits = match a.ty() {
             ty if is_integer(ty) => true,
             Time => op != Calc::And,
-            Ipv4 | Ipv6 | Mac | Bytes => op == Calc::And && !matches!(a, Operand::Frame),
+            Ipv4 | Ipv6 | Mac | Bytes => op == Calc::And && !a.is_protocol(),
             _ => false,
         };
         if fits && !no_value(a) {
