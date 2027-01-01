@@ -1,4 +1,4 @@
-//! Tests of `dissect.rs`: see the module name.
+//! Tests of the MPLS label stack (`dissect/link.rs`).
 
 use super::{Fields, link::mpls};
 
