@@ -18,13 +18,24 @@ const CONTINUE: &[u8] = b"HTTP/1.1 100 Continue\r\n\r\n";
 /// The `http.request.uri` values of each segment of a conversation, `|` between them. With
 /// `narrow` the field plan keeps nothing but that field.
 fn uris(compat: Compat, desegment: bool, narrow: bool, segments: &[(bool, &[u8])]) -> Vec<String> {
+    values("http.request.uri", compat, desegment, narrow, segments)
+}
+
+/// The same for any field.
+fn values(
+    field: &'static str,
+    compat: Compat,
+    desegment: bool,
+    narrow: bool,
+    segments: &[(bool, &[u8])],
+) -> Vec<String> {
     let prefs = Prefs {
         desegment,
         ..Prefs::default()
     };
     let mut flows = Flows::new(prefs, Limits::default());
     if narrow {
-        flows.set_plan(FieldPlan::new(["http.request.uri"].into_iter()));
+        flows.set_plan(FieldPlan::new([field].into_iter()));
     }
     let mut seq = [1u32, 1];
     let mut out = Vec::new();
@@ -58,7 +69,7 @@ fn uris(compat: Compat, desegment: bool, narrow: bool, segments: &[(bool, &[u8])
             data: &packet,
         };
         let f = flows.dissect(&fr, compat);
-        out.push(f.get_all("http.request.uri").collect::<Vec<_>>().join("|"));
+        out.push(f.get_all(field).collect::<Vec<_>>().join("|"));
     }
     out
 }
@@ -293,4 +304,81 @@ fn the_events_of_a_waiting_message_count_too() {
         n += 1;
     }
     assert_eq!(flows.reasm_bytes(), 0);
+}
+
+/// `http.request.full_uri` of each segment, the same with a narrow plan and with a full one.
+fn full(compat: Compat, desegment: bool, segments: &[(bool, &[u8])]) -> Vec<String> {
+    let name = "http.request.full_uri";
+    let wide = values(name, compat, desegment, false, segments);
+    assert_eq!(values(name, compat, desegment, true, segments), wide);
+    wide
+}
+
+/// Observed on 4.0.17, 4.2.2, 4.4.19 and 4.6.10 (#1241), `tools/oracle/full_uri.py`.
+#[test]
+fn the_full_uri_is_the_host_and_the_uri() {
+    for (message, want) in [
+        ("GET /a?b HTTP/1.1\r\nHost: h:81\r\n\r\n", "http://h:81/a?b"),
+        // Nothing goes between the two.
+        ("GET x HTTP/1.1\r\nHost: h\r\n\r\n", "http://hx"),
+        ("OPTIONS * HTTP/1.1\r\nHost: h\r\n\r\n", "http://h*"),
+        ("GET\r\nHost: h\r\n\r\n", "http://h"),
+        // A URI that names its host is the value, as is that of CONNECT.
+        ("GET HTTPS://q/ HTTP/1.1\r\nHost: h\r\n\r\n", "HTTPS://q/"),
+        ("GET http:/q HTTP/1.1\r\nHost: h\r\n\r\n", "http://hhttp:/q"),
+        ("CONNECT q:443 HTTP/1.1\r\nHost: h\r\n\r\n", "q:443"),
+        // The last host counts, without the blanks around it.
+        (
+            "GET / HTTP/1.1\r\nHost: x\r\nHOST: \t y \t\r\n\r\n",
+            "http://y/",
+        ),
+        ("GET / HTTP/1.1\r\nHost:\r\n\r\n", "http:///"),
+        // The data may end in a header that has its colon, not in front of it.
+        ("GET / HTTP/1.1\r\nHost: h", "http://h/"),
+        ("GET / HTTP/1.1\r\nHost: h\r\nCont", ""),
+        // Without a host there is none.
+        ("GET / HTTP/1.1\r\nX: h\r\n\r\n", ""),
+        ("GET http://q/ HTTP/1.1\r\n\r\n", ""),
+        // One for each message.
+        (
+            "GET /a HTTP/1.1\r\nHost: h\r\n\r\nGET /b HTTP/1.1\r\n\r\nGET /c HTTP/1.1\r\nHost: i\r\n\r\n",
+            "http://h/a|http://i/c",
+        ),
+    ] {
+        for compat in [Compat::V40, Compat::V42, Compat::V44, Compat::V46] {
+            let shown = full(compat, false, &[(CLIENT, message.as_bytes())]);
+            assert_eq!(shown, [want], "{compat:?} {message:?}");
+        }
+    }
+}
+
+#[test]
+fn the_response_shows_the_full_uri_from_4_4_on() {
+    let notify = b"NOTIFY /n HTTP/1.1\r\nHost: i\r\n\r\n";
+    let both = [GET_C, notify].concat();
+    let segments: [(bool, &[u8]); 4] = [
+        (CLIENT, &GET_C[..9]),
+        (CLIENT, &GET_C[9..]),
+        (SERVER, OK),
+        (SERVER, OK),
+    ];
+    for (compat, on_response, of_notify) in [
+        (Compat::V40, "", "http://i/n"),
+        (Compat::V42, "", "http://i/n"),
+        (Compat::V44, "http://h/c", ""),
+        (Compat::V46, "http://h/c", ""),
+    ] {
+        assert_eq!(
+            full(compat, true, &segments),
+            ["", "http://h/c", on_response, ""]
+        );
+        // NOTIFY has none of its own; behind a request it takes its place for the response.
+        assert_eq!(full(compat, true, &[(CLIENT, notify)]), [of_notify]);
+        let shown = full(compat, true, &[(CLIENT, &both), (SERVER, OK)]);
+        if on_response.is_empty() {
+            assert_eq!(shown, ["http://h/c|http://i/n", ""]);
+        } else {
+            assert_eq!(shown, ["http://h/c", "http://i/n"]);
+        }
+    }
 }

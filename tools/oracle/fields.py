@@ -497,6 +497,7 @@ PROTOCOLS = {
     "http": [
         "http.request.method",
         "http.request.uri",
+        "http.request.full_uri",
         "http.request.version",
         "http.response.code",
         "http.host",

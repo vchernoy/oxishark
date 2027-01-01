@@ -8,7 +8,12 @@ An agent **with** a shell does not need it: [agents.md](agents.md) shows how to 
 
 ## Connect it
 
-Starting with 0.3.0, the native release archives include `oxishark-mcp`. You can also build it from source.
+Since 0.3.0 the server is in the release archives, so the [installation](../README.md#install-the-cli) of `oxishark` with the install script or Homebrew also installs `oxishark-mcp`.
+With Rust it can be built from crates.io, or from `main`:
+
+```bash
+cargo install --locked oxishark-mcp
+```
 
 ```bash
 cargo install --locked --git https://github.com/vchernoy/oxishark oxishark-mcp
@@ -111,6 +116,10 @@ claude mcp add captures -- oxishark-mcp --root ~/captures -d udp.port==1123,ntp 
   if there are any.
 - `--rules` can be given more than once and changes only the alerts in `summary`. The files are read once, at the start; a mistake in one of them ends the server with a message.
   A rule with the name of a built-in one takes its place, for example to set another threshold.
+- **An alert of a built-in rule is a place to look at, not a finding.** The [built-in rules](oxiwatch.md#built-in-rules-the-web-pages-alerts-tab) are made for short captures: more than
+  5 ports, 5 failed connections or 2 unknown names in a minute are enough, and ordinary traffic does that. When one of them has fired, `alerts` has the text `low_thresholds`, which
+  tells the client so. For a busy network give rules with higher thresholds, such as those of
+  [`examples.rules`](../crates/oxiwatch/rules/examples.rules).
 - The server does not read the variable `OXISHARK_COMPAT` of `oxishark`. A variable is inherited without being seen, and the same client would get other answers when it is started from
   another place.
 

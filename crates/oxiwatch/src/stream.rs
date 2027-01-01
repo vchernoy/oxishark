@@ -78,6 +78,12 @@ impl Stream {
         self.logs.frame(frame);
     }
 
+    /// How many connections are open: what the memory follows.
+    #[must_use]
+    pub fn open_connections(&self) -> usize {
+        self.logs.conn.open()
+    }
+
     /// The time of the latest frame, in nanoseconds since the Unix epoch, 0 before the first one. A
     /// clock that was set back makes it earlier than that of the frames before.
     #[must_use]

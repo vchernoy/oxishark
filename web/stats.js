@@ -13,6 +13,7 @@ import { MORE_STATS, drawMore, moreSpec } from "./more-stats.mjs";
 import { drawProblems } from "./problems.mjs";
 import { drawOverview } from "./overview.mjs";
 import { setupWatchOptionsProfile } from "./watch-options-profile.mjs";
+import { epochNs, formatUtc } from "./summary.mjs";
 import { connectionView, logView, noticeView, HISTORY_COL, NOTE_COL, STATE_COL } from "./log-views.mjs";
 
 export { connectionView, logView, noticeView };
@@ -854,7 +855,8 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
       body.replaceChildren(library, own);
       return;
     }
-    const view = noticeView(result);
+    const view = noticeView(result, firstEpoch());
+    const ts = result.fields.indexOf("ts");
     note.textContent = result.rows.length ? `${result.rows.length.toLocaleString("en-US")} alerts from ${shown.data.rows.length.toLocaleString("en-US")} connections in ${time}` : "No alerts.";
     if (incomplete) note.textContent += " Capture or analysis may be incomplete.";
     if (result.remark) note.textContent += ` Note: ${result.remark}.`;
@@ -871,6 +873,8 @@ export function setupStats({ $, send, select, filterText, firstEpoch, decorate }
         tr.dataset.filter = filter;
       }
       view.rows[i].forEach((v, c) => tr.append(el("td", { textContent: v, className: view.keys[i][c] !== null ? "num" : "" })));
+      const utc = /^\d+\.\d{1,9}$/.test(result.rows[i][ts]) ? epochNs(result.rows[i][ts].replace(/\.\d+/, (f) => f.padEnd(10, "0"))) : null;
+      if (utc !== null) tr.children[0].title = formatUtc(utc);
       tbody.append(tr);
       if (result.parts[i]) tr.children[NOTE_COL]?.append(" ", behind(result, view, i, tr));
     }

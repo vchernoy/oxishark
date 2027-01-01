@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { checkButtons } from "./scheme.mjs";
 import { installStatsFailureTrace } from "./stats-failure-trace.mjs";
 
 export async function checkExercises(browser, base, root) {
@@ -141,6 +142,7 @@ export async function checkExercises(browser, base, root) {
       assert.ok(await page.isHidden("#exercise"));
       await choose("reassembly");
       assert.match(await actions.first().textContent(), /^Start /);
+      await checkButtons(page, "exercise");
       await page.click("#exercise-dismiss");
       assert.ok(await page.isHidden("#exercise"));
       assert.equal(await page.textContent("#displayed"), "5 of 5 displayed");

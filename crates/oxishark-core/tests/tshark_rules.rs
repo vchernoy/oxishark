@@ -493,6 +493,92 @@ fn the_lower_port_picks_the_dissector_first() {
     );
 }
 
+/// SNMP on its ports comes before VXLAN on the higher port 4789, but only when the datagram looks like
+/// SNMP (#1416). tshark reads any flags of a VXLAN header.
+#[test]
+fn an_snmp_message_from_the_vxlan_port_is_not_vxlan() {
+    let request = [
+        0x30, 0x29, 2, 1, 1, 4, 6, b'p', b'u', b'b', b'l', b'i', b'c', 0xa0, 0x1c, 2, 4, 4, 0x91,
+        0xc4, 0xc5, 2, 1, 0, 2, 1, 0, 0x30, 0x0e, 0x30, 0x0c, 6, 8, 0x2b, 6, 1, 2, 1, 1, 1, 0, 5,
+        0,
+    ];
+    let with = |changes: &[(usize, u8)]| {
+        let mut m = request;
+        for &(at, value) in changes {
+            m[at] = value;
+        }
+        m.to_vec()
+    };
+    let seen = |sport, dport, m: &[u8], compat| {
+        let datagram = udp(sport, dport, 8 + m.len() as u16, m);
+        let f = run(&eth([8, 0], &ipv4(17, &[], &datagram)), compat);
+        (all(&f, "eth.src").len(), f.chain().to_vec())
+    };
+    for compat in [Compat::V42, Compat::V44, Compat::V46] {
+        for (sport, dport) in [
+            (4789, 161),
+            (162, 4789),
+            (40000, 161),
+            (162, 40000),
+            (40000, 8161),
+        ] {
+            let (sources, chain) = seen(sport, dport, &request, compat);
+            assert_eq!(sources, 1, "{sport} to {dport}");
+            assert_eq!(chain.last(), Some(&"snmp"), "{sport} to {dport}");
+        }
+        // 8472 is VXLAN from 4.4 on, and the higher port too.
+        for (sport, dport) in [
+            (8472, 161),
+            (161, 8472),
+            (8472, 162),
+            (162, 8472),
+            (8161, 8472),
+        ] {
+            let (sources, chain) = seen(sport, dport, &request, compat);
+            assert_eq!(sources, 1, "{sport} to {dport}");
+            assert_eq!(chain.last(), Some(&"snmp"), "{sport} to {dport}");
+            // (a VXLAN header before the same bytes)
+            let wrapped = [&[8, 0, 0, 0, 0, 0, 5, 0][..], &request].concat();
+            let vxlan = if compat == Compat::V42 { 1 } else { 2 };
+            let (sources, _) = seen(sport, dport, &wrapped, compat);
+            assert_eq!(sources, vxlan, "{sport} to {dport}");
+        }
+        // The lower port comes first.
+        assert_eq!(seen(4789, 8161, &request, compat).0, 2);
+        for (m, snmp) in [
+            (with(&[(0, 0x10)]), true),      // the bit "constructed" does not matter
+            (with(&[(2, 0x22)]), true),      // nor for the version
+            (with(&[(1, 0x28)]), true),      // a byte behind the message
+            (with(&[(1, 0x2a)]), false),     // longer than the datagram
+            (with(&[(0, 0x31)]), false),     // no SEQUENCE
+            (with(&[(0, 0xb0)]), false),     // context class
+            (with(&[(2, 4)]), false),        // no INTEGER first
+            (with(&[(0, 8)]), false),        // a VXLAN header
+            (with(&[(0, 0)]), false),        // one without the flag I
+            (request[..1].to_vec(), true),   // ends before the length
+            (request[..30].to_vec(), false), // the length does not fit
+        ] {
+            let (sources, _) = seen(4789, 161, &m, compat);
+            assert_eq!(
+                sources,
+                if snmp { 1 } else { 2 },
+                "{:02x?}",
+                &m[..m.len().min(4)]
+            );
+        }
+        // One that ends in a first tag of several bytes counts by the number so far, and is malformed.
+        for (m, snmp) in [
+            (&[0x3f][..], false),
+            (&[0x3f, 0x81], false),
+            (&[0x3f, 0x90], true),
+        ] {
+            let (_, chain) = seen(40000, 161, m, compat);
+            assert_eq!(chain.contains(&"_ws.malformed"), snmp, "{m:02x?}");
+        }
+        assert_eq!(seen(40000, 4789, &request, compat).0, 2);
+    }
+}
+
 #[test]
 fn dns_extended_labels_and_bitstrings() {
     // 0x42 is an extended label of unknown kind: the name is replaced, type/class follow the byte.

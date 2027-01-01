@@ -26,6 +26,7 @@
 
 use crate::capture::Frame;
 use crate::dissect::{Compat, FieldPlan, Fields, dissect_as};
+use crate::http::Target;
 use crate::note::Note;
 use crate::protoports::Waits;
 use crate::reasm::Role;
@@ -612,10 +613,10 @@ struct Bound {
 
 /// See [`Annotation::uris`]: few frames have any, so the others only pay for one pointer.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Uris(Vec<(usize, String)>);
+struct Uris(Vec<(usize, Target)>);
 
-/// The URI of the request a response is going to show.
-type Asked = Option<String>;
+/// What the request asks for that a response is going to show.
+type Asked = Option<Target>;
 
 /// What HTTP remembers of a conversation.
 #[derive(Debug, Clone, Default)]
@@ -990,15 +991,19 @@ impl Annotation {
     }
 
     fn replay_uris(&self, f: &mut Fields) {
-        if f.wants("http.request.uri") {
-            for (ordinal, uri) in self.uris.iter().flat_map(|u| &u.0).rev() {
+        if f.wants("http.request.uri") || f.wants("http.request.full_uri") {
+            for (ordinal, target) in self.uris.iter().flat_map(|u| &u.0).rev() {
                 // Only this dissection knows the field offset. Never guess a position
                 // for an unrelated or incomplete message on replay.
                 match f.5.http.get(*ordinal) {
                     Some(crate::http::Msg::Response {
                         shown: true, at, ..
                     }) if *at <= f.0.len() => {
-                        f.0.insert(*at, ("http.request.uri", uri.clone()));
+                        for (name, text) in target.fields() {
+                            if f.wants(name) {
+                                f.0.insert(*at, (name, text.to_owned()));
+                            }
+                        }
                     }
                     _ => {}
                 }
@@ -1922,7 +1927,7 @@ impl Conv {
             return;
         }
         let asked: &mut Asked = self.asked.get_or_insert_with(Box::default);
-        let mut shown: [Vec<(usize, String)>; 3] = Default::default();
+        let mut shown: [Vec<(usize, Target)>; 3] = Default::default();
         // What the last message of the frame had taken, and whether it was a response and a 1xx
         // one: a NOTIFY and its kin, which no response takes, take the place of that request when
         // they come behind it in the frame (the `objects` module has the same rule).
@@ -1930,13 +1935,13 @@ impl Conv {
         for (source, (msgs, shown)) in sources.into_iter().zip(&mut shown).enumerate() {
             for (ordinal, m) in msgs.iter().enumerate() {
                 match m {
-                    Msg::Request { uri, tracked } => {
-                        let this = uri.clone();
+                    Msg::Request { target, tracked } => {
+                        let this = target.clone();
                         if *tracked {
                             info = Some(this.clone());
                             *asked = Some(this);
                         } else if let Some(info) = &mut info {
-                            *info = this;
+                            *info = this.in_place_of(info);
                             if asked.is_some() {
                                 asked.clone_from(&Some(info.clone()));
                             }
@@ -1973,15 +1978,17 @@ impl Conv {
         let [on_plain, on_reasm, on_bound] = shown;
         ann.uris = (!on_plain.is_empty()).then(|| Box::new(Uris(on_plain)));
         if let Some(r) = ann.reasm.as_deref_mut() {
-            for (at, uri) in on_reasm.into_iter().rev() {
-                r.http
-                    .insert(at.min(r.http.len()), ("http.request.uri", uri));
+            for (at, target) in on_reasm.into_iter().rev() {
+                let at = at.min(r.http.len());
+                let fields = target.fields().map(|(name, text)| (name, text.to_owned()));
+                r.http.splice(at..at, fields);
             }
         }
         if let Some(b) = ann.bound.as_deref_mut() {
-            for (at, uri) in on_bound.into_iter().rev() {
-                b.http
-                    .insert(at.min(b.http.len()), ("http.request.uri", uri));
+            for (at, target) in on_bound.into_iter().rev() {
+                let at = at.min(b.http.len());
+                let fields = target.fields().map(|(name, text)| (name, text.to_owned()));
+                b.http.splice(at..at, fields);
             }
         }
     }
@@ -2987,7 +2994,7 @@ impl Conv {
             .asked
             .as_deref()
             .and_then(Option::as_ref)
-            .map_or(0, String::capacity);
+            .map_or(0, Target::owned);
         if self.web.is_none() && self.dirs.iter().all(nothing) {
             return asked;
         }

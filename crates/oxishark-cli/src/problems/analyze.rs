@@ -1,21 +1,19 @@
 //! Bounded whole-capture overview on the Problems streaming pass.
 
 use super::{Request, ResultData, profile, run};
-use oxishark_core::{
-    Compat, Fields, Frame, Note, capture::RecordInfo, dissect::FieldPlan, overview::CaptureFacts,
-};
+use oxishark_core::{Compat, Fields, Frame, capture::RecordInfo, overview::CaptureFacts};
 use oxishark_filter::problems::Problems;
-use oxiwatch::{Logs, overview::ConnectionCounts};
-use std::{collections::BTreeMap, io::Write as _, process::ExitCode};
+use oxiwatch::{Stream, overview::ConnectionCounts};
+use std::{collections::BTreeMap, fmt::Write as _, io::Write as _, process::ExitCode};
 
-const LOG_FRAMES: u64 = 100_000;
-const LOG_BYTES: u128 = 64 * 1024 * 1024;
-const LOG_CONNECTIONS: usize = 20_000;
+/// Connections that are open at the same time: the memory follows them (up to about 4 KB each), not the
+/// length of the capture. A flood of SYN packets can have more.
+const OPEN_CONNECTIONS: usize = 100_000;
 
 pub(crate) fn command(args: &[String]) -> ExitCode {
     if crate::help::wanted(args) {
         return crate::print_help(
-            "usage: oxishark analyze <file|-> [--json] [--ox-strict]\n\nWhole-capture overview: capture facts, protocol counts, bounded connections,\nProblems groups and representative packets. Notices are not evaluated.\n--ox-strict exits 20 on otherwise successful lost-state analysis.\n",
+            "usage: oxishark analyze <file|-> [--json] [--ox-strict]\n\nWhole-capture overview: capture facts, protocol counts, connection counts,\nProblems groups and representative packets. Notices are not evaluated.\n--ox-strict exits 20 on otherwise successful lost-state analysis.\n",
         );
     }
     let request = match Request::parse(args) {
@@ -44,11 +42,11 @@ pub(crate) fn command(args: &[String]) -> ExitCode {
 
 pub(super) struct Overview {
     facts: CaptureFacts,
-    frames: u64,
     protocols: BTreeMap<&'static str, u64>,
-    logs: Option<Box<Logs>>,
-    log_fields: Fields,
-    log_plan: FieldPlan,
+    /// The connections still open, until there are too many of them.
+    logs: Option<Box<Stream>>,
+    /// The connections that have ended.
+    counts: ConnectionCounts,
     unavailable: &'static str,
 }
 
@@ -56,26 +54,16 @@ impl Default for Overview {
     fn default() -> Self {
         Self {
             facts: CaptureFacts::default(),
-            frames: 0,
             protocols: BTreeMap::new(),
-            logs: Some(Box::default()),
-            log_fields: Fields::default(),
-            log_plan: FieldPlan::all_but_unread(std::iter::empty()),
+            logs: Some(Box::new(Stream::new(false))),
+            counts: ConnectionCounts::default(),
             unavailable: "",
         }
     }
 }
 
 impl Overview {
-    pub(super) fn observe(
-        &mut self,
-        frame: &Frame<'_>,
-        info: &RecordInfo<'_>,
-        fields: &Fields,
-        note: Option<&Note>,
-        compat: Compat,
-    ) {
-        self.frames += 1;
+    pub(super) fn observe(&mut self, frame: &Frame<'_>, info: &RecordInfo<'_>, fields: &Fields) {
         self.facts.observe(frame, info.precision);
         let chain = fields.chain();
         // A protocol can occur several times within an encapsulated packet. `_ws.malformed` and
@@ -85,45 +73,28 @@ impl Overview {
                 *self.protocols.entry(name).or_default() += 1;
             }
         }
-        if self.logs.is_none() {
+        let Some(logs) = &mut self.logs else {
             return;
-        }
-        if self.frames > LOG_FRAMES || self.facts.bytes() > LOG_BYTES {
+        };
+        // As `oxiwatch --log conn` reads the capture: no conversation state of the Problems pass is
+        // used, so that a loss there does not change the counts.
+        logs.frame(frame);
+        logs.finished().for_each(|row| self.counts.observe(&row));
+        if logs.open_connections() > OPEN_CONNECTIONS {
             self.logs = None;
-            self.unavailable = "connection input budget exceeded";
-            return;
-        }
-        // The browser Connections pass uses statistics taps, and does not apply
-        // the datagram note which is appropriate for the packet display filter.
-        self.log_plan
-            .extract_record(frame, compat, &mut self.log_fields, true, None, Some(info));
-        if let Some(note) = note.filter(|note| !note.is_datagram()) {
-            note.apply(&mut self.log_fields);
-        }
-        info.interface.add_fields(&mut self.log_fields);
-        info.add_packet_fields(&mut self.log_fields);
-        if let Some(logs) = &mut self.logs {
-            logs.frame_fields(frame, &self.log_fields);
-            if logs.len() > LOG_CONNECTIONS {
-                self.logs = None;
-                self.unavailable = "connection row budget exceeded";
-            }
+            self.unavailable = "too many open connections";
         }
     }
 
     pub(super) fn render(mut self, data: &ResultData, compat: Compat, json: bool) -> Vec<u8> {
-        let counts = if data.complete() {
-            self.logs.take().and_then(|logs| {
-                let (conns, _) = logs.finish_with_conns();
-                if conns.len() > LOG_CONNECTIONS {
-                    self.unavailable = "connection row budget exceeded";
-                    None
-                } else {
-                    Some(ConnectionCounts::from_conns(&conns))
-                }
+        let counts = if data.read_status == "complete" {
+            self.logs.take().map(|mut logs| {
+                logs.end();
+                logs.finished().for_each(|row| self.counts.observe(&row));
+                self.counts
             })
         } else {
-            self.unavailable = "capture or analysis incomplete";
+            self.unavailable = "capture incomplete";
             None
         };
         let duration_status = if self.facts.timed_frames() == 0 {
@@ -189,7 +160,7 @@ impl Overview {
                 self.facts.timed_frames()
             );
             if let Some(span) = self.facts.span_ns() {
-                let _ = writeln!(out, "Observed duration: {span} ns");
+                let _ = writeln!(out, "Observed duration: {}", duration(span));
             }
             let _ = writeln!(out, "Protocols (frames; may overlap):");
             for (name, count) in self.protocols {
@@ -213,26 +184,45 @@ impl Overview {
     }
 }
 
+/// Seconds with the digits that the time has, and hours and minutes for a longer one:
+/// `7.117 s`, `299.999827 s (4 min 59 s)`.
+fn duration(nanos: u128) -> String {
+    let second = 1_000_000_000;
+    let (whole, rest) = (nanos / second, nanos % second);
+    let mut text = format!("{whole}.{rest:09}");
+    text.truncate(text.trim_end_matches('0').trim_end_matches('.').len());
+    text.push_str(" s");
+    let (days, hours, minutes) = (whole / 86_400, whole / 3600 % 24, whole / 60 % 60);
+    let parts = [
+        (days, "d"),
+        (hours, "h"),
+        (minutes, "min"),
+        (whole % 60, "s"),
+    ];
+    if whole >= 60 {
+        let parts = parts.iter().skip_while(|(n, _)| *n == 0);
+        let parts: Vec<String> = parts.map(|(n, unit)| format!("{n} {unit}")).collect();
+        let _ = write!(text, " ({})", parts.join(" "));
+    }
+    text
+}
+
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
 mod tests {
-    use super::{LOG_FRAMES, Overview};
-    use oxishark_core::{Compat, Fields, capture::CaptureReader};
-    use std::io::Cursor;
+    use super::duration;
 
     #[test]
-    fn connection_budget_does_not_stop_capture_facts() {
-        let bytes = include_bytes!("../../../../web/examples/nxdomain.pcap");
-        let mut reader = CaptureReader::new(Cursor::new(bytes)).unwrap();
-        let (frame, info) = reader.next_record().unwrap().unwrap();
-        let mut overview = Overview {
-            frames: LOG_FRAMES,
-            ..Overview::default()
-        };
-        overview.observe(&frame, &info, &Fields::default(), None, Compat::default());
-        assert!(overview.logs.is_none());
-        assert_eq!(overview.unavailable, "connection input budget exceeded");
-        assert_eq!(overview.facts.bytes(), frame.data.len() as u128);
-        assert_eq!(overview.frames, LOG_FRAMES + 1);
+    fn durations_are_for_people() {
+        for (nanos, text) in [
+            (0, "0 s"),
+            (1, "0.000000001 s"),
+            (7_117_000_000, "7.117 s"),
+            (10_000_000_000, "10 s"),
+            (299_999_827_000, "299.999827 s (4 min 59 s)"),
+            (3_600_000_000_000, "3600 s (1 h 0 min 0 s)"),
+            (90_061_500_000_000, "90061.5 s (1 d 1 h 1 min 1 s)"),
+        ] {
+            assert_eq!(duration(nanos), text);
+        }
     }
 }

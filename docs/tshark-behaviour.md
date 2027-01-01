@@ -852,6 +852,25 @@ the request, and a plan that leaves out the request's frame needs it all the sam
 The oracle used to drop these URIs from the reference (`drop_copied_uris`); it compares them now, on all versions.
 Cases: `URI_CASES` in `tools/corpus/gen_tcp_cases.py`, `crates/oxishark-core/tests/http_request_uri.rs`.
 
+### The full request URI (#1241)
+
+Observed on tshark 4.0.17, 4.2.2, 4.4.19 and 4.6.10 with `tools/oracle/full_uri.py` (random conversations of requests and
+replies, reassembly on and off) and with single requests of every method. `http.request.full_uri` is not in the bytes of the frame:
+
+- It is `http://`, the value of the `Host` header and the URI, with nothing put between them: `GET x` with `Host: h` shows
+  `http://hx`, `OPTIONS *` shows `http://h*`, `Host:` with no value shows `http:///`. Of several `Host` headers the last one
+  counts, without the blanks around it (`http.host` keeps those behind it).
+- A URI that starts with `http://` or `https://`, in upper or lower case, is the value as it is, and so is the URI of `CONNECT`.
+- A request with no `Host` has no such field, whatever its URI. Nor has one whose headers are cut in front of a colon
+  (`Host: h\r\nCont`); one cut in a value has it (`Host: h`).
+- A start line among the headers of another (see "Length and coding in front of a later start line") keeps the `Host` in front of it.
+  When the data ends in the method of that line, 4.0 shows the field and later releases do not.
+- **[4.4, 4.6]** `NOTIFY`, `SUBSCRIBE` and `UNSUBSCRIBE` do not have the field; 4.0 and 4.2 show it for them too.
+- **[4.4, 4.6]** A response has it next to the `http.request.uri` above, from the same request. A `NOTIFY` that takes the place of a
+  request in the same frame brings its own full URI, or leaves the one of that request when it has no `Host`.
+- 4.0 writes the bytes of the host as they are, later releases U+FFFD for each byte above 0x7f (as in `http.host`). `oxishark`
+  writes U+FFFD for what is no UTF-8 on all of them.
+
 ### Length and coding in front of a later start line (#1035)
 
 A header section may hold several start lines (`HTTP/1.1 200 OK`, `Content-Length: 4`, `HTTP/1.1 200 OK`, a blank line).
@@ -2863,6 +2882,33 @@ port pairs from `tools/oracle/decode_as.py`, explicit data bindings
 also suppress automatic NTP and mDNS selection. The same range and
 precedence rules apply to all three choices.
 
+### SNMP before VXLAN (#1416)
+
+An SNMP request from client port 4789 to port 161 is SNMP, and there is no inner
+Ethernet header: the lower port is asked first. The same ports with a VXLAN
+payload give a second `eth.src` and `eth.dst`, so port 161 lets go of a
+datagram that does not look like SNMP. Ports 161, 162 and 8161 do this in both
+directions, and 4789 to 8161 is VXLAN whatever the payload is, because 4789 is
+lower. Found by sending one SNMP message to each of the 65,535 ports.
+
+What looks like SNMP on 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10:
+
+- the first tag is a SEQUENCE (0x30, also 0x10) and the next one an INTEGER (0x02, also 0x22);
+  their other bytes can have any value;
+- the length of the SEQUENCE fits in the datagram; bytes behind it are `data`; of a long form
+  only the low 32 bits count (`85 01 00 00 00 05` is 5);
+- a datagram or capture that ends before the second tag is SNMP too (malformed or short). One that
+  ends in a first tag of several bytes (`3f 81`) is `data`, unless the number read so far is 16
+  (`3f 90`); if only the capture ends there it is short, whatever the class of the tag. Found with
+  every datagram of one and two bytes.
+
+The flags of a VXLAN header are not looked at: with each of the 256 values of
+the first byte, 40000 to 4789 is VXLAN. RFC 7348 asks for the flag I (0x08).
+
+tshark also remembers who spoke SNMP: in a capture where 4789 to 161 came first,
+a later SNMP message from 4789 to 9999 is SNMP as well. OxiShark shows VXLAN
+there. See `snmp_or_vxlan` in `tools/oracle/decode_as.py`.
+
 ### Field types (#54)
 
 Filtering `tshark -G values` by column two for the declared output fields
@@ -3043,6 +3089,16 @@ starts with packet 3 at 2.000000. Explicit text and tabs keep the
 summary with `-q` or `-Q`. With `-P -x` a blank line separates the
 summary and bytes. See `tools/oracle/text_summary.py` on 4.0.17,
 4.2.2, 4.2.6, 4.4.19 and 4.6.10.
+
+### The local time (#1241)
+
+`-e frame.time` is the time of the packet in the zone of the machine (`TZ`, or `/etc/localtime`), with nine digits, whatever
+`-t` and `-u` say. Observed with eleven zones on 4.0.17, 4.2.2, 4.4.19 and 4.6.10 (`check_local` in `tools/oracle/time_fields.py`):
+
+- Up to 4.4 it is `Nov  4, 2023 17:13:20.000000000 EST`: the day in two columns, and the short name of the zone.
+- 4.6 writes `2023-11-04T17:13:20.000000000-0500` in `-T fields`, `json`, `ek` and `pdml`.
+
+`oxishark` has it as a column only. It is no name of a display filter here (tshark compares it with dates).
 
 ## UDP summary timestamps (#59)
 

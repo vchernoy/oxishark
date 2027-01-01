@@ -140,6 +140,11 @@ fn connections(mut conns: Vec<&Conn>) -> Value {
     table_of(&columns, conns.into_iter().map(row), CONNECTIONS)
 }
 
+/// What a model must know before it tells a person about an alert of a built-in rule.
+const LOW_THRESHOLDS: &str = "These alerts are of built-in rules with low thresholds, made for short captures \
+(more than 5 ports, 5 failed connections or 2 unknown names in a minute): places to look at, not proof of an attack or a fault. \
+Check the rows and packets behind them. The person who starts the server can give other rules with --rules.";
+
 /// The notices of the rules.
 fn alerts(rules: &Rules, outputs: &[Output]) -> Value {
     let notices = rules.notices(outputs);
@@ -152,8 +157,14 @@ fn alerts(rules: &Rules, outputs: &[Output]) -> Value {
             .collect()
     };
     let mut table = table_of(&columns, notices.rows.iter().map(row), ALERTS);
+    let note = rules::SPEC.fields.iter().position(|(c, _)| *c == "note");
+    let mut names = notices.rows.iter().filter_map(|row| row.get(note?));
+    let low = names.any(|name| rules.is_builtin(name));
     if let Value::Object(m) = &mut table {
         m.insert("total".into(), notices.rows.len().into());
+        if low {
+            m.insert("low_thresholds".into(), LOW_THRESHOLDS.into());
+        }
     }
     table
 }

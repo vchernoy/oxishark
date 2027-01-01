@@ -199,6 +199,7 @@ oracle:
 	python3 tools/oracle/isb.py
 	python3 tools/oracle/packet_fcs.py
 	python3 tools/oracle/time_fields.py
+	python3 tools/oracle/full_uri.py
 	python3 tools/oracle/dns_flags.py
 	python3 tools/oracle/link_aggregates.py
 	python3 tools/oracle/long_io.py
