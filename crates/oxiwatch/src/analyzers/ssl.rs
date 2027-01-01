@@ -17,7 +17,7 @@ use super::http::stream::Stream;
 use super::text::flag;
 use crate::Output;
 use crate::analyzer::{Analyzer, ByConn, Clock, Ctx};
-use crate::conn::{Proto, Uid};
+use crate::conn::{Opening, Proto, Uid};
 use crate::log::seconds;
 use crate::packet::{TCP_ACK, TCP_SYN};
 use crate::writer::{EMPTY, LogSpec, Row, UNSET, escape};
@@ -830,14 +830,18 @@ impl Analyzer for Ssl {
         let Some((flags, seq)) = ctx.tcp() else {
             return;
         };
-        if ctx.conn.new {
+        if ctx.conn.opening == Opening::Syn {
+            return;
+        }
+        if let Opening::Now(syn) = ctx.conn.opening {
             let ssl_port = SSL_PORTS.contains(&ctx.conn.resp.1);
-            let (sender, receiver) = if ctx.conn.from_orig {
+            // The sender of the first packet: of the SYN, if one came before this packet.
+            let (sender, receiver) = if syn.is_some() || ctx.conn.from_orig {
                 (ctx.conn.orig, ctx.conn.resp)
             } else {
                 (ctx.conn.resp, ctx.conn.orig)
             };
-            let conn = Conn {
+            let mut conn = Conn {
                 index: ctx.conn.index,
                 uid: ctx.conn.uid,
                 orig: ctx.conn.orig,
@@ -854,6 +858,10 @@ impl Analyzer for Ssl {
                 fingerprints: self.fingerprints,
                 session: None,
             };
+            if let Some(seq) = syn {
+                conn.saw_syn(0, false);
+                conn.segment(0, TCP_SYN, seq, &[], 0);
+            }
             self.conns.insert(ctx.conn.index, Box::new(conn));
         }
         let Some(conn) = self.conns.get_mut(&ctx.conn.index) else {
