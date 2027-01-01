@@ -669,7 +669,8 @@ on/off, move up/down, delete) and lets you edit them. `tshark` itself has no suc
   the frames `oxishark -Y '<expression>'` selects, less those of the rules above it (first match wins, user over
   built-in, also over the Warning color); chips, taps and counts equal the CLI; on/off, order, color, name, edit and
   delete; invalid expressions give the filter box's message and save nothing; the rules survive a reload; the cap; no request
-  other than local GETs. On a large capture a newer rule cancels the older count, and a display filter is answered meanwhile.
+  other than local GETs. The rows are drawn in the layout Summary, and those of the smallest example with All fields (#1201).
+  On a large capture a newer rule cancels the older count, and a display filter is answered meanwhile.
 
 ## Table columns and time format (#225)
 

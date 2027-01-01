@@ -1071,7 +1071,7 @@ try {
     await checkLegend(page, c.file, c.name);
     await checkContrast(page, c.name);
     await checkScheme(page, c.name);
-    await checkRules(page, c.file, c.name);
+    await checkRules(page, c.file, c.name, c.name === "small" ? "all" : "summary");
     await checkColumns(page, c.file, c.name);
     if (c.name === "varied") await checkExports(page, cli, c.file, tsv, setFilter);
     if (c.name === "varied") {
@@ -1089,6 +1089,7 @@ try {
     if (requests.some((r) => /\.(pcap|wasm)($|\?)/.test(r))) fail("example or Wasm fetched separately");
     await page.close();
   };
+  // (not with a picked capture too: the file is the same)
   const storage = () => checkStorage(browser, base, join(root, "web/examples/varied.pcap"));
   // The longest first: the storage and the last two examples.
   // An error ends the run; the first FAIL names its capture, the later ones only lost their browser.
@@ -1109,7 +1110,6 @@ try {
     () => checkScope(browser, base),
     () => checkMobile(browser, base),
   ] : [
-    storage,
     ...captures,
     () => checkPrivacy(browser, quiet),
     () => checkSaveFallbacks(browser, base),
