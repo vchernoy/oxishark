@@ -642,8 +642,96 @@ fn the_columns_of_the_list_are_fields() {
         assert!(code == Some(2) && out.is_empty(), "{more:?}");
         assert!(err.contains("_ws.col.*) cannot be combined with"), "{err}");
     }
-    let (code, _, err) = run("4.6.10", &["-r", "-", "-Y", "_ws.col.info"]);
-    assert!(code != Some(0) && err.contains("_ws.col.info"), "{err}");
+}
+
+/// `-Y '_ws.col.info contains "SYN"'` and the filters of statistics, from 4.2 on (#1241,
+/// `tools/oracle/packet_list.py`).
+#[test]
+fn filters_on_the_columns_of_the_list() {
+    let data = include_bytes!("../../../web/examples/small.pcap");
+    let numbers = ["-T", "fields", "-e", "frame.number"];
+    let show = |release: &str, text: &str, more: &[&str]| {
+        run_as(release, &[&["-nr", "-", "-Y", text], more].concat(), data)
+    };
+    for (text, want) in [
+        ("_ws.col.protocol == \"TCP\"", "1\n2\n3\n"),
+        ("_ws.col.info contains \"SYN\"", "1\n2\n"),
+        (
+            "_ws.col.info matches \"^get \" || _ws.col.number == \"1\"",
+            "1\n4\n",
+        ),
+        (
+            "_ws.col.def_src == \"10.0.0.5\" && _ws.col.def_dst",
+            "1\n3\n4\n",
+        ),
+        ("_ws.col.packet_length == \"54\"", "1\n2\n3\n"),
+        ("_ws.col.cls_time >= \"0.02\"", "3\n4\n5\n"),
+    ] {
+        for release in ["4.2.2", "4.4.19", "4.6.10"] {
+            let (code, out, err) = show(release, text, &numbers);
+            assert_eq!((code, err.as_str()), (Some(0), ""), "{release} {text}");
+            assert_eq!(out, want, "{release} {text}");
+        }
+        assert_eq!(show("4.0.17", text, &numbers).0, Some(4), "{text}");
+    }
+    // The time since the last packet that the filter let through, whatever is printed.
+    let late = "frame.number == 2 || _ws.col.cls_time == \"0.020000\"";
+    for more in [
+        &["-tdd"][..],
+        &["-tdd", "-T", "fields", "-e", "_ws.col.info"],
+    ] {
+        let (_, out, _) = show("4.6.10", late, more);
+        assert_eq!(out.lines().count(), 2, "{out}");
+        assert!(out.contains("GET "), "{out}");
+    }
+    // The fields of the output are those without the filter.
+    let protocol = "_ws.col.protocol == \"HTTP\"";
+    for more in [
+        &["-T", "json", "-e", "_ws.col.info"][..],
+        &["-T", "ek", "-e", "frame.number", "-e", "_ws.col.info"],
+    ] {
+        let (_, plain, _) = show("4.6.10", "http", more);
+        assert!(plain.contains("GET "), "{plain}");
+        assert_eq!(show("4.6.10", protocol, more).1, plain, "{more:?}");
+    }
+    let tap = format!("io,stat,0,{protocol},_ws.col.info contains \"SYN\"");
+    let (code, out, _) = run_as("4.6.10", &["-nqr", "-", "-z", &tap], data);
+    assert_eq!(code, Some(0));
+    assert!(out.contains("|      2 |   252 |      2 |   108 |"), "{out}");
+    for more in [&["-2"][..], &["-H", "/dev/null"]] {
+        let (code, out, err) = show("4.6.10", protocol, more);
+        assert!(code == Some(2) && out.is_empty(), "{more:?}");
+        assert!(err.contains("_ws.col.*) cannot be combined with"), "{err}");
+    }
+}
+
+/// A filter on a column sees the text without the mark, and standard error says how many packets
+/// tshark may judge in another way.
+#[test]
+fn filters_on_columns_that_tshark_may_fill_differently() {
+    let mut cap = sample_pcap();
+    let at = cap.len() - 42;
+    cap[at + 36..at + 38].copy_from_slice(&[0, 161]); // SNMP, which is not described here
+    let length = cap.len() - 42 - 8;
+    cap[length] = 44;
+    cap[length + 4] = 44;
+    cap[at + 17] = 30;
+    cap[at + 39] = 10;
+    cap.extend([0x30, 0x82]);
+    let (code, out, err) = run(
+        &["-r", "-", "-Y", "_ws.col.info matches \"^1234 ... 161\""],
+        &cap,
+    );
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.contains("[oxishark] 1234 → 161"), "{out}");
+    let note = "oxishark: the filter read columns (_ws.col.*) that tshark may fill differently in 1 of 2 packets\n";
+    assert!(err.ends_with(note), "{err}");
+    let (_, _, err) = run(&["-r", "-", "-Q", "-Y", "_ws.col.info"], &cap);
+    assert_eq!(err, "");
+    let fields = ["-T", "fields", "-e", "frame.number"];
+    let time = ["-r", "-", "-Y", "_ws.col.cls_time == \"1.000000\""];
+    let (_, out, err) = run(&[&time[..], &fields].concat(), &cap);
+    assert_eq!((out.as_str(), err.as_str()), ("2\n", ""));
 }
 
 /// Spaces and a number in the name of a column, as tshark 4.4.19 and 4.6.10 take them. A space in

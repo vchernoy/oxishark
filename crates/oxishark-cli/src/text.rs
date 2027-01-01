@@ -64,6 +64,13 @@ pub(crate) fn note(marked: u64, all: u64, list: bool) -> String {
     )
 }
 
+/// What standard error says when a filter read such values.
+pub(crate) fn filter_note((unsure, all): (u64, u64)) -> String {
+    format!(
+        "oxishark: the filter read columns (_ws.col.*) that tshark may fill differently in {unsure} of {all} packets"
+    )
+}
+
 /// A frame in the list, without its time.
 pub(crate) struct Row<'a> {
     pub(crate) number: u64,

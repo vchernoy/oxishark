@@ -20,11 +20,12 @@ mod named;
 mod terms;
 
 use self::terms::{Kind, Term};
+use crate::Supplied;
 use crate::ast::{Calc, CmpOp, Expr, Extreme, Operand, Quant, SetItem, Test, Unit, Written};
-use crate::dates::{self, Zone};
+use crate::dates;
 use crate::error::{ErrorKind, FilterError};
 use crate::regex::Regex;
-use crate::registry::{CaptureFields, FieldDef, PROTOCOLS, data_of, lookup_as};
+use crate::registry::{FieldDef, PROTOCOLS, data_of, lookup_as};
 use crate::slice::{self, SliceRange};
 use crate::value::{FieldType, LiteralError, Value, is_number, literal_as, parse_bytes, quoted_as};
 use oxishark_core::Compat;
@@ -327,10 +328,8 @@ fn unknown_name<T>(word: &str, pos: usize) -> Result<T, FilterError> {
 }
 
 struct Parser<'z> {
-    capture: CaptureFields,
+    supplied: Supplied<'z>,
     compat: Compat,
-    /// Where a date without a zone is.
-    zone: Zone<'z>,
     toks: Vec<(Tok, usize)>,
     i: usize,
     end: usize,
@@ -554,7 +553,7 @@ impl Parser<'_> {
     /// The field at the next token.
     fn field(&self) -> Option<&'static FieldDef> {
         match self.peek() {
-            Some(Tok::Word(w)) => lookup_as(w, self.compat, self.capture),
+            Some(Tok::Word(w)) => lookup_as(w, self.compat, &self.supplied),
             _ => None,
         }
     }
@@ -907,7 +906,7 @@ impl Parser<'_> {
     }
 
     fn date(&self, text: &str, readable: bool) -> Result<Value, LiteralError> {
-        let nanos = dates::parse(text, self.compat, self.zone).filter(|_| readable);
+        let nanos = dates::parse(text, self.compat, self.supplied.zone).filter(|_| readable);
         nanos.map(Value::Time).ok_or_else(|| {
             LiteralError(format!(
                 "\"{text}\" is not a valid absolute time. Example: \"Nov 12, 1999 08:55:44.123\" or \"2011-07-04 12:34:56\""
@@ -1227,23 +1226,21 @@ fn describe(t: &Tok) -> String {
 /// [`FilterError`] for bad syntax, an unknown field, a type mismatch, or Wireshark syntax this
 /// implementation does not support yet ([`ErrorKind::Unsupported`]).
 pub fn parse(src: &str) -> Result<Expr, FilterError> {
-    parse_as(src, Compat::default(), CaptureFields::None, &dates::utc)
+    parse_as(src, Compat::default(), Supplied::default())
 }
 
 pub(crate) fn parse_as(
     src: &str,
     compat: Compat,
-    capture: CaptureFields,
-    zone: Zone<'_>,
+    supplied: Supplied<'_>,
 ) -> Result<Expr, FilterError> {
     let toks = lex(src)?;
     if toks.is_empty() {
         return Ok(Expr::Always);
     }
     let mut p = Parser {
-        capture,
+        supplied,
         compat,
-        zone,
         toks,
         i: 0,
         end: src.len(),

@@ -311,6 +311,7 @@ fn shell_completion() {
     let mut expected = web.clone();
     expected.extend(oxishark_filter::registry::CAPTURE_TIMES);
     expected.extend(oxishark_core::capture::RecordInfo::PACKET_COLUMNS);
+    expected.extend(oxishark_filter::registry::COLUMNS);
     assert_eq!(cli.lines().collect::<Vec<_>>(), expected);
     for name in web {
         assert!(oxishark_filter::Filter::parse(name).is_ok(), "{name}");
@@ -319,9 +320,15 @@ fn shell_completion() {
     let mut args = vec!["-r", "-", "-Tfields"];
     let mut filter_only = Vec::new();
     for name in cli.lines() {
+        let supplied = oxishark_filter::Supplied {
+            times: true,
+            packet: true,
+            columns: true,
+            ..Default::default()
+        };
+        let compat = oxishark_core::Compat::default();
         assert!(
-            oxishark_filter::Filter::parse_with_record(name, oxishark_core::Compat::default())
-                .is_ok(),
+            oxishark_filter::Filter::parse_with(name, compat, supplied).is_ok(),
             "{name}"
         );
         if all.lines().any(|s| s == name) {

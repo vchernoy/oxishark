@@ -28,6 +28,25 @@ pub(crate) enum StatArg {
     Phs(Option<String>),
 }
 
+impl StatArg {
+    /// Its filter names a column of the packet list.
+    pub(super) fn filters_columns(&self) -> bool {
+        let named = crate::columns::in_filter;
+        match self {
+            Self::Types(_) | Self::HostList => false,
+            Self::Icmp(text, _) | Self::Phs(text) => text.as_deref().is_some_and(named),
+            Self::DnsTree(text)
+            | Self::Lengths(text)
+            | Self::Hosts(text, _)
+            | Self::SourceDestination(text, _)
+            | Self::HopLimits(text, _)
+            | Self::DestinationPorts(text, _) => named(text),
+            Self::Table(spec) => spec.filter.as_deref().is_some_and(named),
+            Self::Io(spec) => spec.columns.iter().any(|text| named(text)),
+        }
+    }
+}
+
 /// `-z`: one statistic (or `follow`).
 pub(super) fn stat_option(opts: &mut Options, arg: &str, compat: Compat) -> Result<(), CliError> {
     if let Some(rest) = arg.strip_prefix("follow,udp,") {
