@@ -99,10 +99,14 @@ fn whole(v: &Value) -> Option<i128> {
     }
 }
 
-/// Integers of which one has a sign.
+/// Integers of two kinds, of which one has a sign.
 fn as_whole(a: &Value, b: &Value) -> Option<(i128, i128)> {
-    matches!((a, b), (Value::Int(_), _) | (_, Value::Int(_)))
-        .then(|| Some((whole(a)?, whole(b)?)))?
+    use Value::{Int, Int8, Uint};
+    matches!(
+        (a, b),
+        (Int(_), _) | (_, Int(_)) | (Int8(_), Uint(_)) | (Uint(_), Int8(_))
+    )
+    .then(|| Some((whole(a)?, whole(b)?)))?
 }
 
 /// Equality as `==` sees it: addresses compare under the common netmask.

@@ -736,6 +736,43 @@ COMPUTED = [
     "-frame.time_relative < -0.01",
     "frame.time_epoch - 1 > 0",
     "frame.time_epoch - frame.time_relative > 0",
+    # functions of several values, and values as texts
+    "max(tcp.srcport, tcp.dstport) == 1000",
+    "max(tcp.port) == 53 || min(udp.port) == 53",
+    "max(tcp.port) - min(tcp.port) > 900",
+    "min(ip.ttl, 5) == 5",
+    "max(5, ip.ttl) == 64",
+    "max(ip.ttl, 5) + 1 == 65",
+    "max(ip.ttl, 2 * 50) == 100",
+    "max(udp.srcport, 7) == 7",
+    "max(udp.srcport) != 5",
+    "max(ip.src, ip.dst) == 10.0.0.2",
+    "min(ip.src, 10.0.0.0/8) == 10.0.0.1",
+    "max(eth.src, eth.dst) == eth.src",
+    "max(eth.addr)[0:3] == eth.dst[0:3]",
+    "http.request.uri contains max(http.host)",
+    'max(http.host, a) > "b"',
+    'max(http.host, "b") == "b"',
+    "max(len(ip.src), 3) == 4",
+    "max(ip.ttl)",
+    "ip.ttl in {1 .. max(5, 64)}",
+    "max(frame.time_relative, 0.5) == 0.5",
+    "abs(tcp.dstport - tcp.srcport) < 1000",
+    "abs(ip.ttl - 100) == 36",
+    "abs(ip.ttl - 64)",
+    "ip.ttl == abs(-64)",
+    "abs(frame.time_relative - 1) < 0.99",
+    "abs(tcp.flags.syn) == 1",
+    'string(ip.ttl) matches "4$"',
+    'string(ip.src) contains ".0.0."',
+    'string(ipv6.src) == "::1"',
+    'string(eth.src)[0:2] == "00"',
+    'string(tcp.port) == "80"',
+    'string(tcp.flags) == "24"',
+    'string(udp.srcport) != "5"',
+    'hex(ip.ttl) == "0x40"',
+    'dec(tcp.flags) == "24"',
+    'upper(hex(tcp.srcport)) contains "X0"',
     # sets
     "ip.ttl not in {64}",
     "tcp.port not in {80, 443}",
@@ -874,6 +911,18 @@ BAD = [
     "1 + 1 == 2",
     "-64",
     "count(ip.ttl + 1) == 1",
+    "max() == 1",
+    "max(5, 6) == 6",
+    "max(ip.ttl,) == 64",
+    "max(ip.ttl, 300) == 64",
+    "max(ip.ttl, ip.src) == 64",
+    "max(ip.ttl) in {64}",
+    "abs(ip.ttl, 5) == 64",
+    "abs(ip.src) == 10.0.0.1",
+    'string(http.host) == "a"',
+    'string(ip.ttl + 1) == "65"',
+    'hex(ip.src) == "1"',
+    "MAX(ip.ttl) == 64",
     "http.host & 1",
     r'http.host matches "\d"',
     "http.host matches www",
@@ -899,7 +948,8 @@ UNSUPPORTED = [
     'tcp contains "x"',
     "tcp[0:2] == 00:50",
     "count(tcp) == 1",
-    "max(tcp.srcport, tcp.dstport) == 80",
+    'vals(ip.proto) == "TCP"',
+    "float(ip.ttl) == 64",
     "tcp.port#1 == 80",
 ]
 
@@ -1473,8 +1523,45 @@ def calculation(rng, pool):
     return rng.choice([f"{rng.choice(['', 'any ', 'all '])}{left} {op} {right}", left])
 
 
+def picked(rng, pool):
+    """A test of `max`, `min` or `abs`, or of a value as text.
+
+    The operands of a function have the same width, which 4.0 asks for. (A calculation in one is
+    always of a field that is there: 4.2 crashes otherwise.)
+    """
+    op = rng.choice(["==", "!=", "<", ">=", "===", "!=="])
+    kind = rng.random()
+    if kind < 0.3:
+        f = rng.choice([n for n, ty in TYPES.items() if ty in ("u", "h", "v4", "v6", "mac")])
+        text = lit(rng, TYPES[f], f, pool)
+        text = str(int(text, 0)) if TYPES[f] in ("u", "h") else text
+        at = rng.randint(0, 3)
+        return rng.choice(
+            [
+                f'string({f}) {op} "{text}"',
+                f'string({f}) contains "{text[at:][:3] or "0"}"',
+                f'string({f}) matches "{rng.choice(["^1", "0$", "[a-f5]", "::", "^..$"])}"',
+                f'string({f})[{at}:2] == "{text[at:][:2] or "0"}"',
+            ]
+        )
+    which = rng.choice(["max", "min"])
+    if kind < 0.6:
+        a, b = rng.choice([("ip.src", "ip.dst"), ("eth.src", "eth.dst"), ("ipv6.src", "ipv6.dst")])
+        value = lit(rng, TYPES[a], a, pool)
+        return f"{which}({a}, {rng.choice([b, value])}) {op} {rng.choice([a, b, value])}"
+    a, b = rng.choice([("tcp.srcport", "tcp.dstport"), ("tcp.seq_raw", "tcp.ack_raw")])
+    if kind < 0.75:
+        a, b = "frame.len", "frame.cap_len"
+        return f"abs({a} - {rng.randint(50, 1500)}) {op} {which}({b} / 3, {rng.randint(0, 200)})"
+    more = ", ".join(rng.choice([a, b, lit(rng, "u", a, pool)]) for _ in range(rng.randint(0, 2)))
+    left = f"{which}({a}{', ' if more else ''}{more})"
+    return f"{rng.choice(['', 'all '])}{left} {op} {rng.choice([b, lit(rng, 'u', b, pool), left])}"
+
+
 def computed(rng, pool):  # noqa: PLR0911
     """A test of something that the filter computes (#1397)."""
+    if rng.random() < 0.15:
+        return picked(rng, pool)
     if rng.random() < 0.2:
         return frame_bytes(rng, pool)
     if rng.random() < 0.25:

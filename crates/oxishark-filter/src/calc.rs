@@ -138,6 +138,18 @@ fn and(x: &Value, y: &Value) -> Option<Value> {
     }
 }
 
+/// `abs(v)`. Up to 4.2 a time between -1 second and 0 keeps its sign.
+pub(crate) fn absolute(v: &Value, limits: Limits, compat: Compat) -> Option<Value> {
+    const SECOND: i128 = 1_000_000_000;
+    match (v, Whole::of(v)) {
+        (Value::Time(t), _) if compat.is_40_or_42() && *t > -SECOND => Some(v.clone()),
+        (Value::Time(t), _) => Some(Value::Time(t.checked_abs()?)),
+        (Value::Bool(_), _) | (_, Some(Whole::Unsigned(_))) => Some(v.clone()),
+        (_, Some(Whole::Signed(x))) => limits.signed(x.checked_abs()?),
+        _ => None,
+    }
+}
+
 /// `-v`.
 pub(crate) fn negate(v: &Value, limits: Limits) -> Option<Value> {
     if let Value::Time(t) = v {

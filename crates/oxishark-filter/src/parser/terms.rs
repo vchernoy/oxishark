@@ -4,9 +4,9 @@
 //! (`80 == tcp.port`). So both sides of a comparison are read into a [`Term`] first and get their
 //! types in [`Parser::resolve`].
 
+use super::functions::Function;
 use super::{
-    MAX_DEPTH, PROTOCOL_BYTES, Parser, Tok, err, is_plain_literal, name, no_value, only_fields,
-    unknown_name,
+    MAX_DEPTH, PROTOCOL_BYTES, Parser, Tok, err, is_plain_literal, name, no_value, unknown_name,
 };
 use crate::ast::{Calc, Operand};
 use crate::calc::{self, Limits};
@@ -29,6 +29,8 @@ pub(super) enum Kind {
     Value(Operand),
     /// The literal at the first token.
     Literal,
+    /// A function that takes literals, with its operands.
+    Call(Function, Vec<Term>),
     /// `-a`.
     Neg(Box<Term>),
     /// `a + b` and the like.
@@ -43,6 +45,7 @@ impl Term {
         match &self.kind {
             Kind::Value(_) => false,
             Kind::Literal => true,
+            Kind::Call(_, of) => of.iter().all(Self::is_constant),
             Kind::Neg(a) | Kind::Group(a) => a.is_constant(),
             Kind::Calc(_, a, b) => a.is_constant() && b.is_constant(),
         }
@@ -73,7 +76,8 @@ fn is_absolute(a: &Operand) -> Option<bool> {
     match a {
         Operand::Field(d) => Some(d.name == "frame.time_epoch"),
         Operand::Calc(_, a, b, _) => is_absolute(a).or_else(|| is_absolute(b)),
-        Operand::Neg(a) => is_absolute(a),
+        Operand::Neg(a) | Operand::Abs(a, _) => is_absolute(a),
+        Operand::Extreme(_, of, _) => of.iter().find_map(is_absolute),
         _ => None,
     }
 }
@@ -147,8 +151,17 @@ impl Parser {
         Ok(Term { at, kind })
     }
 
-    fn atom(&mut self) -> Result<Term, FilterError> {
+    pub(super) fn atom(&mut self) -> Result<Term, FilterError> {
         let at = self.i;
+        if let Some(kind) = self.call()? {
+            let t = Term { at, kind };
+            if !matches!(self.peek(), Some(Tok::Slice(_))) {
+                return Ok(t);
+            }
+            let a = self.sliced_call(&t)?;
+            let kind = Kind::Value(self.slices(a, self.offset(at))?);
+            return Ok(Term { at, kind });
+        }
         let kind = match self.peek() {
             Some(Tok::LBrace) => {
                 self.i += 1;
@@ -197,6 +210,7 @@ impl Parser {
                 Some(like) => self.with(t.at, |p| p.literal_for(like).map(Operand::Const)),
                 None => self.constant(t),
             },
+            Kind::Call(f, of) => self.called(t, (*f, of), like),
             Kind::Neg(a) => self.negated(t, a, like),
             Kind::Calc(op, a, b) => self.combined(t, *op, (a, b), like),
         }
@@ -204,29 +218,18 @@ impl Parser {
 
     /// The error for a term of literals that nothing gives a type to.
     pub(super) fn constant<T>(&self, t: &Term) -> Result<T, FilterError> {
+        if let Kind::Call(_, of) = &t.bare().kind {
+            if let Some(a) = of.first() {
+                return self.constant(a);
+            }
+        }
         let pos = self.offset(t.at);
-        let first = self.toks.get(t.bare().at);
-        match first {
+        match self.toks.get(t.bare().at) {
             Some((Tok::Word(w), p)) if PROTOCOLS.contains(&w.as_str()) => {
                 err(ErrorKind::Unsupported, *p, PROTOCOL_BYTES)
             }
             Some((Tok::Word(w), p)) if super::looks_like_name(w) => unknown_name(w, *p),
             _ => err(ErrorKind::Syntax, pos, "Constant expression is invalid."),
-        }
-    }
-
-    /// What a function takes: a field, also in braces, or `nested`, everything else that has a value.
-    pub(super) fn argument(
-        &mut self,
-        function: &str,
-        nested: bool,
-    ) -> Result<Operand, FilterError> {
-        let pos = self.pos();
-        let t = self.term()?;
-        match &t.bare().kind {
-            Kind::Value(a) if nested || matches!(a, Operand::Field(_)) => Ok(a.clone()),
-            _ if nested => self.resolve(&t, None),
-            _ => only_fields(function, pos),
         }
     }
 
@@ -408,7 +411,7 @@ fn what(op: Calc) -> &'static str {
 /// literal, with a sign or without.
 pub(super) fn is_plain(t: &Term, toks: &[(Tok, usize)]) -> bool {
     match &t.kind {
-        Kind::Value(_) | Kind::Literal => true,
+        Kind::Value(_) | Kind::Literal | Kind::Call(..) => true,
         Kind::Neg(a) => is_plain(a, toks),
         Kind::Group(a) => !matches!(toks.get(t.at), Some((Tok::LBrace, _))) && is_plain(a, toks),
         Kind::Calc(..) => false,

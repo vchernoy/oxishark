@@ -96,21 +96,27 @@ impl G<'_> {
         }
         for _ in 0..self.s.len(12) {
             let k = usize::from(self.s.u8());
-            a = match k % 12 {
+            a = match k % 16 {
                 0..=2 => a + SLICES[usize::from(self.s.u8()) % SLICES.len()],
                 3 => format!("{{{a}}}"),
                 4 => format!("-{a}"),
-                5 | 6 => {
-                    let sign = ["&", "+", "-", "*", "/", "%"][k / 12 % 6];
-                    let other = if k % 12 == 5 {
+                5 | 6 | 12 | 13 => {
+                    let sign = ["&", "+", "-", "*", "/", "%"][k / 16 % 6];
+                    let other = if k % 2 == 1 {
                         NUMS[usize::from(self.s.u8()) % NUMS.len()]
                     } else {
                         self.field()
                     };
-                    if self.s.u8() % 4 == 0 { format!("{other} {sign} {a}") } else { format!("{a} {sign} {other}") }
+                    let (x, y) = if self.s.u8() % 4 == 0 { (other, a.as_str()) } else { (a.as_str(), other) };
+                    match k {
+                        k if k % 16 < 12 => format!("{x} {sign} {y}"),
+                        k if k & 32 == 0 => format!("max({x}, {y})"),
+                        _ => format!("min({x}, {y})"),
+                    }
                 }
                 // (a chain of signs and braces that an integer keeps its type in)
                 7 => format!("{{{a} + 1}} * 3"),
+                14 | 15 => format!("{}({a})", ["abs", "string", "hex", "abs"][k / 16 % 4]),
                 k => format!("{}({a})", ["len", "count", "upper", "lower"][k - 8]),
             };
         }
