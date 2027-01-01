@@ -6014,3 +6014,7 @@ either, as before.
 ### Bare protocol filters over the whole corpus (#43)
 
 Observation (`tools/oracle/presence.py`: every protocol that `frame.protocols` lists, compared with `-Y <protocol>` frame by frame on `corpus/synthetic`, `generated`, `loopback` and `tls_reasm`): on 4.2.2, 4.2.6, 4.4.19, 4.6.4 and 4.6.10 oxishark and tshark select the same frames for every protocol that oxishark knows, apart from three known gaps: `http` in seven or eleven cut or quoted segments of `edge_seed*` (#264), `tls` on data that is not TLS on a TLS port (#796), and `udp` on the ICMP error that completes a fragmented datagram (#934). The differences are pinned per release with their exact frames in `tools/oracle/presence.py`, and an entry that no longer differs fails the script. tshark 4.0.17 is not part of this oracle: its DNS heuristic additionally claims some cut datagrams (#1030).
+
+### The time in `geninfo` of `-T pdml` (#1428)
+
+The `value` of the `timestamp` in `geninfo` is a signed 32-bit number of seconds with tshark 4.0.17, 4.2.2, 4.4.19 and 4.6.10: from 2038-01-19 03:14:08 UTC on it is negative (`-2147483648.000005000`, at 2^32 - 1 s `-1.000005000`), and the fraction stays positive. `oxishark` writes the same; `show` is the true date in both.
