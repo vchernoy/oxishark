@@ -1,0 +1,75 @@
+{
+  "commit": "da56bcf2f0dfb593d93b5a9303b4425704eb5134",
+  "environment": {
+    "arch": "x86_64",
+    "libc": "glibc 2.43",
+    "rustc": "rustc 1.101.0 (4fe83d837 2026-12-22)",
+    "valgrind": "valgrind-3.26.0"
+  },
+  "frames": 20000,
+  "schema": 1,
+  "workloads": {
+    "fields13": {
+      "alloc_blocks": 12378,
+      "alloc_blocks_per_frame": 0.62,
+      "alloc_bytes": 213334,
+      "heap_peak_bytes": 88489,
+      "info_cpu_s": 0.0167,
+      "info_peak_rss_kib": 78224,
+      "info_wall_s": 0.017,
+      "ir": 206128312,
+      "ir_per_frame": 10306.4
+    },
+    "fields7": {
+      "alloc_blocks": 159,
+      "alloc_blocks_per_frame": 0.01,
+      "alloc_bytes": 94305,
+      "heap_peak_bytes": 85967,
+      "info_cpu_s": 0.0129,
+      "info_peak_rss_kib": 78224,
+      "info_wall_s": 0.0132,
+      "ir": 147811361,
+      "ir_per_frame": 7390.6
+    },
+    "fields7_tcp_stream": {
+      "alloc_blocks": 3206,
+      "alloc_blocks_per_frame": 0.16,
+      "alloc_bytes": 969293,
+      "heap_peak_bytes": 827708,
+      "info_cpu_s": 0.021,
+      "info_peak_rss_kib": 78224,
+      "info_wall_s": 0.0213,
+      "ir": 208200559,
+      "ir_per_frame": 10410.0
+    },
+    "flows_tcp_analysis": {
+      "alloc_blocks": 3176,
+      "alloc_blocks_per_frame": 0.16,
+      "alloc_bytes": 965803,
+      "heap_peak_bytes": 826458,
+      "info_cpu_s": 0.018,
+      "info_peak_rss_kib": 78224,
+      "info_wall_s": 0.0183,
+      "ir": 162629709,
+      "ir_per_frame": 8131.5
+    },
+    "http_reassembly": {
+      "alloc_blocks": 26105,
+      "alloc_blocks_per_frame": 1.31,
+      "alloc_bytes": 33800092,
+      "heap_peak_bytes": 18013144,
+      "info_cpu_s": 0.0285,
+      "info_peak_rss_kib": 78224,
+      "info_wall_s": 0.0288,
+      "ir": 166521469,
+      "ir_per_frame": 8326.1
+    },
+    "wasm_open": {
+      "info_open_ms": 189.9,
+      "info_rows5000_ms": 211.9,
+      "info_scan_tcp443_ms": 11.8,
+      "wasm_index_bytes": 3572720,
+      "wasm_mem_after_open": 27066368
+    }
+  }
+}
