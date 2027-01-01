@@ -576,13 +576,13 @@ pub(crate) fn field_spec(raw: &str, compat: Compat) -> Option<FieldSpec<'_>> {
         }
         None => (text, None),
     };
-    if nth.is_none() && crate::columns::names(compat).any(|column| column == name) {
+    if crate::columns::names(compat).any(|column| column == name) {
         return Some(FieldSpec {
             direct_tsv: false,
             direct_json: false,
             bits: None,
             name,
-            nth: None,
+            nth,
             endpoint: false,
         });
     }

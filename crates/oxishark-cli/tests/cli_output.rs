@@ -620,6 +620,9 @@ fn the_columns_of_the_list_are_fields() {
         ("4.0.17", "_ws.col.info"),
         ("4.6.10", "_ws.col.INFO"),
         ("4.6.10", "_ws.col.Info#1"),
+        ("4.6.10", "_ws.col.Info "),
+        ("4.2.2", "_ws.col.info "),
+        ("4.2.2", "_ws.col.info#1"),
         ("4.6.10", "_ws.col.other"),
     ] {
         let (code, out, err) = run(release, &["-r", "-", "-T", "fields", "-e", name]);
@@ -641,6 +644,38 @@ fn the_columns_of_the_list_are_fields() {
     }
     let (code, _, err) = run("4.6.10", &["-r", "-", "-Y", "_ws.col.info"]);
     assert!(code != Some(0) && err.contains("_ws.col.info"), "{err}");
+}
+
+/// Spaces and a number in the name of a column, as tshark 4.4.19 and 4.6.10 take them. A space in
+/// front alone gives no value, because nothing else asks for the columns.
+#[test]
+fn spaces_and_numbers_in_the_names_of_columns() {
+    let cap = sample_pcap();
+    let first = |given: &[&str]| {
+        let mut args = vec!["-r", "-", "-c", "1", "-T", "fields"];
+        args.extend(given.iter().flat_map(|name| ["-e", name]));
+        let (code, out, err) = run_as("4.6.10", &args, &cap);
+        assert_eq!(code, Some(0), "{err}");
+        out.trim_end_matches('\n').to_owned()
+    };
+    let protocol = first(&["_ws.col.protocol"]);
+    assert_ne!(protocol, "");
+    for name in [
+        "_ws.col.protocol ",
+        "_ws.col.protocol#1",
+        "_ws.col.protocol #1",
+    ] {
+        assert_eq!(first(&[name]), protocol, "{name:?}");
+    }
+    for name in [
+        " _ws.col.protocol",
+        "_ws.col.protocol#2",
+        "_ws.col.protocol#0",
+    ] {
+        assert_eq!(first(&[name]), "", "{name:?}");
+    }
+    let both = first(&["_ws.col.number", " _ws.col.protocol"]);
+    assert_eq!(both, format!("1\t{protocol}"));
 }
 
 #[test]

@@ -3087,6 +3087,9 @@ Observed on 4.0.17, 4.2.2, 4.4.19 and 4.6.10 with `-r web/examples/small.pcap -T
   **[4.2 and later]** the columns are `_ws.col.number`, `cls_time`, `def_src`, `def_dst`, `protocol`, `packet_length` and `info`. The names by title still
   work and stand for these: `-E header=y`, the keys of JSON and of EK (`_ws_col_info`) and `name=` in PDML have the new name for both. Another name,
   another case (`_ws.col.INFO`) and a number (`_ws.col.Info#1`) are refused with `Some fields aren't valid` and exit code 1.
+- **Spaces and numbers. [4.4 and later]** `-e '_ws.col.info '` and `-e '_ws.col.info#1'` give the value, `#0` and `#2` an empty one. A name by title takes
+  neither: `-e '_ws.col.Info '` is refused. With a space in front (`-e ' _ws.col.info'`) the value is empty, unless another `-e` of the command begins with the
+  name of a column: then both have their values. 4.2 refuses all of these.
 - **Values** are those of the list without padding. `-t` and `-u` change the time. The same column twice fills only the last place, also when it is given once by
   each name.
 - **Reports.** `-G fields` lists the protocol `Wireshark Columns` (`_ws.col`) and the seven fields, all `FT_STRING`, from 4.2 on.
