@@ -96,9 +96,10 @@ fn repeated_and_combined_valid_options_keep_their_precedence() {
         let mut all = vec!["-r", "docs/samples/dns_basic.pcap"];
         all.extend_from_slice(args);
         let out = run(profile, &all);
+        let stdout = text(stdout).replace("{VERSION}", env!("CARGO_PKG_VERSION"));
         assert_eq!(
             (out.status.code(), text(&out.stdout), text(&out.stderr)),
-            (Some(*code), text(stdout), text(stderr)),
+            (Some(*code), stdout, text(stderr)),
             "{profile}: {args:?}"
         );
     }
@@ -1027,7 +1028,7 @@ const PRECEDENCE: &[Precedence] = &[
     ("4.0.17", &["-N", "nd", "-n", "-T", "fields", "-e", "ip.src", "-c", "1"], 0, b"192.0.2.1\n", b""),
     ("4.0.17", &["-T", "text", "-T", "tabs", "-c", "1"], 0, b"    1\t  0.000000\t   192.0.2.1\t\xe2\x86\x92\t192.0.2.2   \tDNS\t73\tStandard query 0x04d2 A alpha.example\n", b""),
     ("4.0.17", &["-T", "tabs", "-T", "text", "-c", "1"], 0, b"    1   0.000000    192.0.2.1 \xe2\x86\x92 192.0.2.2    DNS 73 Standard query 0x04d2 A alpha.example\n", b""),
-    ("4.0.17", &["-T", "psml", "-c", "1"], 0, b"<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<psml version=\"0\" creator=\"oxishark/0.3.0\">\n<structure>\n<section>No.</section>\n<section>Time</section>\n<section>Source</section>\n<section>Destination</section>\n<section>Protocol</section>\n<section>Length</section>\n<section>Info</section>\n</structure>\n\n<packet>\n<section>1</section>\n<section>0.000000</section>\n<section>192.0.2.1</section>\n<section>192.0.2.2</section>\n<section>DNS</section>\n<section>73</section>\n<section>Standard query 0x04d2 A alpha.example</section>\n</packet>\n\n</psml>\n", b""),
+    ("4.0.17", &["-T", "psml", "-c", "1"], 0, b"<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<psml version=\"0\" creator=\"oxishark/{VERSION}\">\n<structure>\n<section>No.</section>\n<section>Time</section>\n<section>Source</section>\n<section>Destination</section>\n<section>Protocol</section>\n<section>Length</section>\n<section>Info</section>\n</structure>\n\n<packet>\n<section>1</section>\n<section>0.000000</section>\n<section>192.0.2.1</section>\n<section>192.0.2.2</section>\n<section>DNS</section>\n<section>73</section>\n<section>Standard query 0x04d2 A alpha.example</section>\n</packet>\n\n</psml>\n", b""),
     ("4.0.17", &["-V", "-T", "pdml", "-c", "1"], 2, b"", b"oxishark: PDML currently requires selected -e fields without statistics\n"),
     ("4.0.17", &["-l", "-c", "1"], 0, b"    1   0.000000    192.0.2.1 \xe2\x86\x92 192.0.2.2    DNS 73 Standard query 0x04d2 A alpha.example\n", b""),
     ("4.0.17", &["--flush-lines", "2", "-c", "3"], 0, b"    1   0.000000    192.0.2.1 \xe2\x86\x92 192.0.2.2    DNS 73 Standard query 0x04d2 A alpha.example\n    2   1.000000    192.0.2.1 \xe2\x86\x92 192.0.2.2    UDP 60 55555 \xe2\x86\x92 60001 Len=9\n    3   2.000000  2001:db8::1 \xe2\x86\x92 2001:db8::2  DNS 92 Standard query 0x04d2 AAAA beta.example\n", b""),
@@ -1077,7 +1078,7 @@ const PRECEDENCE: &[Precedence] = &[
     ("4.2.2", &["-N", "nd", "-n", "-T", "fields", "-e", "ip.src", "-c", "1"], 0, b"192.0.2.1\n", b""),
     ("4.2.2", &["-T", "text", "-T", "tabs", "-c", "1"], 0, b"    1\t  0.000000\t   192.0.2.1\t\xe2\x86\x92\t192.0.2.2   \tDNS\t73\tStandard query 0x04d2 A alpha.example\n", b""),
     ("4.2.2", &["-T", "tabs", "-T", "text", "-c", "1"], 0, b"    1   0.000000    192.0.2.1 \xe2\x86\x92 192.0.2.2    DNS 73 Standard query 0x04d2 A alpha.example\n", b""),
-    ("4.2.2", &["-T", "psml", "-c", "1"], 0, b"<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<psml version=\"0\" creator=\"oxishark/0.3.0\">\n<structure>\n<section>No.</section>\n<section>Time</section>\n<section>Source</section>\n<section>Destination</section>\n<section>Protocol</section>\n<section>Length</section>\n<section>Info</section>\n</structure>\n\n<packet>\n<section>1</section>\n<section>0.000000</section>\n<section>192.0.2.1</section>\n<section>192.0.2.2</section>\n<section>DNS</section>\n<section>73</section>\n<section>Standard query 0x04d2 A alpha.example</section>\n</packet>\n\n</psml>\n", b""),
+    ("4.2.2", &["-T", "psml", "-c", "1"], 0, b"<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<psml version=\"0\" creator=\"oxishark/{VERSION}\">\n<structure>\n<section>No.</section>\n<section>Time</section>\n<section>Source</section>\n<section>Destination</section>\n<section>Protocol</section>\n<section>Length</section>\n<section>Info</section>\n</structure>\n\n<packet>\n<section>1</section>\n<section>0.000000</section>\n<section>192.0.2.1</section>\n<section>192.0.2.2</section>\n<section>DNS</section>\n<section>73</section>\n<section>Standard query 0x04d2 A alpha.example</section>\n</packet>\n\n</psml>\n", b""),
     ("4.2.2", &["-V", "-T", "pdml", "-c", "1"], 2, b"", b"oxishark: PDML currently requires selected -e fields without statistics\n"),
     ("4.2.2", &["-l", "-c", "1"], 0, b"    1   0.000000    192.0.2.1 \xe2\x86\x92 192.0.2.2    DNS 73 Standard query 0x04d2 A alpha.example\n", b""),
     ("4.2.2", &["--flush-lines", "2", "-c", "3"], 0, b"    1   0.000000    192.0.2.1 \xe2\x86\x92 192.0.2.2    DNS 73 Standard query 0x04d2 A alpha.example\n    2   1.000000    192.0.2.1 \xe2\x86\x92 192.0.2.2    UDP 60 55555 \xe2\x86\x92 60001 Len=9\n    3   2.000000  2001:db8::1 \xe2\x86\x92 2001:db8::2  DNS 92 Standard query 0x04d2 AAAA beta.example\n", b""),
@@ -1127,7 +1128,7 @@ const PRECEDENCE: &[Precedence] = &[
     ("4.6.4", &["-N", "nd", "-n", "-T", "fields", "-e", "ip.src", "-c", "1"], 0, b"192.0.2.1\n", b""),
     ("4.6.4", &["-T", "text", "-T", "tabs", "-c", "1"], 0, b"    1\t  0.000000\t   192.0.2.1\t\xe2\x86\x92\t192.0.2.2   \tDNS\t73\tStandard query 0x04d2 A alpha.example\n", b""),
     ("4.6.4", &["-T", "tabs", "-T", "text", "-c", "1"], 0, b"    1   0.000000    192.0.2.1 \xe2\x86\x92 192.0.2.2    DNS 73 Standard query 0x04d2 A alpha.example\n", b""),
-    ("4.6.4", &["-T", "psml", "-c", "1"], 0, b"<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<psml version=\"0\" creator=\"oxishark/0.3.0\">\n<structure>\n<section>No.</section>\n<section>Time</section>\n<section>Source</section>\n<section>Destination</section>\n<section>Protocol</section>\n<section>Length</section>\n<section>Info</section>\n</structure>\n\n<packet>\n<section>1</section>\n<section>0.000000</section>\n<section>192.0.2.1</section>\n<section>192.0.2.2</section>\n<section>DNS</section>\n<section>73</section>\n<section>Standard query 0x04d2 A alpha.example</section>\n</packet>\n\n</psml>\n", b""),
+    ("4.6.4", &["-T", "psml", "-c", "1"], 0, b"<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<psml version=\"0\" creator=\"oxishark/{VERSION}\">\n<structure>\n<section>No.</section>\n<section>Time</section>\n<section>Source</section>\n<section>Destination</section>\n<section>Protocol</section>\n<section>Length</section>\n<section>Info</section>\n</structure>\n\n<packet>\n<section>1</section>\n<section>0.000000</section>\n<section>192.0.2.1</section>\n<section>192.0.2.2</section>\n<section>DNS</section>\n<section>73</section>\n<section>Standard query 0x04d2 A alpha.example</section>\n</packet>\n\n</psml>\n", b""),
     ("4.6.4", &["-V", "-T", "pdml", "-c", "1"], 2, b"", b"oxishark: PDML currently requires selected -e fields without statistics\n"),
     ("4.6.4", &["-l", "-c", "1"], 0, b"    1   0.000000    192.0.2.1 \xe2\x86\x92 192.0.2.2    DNS 73 Standard query 0x04d2 A alpha.example\n", b""),
     ("4.6.4", &["--flush-lines", "2", "-c", "3"], 0, b"    1   0.000000    192.0.2.1 \xe2\x86\x92 192.0.2.2    DNS 73 Standard query 0x04d2 A alpha.example\n    2   1.000000    192.0.2.1 \xe2\x86\x92 192.0.2.2    UDP 60 55555 \xe2\x86\x92 60001 Len=9\n    3   2.000000  2001:db8::1 \xe2\x86\x92 2001:db8::2  DNS 92 Standard query 0x04d2 AAAA beta.example\n", b""),

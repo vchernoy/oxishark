@@ -62,7 +62,7 @@ always points at the newest full release.
 ## Check where a file comes from
 
 `SHA256SUMS` shows that a download is not damaged. It is published together with the archives, so it
-does not show who made them. From the first release after 0.3.0 every file of a release also has a
+does not show who made them. From 0.3.1 on every file of a release also has a
 [build provenance attestation](https://docs.github.com/en/actions/concepts/security/artifact-attestations):
 a signature by GitHub that names this repository, the workflow and the commit. With the
 [GitHub CLI](https://cli.github.com/):
