@@ -84,6 +84,8 @@ Rules found by cross-checking (all in `crates/oxishark-core/src/dissect.rs` with
   - DNS heuristic (`dns::heuristic`, the same in 4.2.2 and 4.6.10): data length greater than 12; `flags & 0x7800 == 0` (opcode 0);
     query: qd=1, an=0, ns=0; response: qd≤1, an≤100, ns≤10; ar≤10; qd+an≠0; `qd*6 + (an+ns+ar)*11` not greater than the length after the header.
     The declared length is used, not the captured one.
+    tshark 4.0.17 (#1030) asks for less: the same opcode, query and count limits, but no `qd+an≠0` and no room for the records, so a
+    port nobody owns takes a 13-byte response header with one label length (`4bd0 8180 0001 0000 0000 0000 03 77`) as DNS, cut or not.
 - **IPv6, fragment header:** the upper layer is dissected only if the offset is 0 **and** M=0 (`v & 0xfff9 == 0`); for the first
   fragment (M=1) only `ipv6.*` and the fragment header (an IPv4 first fragment is dissected, flagged `fragmented`).
 - **TCP:** `tcp.hdr_len` less than 20 ("bogus header length"): tshark adds `tcp.len` (from the declared length) and `tcp.hdr_len`
@@ -5993,4 +5995,4 @@ either, as before.
 
 ### Bare protocol filters over the whole corpus (#43)
 
-Observation (`tools/oracle/presence.py`: every protocol that `frame.protocols` lists, compared with `-Y <protocol>` frame by frame on `corpus/synthetic`, `generated`, `loopback` and `tls_reasm`): on 4.2.2, 4.2.6, 4.4.19, 4.6.4 and 4.6.10 oxishark and tshark select the same frames for every protocol that oxishark knows, apart from three known gaps: `http` in seven or eleven cut or quoted segments of `edge_seed*` (#264), `tls` on data that is not TLS on a TLS port (#796), and `udp` on the ICMP error that completes a fragmented datagram (#934). The differences are pinned per release with their exact frames in `tools/oracle/presence.py`, and an entry that no longer differs fails the script. tshark 4.0.17 is not part of this oracle: its DNS heuristic additionally claims some cut datagrams (#1030).
+Observation (`tools/oracle/presence.py`: every protocol that `frame.protocols` lists, compared with `-Y <protocol>` frame by frame on `corpus/synthetic`, `generated`, `loopback` and `tls_reasm`): on 4.2.2, 4.2.6, 4.4.19, 4.6.4 and 4.6.10 oxishark and tshark select the same frames for every protocol that oxishark knows, apart from three known gaps: `http` in seven or eleven cut or quoted segments of `edge_seed*` (#264), `tls` on data that is not TLS on a TLS port (#796), and `udp` on the ICMP error that completes a fragmented datagram (#934). The differences are pinned per release with their exact frames in `tools/oracle/presence.py`, and an entry that no longer differs fails the script. tshark 4.0.17 is not part of this oracle: its DNS heuristic is weaker (see the UDP section, #1030); `edge_seed1` and `edge_seed2` agree with it frame by frame for `-Y dns`.

@@ -300,7 +300,7 @@ fn udp_app(payload: &[u8], reported: usize, cut: bool, (src, dst): (u16, u16), f
         .10
         .as_ref()
         .is_some_and(|binding| binding.ports.dns_heuristic_disabled())
-        && crate::dns::heuristic(payload, reported)
+        && crate::dns::heuristic(payload, reported, f.compat())
     {
         dns_udp(payload, "dns", false, f);
     } else {
