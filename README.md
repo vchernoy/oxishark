@@ -6,7 +6,7 @@
 
 Start with the same [DNS capture in the browser and CLI](#try-a-downloaded-capture-in-the-browser-and-cli), or explore [a guided DNS errors exercise](https://oxishark.org/?exercise=nxdomain).
 
-**Measured performance:** a recorded Linux comparison on 2026-12-25 produced byte-identical 38-field output against TShark 4.2.2 on a 107 MB subset of real traffic (`bigflows`) and a generated 500 MB capture (`gen500`). [See source and released build timings, memory and caveats](#latest-test-results).
+**Measured performance:** in a recorded Linux comparison on 2026-12-31, release 0.3.0 printed 38 fields byte-identical to TShark 4.2.2 and about 12 to 14 times faster, on a 107 MB subset of real traffic (`bigflows`) and a generated 500 MB capture (`gen500`). On the whole public file behind that subset the output is not identical. [Timings, memory and caveats](#latest-test-results).
 
 This README describes `main`. The hosted analyzer and official releases can be behind it; check the [release page](https://github.com/vchernoy/oxishark/releases) or [build from source](#install-the-cli) for development features.
 
@@ -21,7 +21,7 @@ This README describes `main`. The hosted analyzer and official releases can be b
 **In the browser** (nothing to install):
 
 1. Save the sample [dns_basic.pcap](https://raw.githubusercontent.com/vchernoy/oxishark/main/docs/samples/dns_basic.pcap).
-2. Open [oxishark.org](https://oxishark.org/), press **Open capture** and choose the file. It stays on your device.
+2. Open [oxishark.org](https://oxishark.org/), press **Open files** and choose the file. It stays on your device.
 3. Type `dns` in the filter. Frame 1 asks for `alpha.example` and frame 3 for `beta.example`.
 
 **In a terminal on Linux or macOS** (no Rust, no root; or install with
@@ -147,28 +147,30 @@ See [releasing](docs/releasing.md) for how releases are built and checked.
 With Rust 1.85 or newer and Cargo installed, install the released programs from crates.io:
 
 ```bash
-cargo install oxishark oxiwatch
+cargo install oxishark oxiwatch oxishark-mcp
 oxishark --help
 ```
 
 Or build the current `main` branch, which can be ahead of the release:
 
 ```bash
-cargo install --locked --git https://github.com/vchernoy/oxishark oxishark oxiwatch
+cargo install --locked --git https://github.com/vchernoy/oxishark oxishark oxiwatch oxishark-mcp
 ```
 
 ## Latest test results
 
-Recorded Linux benchmark, **2026-12-25**: source release build `58cee7e5` (glibc, benchmark harness `bfc76f60`), TShark 4.2.2, and separately the published **0.0.3** static musl binary. The GitHub Ubuntu runner had an AMD EPYC CPU (4 logical CPUs, 16 GB RAM). Both source/TShark workloads extracted the same 38 fields with TCP sessions on; their outputs were byte-identical and OxiShark reported zero flow evictions.
+Recorded Linux benchmark, **2026-12-31**: the published **0.3.0** static musl binary, a source release build of `main` at `fdb4d59f` (glibc) and TShark 4.2.2. The GitHub Ubuntu runner had an AMD EPYC CPU (4 logical CPUs, 16 GB RAM). All extracted the same 38 fields with TCP sessions on; the outputs were byte-identical and OxiShark reported zero flow evictions.
 
-| Capture | TShark 4.2.2 wall time | OxiShark source (glibc) wall time | Released 0.0.3 (musl) wall time | Peak RSS: TShark / source |
+| Capture | TShark 4.2.2 wall time | Released 0.3.0 (musl) wall time | OxiShark source (glibc) wall time | Peak RSS: TShark / released |
 | --- | ---: | ---: | ---: | ---: |
-| `bigflows` (107 MB, subset of public real traffic) | 4.29 s | 0.33 s | 0.44 s | 330 / 10.8 MiB |
-| `gen500` (generated 500 MB HTTP/DNS/ICMP/ARP) | 12.27 s | 1.18 s | 1.59 s | 929 / 19.0 MiB |
+| `bigflows` (107 MB, subset of public real traffic) | 4.62 s | 0.34 s | 0.29 s | 330 / 11.9 MiB |
+| `gen500` (generated 500 MB HTTP/DNS/ICMP/ARP) | 13.27 s | 1.13 s | 1.05 s | 929 / 18.5 MiB |
 
-Wall times are medians of five runs (three over 200 MB); peak RSS includes the measuring helper (about 10 MiB on Linux). The memory column is for the source and TShark builds, not the released binary. These are historical results for this workload, not measurements of the latest official release, all traffic or the browser. The macOS comparison used TShark 5.0.0 and its output differed, so it is not an equal-output comparison.
+**What the subset leaves out.** `bigflows` holds only whole HTTP, DNS, ICMP and ARP conversations, protocols that OxiShark reads. On the [complete public file](docs/benchmarks.md#the-whole-bigflowspcap) (368 MB, 791,615 frames) 95.6% of the same 38 fields agree. Nearly all the rest is `tcp.stream`: TShark also numbers the TCP packets quoted inside sFlow samples, which OxiShark does not read ([#591](../../issues/591)), so later streams have shifted numbers. With TShark's sFlow decoding off, 99.99% agree.
 
-[Exact commands, 38 fields, capture generation, repetitions, output checks and additional results](docs/benchmarks.md#linux-and-macos-2026-12-25) · [Recorded benchmark and agreement notes](docs/cli-reference.md#recorded-benchmark-notes)
+Wall times are medians of five runs (three over 200 MB); peak RSS includes the measuring helper (about 10 MiB on Linux). These are results for this workload, not for all traffic or the browser. On macOS with TShark 5.0.0 the generated captures gave equal output and `bigflows` did not.
+
+[Exact commands, 38 fields, capture generation, repetitions, output checks and additional results](docs/benchmarks.md#linux-and-macos-2026-12-31) · [Recorded benchmark and agreement notes](docs/cli-reference.md#recorded-benchmark-notes)
 
 ## What works, what is next, what is out of scope
 

@@ -46,6 +46,8 @@ pub fn load_with_builtin(paths: &[PathBuf]) -> Result<Rules, String> {
         keep
     });
     rules.notes.extend(replaced);
+    let kept = &rules.list;
+    rules.builtin.retain(|b| kept.iter().any(|r| r.name() == b));
     rules.extend(own)?;
     checked(rules)
 }

@@ -194,6 +194,8 @@ pub struct Rules {
     list: Vec<Entry>,
     notes: Vec<String>,
     files: Vec<PathBuf>,
+    /// The names of those that are the built-in ones.
+    builtin: Vec<String>,
 }
 
 /// The alerts that a group counts.
@@ -715,15 +717,27 @@ impl Rule {
 
 impl Rules {
     fn new(list: Vec<Entry>, notes: Vec<String>) -> Self {
-        let files = Vec::new();
-        Self { list, notes, files }
+        Self {
+            list,
+            notes,
+            ..Self::default()
+        }
     }
 
     /// The rules of [`BUILTIN`].
     #[must_use]
     pub fn builtin() -> Rules {
         // The file is part of the program, and a test reads it.
-        Rules::parse(BUILTIN).unwrap_or_default()
+        let mut rules = Rules::parse(BUILTIN).unwrap_or_default();
+        rules.builtin = rules.list.iter().map(|r| r.name().to_owned()).collect();
+        rules
+    }
+
+    /// Whether the rule of this name is a built-in one ([`Rules::builtin`]), with a threshold for
+    /// short captures, and not one from a file that took its place.
+    #[must_use]
+    pub fn is_builtin(&self, name: &str) -> bool {
+        self.builtin.iter().any(|b| b == name)
     }
 
     /// Parses a rules file (format in `docs/oxiwatch.md`).

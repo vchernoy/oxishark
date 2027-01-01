@@ -2071,6 +2071,75 @@ fn selected_time_fields_track_filtered_frames() {
     }
 }
 
+/// `frame.time` is in the zone of the machine and in the format of the release (#1241,
+/// `check_local` in `tools/oracle/time_fields.py`).
+#[test]
+fn the_frame_time_is_local() {
+    let time = |version: &str, zone: &str, args: &[&str]| {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_oxishark"))
+            .env("OXISHARK_COMPAT", version)
+            .env("TZ", zone)
+            .args(["-r-", "-c1"])
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        // (a refused filter ends the program before it reads)
+        let _ = child.stdin.take().unwrap().write_all(&sample_pcap());
+        let out = child.wait_with_output().unwrap();
+        (
+            out.status.code(),
+            String::from_utf8(out.stdout).unwrap(),
+            String::from_utf8(out.stderr).unwrap(),
+        )
+    };
+    let fields = ["-Tfields", "-eframe.time"];
+    for (version, zone, want) in [
+        ("4.2.2", "UTC0", "Jan  1, 1970 00:00:01.000000000 UTC\n"),
+        ("4.4.19", "EST5", "Dec 31, 1969 19:00:01.000000000 EST\n"),
+        ("4.6.10", "UTC0", "1970-01-01T00:00:01.000000000+0000\n"),
+        ("4.6.10", "EST5", "1969-12-31T19:00:01.000000000-0500\n"),
+        ("4.6.10", "", "1970-01-01T00:00:01.000000000+0000\n"),
+    ] {
+        assert_eq!(
+            time(version, zone, &fields),
+            (Some(0), want.to_owned(), String::new()),
+            "{version} {zone}"
+        );
+    }
+    // It is a column only: no filter knows it.
+    let (code, out, err) = time("4.6.10", "UTC0", &["-Y", "frame.time"]);
+    assert_ne!(code, Some(0));
+    assert_eq!(out, "");
+    assert!(err.contains("frame.time"), "{err}");
+}
+
+/// The response shows the full URI of a request that the filter leaves out (#1241), as
+/// `tools/oracle/full_uri.py` compares it.
+#[test]
+fn a_filter_does_not_change_the_full_uri_of_a_response() {
+    let data = include_bytes!("../../../web/examples/httppipe.pcap");
+    let output = ["-r", "-", "-T", "fields", "-e", "http.response.code"];
+    let output = [&output[..], &["-e", "http.request.full_uri"]].concat();
+    for version in ["4.4.19", "4.6.10"] {
+        let (code, all, err) = run_as(version, &output, data);
+        assert_eq!(code, Some(0), "{err}");
+        let want: Vec<_> = all.lines().filter(|row| row.starts_with("200\t")).collect();
+        assert!(
+            want.contains(&"200\thttp://example.com/static/c.txt"),
+            "{all}"
+        );
+        for more in [&[][..], &["--reference"]] {
+            let args = [&output[..], &["-Y", "http.response.code == 200"], more].concat();
+            let (code, out, err) = run_as(version, &args, data);
+            assert_eq!(code, Some(0), "{err}");
+            assert_eq!(out.lines().collect::<Vec<_>>(), want, "{version} {more:?}");
+        }
+    }
+}
+
 #[test]
 fn udp_conversation_fields_survive_a_display_filter() {
     // The conversation of a frame counts the frames the filter rejects (#622).
@@ -2523,7 +2592,8 @@ fn without_output_options_the_packets_are_listed() {
 
 #[test]
 fn a_line_that_tshark_may_word_differently_is_marked() {
-    // The second packet gets data and the port of a protocol that is not dissected (SNMP).
+    // The second packet gets data and the port of a protocol that is not described (SNMP): the start
+    // of a message, which tshark 4.0.17 to 4.6.10 list with this text (#1416).
     let mut cap = sample_pcap();
     let at = cap.len() - 42;
     cap[at + 17] = 30;
@@ -2533,8 +2603,7 @@ fn a_line_that_tshark_may_word_differently_is_marked() {
     cap[length + 4] = 44;
     cap.extend([0x30, 0x82]);
     let first = LIST.split_inclusive('\n').next().unwrap();
-    let marked =
-        "    2   1.000000     10.0.0.1 → 10.0.0.2     UDP 44 [oxishark] 1234 → 161 Len=2\n";
+    let marked = "    2   1.000000     10.0.0.1 → 10.0.0.2     UDP 44 [oxishark] 1234 → 161 Len=2[Malformed Packet]\n";
     let note =
         "oxishark: 1 of 2 packets has [oxishark] in the list: tshark may describe it differently\n";
     let (code, out, err) = run(&["-r", "-"], &cap);
@@ -2543,8 +2612,11 @@ fn a_line_that_tshark_may_word_differently_is_marked() {
     let (code, _, err) = run(&["-r", "-", "-Q", "-T", "text"], &cap);
     assert_eq!((code, err.as_str()), (Some(0), ""));
     for (format, info) in [
-        ("tabs", "\t[oxishark] 1234 → 161 Len=2\n"),
-        ("psml", "<section>[oxishark] 1234 → 161 Len=2</section>"),
+        ("tabs", "\t[oxishark] 1234 → 161 Len=2[Malformed Packet]\n"),
+        (
+            "psml",
+            "<section>[oxishark] 1234 → 161 Len=2[Malformed Packet]</section>",
+        ),
     ] {
         let (code, out, err) = run(&["-r", "-", "-T", format], &cap);
         assert_eq!((code, err.as_str()), (Some(0), note));

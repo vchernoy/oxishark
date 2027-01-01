@@ -1,6 +1,7 @@
 """Check the time and its deltas across skipped or untimed packets."""
 
 import random
+import re
 import struct
 import subprocess
 
@@ -63,6 +64,46 @@ def check():
                     raise SystemExit(f"Time reference differs for case {count}")
             count += 1
     print(f"Time fields: {count} exact outputs on {env['OXISHARK_COMPAT']}")
+
+
+def check_local():
+    """`frame.time` in several zones: across a change of the clock, before and after 1970 there."""
+    env = tshark_table.our_env()
+    seconds = [0, 4, 86399, 951_782_400, 1_699_163_999, 1_699_164_000, 1_710_054_000, 1_730_595_600]
+    seconds += [2**31 - 1, 2**32 - 1]
+    frames = [struct.pack("<4I", at, n, 1, 1) + bytes(1) for at in seconds for n in (0, 987654321)]
+    classic = struct.pack("<IHH4I", 0xA1B23C4D, 2, 4, 0, 0, 65535, 1) + b"".join(frames)
+    zones = [
+        None, "", "UTC", "America/New_York", "Europe/Moscow", "Asia/Kolkata", "Australia/Lord_Howe",
+        ":Asia/Tokyo", "Etc/GMT+3", "EST5EDT,M3.2.0,M11.1.0", "<+0330>-3:30",
+    ]  # fmt: skip
+    value = re.compile(rb"^(?!.*(?:<pdml|_index|timestamp\" pos)).*\d\d:\d\d:\d\d.*$", re.MULTILINE)
+    count = 0
+    for data in (classic, pcapng("<", sequence=[3, 6, 6, 3])):
+        for zone in zones:
+            for extra in (
+                ["-Tfields", "-eframe.time", "-eframe.time_epoch"],
+                ["-Tfields", "-t", "ud", "-eframe.time"],
+                ["-Tjson", "-eframe.time", "-eframe.time_delta"],
+                ["-Tek", "-eframe.time"],
+                ["-Tpdml", "-eframe.time"],
+            ):
+                here = {k: v for k, v in env.items() if k != "TZ"}
+                if zone is not None:
+                    here["TZ"] = zone
+                args = ["-n", "-r", "-", *extra]
+                expected = subprocess.check_output(["tshark", *args], input=data, env=here)
+                actual = subprocess.check_output([CLI, *args], input=data, env=here)
+                # Only the values: the head of PDML and `_index` of JSON have a time of their own.
+                expected, actual = (value.findall(text) for text in (expected, actual))
+                if not expected:
+                    raise SystemExit(f"No time in the output of tshark for {extra}")
+                if expected != actual:
+                    lines = zip(expected, actual, strict=False)
+                    first = next((pair for pair in lines if pair[0] != pair[1]), "length")
+                    raise SystemExit(f"frame.time differs in {zone} {extra}: {first}")
+                count += 1
+    print(f"Local time: {count} exact outputs on {env['OXISHARK_COMPAT']}")
 
 
 def datagram(i):
@@ -162,5 +203,6 @@ def statistics():
 
 if __name__ == "__main__":
     check()
+    check_local()
     response_times()
     statistics()

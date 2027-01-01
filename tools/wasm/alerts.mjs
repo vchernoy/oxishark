@@ -15,6 +15,7 @@ import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { repeatedEndpoint } from "./alert-fixtures.mjs";
+import { checkButtons } from "./scheme.mjs";
 import { serve } from "./serve.mjs";
 import { openCapture } from "./stats-helpers.mjs";
 
@@ -563,6 +564,29 @@ async function checkStandalone(browser) {
   }
 }
 
+/** The time column counts from the first frame, with the UTC time as its hint; the buttons of every tab have one look (#1421). */
+async function checkLooks(page, file) {
+  await open(page, file);
+  await alerts(page);
+  assert.equal(await page.textContent("#stats-table thead th"), "Time (s)");
+  const wants = body(notices(file)).filter((l) => !l.startsWith("#")).map((l) => l.split("\t")[0]);
+  const first = execFileSync(oxishark, ["-r", file, "-c", "1", "-T", "fields", "-e", "frame.time_epoch"], { encoding: "utf8" }).trim();
+  const cells = await page.$$eval("#stats-table tbody tr td:first-child", (r) => r.map((x) => [x.textContent, x.title]));
+  assert.deepEqual(cells, wants.map((ts) => [(Number(ts) - Number(first)).toFixed(6),
+    new Date(Math.floor(Number(ts)) * 1000).toISOString().slice(0, 19) + "." + ts.split(".")[1].padEnd(9, "0") + "Z"]));
+  const tabs = await page.$$eval("#tabs [role=tab]:not([disabled])", (t) => t.map((x) => x.id));
+  for (const tab of tabs) {
+    await page.click("#" + tab);
+    if (tab !== "tab-packets") {
+      await page.waitForFunction(() => document.getElementById("stats").getAttribute("aria-busy") === "false", null, { timeout: 30000 });
+      await page.evaluate(() => document.querySelectorAll("#stats details").forEach((d) => { d.open = true; }));
+    }
+    await checkButtons(page, `${browserName} ${tab}`);
+  }
+  await page.click("#tab-packets");
+  console.log(`[${browserName}] looks: alert times from the first frame, no native button in ${tabs.length} tabs`);
+}
+
 let failed = false;
 const fail = (msg, extra) => { failed = true; console.log(`FAIL ${msg}`, extra ?? ""); };
 const server = await serve(0);
@@ -589,6 +613,7 @@ try {
   const repeatedFile = join(root, "target/alerts-repeated.pcap");
   writeFileSync(repeatedFile, repeated.file);
   await checkClick(page, repeatedFile, repeated.alert, repeated.expected);
+  await checkLooks(page, join(root, "web/examples/portscan.pcap"));
   await checkScope(page, join(root, "web/examples/nxdomain.pcap"));
   await checkSwitches(page, join(root, "web/examples/portscan.pcap"));
   await checkLibrary(page, join(root, "web/examples/portscan.pcap"));

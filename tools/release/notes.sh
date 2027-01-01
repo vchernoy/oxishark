@@ -68,5 +68,7 @@ fi
 echo
 echo "Built from commit [\`${commit:0:12}\`]($repo/commit/$commit), which all three programs print with \`--version\`."
 echo
+echo "To check that a downloaded file was built from it: \`gh attestation verify FILE --repo vchernoy/oxishark\` ([how](https://github.com/vchernoy/oxishark/blob/main/docs/releasing.md#check-where-a-file-comes-from))."
+echo
 echo "---"
 echo
