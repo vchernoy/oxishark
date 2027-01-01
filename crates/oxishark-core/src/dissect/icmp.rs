@@ -860,6 +860,8 @@ pub(super) fn neighbor_options(d: &[u8], reported: usize, kind: u8, f: &mut Fiel
             3 => (32, 32),
             5 | 7 | 8 | 26 | 36 => (0, 8),
             6 => (0, 0),
+            // The certificate path reads past every length a message shows here.
+            11 => (length + 8, usize::MAX),
             // Lists of addresses behind the first eight bytes.
             9 | 10 | 25 => (
                 8 + length.saturating_sub(8).next_multiple_of(16),

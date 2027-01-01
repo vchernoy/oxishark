@@ -575,7 +575,8 @@ def edge_options():
             v6_message(134, ra + bytes([ty, units]) + fill[: units * 8 - 2])
             for ty in (4, 6, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18)
             for units in (1, 2, 3)
-            for fill in (bytes(24), bytes(range(1, 25)))
+            # Option 16 holds a length of a certificate: its layout depends on the content.
+            for fill in ((bytes(24),) if ty == 16 else (bytes(24), bytes(range(1, 25))))
         ),
     ]
 
