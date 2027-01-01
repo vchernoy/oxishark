@@ -72,8 +72,9 @@ gh attestation verify oxishark-x86_64-unknown-linux-musl.tar.gz --repo vchernoy/
   --signer-workflow vchernoy/oxishark/.github/workflows/release.yml
 ```
 
-The commit in the answer is the one that `oxishark --version` prints. The installers check only the
-SHA-256, because `gh` is not on every computer. Release 0.3.0 and earlier ones have no attestation.
+The answer names the repository and the workflow. To check the commit as well, add `--source-digest` with its
+full hash (`oxishark --version` prints the first 12 characters), or read it with `--format json`. The installers
+check only the SHA-256, because `gh` is not on every computer. Release 0.3.0 and earlier ones have no attestation.
 
 ## How releases are made
 
