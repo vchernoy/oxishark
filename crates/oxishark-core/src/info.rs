@@ -197,11 +197,11 @@ pub fn plan() -> FieldPlan {
 
 /// A line of the packet list without its number, time and length.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Line {
+pub struct Line<'a> {
     /// The source: the innermost network address, or the link-layer one. May be empty.
-    pub source: String,
+    pub source: Cow<'a, str>,
     /// The destination, likewise.
-    pub destination: String,
+    pub destination: Cow<'a, str>,
     /// Whether the addresses are Ethernet addresses, or one of them (in a packet that is cut).
     pub hardware: bool,
     /// The protocol column.
@@ -241,7 +241,7 @@ impl<'a> Out<'a> {
     /// Appends `text`, which may come from the packet.
     fn push(&mut self, text: &str) {
         if text.bytes().all(|b| (0x20..0x7f).contains(&b)) {
-            self.info.push_str(text);
+            self.text(text);
             return;
         }
         // tshark's own escapes are not reproduced; ours keep a terminal safe.
@@ -257,29 +257,35 @@ impl<'a> Out<'a> {
         }
     }
 
+    /// Appends `text`, which is ours.
+    fn text(&mut self, text: &str) {
+        crate::text::push(&mut self.info, text);
+    }
+
+    /// Appends `name` and a number.
+    fn item(&mut self, name: &str, value: impl Into<u64>) {
+        self.text(name);
+        crate::text::push_decimal(&mut self.info, value.into(), 1);
+    }
+
     /// The first value of a field, or nothing and a line that is not exact.
-    fn field(&mut self, name: &str) -> String {
-        if let Some(v) = self.fields.get(name) {
-            return v.to_owned();
-        }
-        self.exact = false;
-        String::new()
+    fn field(&mut self, name: &str) -> &'a str {
+        let value = self.fields.get(name);
+        self.exact &= value.is_some();
+        value.unwrap_or_default()
     }
 
     /// The value of a field that every `layer` has once, from the innermost one of the frame's own.
-    fn own(&mut self, name: &str, layer: &str) -> String {
+    fn own(&mut self, name: &'a str, layer: &str) -> &'a str {
         let count = self
             .chain
             .iter()
             .take_while(|p| !matches!(**p, "icmp" | "icmpv6"))
             .filter(|p| **p == layer)
             .count();
-        let values = self.fields.get_all(name);
-        if let Some(value) = values.take(count).last() {
-            return value.to_owned();
-        }
-        self.exact = false;
-        String::new()
+        let value = self.fields.get_all(name).take(count).last();
+        self.exact &= value.is_some();
+        value.unwrap_or_default()
     }
 
     /// The two ports, as `80 → 5000`.
@@ -290,11 +296,11 @@ impl<'a> Out<'a> {
             let compat = self.fields.compat();
             let service = service.and_then(|port| service_name_in(compat, transport, port));
             if let Some(service) = service {
-                self.info.extend([service, "(", &port, ")"]);
+                self.info.extend([service, "(", port, ")"]);
             } else {
-                self.info.push_str(&port);
+                self.text(port);
             }
-            self.info.push_str(arrow);
+            self.text(arrow);
         }
     }
 
@@ -322,7 +328,7 @@ impl<'a> Out<'a> {
 
 /// The line of `frame`, whose dissection (with everything the conversation adds) is `fields`.
 #[must_use]
-pub fn line(frame: &Frame<'_>, fields: &Fields, context: Context) -> Line {
+pub fn line<'a>(frame: &'a Frame<'_>, fields: &'a Fields, context: Context) -> Line<'a> {
     let chain = fields.chain();
     let thrown = chain.last().filter(|n| n.starts_with("_ws.")).copied();
     let mut out = Out {
@@ -331,7 +337,8 @@ pub fn line(frame: &Frame<'_>, fields: &Fields, context: Context) -> Line {
         chain,
         protocol: Cow::Borrowed(""),
         guessed: false,
-        info: String::new(),
+        // (room for nearly every text, so that it does not grow piece by piece)
+        info: String::with_capacity(128),
         exact: true,
         context,
     };
@@ -438,7 +445,7 @@ fn describe(frame: &Frame<'_>, out: &mut Out<'_>, context: Context) {
 
 /// The address columns: those of the innermost IP header that is the frame's own, else the
 /// hardware addresses.
-fn addresses(frame: &Frame<'_>, out: &mut Out<'_>) -> (String, String, bool) {
+fn addresses<'a>(frame: &Frame<'_>, out: &mut Out<'a>) -> (Cow<'a, str>, Cow<'a, str>, bool) {
     let own = out
         .chain
         .iter()
@@ -471,23 +478,22 @@ fn addresses(frame: &Frame<'_>, out: &mut Out<'_>) -> (String, String, bool) {
         count
             .checked_sub(1)
             .and_then(|n| out.fields.get_all(name).nth(n))
-            .map(str::to_owned)
     };
     if let (Some(src), Some(dst)) = (nth(names.0), nth(names.1)) {
-        return (src, dst, false);
+        return (src.into(), dst.into(), false);
     }
     let data = frame.data;
     let (whole, modern) = (data.len() >= 12, out.fields.compat().is_46());
     out.exact &= last.is_empty() && frame.linktype == 1 && whole;
     // A header that is cut can have the source alone. Without it, the addresses below count.
     let below = match frame.linktype {
-        1 => [data.get(6..12).map(mac), data.get(..6).map(mac)],
-        113 | 276 => [out.fields.get("sll.src.eth").map(str::to_owned), None],
+        1 => [data.get(6..12), data.get(..6)].map(|at| at.map(|at| Cow::Owned(mac(at)))),
+        113 | 276 => [out.fields.get("sll.src.eth").map(Cow::Borrowed), None],
         // (no address at all, and 4.6 does not say so of raw IP)
         0 if data.len() < 2 => [None, None],
         9 if data.is_empty() => [None, None],
         12 | 14 | 101 if modern => [None, None],
-        0 | 9 | 12 | 14 | 101 | 108 => [0, 1].map(|_| Some("N/A".to_owned())),
+        0 | 9 | 12 | 14 | 101 | 108 => [0, 1].map(|_| Some("N/A".into())),
         _ => [None, None],
     };
     let [source, destination] = below;
@@ -502,7 +508,7 @@ fn addresses(frame: &Frame<'_>, out: &mut Out<'_>) -> (String, String, bool) {
 }
 
 /// The address of the last IP header of the frame's own that has one.
-fn innermost(out: &Out<'_>, names: [&str; 2]) -> Option<String> {
+fn innermost<'a>(out: &Out<'a>, names: [&'static str; 2]) -> Option<Cow<'a, str>> {
     let own = out
         .chain
         .iter()
@@ -518,7 +524,7 @@ fn innermost(out: &Out<'_>, names: [&str; 2]) -> Option<String> {
             *count += 1;
         }
     }
-    found.map(str::to_owned)
+    found.map(Cow::Borrowed)
 }
 
 #[cfg(test)]

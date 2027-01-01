@@ -87,9 +87,10 @@ pub(crate) fn render(
         let listed = text::Row::new(fr, dissected, (context, o.mac_names));
         line = Some(listed.line.exact || !plan.judged);
         if summary {
-            text::packet(row, &listed, &stamp, format.unwrap_or_default());
+            text::packet(row, &listed, stamp, format.unwrap_or_default());
         } else {
-            columns::add(dissected, listed, stamp, compat);
+            let values = columns::values(listed, stamp);
+            columns::add(dissected, values, compat);
         }
     }
     if summary {

@@ -102,37 +102,37 @@ fn header(out: &mut Out<'_>) {
     };
     // (the last three of them may be a counter instead)
     let counts = out.fields.list_hint().counts_ce;
-    let counter = format!("ACE={}", flags >> 6 & 7);
-    let names: Vec<_> = FLAGS
-        .iter()
-        .take(if counts { 6 } else { 9 })
-        .enumerate()
-        .filter(|(i, _)| flags >> i & 1 != 0)
-        .map(|(_, name)| *name)
-        .chain(counts.then_some(counter.as_str()))
-        .collect();
-    let names = if names.is_empty() {
-        "<None>".to_owned()
-    } else {
-        names.join(", ")
-    };
+    let names = FLAGS.iter().take(if counts { 6 } else { 9 }).enumerate();
+    let mut between = " [";
+    for (_, name) in names.filter(|(i, _)| flags >> i & 1 != 0) {
+        out.text(between);
+        out.text(name);
+        between = ", ";
+    }
+    if counts {
+        out.text(between);
+        out.item("ACE=", flags >> 6 & 7);
+    } else if between != ", " {
+        out.text(" [<None>");
+    }
     // (reserved bits, and a counter with no name in front)
     out.exact &= flags >> 9 == 0 && !(counts && flags.trailing_zeros() >= 6);
-    let seq = out.field("tcp.seq");
-    let _ = write!(out.info, " [{names}] Seq={seq}");
+    let value = |out: &mut Out<'_>, name: &str, field: &str| {
+        let value = out.field(field);
+        out.text(name);
+        out.text(value);
+    };
+    value(out, "] Seq=", "tcp.seq");
     if flags & 0x10 != 0 {
-        let ack = out.field("tcp.ack");
-        let _ = write!(out.info, " Ack={ack}");
+        value(out, " Ack=", "tcp.ack");
     }
     let raw = out.number("tcp.window_size_value").unwrap_or(0);
     let shift = out.fields.list_hint().scale;
-    let _ = write!(out.info, " Win={}", u64::from(raw) << shift.min(14));
+    out.item(" Win=", u64::from(raw) << shift.min(14));
     if flags & 0x20 != 0 {
-        let urgent = out.field("tcp.urgent_pointer");
-        let _ = write!(out.info, " Urg={urgent}");
+        value(out, " Urg=", "tcp.urgent_pointer");
     }
-    let len = out.field("tcp.len");
-    let _ = write!(out.info, " Len={len}");
+    value(out, " Len=", "tcp.len");
     match out.area() {
         Some(area) => options(area, out),
         None => out.exact = false, // a reassembled datagram
@@ -156,16 +156,17 @@ fn options(mut rest: &[u8], out: &mut Out<'_>) {
             return;
         };
         let word = |at| be32(opt, at).unwrap_or(0);
-        let info = &mut out.info;
-        let _ = match (kind, len) {
-            (2, 4) => write!(info, " MSS={}", word(0) & 0xffff),
-            (3, 3) => write!(
-                info,
-                " WS={}",
-                1u32 << opt.get(2).copied().unwrap_or(0).min(14)
-            ),
-            (4, 2) => write!(info, " SACK_PERM"),
-            (8, 10) => write!(info, " TSval={} TSecr={}", word(2), word(6)),
+        match (kind, len) {
+            (2, 4) => out.item(" MSS=", word(0) & 0xffff),
+            (3, 3) => {
+                let shift = opt.get(2).copied().unwrap_or(0).min(14);
+                out.item(" WS=", 1u32 << shift);
+            }
+            (4, 2) => out.text(" SACK_PERM"),
+            (8, 10) => {
+                out.item(" TSval=", word(2));
+                out.item(" TSecr=", word(6));
+            }
             (5, 10 | 18 | 26 | 34) => {
                 // (without an acknowledgment nothing says what the numbers are relative to)
                 let acks = out
@@ -173,19 +174,17 @@ fn options(mut rest: &[u8], out: &mut Out<'_>) {
                     .is_some_and(|flags| flags & 0x10 != 0);
                 out.exact &= acks;
                 let ack = out.number_ack();
-                let info = &mut out.info;
                 for block in opt.get(2..).unwrap_or_default().chunks_exact(8) {
                     let edge = |at| be32(block, at).unwrap_or(0).wrapping_sub(ack);
-                    let _ = write!(info, " SLE={} SRE={}", edge(0), edge(4));
+                    out.item(" SLE=", edge(0));
+                    out.item(" SRE=", edge(4));
                 }
-                Ok(())
             }
             _ => {
                 out.exact = false;
                 out.guessed |= kind == 30; // MPTCP
-                Ok(())
             }
-        };
+        }
         out.exact &= kind != 3 || opt.get(2).is_none_or(|s| *s <= 14);
         rest = rest.get(len..).unwrap_or_default();
     }
