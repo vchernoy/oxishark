@@ -306,6 +306,36 @@ fn marks_by_length() {
     }
 }
 
+/// A packet can be too short for the header and cut as well: what does not fit first decides.
+#[test]
+fn the_first_length_that_does_not_fit_decides() {
+    // (protocol, bytes on the wire, bytes captured, the protocols above IP)
+    for (proto, wire, captured, expected) in [
+        (47, 3, 1, "_ws.short"),
+        (47, 3, 2, "_ws.malformed"),
+        (113, 18, 15, "pgm _ws.short"),
+        (113, 18, 16, "pgm _ws.malformed"),
+        (89, 13, 11, "ospf _ws.short"),
+        (89, 13, 12, "ospf _ws.malformed"),
+    ] {
+        let mut packet = vec![0x45, 0, 0, 20 + wire, 0, 1, 0, 0, 64, proto, 0, 0];
+        packet.extend([192, 0, 2, 1, 192, 0, 2, 2]);
+        packet.resize(20 + captured, 1);
+        let frame = Frame {
+            number: 1,
+            ts_sec: 1,
+            ts_nsec: 0,
+            orig_len: 20 + u32::from(wire),
+            linktype: 101,
+            data: &packet,
+        };
+        let fields = dissect_as(&frame, Compat::V46);
+        let above = fields.chain().iter().skip(2).copied();
+        let above = above.collect::<Vec<_>>().join(" ");
+        assert_eq!(above, expected, "protocol {proto}, {captured} of {wire}");
+    }
+}
+
 /// An IPv6 fragment without data goes to the protocol it names, whatever its offset is.
 #[test]
 fn a_fragment_without_data_is_not_malformed_itself() {

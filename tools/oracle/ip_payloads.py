@@ -3,7 +3,8 @@
 For each number the payload holds 0 bytes or more, once the whole packet (a missing byte is
 malformed) and once cut by the capture (short), behind IPv4, IPv6 and an authentication header. The
 hierarchy of each frame is compared up to the length from which on tshark reads what the header
-announces, which oxishark does not for most of these protocols (`HEADERS`).
+announces, which oxishark does not for most of these protocols (`HEADERS`). The marks are compared
+for every length of the packet with every length of the capture, and with several contents.
 """
 
 import struct
@@ -69,5 +70,31 @@ def check():
             compare(name, frames)
 
 
+def marks():
+    env = tshark_table.our_env()
+    contents = [bytes(64), bytes([255]) * 64, bytes(range(64)), bytes(range(255, 191, -1))]
+    for v6 in (False, True):
+        frames = [
+            record(v6, proto, content[:length], captured)
+            for proto, last in HEADERS.items()
+            for content in contents
+            for length in range(last + 1)
+            for captured in range(length + 1)
+        ]
+        data = struct.pack("<IHH4I", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1) + b"".join(frames)
+        for mark in ("_ws.short", "_ws.malformed"):
+            args = ["-n", "-r", "-", "-T", "fields", "-e", "frame.number", "-Y", mark]
+            wanted, got = (
+                subprocess.run([tool, *args], input=data, capture_output=True, check=True, env=env)
+                for tool in ("tshark", CLI)
+            )
+            if wanted.stdout != got.stdout or not wanted.stdout:
+                differ = set(wanted.stdout.split()) ^ set(got.stdout.split())
+                release = env["OXISHARK_COMPAT"]
+                sys.exit(f"{mark}, IPv6 {v6} on {release}: {len(differ)} frames differ")
+        print(f"IPv{6 if v6 else 4}: marks of {len(frames)} frames")
+
+
 if __name__ == "__main__":
     check()
+    marks()

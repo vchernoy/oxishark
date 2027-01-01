@@ -2876,7 +2876,7 @@ fn routing_hop(h: &[u8], dst: Addr) -> Option<Addr> {
 fn check_ipv6_options(d: &[u8], reported: usize, size: usize, f: &mut Fields) -> bool {
     let mut pos = 2;
     while pos < size {
-        if !f.check((d.len(), reported), pos + 2) {
+        if !f.reads((d.len(), reported), &[pos + 1, pos + 2]) {
             return false;
         }
         match byte(d, pos) {
@@ -2913,11 +2913,11 @@ const IP_PROTOS: &[(u8, &str, usize, &[usize])] = &[
     (103, "pim", 2, &[1, 2, 4]),
     (106, "lwl4", 0, &[38]),
     (108, "ipcomp", 1, &[1, 2, 4]),
-    (113, "pgm", 0, &[20]),
+    (113, "pgm", 0, &[16, 20]),
     (115, "l2tp", 4, &[4]),
     (134, "rsvp", 8, &[2, 8]),
     (135, "mipv6", 2, &[2, 3, 4, 6]),
-    (136, "udplite", 4, &[2, 4, 8]),
+    (136, "udplite", 4, &[2, 4, 6, 8]),
     (137, "mpls", 4, &[1, 2, 3, 4, 5]),
     (139, "hip", 8, &[2, 3, 4, 6, 8, 24, 40]),
     (140, "shim6", 3, &[3]),
