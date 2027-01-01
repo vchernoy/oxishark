@@ -348,7 +348,7 @@ def check_short_lengths():
 
 
 def check_search_lists():
-    """DNS search list options (#1103): `_ws.malformed` and `_ws.short` of every cut of the frames."""
+    """Search list options (#1103): the marks of every cut of the frames."""
     if tshark_table.version().startswith("4.0"):
         return  # a message cut right after the option header is marked differently (#1496)
     frames = [(f, n) for f in gen_icmp.dnssl_options() for n in range(14, len(f) + 1)]
