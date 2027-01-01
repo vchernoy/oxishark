@@ -347,6 +347,14 @@ def check_short_lengths():
     check_marks("ICMP short lengths", [(f, len(f)) for f in gen_icmp.short_lengths()], QUOTED)
 
 
+def check_search_lists():
+    """Search list options (#1103): the marks of every cut of the frames."""
+    if tshark_table.version().startswith("4.0"):
+        return  # a message cut right after the option header is marked differently (#1496)
+    frames = [(f, n) for f in gen_icmp.dnssl_options() for n in range(14, len(f) + 1)]
+    check_marks("ICMPv6 search lists", frames, V6)
+
+
 def check_marks(label, frames, names):
     """Compare fields, marks and the protocol hierarchy of `frames`, each with how many bytes of
     it are captured."""
@@ -433,6 +441,7 @@ def other_version(frames, v6):
 if __name__ == "__main__":
     check_short_quotes()
     check_short_lengths()
+    check_search_lists()
     check_extensions()
     check_types()
     for v6 in (False, True):

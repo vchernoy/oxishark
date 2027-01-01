@@ -218,6 +218,29 @@ def messages():
     ]  # fmt: skip
 
 
+def tlcp_messages():
+    """A TLCP conversation: hello, hello, certificates, done, key exchange, change cipher spec."""
+
+    def tl(t, body, version=0x0101):
+        return rec(22, version, message(t, body))
+
+    hello = u16(0x0101) + bytes(range(32)) + b"\x00" + lst16([0xE013, 0xE011]) + b"\x01\x00"
+    server = u16(0x0101) + bytes(range(32, 64)) + b"\x00" + u16(0xE013) + b"\x00"
+    return [
+        (0, tl(1, hello)),
+        (1, tl(2, server)),
+        (1, tl(11, v24(v24(b"\x30\x03\x02\x01\x01")))),
+        (1, tl(12, v16(bytes(16)))),
+        (1, tl(14, b"")),
+        (0, tl(16, v16(bytes(16)))),
+        (0, rec(20, 0x0101, b"\x01")),
+        (0, rec(22, 0x0101, bytes(40))),
+        (1, rec(21, 0x0101, b"\x02\x28")),
+        (0, rec(23, 0x0101, bytes(20))),
+        (1, rec(23, 0x0303, bytes(20))),
+    ]
+
+
 def main():
     os.makedirs(OUT, exist_ok=True)
     hellos = [(0, hello_one(t, b)) for t, b in CLIENT]
@@ -256,6 +279,11 @@ def main():
         (1, rec(20, 0x0303, b"\x01") + rec(23, 0x0303, bytes(40))),
     ]  # fmt: skip
     conversation(os.path.join(OUT, "tls_hrr_ech.pcap"), 51243, 443, hrr)
+    # TLCP (GB/T 38636) records: the TLS record format with version 0x0101 (#1317), on a TLS port
+    # and on one that no TLS dissector owns.
+    tlcp = tlcp_messages()
+    conversation(os.path.join(OUT, "tls_tlcp.pcap"), 51244, 443, tlcp)
+    conversation(os.path.join(OUT, "tls_tlcp_port.pcap"), 51245, 5001, tlcp)
     print(len(hellos), len(replies), "hellos")
 
 
