@@ -38,5 +38,8 @@ fn ntp_header(payload: &[u8], f: &mut Fields) {
 pub(in crate::dissect) fn ntp_udp(payload: &[u8], reported: usize, f: &mut Fields) {
     let need = crate::ntp::need(payload, reported, f.compat());
     f.layer("ntp", (payload.len(), reported), 1, need);
+    if !payload.is_empty() {
+        f.note_layer("ntp.@", payload.len(), payload);
+    }
     ntp_header(payload, f);
 }

@@ -236,6 +236,7 @@ mod tests {
     /// the note it was made of.
     #[test]
     fn light_notes_show_what_the_conversations_add() {
+        use oxishark_core::dissect::FieldPlan;
         use oxishark_core::{Compat, Flows, Limits, Prefs, read_capture};
         let mut two = 0;
         for name in [
@@ -254,6 +255,8 @@ mod tests {
             let s = Session::from_bytes(&bytes).expect("a capture");
             let mut flows = Flows::new(Prefs::default(), Limits::default());
             flows.set_ip_defrag(true);
+            // (as the session does)
+            flows.set_plan(FieldPlan::certificates_later());
             for (i, fr) in read_capture(&bytes)
                 .expect("a capture")
                 .frames
