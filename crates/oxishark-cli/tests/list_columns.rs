@@ -267,6 +267,7 @@ fn names_of_ports_are_those_of_the_release() {
     assert!(!list.contains(MARK) && list.contains(numbers[0]), "{list}");
     let names = ["51000 → http-alt(8080)", "51000 → x11(6010)", numbers[2]];
     assert_eq!(info("4.6.10"), names);
+    assert_eq!(info("4.6.4"), names);
     let marked = [names[0], names[1]].map(|name| format!("{MARK}{name}"));
     assert_eq!(info("4.4.19"), [&marked[0], &marked[1], numbers[2]]);
 }

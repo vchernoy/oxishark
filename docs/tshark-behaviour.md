@@ -5966,7 +5966,7 @@ ircu on 6665-6669. tshark names only the two end ports of such a range: `Dst Por
 `x11 (6063)` for UDP and TCP, `ircu (6665)` and `ircu (6669)` for TCP only. Ports inside the range
 (6001, 6062, 6666-6668), the end ports on SCTP and UDP for ircu, and 6062 stay numeric (6064 is a separate registration, ndl-ahp-svc).
 
-**4.4.19 and 4.6.10** (`-N t -T fields -e _ws.col.Info`, the same capture) also name the ports inside: `x11(6001)`, and `ircu(6667)` for TCP. All releases
+**4.4.19, 4.6.4 and 4.6.10** (`-N t -T fields -e _ws.col.Info`, the same capture) also name the ports inside: `x11(6001)`, and `ircu(6667)` for TCP. All releases
 from 4.2.2 on print `urd` for TCP 465, `ipp` for TCP 631 and `nfs` for 2049, and no name for TCP 7151.
 
 Whether the Info text has a name can depend on the packets before:
@@ -5975,7 +5975,7 @@ Whether the Info text has a name can depend on the packets before:
 - **4.2.2** names a TCP port only after a packet whose tree showed it: in the plain list never, with `-T fields` or `-Y` from the second packet with this port on.
 - **4.4.19** keeps one entry for a port: one that came with UDP first stays a number in later TCP segments, and the other way round. In `corpus/detect/detect_seed2.pcap`
   port 8080 first comes with UDP (`52006 → http-alt(8080)`), and frame 47 is `51547 → 8080` of TCP.
-- **4.6.10** names it always.
+- **4.6.4 and 4.6.10** name it always.
 
 ## Live capture (#51)
 

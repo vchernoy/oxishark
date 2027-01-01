@@ -226,8 +226,8 @@ const OTHER_NAMES: &[(u16, u8, &str)] = &[
     (7151, 1, ""),
 ];
 
-/// [`service_name`] as a release prints it: 4.4.19 and 4.6.10 also name the ports inside a range,
-/// which 4.2.2 and 4.6.4 do not.
+/// [`service_name`] as a release prints it: from 4.4 on also the ports inside a range have a name
+/// (4.4.19, 4.6.4 and 4.6.10), up to 4.2 only the two at its ends.
 #[must_use]
 pub fn service_name_in(compat: Compat, transport: Transport, port: u16) -> Option<&'static str> {
     let end = match port {
@@ -235,7 +235,7 @@ pub fn service_name_in(compat: Compat, transport: Transport, port: u16) -> Optio
         6666..=6668 => 6665,
         _ => port,
     };
-    let whole = matches!(compat, Compat::V44 | Compat::V46);
+    let whole = !matches!(compat, Compat::V40 | Compat::V42);
     service_name(transport, if whole { end } else { port })
 }
 
@@ -360,9 +360,9 @@ mod tests {
         ] {
             let name = |compat| service_name_in(compat, Transport::Tcp, port);
             assert_eq!(name(Compat::V42), old, "{port}");
-            assert_eq!(name(Compat::V46Early), old, "{port}");
-            assert_eq!(name(Compat::V44), new, "{port}");
-            assert_eq!(name(Compat::V46), new, "{port}");
+            for compat in [Compat::V44, Compat::V46Early, Compat::V46] {
+                assert_eq!(name(compat), new, "{port}");
+            }
         }
         assert_eq!(service_name_in(Compat::V46, Transport::Udp, 6667), None);
     }
