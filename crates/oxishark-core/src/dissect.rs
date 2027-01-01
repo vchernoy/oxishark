@@ -37,6 +37,8 @@ mod reassembled_extensions_tests;
 #[cfg(test)]
 mod reuse_tests;
 #[cfg(test)]
+mod short_payload_tests;
+#[cfg(test)]
 mod tcp_tests;
 mod udp_ports;
 #[cfg(test)]
@@ -1035,6 +1037,28 @@ impl Fields {
         (need <= sizes.0 && need <= sizes.1) || self.lacks(sizes, need)
     }
 
+    /// [`Fields::check`] for each of the lengths that a dissector reads up to, one after the other:
+    /// which one is missing first decides whether the packet is short or malformed.
+    fn reads(&mut self, sizes: (usize, usize), steps: &[usize]) -> bool {
+        steps.iter().all(|need| self.check(sizes, *need))
+    }
+
+    /// [`Fields::reads`] for a protocol that the frame enters when the first `enter` bytes are there.
+    fn header(
+        &mut self,
+        name: &'static str,
+        sizes: (usize, usize),
+        (enter, steps): (usize, &[usize]),
+    ) -> bool {
+        let first = steps.iter().take_while(|need| **need <= enter).count();
+        let (before, behind) = steps.split_at(first);
+        if self.thrown() || !self.reads(sizes, before) {
+            return false;
+        }
+        self.proto(name);
+        self.reads(sizes, behind)
+    }
+
     /// [`Fields::check`] when a byte may be missing.
     #[cold]
     fn lacks(&mut self, (cap, rep): (usize, usize), need: usize) -> bool {
@@ -1902,10 +1926,7 @@ fn gre<'a>(d: &'a [u8], rem: usize, f: &mut Fields) -> Option<(&'a [u8], usize, 
 }
 
 // RFC 4340 section 5.1. The first nine bytes precede both sequence formats.
-fn dccp_header(data: &[u8], quoted: bool, f: &mut Fields) {
-    if !quoted {
-        f.proto("dccp");
-    }
+fn dccp_header(data: &[u8], f: &mut Fields) {
     let (Some(src), Some(dst)) = (be16(data, 0), be16(data, 2)) else {
         return;
     };
@@ -1927,10 +1948,7 @@ fn dccp_header(data: &[u8], quoted: bool, f: &mut Fields) {
 }
 
 // RFC 2328 A.3.1 and RFC 5340 A.3.1. Both IDs are 32 bits even over IPv6.
-fn ospf_header(data: &[u8], quoted: bool, f: &mut Fields) {
-    if !quoted {
-        f.proto("ospf");
-    }
+fn ospf_header(data: &[u8], f: &mut Fields) {
     let [version, kind, hi, lo, ..] = data else {
         return;
     };
@@ -1948,9 +1966,6 @@ fn ospf_header(data: &[u8], quoted: bool, f: &mut Fields) {
 // RFC 9260 section 3.1. Wait for the full common header, including
 // the four checksum bytes, before exposing either endpoint.
 fn sctp_header(data: &[u8], quoted: bool, f: &mut Fields) {
-    if !quoted {
-        f.proto("sctp");
-    }
     if !f.5.disabled && data.len() >= 4 && (!quoted || f.compat().is_40_or_42()) {
         f.5.sctp_destination = be16(data, 2);
     }
@@ -1966,10 +1981,7 @@ fn sctp_header(data: &[u8], quoted: bool, f: &mut Fields) {
 
 // RFC 3768 and RFC 9568 share this prefix. TShark exposes the
 // protocol after one byte, but waits for all four before adding fields.
-fn vrrp_header(data: &[u8], quoted: bool, f: &mut Fields) {
-    if !quoted {
-        f.proto("vrrp");
-    }
+fn vrrp_header(data: &[u8], f: &mut Fields) {
     let [first, router, priority, count, ..] = data else {
         if !data.is_empty() {
             f.9.mark(HeaderPresence::VRRP);
@@ -2116,10 +2128,11 @@ fn ah_chain<'a>(
     // An empty payload behind an IPv4 header selects nothing; behind IPv6 it is malformed.
     let mut inside = v6;
     while proto == 51 && !quoted {
-        f.proto("ah");
-        if inside && !f.check((payload.len(), reported.unwrap_or(payload.len())), 2) {
+        let sizes = (payload.len(), reported.unwrap_or(payload.len()));
+        if (inside || sizes.1 > 0) && !f.reads(sizes, &[1, 2]) {
             return None;
         }
+        f.proto("ah");
         inside = true;
         let (next, size) = authentication_header(payload, reported, true, f)?;
         proto = next;
@@ -2140,7 +2153,7 @@ fn authentication_header(
     f: &mut Fields,
 ) -> Option<(u8, usize)> {
     let sizes = (data.len(), reported.unwrap_or(data.len()));
-    if chain && sizes.1 > 0 && !(f.check(sizes, 1) && f.check(sizes, 2)) {
+    if chain && sizes.1 > 0 && !f.reads(sizes, &[1, 2]) {
         return None;
     }
     let (Some(next), Some(length)) = (byte(data, 0), byte(data, 1)) else {
@@ -2565,13 +2578,18 @@ fn ipv4_upper<'a>(
     quoted: bool,
     f: &mut Fields,
 ) -> Option<(&'a [u8], usize, bool)> {
+    // A packet without data goes to no dissector.
+    if !quoted && reported == Some(0) {
+        return None;
+    }
     let outer = proto;
     let (proto, payload, reported) = ah_chain(proto, payload, reported, quoted, false, f)?;
     if outer == 51 && proto == 17 && !more_fragments && !quoted {
         check_udp_length(payload, reported, false, f);
     }
+    let sizes = (payload.len(), reported.unwrap_or(0));
     match proto {
-        0 | 43 | 44 | 60 if !quoted && reported.is_some_and(|n| n > 0) => {
+        0 | 43 | 44 | 60 if !quoted => {
             if more_fragments && whole {
                 f.5.pending_extension = Some(f.11.len());
             }
@@ -2600,8 +2618,8 @@ fn ipv4_upper<'a>(
         }
         4 | 41 => return Some((payload, reported.filter(|&n| n > 0)?, proto == 41)),
         47 => {
-            if !quoted && reported != Some(0) {
-                f.proto("gre");
+            if !quoted && !f.header("gre", sizes, (4, &[2, 4])) {
+                return None;
             }
             return gre(payload, reported?, f);
         }
@@ -2611,12 +2629,7 @@ fn ipv4_upper<'a>(
             }
             authentication_header(payload, reported, false, f);
         }
-        50 if header && reported.is_some_and(|n| n > 0) => {
-            if !quoted {
-                f.proto("esp");
-            }
-            esp_header(payload, f);
-        }
+        50 if header && (outer == 51 || sizes.1 > 0) => plain_header(50, payload, sizes, quoted, f),
         6 => {
             tcp(
                 payload,
@@ -2630,19 +2643,8 @@ fn ipv4_upper<'a>(
             }
         }
         17 => udp(payload, reported, (false, quoted), f),
-        33 => dccp_header(payload, quoted, f),
-        89 => ospf_header(payload, quoted, f),
-        112 => vrrp_header(payload, quoted, f),
-        132 => sctp_header(payload, quoted, f),
-        // Behind an authentication header a cut payload of such a protocol is not a short frame.
-        _ if !quoted => {
-            let rep = if outer == 51 {
-                payload.len()
-            } else {
-                reported.unwrap_or(0)
-            };
-            ip_other(proto, payload.len(), rep, f);
-        }
+        33 | 89 | 112 | 132 => plain_header(proto, payload, sizes, quoted, f),
+        _ if !quoted => ip_other(proto, sizes.0, sizes.1, f),
         _ => {}
     }
     None
@@ -2650,38 +2652,39 @@ fn ipv4_upper<'a>(
 
 // In IPv4 these headers have their own hierarchy nodes.
 fn ipv4_extension(proto: u8, d: &[u8], reported: usize, f: &mut Fields) {
-    let (name, enter) = match proto {
-        0 => ("ipv6.hopopts", 2),
-        43 => ("ipv6.routing", 0),
-        44 => ("ipv6.fraghdr", 8),
-        _ => ("ipv6.dstopts", 2),
-    };
+    let sizes = (d.len(), reported);
     let size = if proto == 44 {
         8
     } else {
         (usize::from(byte(d, 1).unwrap_or(0)) + 1) * 8
     };
-    let entered = !f.thrown() && d.len() >= enter;
-    let complete = f.layer(name, (d.len(), reported), enter, size);
-    if entered {
-        if proto == 44 {
-            ipv6_fraghdr_fields(d, f);
-        } else {
-            ipv6_ext_head(proto, d, f);
-            ipv6_ext_fields(proto, d, size, f);
-        }
+    // What is read before the header is there, and behind it.
+    let (name, before, behind): (_, &[usize], &[usize]) = match proto {
+        0 => ("ipv6.hopopts", &[1, 2], &[]),
+        43 => ("ipv6.routing", &[], &[1, 2, 3, 4, size]),
+        44 => ("ipv6.fraghdr", &[1, 4, 8], &[]),
+        _ => ("ipv6.dstopts", &[1, 2], &[]),
+    };
+    if f.thrown() || !f.reads(sizes, before) {
+        return;
     }
+    f.proto(name);
+    if proto == 44 {
+        ipv6_fraghdr_fields(d, f);
+    } else {
+        ipv6_ext_head(proto, d, f);
+        ipv6_ext_fields(proto, d, size, f);
+    }
+    let complete = match proto {
+        0 | 60 => check_ipv6_options(d, reported, size, f),
+        _ => f.reads(sizes, behind),
+    };
     if complete {
-        if matches!(proto, 0 | 60) {
-            check_ipv6_options(d, reported, size, f);
-        }
-        if !f.thrown() {
-            let rest = d.get(size..).unwrap_or_default();
-            match byte(d, 0) {
-                Some(17) => udp(rest, Some(reported - size), (false, false), f),
-                _ if !rest.is_empty() => f.proto("data"),
-                _ => {}
-            }
+        let rest = d.get(size..).unwrap_or_default();
+        match byte(d, 0) {
+            Some(17) => udp(rest, Some(reported - size), (false, false), f),
+            _ if !rest.is_empty() => f.proto("data"),
+            _ => {}
         }
     }
 }
@@ -2874,7 +2877,7 @@ fn routing_hop(h: &[u8], dst: Addr) -> Option<Addr> {
 fn check_ipv6_options(d: &[u8], reported: usize, size: usize, f: &mut Fields) -> bool {
     let mut pos = 2;
     while pos < size {
-        if !f.check((d.len(), reported), pos + 2) {
+        if !f.reads((d.len(), reported), &[pos + 1, pos + 2]) {
             return false;
         }
         match byte(d, pos) {
@@ -2891,47 +2894,105 @@ fn check_ipv6_options(d: &[u8], reported: usize, size: usize, f: &mut Fields) ->
     true
 }
 
-/// The IP protocols tshark has a dissector for (besides the ones handled above); any other
-/// payload goes to `data`.
-const IP_PROTOS: &[(u8, &str)] = &[
-    (2, "igmp"),
-    (9, "igrp"),
-    (36, "xtp"),
-    (46, "rsvp"),
-    (48, "dsr"),
-    (50, "esp"),
-    (53, "swipe"),
-    (54, "nhrp"),
-    (62, "mipv6"),
-    (80, "clnp"),
-    (83, "vines_frp"),
-    (88, "eigrp"),
-    (93, "ax25"),
-    (97, "etherip"),
-    (103, "pim"),
-    (106, "lwl4"),
-    (108, "ipcomp"),
-    (113, "pgm"),
-    (115, "l2tp"),
-    (134, "rsvp"),
-    (135, "mipv6"),
-    (136, "udplite"),
-    (137, "mpls"),
-    (139, "hip"),
-    (140, "shim6"),
-    (143, "eth"),
-    (173, "ax4000"),
-    (224, "ncs"),
+/// The IP protocols tshark has a dissector for besides the ones handled above; any other payload goes
+/// to `data`. With the name of each, from how many bytes on it is there, and the lengths up to which
+/// tshark reads one after the other whatever the content is. What the header announces is not read.
+const IP_PROTOS: &[(u8, &str, usize, &[usize])] = &[
+    (2, "igmp", 1, &[1, 2]),
+    (9, "igrp", 1, &[1, 2, 4, 6, 8, 10, 12]),
+    (36, "xtp", 32, &[32]),
+    (46, "rsvp", 8, &[2, 8]),
+    (48, "dsr", 0, &[4]),
+    (53, "swipe", 2, &[2, 4, 8]),
+    (54, "nhrp", 18, &[18]),
+    (62, "mipv6", 2, &[2, 3, 4, 6]),
+    (80, "clnp", 1, &[1]),
+    (83, "vines_frp", 0, &[1, 2, 6, 7, 14, 20]),
+    (88, "eigrp", 16, &[2, 16, 18, 20]),
+    (93, "ax25", 0, &[7, 14]),
+    (97, "etherip", 2, &[2, 8, 14, 16]),
+    (103, "pim", 2, &[1, 2, 4]),
+    (106, "lwl4", 0, &[38]),
+    (108, "ipcomp", 1, &[1, 2, 4]),
+    (113, "pgm", 0, &[16, 20]),
+    (115, "l2tp", 4, &[4]),
+    (134, "rsvp", 8, &[2, 8]),
+    (135, "mipv6", 2, &[2, 3, 4, 6]),
+    (136, "udplite", 4, &[2, 4, 6, 8]),
+    (137, "mpls", 4, &[1, 2, 3, 4, 5]),
+    (139, "hip", 8, &[2, 3, 4, 6, 8, 24, 40]),
+    (140, "shim6", 3, &[3]),
+    (143, "eth", 14, &[6, 12, 14]),
+    (173, "ax4000", 0, &[1, 2, 3, 4, 10, 14, 16]),
+    (224, "ncs", 0, &[4, 8, 12]),
 ];
 
 fn ip_other(proto: u8, cap: usize, rep: usize, f: &mut Fields) {
-    match IP_PROTOS.binary_search_by_key(&proto, |e| e.0) {
-        Ok(at) => {
-            if let Some(&(_, name)) = IP_PROTOS.get(at) {
-                f.proto(name);
+    let known = IP_PROTOS
+        .binary_search_by_key(&proto, |e| e.0)
+        .ok()
+        .and_then(|at| IP_PROTOS.get(at));
+    // Some leave a packet that is too short for them to others.
+    let least = match proto {
+        36 => 32,
+        48 => 4,
+        106 => 38,
+        113 => 18,
+        _ => 0,
+    };
+    let compat = f.compat();
+    match (known, proto) {
+        (Some(_), _) if rep < least => shown_as_data(cap, f),
+        (Some(&(_, name, enter, steps)), _) => {
+            let enter = match proto {
+                103 if compat.is_40_or_42() => 1,
+                113 if compat == Compat::V40 => 20,
+                _ => enter,
+            };
+            // (behind the header of EIGRP stands a list, which may be empty)
+            if f.header(name, (cap, rep), (enter, steps)) && proto == 88 && rep > 20 {
+                f.reads((cap, rep), &[22, 24]);
             }
         }
-        Err(_) => f.unclaimed(cap, rep),
+        (None, 145) if compat.is_46() => {
+            f.header("nsh", (cap, rep), (0, &[2, 3, 4, 7, 8]));
+        }
+        (None, 147) if compat.is_46() => {
+            f.header("ple", (cap, rep), (0, &[4, 5]));
+        }
+        _ => shown_as_data(cap, f),
+    }
+}
+
+/// The protocols above IP of which only a header is read here: with any content, tshark reads these
+/// lengths one after the other, on all releases.
+fn plain_header(proto: u8, data: &[u8], sizes: (usize, usize), quoted: bool, f: &mut Fields) {
+    let (name, steps): (_, (usize, &[usize])) = match proto {
+        33 => ("dccp", (4, &[2, 4, 5, 6, 8, 9])),
+        50 => ("esp", (0, &[4, 8])),
+        89 => ("ospf", (4, &[1, 2, 4, 8, 12, 14])),
+        112 => ("vrrp", (1, &[1, 3, 4, 5, 6, 8])),
+        // (an SCTP packet may have no chunk)
+        _ if sizes.1 == 12 => ("sctp", (12, &[2, 4, 8, 12])),
+        _ => ("sctp", (12, &[2, 4, 8, 12, 16])),
+    };
+    if !quoted {
+        f.header(name, sizes, steps);
+    }
+    match proto {
+        33 => dccp_header(data, f),
+        50 => esp_header(data, f),
+        89 => ospf_header(data, f),
+        112 => vrrp_header(data, f),
+        _ => sctp_header(data, quoted, f),
+    }
+}
+
+/// The payload of a protocol number without a dissector: no heuristic looks at it, so a capture that
+/// has none of it is not a short frame.
+fn shown_as_data(cap: usize, f: &mut Fields) {
+    if cap > 0 {
+        f.proto("data");
     }
 }
 
@@ -3062,7 +3123,7 @@ fn ipv6_headers<'a>(
         let step = match nh {
             0 | 43 | 60 => {
                 ipv6_ext_head(nh, d.get(off..).unwrap_or_default(), f);
-                if !quoted && !f.check((end, claimed), off + 2) {
+                if !quoted && !f.reads((end, claimed), &[off + 1, off + 2]) {
                     return None;
                 }
                 let size = (usize::from(byte(d, off + 1)?) + 1) * 8;
@@ -3082,10 +3143,11 @@ fn ipv6_headers<'a>(
                         return None;
                     }
                 }
-                if !quoted && !f.check((end, claimed), off + size) {
-                    return None;
-                }
+                // (the options of the other two are read one by one)
                 if nh == 43 && !quoted {
+                    if !f.reads((end, claimed), &[off + 3, off + 4, off + size]) {
+                        return None;
+                    }
                     let header = d.get(off..off + size)?;
                     let dst = hop.or_else(|| Addr::new(d.get(24..40)?));
                     hop = dst.and_then(|dst| routing_hop(header, dst)).or(hop);
@@ -3100,9 +3162,9 @@ fn ipv6_headers<'a>(
             }
             44 => {
                 // A fragment header is eight bytes. Only atomic fragments
-                // continue to the next protocol. A real fragment must have
-                // payload on the wire, and shows data once a byte is captured.
-                if !quoted && !f.check((end, claimed), off + 8) {
+                // continue to the next protocol, and those without data.
+                // A real fragment shows data once a byte is captured.
+                if !quoted && !f.reads((end, claimed), &[off + 1, off + 4, off + 8]) {
                     return None;
                 }
                 let word = be16(d, off + 2)?;
@@ -3130,13 +3192,9 @@ fn ipv6_headers<'a>(
                     let first = word & 0xfff8 == 0 && word & 1 != 0;
                     if first && !quoted && f.5.disabled && f.5.defrag[1].is_some() {
                         *first_fragment = Some(f.11.len());
-                    } else {
-                        if !quoted {
-                            if usize::from(plen) == ext + 8 {
-                                f.exception(false);
-                            } else if end > off + 8 {
-                                f.proto("data");
-                            }
+                    } else if quoted || usize::from(plen) != ext + 8 {
+                        if !quoted && end > off + 8 {
+                            f.proto("data");
                         }
                         return None;
                     }
@@ -3151,12 +3209,12 @@ fn ipv6_headers<'a>(
                     f.tap_ip(quoted, byte(d, 7).unwrap_or_default());
                     tapped = true;
                 }
-                f.proto("ah");
                 let payload = d.get(off..end).unwrap_or(&[]);
                 let reported = claimed.checked_sub(off);
-                if !f.check((payload.len(), reported.unwrap_or(payload.len())), 2) {
+                if !f.reads((payload.len(), reported.unwrap_or(payload.len())), &[1, 2]) {
                     return None;
                 }
+                f.proto("ah");
                 let (after, size) = authentication_header(payload, reported, true, f)?;
                 options_only = false;
                 had_ah = true;
@@ -3211,11 +3269,12 @@ fn ipv6_upper<'a>(
     if outer == 51 && nh == 17 && !quoted && !had_ah {
         check_udp_length(payload, reported, true, f);
     }
+    let sizes = (payload.len(), reported.unwrap_or(0));
     match nh {
         4 | 41 => return Some((payload, reported?, nh == 41)),
         47 => {
-            if !quoted {
-                f.proto("gre");
+            if !quoted && !f.header("gre", sizes, (4, &[2, 4])) {
+                return None;
             }
             return gre(payload, reported?, f);
         }
@@ -3225,12 +3284,7 @@ fn ipv6_upper<'a>(
             }
             authentication_header(payload, reported, false, f);
         }
-        50 if !past_end => {
-            if !quoted {
-                f.proto("esp");
-            }
-            esp_header(payload, f);
-        }
+        50 if !past_end => plain_header(50, payload, sizes, quoted, f),
         6 => tcp(
             payload,
             reported,
@@ -3255,18 +3309,15 @@ fn ipv6_upper<'a>(
         2 if reported.is_some_and(|n| n > 0) => {
             igmp_message(payload, reported.unwrap_or(0), quoted, f);
         }
-        33 => dccp_header(payload, quoted, f),
-        89 => ospf_header(payload, quoted, f),
-        112 => vrrp_header(payload, quoted, f),
-        132 => sctp_header(payload, quoted, f),
-        _ if !quoted => {
-            let rep = if outer == 51 {
-                payload.len()
-            } else {
-                reported.unwrap_or(0)
-            };
-            ip_other(nh, payload.len(), rep, f);
+        33 | 89 | 112 | 132 => plain_header(nh, payload, sizes, quoted, f),
+        // (the mobility and the Shim6 header are extension headers, which have no node in IPv6)
+        135 if !quoted => {
+            f.reads(sizes, &[2, 3, 4, 6]);
         }
+        140 if !quoted => {
+            f.reads(sizes, &[3]);
+        }
+        _ if !quoted => ip_other(nh, sizes.0, sizes.1, f),
         _ => {}
     }
     None
@@ -3318,11 +3369,12 @@ fn icmp(d: &[u8], reported: Option<usize>, context: (bool, bool, bool), f: &mut 
     // tshark: ICMP shorter than 6 bytes is Malformed with no fields at all; ICMPv6 starts
     // yielding the type with the first byte (verified by truncating every length).
     if !quoted {
-        let name = if v6 { "icmpv6" } else { "icmp" };
         let need = icmp_reads(d, v6);
         let sizes = (d.len(), reported.unwrap_or(d.len()));
-        if f.layer(name, sizes, if v6 { 0 } else { 6 }, need.min(8)) {
-            f.check(sizes, need);
+        if v6 {
+            f.header("icmpv6", sizes, (0, &[1, 2, 4, need.clamp(4, 8), need]));
+        } else {
+            f.header("icmp", sizes, (6, &[1, 2, 6, need.min(8), need]));
         }
     }
     if d.len() < if v6 { 1 } else { 6 } {
@@ -3600,7 +3652,7 @@ fn transport_min(
         224 => 12,
         145 | 147 if compat.is_46() => WHOLE,
         0 | 4 | 41 | 43 | 44 | 47 | 51 | 60 | 89 | 115 | 132 => WHOLE,
-        _ if IP_PROTOS.iter().any(|&(known, _)| known == proto) => WHOLE,
+        _ if IP_PROTOS.iter().any(|&(known, ..)| known == proto) => WHOLE,
         _ => 0,
     }
 }
