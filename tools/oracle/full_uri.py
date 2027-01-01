@@ -78,27 +78,35 @@ def output(args, data, env=None):
     return subprocess.run(args, input=data, capture_output=True, check=True, env=env).stdout
 
 
-def check(seed, desegment, env):
-    """The rows where another HTTP field differs are left to the comparisons of those fields."""
+def check(seed, desegment, shown, env):
+    """The rows where another HTTP field differs are left to the comparisons of those fields.
+    `shown`: a display filter, which keeps the requests of most responses out of the output."""
     data = conversations(seed, 1500)
     args = ["-n", "-r", "-", "-o", f"tcp.desegment_tcp_streams:{desegment}", "-T", "fields"]
     for field in FIELDS:
         args += ["-e", field]
-    expected = output(["tshark", *args], data)
     # 4.0 writes a byte of the host that is no UTF-8 as it is, which no text column can hold here.
-    expected = expected.replace(b"\xff", "\ufffd".encode())
-    actual = output([CLI, *args], data, env)
+    expected = output(["tshark", *args, *shown], data).replace(b"\xff", "\ufffd".encode())
+    actual = output([CLI, *args, *shown], data, env).splitlines()
+    # What a row shows does not depend on the rows that a filter leaves out.
+    if not set(actual) <= set(output([CLI, *args], data, env).splitlines()):
+        raise SystemExit(f"the filter {shown} changes the values, seed {seed}, {desegment}")
+    expected, actual = (
+        {line.split(b"\t")[0]: line.split(b"\t") for line in lines}
+        for lines in (expected.splitlines(), actual)
+    )
     seen = left_out = 0
-    pairs = zip(expected.splitlines(), actual.splitlines(), strict=True)
-    for want, got in pairs:
-        (*others, uri), (*our_others, our_uri) = want.split(b"\t"), got.split(b"\t")
-        if others != our_others:
+    for number in expected.keys() | actual.keys():
+        want, got = expected.get(number), actual.get(number)
+        if want is None or got is None or want[:-1] != got[:-1]:
             left_out += 1
-        elif uri != our_uri:
-            raise SystemExit(f"full URI differs, seed {seed}, desegment {desegment}\n{want}\n{got}")
+        elif want != got:
+            raise SystemExit(f"full URI differs, seed {seed}, {desegment}, {shown}\n{want}\n{got}")
         else:
-            seen += uri != b""
-    if seen < 1000 or left_out * 50 > len(expected.splitlines()):
+            seen += want[-1] != b""
+    # (up to 4.2 a response has none, so a filter may leave no row that has it)
+    enough = 0 if shown and env["OXISHARK_COMPAT"].startswith(("4.0", "4.2")) else 200
+    if seen < enough or left_out * 30 > len(expected):
         raise SystemExit(f"too few rows compared: {seen} with the field, {left_out} left out")
     return seen
 
@@ -106,7 +114,18 @@ def check(seed, desegment, env):
 def main():
     env = tshark_table.our_env()
     seeds = [int(seed) for seed in sys.argv[1:]] or [1, 2]
-    runs = [(seed, desegment) for seed in seeds for desegment in ("TRUE", "FALSE")]
+    filters = [
+        [],
+        ["-Y", "http.response.code == 200"],
+        ["-Y", "!http.request.method"],
+        ["-Y", 'http.request.full_uri contains "h"'],
+    ]
+    runs = [
+        (seed, desegment, shown)
+        for seed in seeds
+        for desegment in ("TRUE", "FALSE")
+        for shown in filters
+    ]
     with ThreadPoolExecutor() as pool:
         seen = sum(pool.map(lambda run: check(*run, env), runs))
     print(f"full request URIs: {seen} rows exact on {env['OXISHARK_COMPAT']}")

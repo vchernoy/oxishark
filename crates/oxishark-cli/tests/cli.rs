@@ -2116,6 +2116,30 @@ fn the_frame_time_is_local() {
     assert!(err.contains("frame.time"), "{err}");
 }
 
+/// The response shows the full URI of a request that the filter leaves out (#1241), as
+/// `tools/oracle/full_uri.py` compares it.
+#[test]
+fn a_filter_does_not_change_the_full_uri_of_a_response() {
+    let data = include_bytes!("../../../web/examples/httppipe.pcap");
+    let output = ["-r", "-", "-T", "fields", "-e", "http.response.code"];
+    let output = [&output[..], &["-e", "http.request.full_uri"]].concat();
+    for version in ["4.4.19", "4.6.10"] {
+        let (code, all, err) = run_as(version, &output, data);
+        assert_eq!(code, Some(0), "{err}");
+        let want: Vec<_> = all.lines().filter(|row| row.starts_with("200\t")).collect();
+        assert!(
+            want.contains(&"200\thttp://example.com/static/c.txt"),
+            "{all}"
+        );
+        for more in [&[][..], &["--reference"]] {
+            let args = [&output[..], &["-Y", "http.response.code == 200"], more].concat();
+            let (code, out, err) = run_as(version, &args, data);
+            assert_eq!(code, Some(0), "{err}");
+            assert_eq!(out.lines().collect::<Vec<_>>(), want, "{version} {more:?}");
+        }
+    }
+}
+
 #[test]
 fn udp_conversation_fields_survive_a_display_filter() {
     // The conversation of a frame counts the frames the filter rejects (#622).

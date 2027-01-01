@@ -4028,8 +4028,8 @@ fn udp_app(payload: &[u8], reported: usize, cut: bool, (src, dst): (u16, u16), f
 /// capture. The bit "constructed" of both tags does not matter. The indefinite form of the length,
 /// which SNMP does not allow, is taken unless the end mark follows at once.
 ///
-/// Swept on 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10 (#1416): every value of the first four bytes, the
-/// forms of the length and every cut.
+/// Swept on 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10 (#1416): every value of the first four bytes of a
+/// message, the forms of the length and every cut; every datagram of one or two bytes.
 fn snmp_message(payload: &[u8], reported: usize) -> Option<(usize, usize)> {
     /// A BER tag.
     enum Tag {
@@ -4037,33 +4037,41 @@ fn snmp_message(payload: &[u8], reported: usize) -> Option<(usize, usize)> {
         Universal(u32, usize),
         /// One of another class.
         Other,
-        /// No more bytes.
+        /// The bytes end before it, or the capture ends in it.
         End,
     }
-    fn tag(payload: &[u8], at: usize) -> Tag {
+    let tag = |at: usize| {
         let Some(&first) = payload.get(at) else {
             return Tag::End;
         };
-        if first & 0xc0 != 0 {
-            return Tag::Other;
-        }
-        if first & 0x1f != 0x1f {
-            return Tag::Universal(u32::from(first & 0x1f), at + 1);
-        }
-        let mut number = 0u32;
-        for (i, &b) in payload.iter().enumerate().skip(at + 1) {
-            number = number << 7 | u32::from(b & 0x7f);
-            if b & 0x80 == 0 {
-                return Tag::Universal(number, i + 1);
+        let (mut number, mut next) = (u32::from(first & 0x1f), at + 1);
+        if number == 0x1f {
+            number = 0;
+            loop {
+                match payload.get(next) {
+                    Some(&b) => {
+                        number = number << 7 | u32::from(b & 0x7f);
+                        next += 1;
+                        if b & 0x80 == 0 {
+                            break;
+                        }
+                    }
+                    None if payload.len() < reported => return Tag::End,
+                    // The datagram ends in it: the number is what was read.
+                    None => break,
+                }
             }
         }
-        Tag::End
-    }
+        match first & 0xc0 {
+            0 => Tag::Universal(number, next),
+            _ => Tag::Other,
+        }
+    };
     if reported == 0 {
         return None;
     }
     let ends = Some((payload.len() + 1, reported));
-    let at = match tag(payload, 0) {
+    let at = match tag(0) {
         Tag::Universal(16, at) => at,
         Tag::End => return ends,
         _ => return None,
@@ -4089,11 +4097,11 @@ fn snmp_message(payload: &[u8], reported: usize) -> Option<(usize, usize)> {
     if end > reported {
         return None;
     }
-    match tag(payload, start) {
-        Tag::Universal(2, at) => {
-            let version = payload.get(at).map_or(0, |&n| usize::from(n));
-            Some((at + 2, end.max(at + 1 + version)))
-        }
+    match tag(start) {
+        Tag::Universal(2, at) => match payload.get(at) {
+            Some(&version) => Some((at + 2, end.max(at + 1 + usize::from(version)))),
+            None => ends,
+        },
         Tag::End => ends,
         _ => None,
     }

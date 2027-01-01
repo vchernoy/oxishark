@@ -172,6 +172,38 @@ fn a_long_capture_has_connection_counts() {
     }
 }
 
+/// A flood of connections that stay open does not take the memory for all of them.
+#[test]
+fn too_many_open_connections_are_not_counted() {
+    let mut frame = vec![0; 54];
+    frame[12..15].copy_from_slice(&[8, 0, 0x45]);
+    frame[16..18].copy_from_slice(&40u16.to_be_bytes());
+    frame[22..24].copy_from_slice(&[64, 6]);
+    frame[34..38].copy_from_slice(&[0x9c, 0x40, 0, 80]);
+    frame[46..48].copy_from_slice(&[0x50, 2]);
+    let mut capture = fixture("portscan.pcap");
+    capture.truncate(24);
+    for (connections, status) in [(100_000u32, "complete"), (100_001, "unavailable")] {
+        let mut bytes = capture.clone();
+        for address in 0..connections {
+            for word in [1_700_000_000, 0, 54, 54] {
+                bytes.extend_from_slice(&u32::to_le_bytes(word));
+            }
+            frame[26..30].copy_from_slice(&(0x0a00_0000 + address).to_be_bytes());
+            bytes.extend_from_slice(&frame);
+        }
+        let v = report(&pipe(&bytes));
+        assert_eq!(v["capture"]["frames"], connections);
+        assert_eq!(v["connections"]["status"], status);
+        if status == "complete" {
+            assert_eq!(v["connections"]["failed_attempts"], connections);
+        } else {
+            assert_eq!(v["connections"]["reason"], "too many open connections");
+            assert_eq!(v["connections"]["connections"], Value::Null);
+        }
+    }
+}
+
 #[test]
 fn text_has_a_readable_duration() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web/examples/nxdomain.pcap");
@@ -196,14 +228,17 @@ fn incomplete_state_and_invalid_arguments_are_explicit() {
     let v = report(&out);
     assert_eq!(v["capture"]["read_status"], "complete");
     assert_eq!(v["analysis_complete"], false);
-    assert_eq!(v["connections"]["connections"], Value::Null);
-    assert_eq!(v["connections"]["failed_attempts"], Value::Null);
     assert!(
         v["problems"]["lost_state"]["tcp_conversations"]
             .as_u64()
             .unwrap()
             > 0
     );
+    // The connections are counted without that state.
+    let whole = report(&pipe(&std::fs::read(&path).unwrap()));
+    assert_eq!(whole["analysis_complete"], true);
+    assert_eq!(v["connections"]["status"], "complete");
+    assert_eq!(v["connections"], whole["connections"]);
     for sub in ["analyze", "problems"] {
         let strict = Command::new(env!("CARGO_BIN_EXE_oxishark"))
             .env("OXISHARK_COMPAT", "4.6.10")

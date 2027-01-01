@@ -144,6 +144,8 @@ def snmp_or_vxlan(env):
     # Long forms of the length: its low 32 bits count. Then the indefinite form.
     for length in ("8129", "812a", "82002a", "8400000029", "850000000029", "850100000005", "aa"):
         messages.append(b"\x30" + bytes.fromhex(length) + body)
+    # A datagram that ends in its first tag.
+    messages += [bytes.fromhex(end) for end in ("3f", "1f", "3f81", "3f90", "1f9081", "5f81")]
     messages += [b"\x30\x80" + body, b"\x30\x80\0\0" + body, b"\x3f\x10" + message[1:]]
     data = bytearray(struct.pack("<IHH4I", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
     # Every datagram in a conversation of its own: tshark remembers who spoke SNMP.

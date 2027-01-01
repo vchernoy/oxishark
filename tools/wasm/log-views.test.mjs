@@ -36,6 +36,10 @@ import { connectionView, logView, noticeView, HISTORY_COL, NOTE_COL, STATE_COL }
   assert.equal(since.columns[0], "Time (s)");
   assert.deepEqual(since.rows.map((r) => r[0]), ["1.250000", "-"]);
   assert.deepEqual(since.keys.map((k) => k[0]), [1767268801.25, -Infinity]);
+  // A capture can start at the epoch: that is a start. Only an empty one is none.
+  const early = (epoch) => noticeView({ fields: ["ts", "note"], rows: [["1.5", "A"]], triggers: [1] }, epoch);
+  assert.deepEqual([early("0.000000000").columns[0], early("0.000000000").rows[0][0]], ["Time (s)", "1.500000"]);
+  assert.deepEqual([early("").columns[0], early("").rows[0][0]], ["Time", "1.5"]);
   assert.deepEqual(view.rows, [
     ["10.5", "DNS", "A", "-", "192.0.2.1", "192.0.2.2", "53", "3", "6"],
     ["2", "Other", "B", "detail", "-", "-", "-", "-", "1"],
@@ -67,7 +71,8 @@ import { connectionView, logView, noticeView, HISTORY_COL, NOTE_COL, STATE_COL }
   ]);
   assert.equal(view.columns[STATE_COL], "State");
   assert.equal(view.columns[HISTORY_COL], "History");
-  const absolute = connectionView(data, 0);
+  assert.equal(connectionView(data, "0.000000000").rows[1][0], "101.500000");
+  const absolute = connectionView(data, "");
   assert.equal(absolute.rows[1][0], "101.50");
   assert.equal(absolute.keys[1][0], 101.5);
 }

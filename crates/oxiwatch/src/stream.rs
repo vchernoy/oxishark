@@ -7,7 +7,7 @@ use crate::analyzer::Analyzer;
 use crate::rules::micros;
 use crate::writer::{LogSpec, Row, ascii_cell};
 use crate::{Logs, Output, Table, analyzers, log, packet, writer};
-use oxishark_core::{Fields, Frame};
+use oxishark_core::Frame;
 
 /// A row that will not change any more.
 #[derive(Debug, Clone)]
@@ -76,12 +76,6 @@ impl Stream {
     pub fn frame(&mut self, frame: &Frame<'_>) {
         self.latest = packet::time(frame);
         self.logs.frame(frame);
-    }
-
-    /// Adds one frame that the caller has already dissected, as [`Logs::frame_fields`].
-    pub fn frame_fields(&mut self, frame: &Frame<'_>, fields: &Fields) {
-        self.latest = packet::time(frame);
-        self.logs.frame_fields(frame, fields);
     }
 
     /// How many connections are open: what the memory follows.

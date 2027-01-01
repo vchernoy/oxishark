@@ -526,6 +526,23 @@ fn an_snmp_message_from_the_vxlan_port_is_not_vxlan() {
             assert_eq!(sources, 1, "{sport} to {dport}");
             assert_eq!(chain.last(), Some(&"snmp"), "{sport} to {dport}");
         }
+        // 8472 is VXLAN from 4.4 on, and the higher port too.
+        for (sport, dport) in [
+            (8472, 161),
+            (161, 8472),
+            (8472, 162),
+            (162, 8472),
+            (8161, 8472),
+        ] {
+            let (sources, chain) = seen(sport, dport, &request, compat);
+            assert_eq!(sources, 1, "{sport} to {dport}");
+            assert_eq!(chain.last(), Some(&"snmp"), "{sport} to {dport}");
+            // (a VXLAN header before the same bytes)
+            let wrapped = [&[8, 0, 0, 0, 0, 0, 5, 0][..], &request].concat();
+            let vxlan = if compat == Compat::V42 { 1 } else { 2 };
+            let (sources, _) = seen(sport, dport, &wrapped, compat);
+            assert_eq!(sources, vxlan, "{sport} to {dport}");
+        }
         // The lower port comes first.
         assert_eq!(seen(4789, 8161, &request, compat).0, 2);
         for (m, snmp) in [
@@ -540,6 +557,9 @@ fn an_snmp_message_from_the_vxlan_port_is_not_vxlan() {
             (with(&[(0, 0)]), false),        // one without the flag I
             (request[..1].to_vec(), true),   // ends before the length
             (request[..30].to_vec(), false), // the length does not fit
+            (vec![0x3f], false),             // ends in a tag of several bytes
+            (vec![0x3f, 0x81], false),
+            (vec![0x3f, 0x90], true), // (its number is 16 so far)
         ] {
             let (sources, _) = seen(4789, 161, &m, compat);
             assert_eq!(

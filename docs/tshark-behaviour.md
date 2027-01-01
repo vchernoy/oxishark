@@ -2851,7 +2851,10 @@ What looks like SNMP on 4.0.17, 4.2.2, 4.2.6, 4.4.19 and 4.6.10:
   their other bytes can have any value;
 - the length of the SEQUENCE fits in the datagram; bytes behind it are `data`; of a long form
   only the low 32 bits count (`85 01 00 00 00 05` is 5);
-- a datagram or capture that ends before the second tag is SNMP too (malformed or short).
+- a datagram or capture that ends before the second tag is SNMP too (malformed or short). One that
+  ends in a first tag of several bytes (`3f 81`) is `data`, unless the number read so far is 16
+  (`3f 90`); if only the capture ends there it is short, whatever the class of the tag. Found with
+  every datagram of one and two bytes.
 
 The flags of a VXLAN header are not looked at: with each of the 256 values of
 the first byte, 40000 to 4789 is VXLAN. RFC 7348 asks for the flag I (0x08).

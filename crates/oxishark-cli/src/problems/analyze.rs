@@ -1,16 +1,14 @@
 //! Bounded whole-capture overview on the Problems streaming pass.
 
 use super::{Request, ResultData, profile, run};
-use oxishark_core::{
-    Compat, Fields, Frame, Note, capture::RecordInfo, dissect::FieldPlan, overview::CaptureFacts,
-};
+use oxishark_core::{Compat, Fields, Frame, capture::RecordInfo, overview::CaptureFacts};
 use oxishark_filter::problems::Problems;
 use oxiwatch::{Stream, overview::ConnectionCounts};
 use std::{collections::BTreeMap, fmt::Write as _, io::Write as _, process::ExitCode};
 
-/// Connections that are open at the same time: the memory follows them, not the length of the capture.
-/// Only a capture that was made to do harm has as many.
-const OPEN_CONNECTIONS: usize = 1_000_000;
+/// Connections that are open at the same time: the memory follows them (up to about 4 KB each), not the
+/// length of the capture. A flood of SYN packets can have more.
+const OPEN_CONNECTIONS: usize = 100_000;
 
 pub(crate) fn command(args: &[String]) -> ExitCode {
     if crate::help::wanted(args) {
@@ -49,8 +47,6 @@ pub(super) struct Overview {
     logs: Option<Box<Stream>>,
     /// The connections that have ended.
     counts: ConnectionCounts,
-    log_fields: Fields,
-    log_plan: FieldPlan,
     unavailable: &'static str,
 }
 
@@ -61,22 +57,13 @@ impl Default for Overview {
             protocols: BTreeMap::new(),
             logs: Some(Box::new(Stream::new(false))),
             counts: ConnectionCounts::default(),
-            log_fields: Fields::default(),
-            log_plan: FieldPlan::all_but_unread(std::iter::empty()),
             unavailable: "",
         }
     }
 }
 
 impl Overview {
-    pub(super) fn observe(
-        &mut self,
-        frame: &Frame<'_>,
-        info: &RecordInfo<'_>,
-        fields: &Fields,
-        note: Option<&Note>,
-        compat: Compat,
-    ) {
+    pub(super) fn observe(&mut self, frame: &Frame<'_>, info: &RecordInfo<'_>, fields: &Fields) {
         self.facts.observe(frame, info.precision);
         let chain = fields.chain();
         // A protocol can occur several times within an encapsulated packet. `_ws.malformed` and
@@ -89,16 +76,9 @@ impl Overview {
         let Some(logs) = &mut self.logs else {
             return;
         };
-        // The browser Connections pass uses statistics taps, and does not apply
-        // the datagram note which is appropriate for the packet display filter.
-        self.log_plan
-            .extract_record(frame, compat, &mut self.log_fields, true, None, Some(info));
-        if let Some(note) = note.filter(|note| !note.is_datagram()) {
-            note.apply(&mut self.log_fields);
-        }
-        info.interface.add_fields(&mut self.log_fields);
-        info.add_packet_fields(&mut self.log_fields);
-        logs.frame_fields(frame, &self.log_fields);
+        // As `oxiwatch --log conn` reads the capture: no conversation state of the Problems pass is
+        // used, so that a loss there does not change the counts.
+        logs.frame(frame);
         logs.finished().for_each(|row| self.counts.observe(&row));
         if logs.open_connections() > OPEN_CONNECTIONS {
             self.logs = None;
@@ -107,14 +87,14 @@ impl Overview {
     }
 
     pub(super) fn render(mut self, data: &ResultData, compat: Compat, json: bool) -> Vec<u8> {
-        let counts = if data.complete() {
+        let counts = if data.read_status == "complete" {
             self.logs.take().map(|mut logs| {
                 logs.end();
                 logs.finished().for_each(|row| self.counts.observe(&row));
                 self.counts
             })
         } else {
-            self.unavailable = "capture or analysis incomplete";
+            self.unavailable = "capture incomplete";
             None
         };
         let duration_status = if self.facts.timed_frames() == 0 {

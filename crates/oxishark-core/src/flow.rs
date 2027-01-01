@@ -26,6 +26,7 @@
 
 use crate::capture::Frame;
 use crate::dissect::{Compat, FieldPlan, Fields, dissect_as};
+use crate::http::Target;
 use crate::note::Note;
 use crate::protoports::Waits;
 use crate::reasm::Role;
@@ -614,25 +615,8 @@ struct Bound {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Uris(Vec<(usize, Target)>);
 
-/// The URI of the request a response is going to show, and the one with the host in front of it.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-struct Target {
-    uri: String,
-    full: Option<String>,
-}
+/// What the request asks for that a response is going to show.
 type Asked = Option<Target>;
-
-impl Target {
-    /// The fields of the response.
-    fn fields(self) -> impl Iterator<Item = (&'static str, String)> {
-        let full = self.full.map(|text| ("http.request.full_uri", text));
-        std::iter::once(("http.request.uri", self.uri)).chain(full)
-    }
-
-    fn size(&self) -> usize {
-        self.uri.capacity() + self.full.as_ref().map_or(0, String::capacity)
-    }
-}
 
 /// What HTTP remembers of a conversation.
 #[derive(Debug, Clone, Default)]
@@ -1015,9 +999,9 @@ impl Annotation {
                     Some(crate::http::Msg::Response {
                         shown: true, at, ..
                     }) if *at <= f.0.len() => {
-                        for field in target.clone().fields() {
-                            if f.wants(field.0) {
-                                f.0.insert(*at, field);
+                        for (name, text) in target.fields() {
+                            if f.wants(name) {
+                                f.0.insert(*at, (name, text.to_owned()));
                             }
                         }
                     }
@@ -1951,18 +1935,13 @@ impl Conv {
         for (source, (msgs, shown)) in sources.into_iter().zip(&mut shown).enumerate() {
             for (ordinal, m) in msgs.iter().enumerate() {
                 match m {
-                    Msg::Request { uri, full, tracked } => {
-                        let this = Target {
-                            uri: uri.clone(),
-                            full: full.clone(),
-                        };
+                    Msg::Request { target, tracked } => {
+                        let this = target.clone();
                         if *tracked {
                             info = Some(this.clone());
                             *asked = Some(this);
                         } else if let Some(info) = &mut info {
-                            // (one without a host leaves the full URI of the other)
-                            let full = this.full.or_else(|| info.full.take());
-                            *info = Target { full, ..this };
+                            *info = this.in_place_of(info);
                             if asked.is_some() {
                                 asked.clone_from(&Some(info.clone()));
                             }
@@ -2001,13 +1980,15 @@ impl Conv {
         if let Some(r) = ann.reasm.as_deref_mut() {
             for (at, target) in on_reasm.into_iter().rev() {
                 let at = at.min(r.http.len());
-                r.http.splice(at..at, target.fields());
+                let fields = target.fields().map(|(name, text)| (name, text.to_owned()));
+                r.http.splice(at..at, fields);
             }
         }
         if let Some(b) = ann.bound.as_deref_mut() {
             for (at, target) in on_bound.into_iter().rev() {
                 let at = at.min(b.http.len());
-                b.http.splice(at..at, target.fields());
+                let fields = target.fields().map(|(name, text)| (name, text.to_owned()));
+                b.http.splice(at..at, fields);
             }
         }
     }
@@ -3013,7 +2994,7 @@ impl Conv {
             .asked
             .as_deref()
             .and_then(Option::as_ref)
-            .map_or(0, Target::size);
+            .map_or(0, Target::owned);
         if self.web.is_none() && self.dirs.iter().all(nothing) {
             return asked;
         }
