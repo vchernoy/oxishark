@@ -3106,6 +3106,25 @@ Tell 10.0.0.5` and `10.0.0.1 is at aa:bb:cc:00:00:02`. In the
 a zero target MAC gives an announcement and all ones give a
 gratuitous request. Duplicate address warnings are tracked in #521.
 
+**RARP and the other operations (#1452).** An Ethernet frame of type 0x8035 is `arp` like one of type 0x0806: the same fields, padding and
+lines, whatever the operation is. The operation alone gives the protocol column and the text, the same on 4.0.17, 4.2.2, 4.4.19 and 4.6.10 (S and T
+are the sender and the target, as MAC or IPv4 address):
+
+| `arp.opcode` | protocol | text |
+| --- | --- | --- |
+| 3 | RARP | `Who is T-MAC? Tell S-MAC` |
+| 4 | RARP | `T-MAC is at T-IP` |
+| 5, 6 | DRARP | as 3 and 4 |
+| 7 | DRARP | `DRARP Error`; the frame has no `arp.dst.proto_ipv4` |
+| 8 | Inverse ARP | as 3 |
+| 9 | Inverse ARP | `S-MAC is at S-IP` |
+| 10 | ARP | `ARP NAK` |
+| 11 to 22 | MARS | `MARS request from S-MAC at S-IP`, and so on |
+| 23 | MAPOS | `MAPOS UNARP request from S-MAC at S-IP` |
+| 24, 25 | ARP | `Experimental 1 ( opcode 24 )`, `Experimental 2 ( opcode 25 )` |
+| 0, 65535 | ARP | `Reserved opcode 0` |
+| others | ARP | `Unknown ARP opcode 0x001a` |
+
 ## Duplicate IPv4 warnings in ARP summaries (#521)
 
 In `tools/oracle/text_summary.py`, append an announcement for 10.0.0.1 by
@@ -3699,6 +3718,25 @@ length 12 gives version 3 even with only one byte captured. The group
 address remains absent through byte 11. A type 0x22 report with no
 group records has no multicast address. The named dissector list in
 4.2 and later also contains igmp_v0, igmp_v1 and igmp_v2.
+
+**Other types (#1452).** The same on 4.0.17, 4.2.2, 4.4.19 and 4.6.10, for every type with one to 24 bytes:
+
+| type | `igmp.version` | `igmp.maddr` | bytes needed |
+| --- | --- | --- | --- |
+| 0x00 to 0x0f | 0 | bytes 8 to 11 | 20 |
+| 0x11 (v1, v2), 0x12, 0x16, 0x17 | 1 or 2 | bytes 4 to 7 | 8 |
+| 0x11 (v3) | 3 | bytes 4 to 7 | 12 and the sources |
+| 0x1e, 0x1f (traceroute) | none | bytes 4 to 7 | 24 |
+| 0x22 | 3 | one per record | 8 and the records |
+| 0x13, 0x14, 0x40 to 0x42 | DVMRP, PIM 1 and IGAP: no `igmp` field | | |
+| 0x23 to 0x25 to 224.0.0.22, 0xfc to 0xff to 224.0.0.25 | MSNIP and RGMP: no `igmp` field | | |
+| others | none | none | 2 |
+
+A message with fewer bytes is malformed (`_ws.malformed`), one that the capture cut is short (`_ws.short`). If it is both, the first field
+that is not there decides: it is short if the message has that field. The fields end at byte 2, 4 and 8 (and 12, 20 for version 0; 12, 16, 20, 21
+and 24 for a traceroute; 2, 4, 6 and 8 for a v3 report, then 1, 4 and 8 in each record), and each source is one.
+`oxishark` names the five other protocols in
+`-z io,phs`, and does not read them: it has no such mark for theirs. IGMP is read behind IPv6 too.
 
 ### IGMPv3 group records (#555)
 
