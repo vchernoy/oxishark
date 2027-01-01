@@ -3617,6 +3617,9 @@ impl Conv {
 }
 
 #[cfg(test)]
+mod analysis_pin_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

@@ -1511,3 +1511,90 @@ owner V46Early payload=35 ntp=true 7262dc8aa1c7ed01
 owner V46Early payload=36 ntp=false 51b120b79c532797
 owner V46Early payload=36 ntp=true f5bfd97ac35a1960
 lines 9c9185b7a5e18677
+media_name "text/xml foo" [116, 101, 120, 116, 47, 120, 109, 108]
+media_type "text/xml foo" V40 10555425392438235788
+media_type "text/xml foo" V42 4938962644514199198
+media_type "text/xml foo" V44 8074492402115458528
+media_type "text/xml foo" V46 8074492402115458528
+media_type "text/xml foo" V46Early 8074492402115458528
+media_name "text/xml\tfoo" [116, 101, 120, 116, 47, 120, 109, 108]
+media_type "text/xml\tfoo" V40 17584305925595320767
+media_type "text/xml\tfoo" V42 5976875242190027943
+media_type "text/xml\tfoo" V44 882068075288410057
+media_type "text/xml\tfoo" V46 882068075288410057
+media_type "text/xml\tfoo" V46Early 882068075288410057
+media_name "text/xml;foo" [116, 101, 120, 116, 47, 120, 109, 108]
+media_type "text/xml;foo" V40 2219223008652650057
+media_type "text/xml;foo" V42 9308219122419555149
+media_type "text/xml;foo" V44 8896929935634814035
+media_type "text/xml;foo" V46 8896929935634814035
+media_type "text/xml;foo" V46Early 8896929935634814035
+media_name " text/xml " [116, 101, 120, 116, 47, 120, 109, 108]
+media_type " text/xml " V40 710270979878434551
+media_type " text/xml " V42 535878516042680071
+media_type " text/xml " V44 14633182005725454975
+media_type " text/xml " V46 14633182005725454975
+media_type " text/xml " V46Early 14633182005725454975
+media_name "text/xml " [116, 101, 120, 116, 47, 120, 109, 108]
+media_type "text/xml " V40 5210576102051473924
+media_type "text/xml " V42 13097246248593639940
+media_type "text/xml " V44 10249718505749112638
+media_type "text/xml " V46 10249718505749112638
+media_type "text/xml " V46Early 10249718505749112638
+media_name "\ttext/xml\t" [116, 101, 120, 116, 47, 120, 109, 108]
+media_type "\ttext/xml\t" V40 14542743535166876046
+media_type "\ttext/xml\t" V42 17817478587706764580
+media_type "\ttext/xml\t" V44 1863632015010631020
+media_type "\ttext/xml\t" V46 1863632015010631020
+media_type "\ttext/xml\t" V46Early 1863632015010631020
+media_name "text/x ml" [116, 101, 120, 116, 47, 120]
+media_type "text/x ml" V40 9113081667948854382
+media_type "text/x ml" V42 7997407762011563970
+media_type "text/x ml" V44 4158455242970398380
+media_type "text/x ml" V46 4158455242970398380
+media_type "text/x ml" V46Early 4158455242970398380
+media_name "text/xml;" [116, 101, 120, 116, 47, 120, 109, 108]
+media_type "text/xml;" V40 4280376846169306751
+media_type "text/xml;" V42 17145066368832104517
+media_type "text/xml;" V44 4600923065864486723
+media_type "text/xml;" V46 4600923065864486723
+media_type "text/xml;" V46Early 4600923065864486723
+media_name "" []
+media_type "" V40 2971625915759538757
+media_type "" V42 7357439950212221981
+media_type "" V44 11652839076269693659
+media_type "" V46 11652839076269693659
+media_type "" V46Early 11652839076269693659
+media_name " " []
+media_type " " V40 12160613528630808635
+media_type " " V42 4446233833978128483
+media_type " " V44 15935077619748389981
+media_type " " V46 15935077619748389981
+media_type " " V46Early 15935077619748389981
+gif_palette 0 23 true
+gif_palette 0 24 true
+gif_palette 0 25 false
+gif_palette 1 23 true
+gif_palette 1 24 true
+gif_palette 1 25 false
+gif_palette 1 26 false
+gif_palette 2 23 true
+gif_palette 2 24 true
+gif_palette 2 25 false
+gif_palette 2 26 false
+gif_palette 2 27 false
+heuristic "GET / http/1.1\r\n" true
+heuristic "GET / HTTP/1.1\r\n" true
+heuristic "GET / Http/1.0\r\n" true
+heuristic "GET / http/1.\r\n" false
+heuristic "GET / http/1.x\r\n" true
+heuristic "GET / http/1\r\n" false
+heuristic "GET http/1.1\r\n" true
+heuristic "x http/1.1\r\n" true
+heuristic "http/1.1\r\n" false
+heuristic "http/1.1 200\r\n" true
+heuristic "hTTp/1.0 200 OK\r\n" true
+heuristic "GET / http/1.1\n" true
+heuristic "GET / http/1.1\r" false
+heuristic "GET / http/1.1" false
+heuristic "GET / http/2.0\r\n" false
