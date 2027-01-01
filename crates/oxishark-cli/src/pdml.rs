@@ -1,23 +1,42 @@
 //! Selected-field PDML. Dates are rendered in UTC, independent of the host locale.
 use crate::args::Options;
-use crate::output::{Selector, occurrences, selected};
+use crate::output::{Selector, occurrences, put, put_number, selected};
 use oxishark_core::{Fields, Frame};
 use std::io::Write as _;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// Writes `text` as tshark does in PDML and PSML. Everything between two characters that need an
+/// escape is copied at once: a copy for each character makes the musl build four times slower.
 pub(crate) fn attribute(out: &mut Vec<u8>, text: &str) {
-    for ch in text.chars() {
-        match ch {
-            '&' => out.extend(b"&amp;"),
-            '<' => out.extend(b"&lt;"),
-            '>' => out.extend(b"&gt;"),
-            '"' => out.extend(b"&quot;"),
-            '\t' => out.extend(b"&#9;"),
-            '\n' => out.extend(b"&#10;"),
-            '\r' => out.extend(b"&#13;"),
-            '\0'..='\u{1f}' | '\u{fffe}' | '\u{ffff}' => out.extend("�".as_bytes()),
-            _ => out.extend(ch.encode_utf8(&mut [0; 4]).as_bytes()),
+    let mut rest = text;
+    while let Some(at) = rest.find(is_special) {
+        let (plain, tail) = rest.split_at(at);
+        put(out, plain.as_bytes());
+        let mut tail = tail.chars();
+        match tail.next() {
+            Some('&') => out.extend(b"&amp;"),
+            Some('<') => out.extend(b"&lt;"),
+            Some('>') => out.extend(b"&gt;"),
+            Some('"') => out.extend(b"&quot;"),
+            Some('\'') => out.extend(b"&#x27;"),
+            // No XML reader takes these two. tshark writes them as they are.
+            Some('\u{fffe}' | '\u{ffff}') => out.extend("\u{fffd}".as_bytes()),
+            Some(control) => {
+                let _ = write!(out, "\\x{:x}", u32::from(control));
+            }
+            None => {}
         }
+        rest = tail.as_str();
+    }
+    put(out, rest.as_bytes());
+}
+
+/// Whether tshark escapes a character. Tabs and line ends stay as they are.
+fn is_special(ch: char) -> bool {
+    match ch {
+        '\t' | '\n' | '\r' => false,
+        '&' | '<' | '>' | '"' | '\'' | '\u{7f}' | '\u{fffe}' | '\u{ffff}' => true,
+        _ => ch < ' ',
     }
 }
 
@@ -88,13 +107,11 @@ impl Attr<'_> {
             | Self::Epoch(name, _, _) => name,
         };
         out.push(b' ');
-        out.extend(name.as_bytes());
+        put(out, name.as_bytes());
         out.extend(b"=\"");
         match self {
             Self::Text(_, value) => attribute(out, value),
-            Self::Decimal(_, value) => {
-                let _ = write!(out, "{value}");
-            }
+            Self::Decimal(_, value) => put_number(out, *value, 0, b' '),
             Self::Hex(_, value) => {
                 let _ = write!(out, "{value:x}");
             }
@@ -102,7 +119,12 @@ impl Attr<'_> {
                 // tshark keeps the seconds in a signed 32-bit number here (#1428): from 2038 on the
                 // value is negative, and the fraction stays positive.
                 let wrapped = i32::from_ne_bytes((*seconds as u32).to_ne_bytes());
-                let _ = write!(out, "{wrapped}.{nanos:09}");
+                if wrapped < 0 {
+                    out.push(b'-');
+                }
+                put_number(out, wrapped.unsigned_abs().into(), 0, b' ');
+                out.push(b'.');
+                put_number(out, (*nanos).into(), 9, b'0');
             }
         }
         out.push(b'"');
@@ -326,7 +348,7 @@ fn nested_elements_preserve_text_and_restore_sibling_depth() {
             "      <field name=\"dns.flags.response\" show=\"False\" hide=\"yes\" ",
             "value=\"0\" unmaskedvalue=\"0100\"/>\n",
             "    </field>\n",
-            "    <field name=\"\" show=\"a&amp;&lt;&quot;&#10;&#9;&#13;�\"/>\n",
+            "    <field name=\"\" show=\"a&amp;&lt;&quot;\n\t\r\\x0\"/>\n",
             "  </proto>\n",
             "  <field name=\"dns.qry.name\" value=\"alpha.example\"/>\n",
         )
@@ -334,9 +356,22 @@ fn nested_elements_preserve_text_and_restore_sibling_depth() {
     );
 }
 
+/// Compared with tshark for every character (#1506): `tools/oracle/xml_text.py`.
 #[test]
-fn xml_attribute() {
-    let mut buf = Vec::new();
-    attribute(&mut buf, "α\t\n\r<&>\"\0");
-    assert_eq!(buf, "α&#9;&#10;&#13;&lt;&amp;&gt;&quot;�".as_bytes());
+fn attribute_text_has_the_escapes_of_tshark() {
+    for (text, expected) in [
+        ("", ""),
+        ("plain text, α and \u{1f600}", "plain text, α and \u{1f600}"),
+        (
+            "<it's \"a\" & b>",
+            "&lt;it&#x27;s &quot;a&quot; &amp; b&gt;",
+        ),
+        ("a\tb\nc\rd", "a\tb\nc\rd"),
+        ("\u{1}\u{b}\u{1f}\u{7f}\u{80}", "\\x1\\xb\\x1f\\x7f\u{80}"),
+        ("α\u{fffe}β\u{ffff}", "α\u{fffd}β\u{fffd}"),
+    ] {
+        let mut out = Vec::new();
+        attribute(&mut out, text);
+        assert_eq!(String::from_utf8(out).unwrap(), expected);
+    }
 }
