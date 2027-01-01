@@ -142,7 +142,7 @@ pub(crate) fn finalize(end: Ending<'_>) -> ExitCode {
         reader.report(),
     );
     if marked > 0 && !o.silent {
-        eprintln!("{}", text::note(marked, listed));
+        eprintln!("{}", text::note(marked, listed, o.text_summary()));
     }
     match logs.map_or(Ok(()), ox_log::Run::finish) {
         Ok(()) => failure.unwrap_or(code),

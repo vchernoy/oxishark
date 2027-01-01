@@ -523,6 +523,159 @@ fn a_line_that_tshark_may_word_differently_is_marked() {
         assert!(out.contains(info), "{out}");
         assert_eq!(out.matches("[oxishark]").count(), 1, "{out}");
     }
+    // As fields: the text, and the protocol of a damaged message or one that is not read. The other
+    // columns have no mark, and no note when nothing in them is in doubt.
+    let fields = |names: &[&str]| {
+        let mut args = vec!["-r", "-", "-T", "fields"];
+        args.extend(names.iter().flat_map(|name| ["-e", name]));
+        let (code, out, err) = run(&args, &cap);
+        assert_eq!(code, Some(0), "{err}");
+        (out, err)
+    };
+    let (out, err) = fields(&["_ws.col.protocol", "_ws.col.info", "_ws.col.def_src"]);
+    let row = "[oxishark] UDP\t[oxishark] 1234 → 161 Len=2[Malformed Packet]\t10.0.0.1\n";
+    assert_eq!(out.lines().nth(1), Some(row.trim_end()), "{out}");
+    let note =
+        "oxishark: tshark may have other values in the columns (_ws.col.*) of 1 of 2 packets\n";
+    assert_eq!(err, note);
+    let (out, err) = fields(&[
+        "_ws.col.number",
+        "_ws.col.cls_time",
+        "_ws.col.packet_length",
+    ]);
+    assert_eq!(out.lines().nth(1), Some("2\t1.000000\t44"), "{out}");
+    assert_eq!(err, "");
+}
+
+#[test]
+fn the_columns_of_the_list_are_fields() {
+    let cap = sample_pcap();
+    let run = |release: &str, args: &[&str]| run_as(release, args, &cap);
+    let titles = [
+        "No.",
+        "Time",
+        "Source",
+        "Destination",
+        "Protocol",
+        "Length",
+        "Info",
+    ];
+    let names = [
+        "number",
+        "cls_time",
+        "def_src",
+        "def_dst",
+        "protocol",
+        "packet_length",
+        "info",
+    ];
+    let list: Vec<_> = LIST.lines().collect();
+    for (release, header) in [("4.0.17", titles), ("4.2.2", names), ("4.6.10", names)] {
+        let given = titles.map(|title| format!("_ws.col.{title}"));
+        let mut args = vec![
+            "-r",
+            "-",
+            "-T",
+            "fields",
+            "-E",
+            "header=y",
+            "-E",
+            "separator=/t",
+        ];
+        args.extend(given.iter().flat_map(|name| ["-e", name.as_str()]));
+        let (code, out, err) = run(release, &args);
+        assert_eq!(code, Some(0), "{err}");
+        let mut rows = out.lines();
+        let shown = header.map(|name| format!("_ws.col.{name}")).join("\t");
+        assert_eq!(rows.next(), Some(shown.as_str()), "{release}");
+        // The same words as in the list, which adds an arrow and fills up with spaces.
+        for (row, line) in rows.zip(&list) {
+            let line = line.replacen(" → ", " ", 1);
+            let words = line.split_whitespace();
+            assert!(
+                row.contains("[oxishark]") || row.split_whitespace().eq(words),
+                "{row} / {line}"
+            );
+        }
+    }
+    // One column given by both its names is one field: its first place stays empty.
+    let twice = [
+        "-r",
+        "-",
+        "-c",
+        "1",
+        "-T",
+        "fields",
+        "-e",
+        "_ws.col.Length",
+        "-e",
+    ];
+    let (_, out, _) = run("4.6.10", &[&twice[..], &["_ws.col.packet_length"]].concat());
+    assert!(
+        out.starts_with('\t') && out.trim().parse::<u32>().is_ok(),
+        "{out}"
+    );
+    // Names of the other kind, or of no column.
+    for (release, name) in [
+        ("4.0.17", "_ws.col.info"),
+        ("4.6.10", "_ws.col.INFO"),
+        ("4.6.10", "_ws.col.Info#1"),
+        ("4.6.10", "_ws.col.Info "),
+        ("4.2.2", "_ws.col.info "),
+        ("4.2.2", "_ws.col.info#1"),
+        ("4.6.10", "_ws.col.other"),
+    ] {
+        let (code, out, err) = run(release, &["-r", "-", "-T", "fields", "-e", name]);
+        assert!(
+            code == Some(1) && out.is_empty() && err.contains(name),
+            "{name}: {err}"
+        );
+    }
+    for more in [
+        &["-2"][..],
+        &["-M", "5"],
+        &["-N", "n"],
+        &["-H", "/dev/null"],
+    ] {
+        let args = [&["-r", "-", "-T", "fields", "-e", "_ws.col.Info"], more].concat();
+        let (code, out, err) = run("4.6.10", &args);
+        assert!(code == Some(2) && out.is_empty(), "{more:?}");
+        assert!(err.contains("_ws.col.*) cannot be combined with"), "{err}");
+    }
+    let (code, _, err) = run("4.6.10", &["-r", "-", "-Y", "_ws.col.info"]);
+    assert!(code != Some(0) && err.contains("_ws.col.info"), "{err}");
+}
+
+/// Spaces and a number in the name of a column, as tshark 4.4.19 and 4.6.10 take them. A space in
+/// front alone gives no value, because nothing else asks for the columns.
+#[test]
+fn spaces_and_numbers_in_the_names_of_columns() {
+    let cap = sample_pcap();
+    let first = |given: &[&str]| {
+        let mut args = vec!["-r", "-", "-c", "1", "-T", "fields"];
+        args.extend(given.iter().flat_map(|name| ["-e", name]));
+        let (code, out, err) = run_as("4.6.10", &args, &cap);
+        assert_eq!(code, Some(0), "{err}");
+        out.trim_end_matches('\n').to_owned()
+    };
+    let protocol = first(&["_ws.col.protocol"]);
+    assert_ne!(protocol, "");
+    for name in [
+        "_ws.col.protocol ",
+        "_ws.col.protocol#1",
+        "_ws.col.protocol #1",
+    ] {
+        assert_eq!(first(&[name]), protocol, "{name:?}");
+    }
+    for name in [
+        " _ws.col.protocol",
+        "_ws.col.protocol#2",
+        "_ws.col.protocol#0",
+    ] {
+        assert_eq!(first(&[name]), "", "{name:?}");
+    }
+    let both = first(&["_ws.col.number", " _ws.col.protocol"]);
+    assert_eq!(both, format!("1\t{protocol}"));
 }
 
 #[test]

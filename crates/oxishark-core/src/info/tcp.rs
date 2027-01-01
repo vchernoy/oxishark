@@ -2,7 +2,7 @@
 
 use super::{Out, dns, http, tls};
 use crate::dissect::{Compat, be32};
-use crate::names::Transport;
+use crate::names::{Transport, service_name_in};
 use std::borrow::Cow;
 use std::fmt::Write as _;
 
@@ -83,8 +83,19 @@ const FLAGS: [&str; 9] = ["FIN", "SYN", "RST", "PSH", "ACK", "URG", "ECE", "CWR"
 /// `80 → 5000 [ACK] Seq=1 Ack=1 Win=64 Len=0` and the options.
 fn header(out: &mut Out<'_>) {
     // Up to 4.2 these ports have no names, also with `-N t`.
-    let services = out.services && !out.fields.compat().is_40_or_42();
-    out.ports(Transport::Tcp, services, ["tcp.srcport", "tcp.dstport"]);
+    let services = out.context.services && !out.fields.compat().is_40_or_42();
+    let ports = ["tcp.srcport", "tcp.dstport"];
+    out.ports(Transport::Tcp, services, ports);
+    // (but 4.2 names one that an earlier packet showed in its tree, and 4.4 does not name one that
+    // came with UDP before)
+    let compat = out.fields.compat();
+    let learns = compat == Compat::V42 && out.context.tree || compat == Compat::V44;
+    if out.context.services && learns {
+        out.exact &= !ports.iter().any(|port| {
+            let port = out.number(port).and_then(|port| port.try_into().ok());
+            port.is_some_and(|port| service_name_in(compat, Transport::Tcp, port).is_some())
+        });
+    }
     let Some(flags) = out.number("tcp.flags") else {
         out.exact = false;
         return;
@@ -171,6 +182,7 @@ fn options(mut rest: &[u8], out: &mut Out<'_>) {
             }
             _ => {
                 out.exact = false;
+                out.guessed |= kind == 30; // MPTCP
                 Ok(())
             }
         };
@@ -210,8 +222,7 @@ pub(super) fn describe(frame: u64, cut: bool, top: &str, out: &mut Out<'_>) {
         }
         other => {
             header(out);
-            out.protocol = Cow::Owned(other.to_uppercase());
-            out.exact = false;
+            out.guess(other.to_uppercase());
             return;
         }
     }
@@ -269,12 +280,16 @@ pub(super) fn describe(frame: u64, cut: bool, top: &str, out: &mut Out<'_>) {
     // (4.6 tells a late one of these from one that was sent again)
     out.exact &= acks && (data || !fin) || !again || compat.is_40_or_42();
     out.exact &= !(fin && hint.messy);
-    out.exact &= !(hidden || ssl || data && claimed && out.protocol == "TCP");
-    out.exact &= !(data
-        && (again && (waits || hint.joined)
+    let taken = hidden || data && claimed && out.protocol == "TCP";
+    out.exact &= !ssl;
+    let lost = data
+        && (taken
+            || again && (waits || hint.joined)
             || hint.tunnel
             || hint.messy
             || ports
                 .iter()
-                .any(|p| matches!(p, Some(5094 | 20000 | 31000)))));
+                .any(|p| matches!(p, Some(5094 | 20000 | 31000))));
+    out.exact &= !lost;
+    out.guessed |= lost;
 }

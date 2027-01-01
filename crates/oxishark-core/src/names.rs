@@ -11,6 +11,7 @@
 //! vendor. The labels come from IEEE's organization names, so they can differ from tshark's
 //! (see `docs/name-resolution.md`).
 
+use crate::Compat;
 use std::fmt::Write as _;
 use std::sync::OnceLock;
 
@@ -210,25 +211,43 @@ fn services() -> &'static Services {
     })
 }
 
-/// Names tshark prints for the two end ports of a registry range, observed with `-N t` on
-/// tshark 4.2.2 and 4.6.4 (docs/tshark-behaviour.md): `(port, transport bits, name)`. The
-/// ports inside a range stay numeric and so do the other transports.
-const RANGE_ENDS: &[(u16, u8, &str)] = &[
+/// Names tshark prints for the two end ports of a registry range, and where it has another name
+/// than the registry or none, observed with `-N t` on tshark 4.2.2, 4.4.19 and 4.6.10
+/// (docs/tshark-behaviour.md): `(port, transport bits, name)`. The other transports of a range stay
+/// numeric.
+const OTHER_NAMES: &[(u16, u8, &str)] = &[
+    (465, 1, "urd"),
+    (631, 1, "ipp"),
+    (2049, 1 | 2, "nfs"),
     (6000, 1 | 2, "x11"),
     (6063, 1 | 2, "x11"),
     (6665, 1, "ircu"),
     (6669, 1, "ircu"),
+    (7151, 1, ""),
 ];
+
+/// [`service_name`] as a release prints it: from 4.4 on also the ports inside a range have a name
+/// (4.4.19, 4.6.4 and 4.6.10), up to 4.2 only the two at its ends.
+#[must_use]
+pub fn service_name_in(compat: Compat, transport: Transport, port: u16) -> Option<&'static str> {
+    let end = match port {
+        6001..=6062 => 6000,
+        6666..=6668 => 6665,
+        _ => port,
+    };
+    let whole = !matches!(compat, Compat::V40 | Compat::V42);
+    service_name(transport, if whole { end } else { port })
+}
 
 /// The IANA service name of `port` on `transport`, if the registry names that single port
 /// (or `port` is an end of a range that tshark names).
 #[must_use]
 pub fn service_name(transport: Transport, port: u16) -> Option<&'static str> {
-    if let Some(&(_, _, name)) = RANGE_ENDS
+    if let Some(&(_, _, name)) = OTHER_NAMES
         .iter()
         .find(|&&(p, mask, _)| p == port && mask & transport.bit() != 0)
     {
-        return Some(name);
+        return Some(name).filter(|name| !name.is_empty());
     }
     let s = services();
     let start = s.ports.partition_point(|&(p, _, _)| p < port);
@@ -331,5 +350,20 @@ mod tests {
         assert_eq!(service_name(Transport::Sctp, 6000), None);
         assert_eq!(service_name(Transport::Tcp, 6001), None);
         assert_eq!(service_name(Transport::Tcp, 6062), None);
+        for (port, old, new) in [
+            (6000, Some("x11"), Some("x11")),
+            (6001, None, Some("x11")),
+            (6062, None, Some("x11")),
+            (6667, None, Some("ircu")),
+            (465, Some("urd"), Some("urd")),
+            (7151, None, None),
+        ] {
+            let name = |compat| service_name_in(compat, Transport::Tcp, port);
+            assert_eq!(name(Compat::V42), old, "{port}");
+            for compat in [Compat::V44, Compat::V46Early, Compat::V46] {
+                assert_eq!(name(compat), new, "{port}");
+            }
+        }
+        assert_eq!(service_name_in(Compat::V46, Transport::Udp, 6667), None);
     }
 }

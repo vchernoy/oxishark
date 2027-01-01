@@ -183,7 +183,7 @@ oxishark: 1 of 14 packets has [oxishark] in the list: tshark may describe it dif
 how tshark describes such a packet. Then `[oxishark] ` stands in front of the last column, and the line shows what
 oxishark knows: the last protocol it recognised in the packet and its main values. A line without the mark is the line of
 the tshark release that oxishark follows (`OXISHARK_COMPAT`, 4.6 by default), byte for byte, apart from the names of vendors (below). The check
-`tools/oracle/packet_list.py` fails when one is not. It covers about 168,000 packets and would not notice a kind of
+`tools/oracle/packet_list.py` fails when one is not. It covers about 172,000 packets and would not notice a kind of
 packet that none of them has, so please [report](https://github.com/vchernoy/oxishark/issues/new?template=mismatch.yml) one that you see.
 
 At the end of the run, standard error says how many packets have the mark; `-Q -T text` prints the list without that message. To drop the marked
@@ -191,7 +191,7 @@ lines from the output, use `grep -v '\[oxishark\]'`; to drop the mark, `sed 's/\
 
 | Protocol | Lines like tshark's | Marked |
 | --- | --- | --- |
-| TCP | flags, numbers, options, all `tcp.analysis` notes, segments of a longer message | combinations of notes that no capture has shown; segments that repeat or replace data of a longer message; data of a protocol that oxishark does not read, such as SSH |
+| TCP | flags, numbers, options, all `tcp.analysis` notes, segments of a longer message | combinations of notes that no capture has shown; segments that repeat or replace data of a longer message; segments in IP fragments and what follows them; data of a protocol that oxishark does not read, such as SSH |
 | HTTP/1.x | requests, responses, the types of text, script, JSON and XML bodies | images, videos and other bodies that tshark takes apart, also when the type says something else; compressed with `br` or `zstd`; damaged headers; headers with a token of NTLM or Kerberos |
 | TLS | records and handshake messages with their versions and the server name | damaged records; certificates that cannot be read; data behind a segment that the capture cut (`-s`) |
 | DNS, mDNS, LLMNR | questions and answers with the common record types | rarer types; cut or damaged messages |
@@ -207,8 +207,45 @@ it is 55%. With `OXISHARK_COMPAT=4.0` nearly all TCP and HTTP lines have it, sin
 Names of vendors in MAC addresses come from a public registry and can be spelled in another way than in tshark
 ([name resolution](name-resolution.md)); `-n` shows numbers. These lines have no mark.
 
+**Its columns as fields.** `-e` takes each column by the name that tshark has for it, with `-T fields`, `json`, `ek` and `pdml`,
+alone or among other fields:
+
+```text
+$ oxishark -r web/examples/small.pcap -T fields -e ip.src -e _ws.col.protocol -e _ws.col.info
+10.0.0.5	TCP	40000 → 80 [SYN] Seq=0 Win=8192 Len=0
+93.184.216.34	TCP	80 → 40000 [SYN, ACK] Seq=0 Ack=1 Win=8192 Len=0
+10.0.0.5	TCP	40000 → 80 [ACK] Seq=1 Ack=1 Win=8192 Len=0
+10.0.0.5	HTTP	GET /index.html HTTP/1.1
+93.184.216.34	HTTP	HTTP/1.1 200 OK  (text/html)
+```
+
+| Column | By title, in every profile | Own name, from 4.2 on |
+| --- | --- | --- |
+| Number | `_ws.col.No.` | `_ws.col.number` |
+| Time, as `-t` and `-u` say | `_ws.col.Time` | `_ws.col.cls_time` |
+| Source | `_ws.col.Source` | `_ws.col.def_src` |
+| Destination | `_ws.col.Destination` | `_ws.col.def_dst` |
+| Protocol | `_ws.col.Protocol` | `_ws.col.protocol` |
+| Length on the wire | `_ws.col.Length` | `_ws.col.packet_length` |
+| Info | `_ws.col.Info` | `_ws.col.info` |
+
+From 4.2 on both names mean one field, and the output (the header row, the keys of JSON) has its own name, as tshark's does. With
+`OXISHARK_COMPAT=4.0` the own names are refused; tshark 4.0 takes them and prints nothing.
+
+The mark `[oxishark] ` stands in front of an Info text as in the list, and in front of a protocol where tshark may name another one: it is not read by
+oxishark (tshark writes `SSHv2` for `SSH`), or the packet is damaged, cut or not followed. Addresses have no mark. What is certain are the values of a
+packet whose Info text has no mark. Next to a marked Info text, an address or a protocol without a mark is still right in all but 5 of 10,000
+packets of the corpora (50 with `OXISHARK_COMPAT=4.0`); the exceptions are frames of 802.11, which have no address here, IPv4 packets with a source route and HTTP/2
+without TLS. So ask for `_ws.col.info` too, or look at standard error: it says at the end in how many packets a column may differ, if an
+address, the protocol or the Info text was asked for (`-Q` drops that message).
+
+With `-E separator=/s` the releases from 4.4 on write a space in a value as `\ `, and so the mark is `[oxishark]\ `.
+With `-z io,phs` tshark 4.2 and 4.4 add rows named `_ws.col` to the hierarchy; oxishark does not.
+The columns cannot be used in filters, nor with `-2`, `-M`, `-H`, `-N n` and `-N d`.
+
 **Options.** `-T text` is the same list, `-T tabs` puts tabs between the columns, `-T psml` writes XML. `-Y` selects packets
-and keeps their numbers and relative times. With `-N t` all lines of plain UDP have the mark. `-t` and `-u` change the time: `-t d` is the time since the preceding
+and keeps their numbers and relative times. With `-N t` all lines of plain UDP have the mark, and so have those of TCP ports with a name in the
+4.4 profile, and in the 4.2 profile in every output but the plain list: there the name depends on the packets before. `-t` and `-u` change the time: `-t d` is the time since the preceding
 packet, `-t dd` since the preceding one shown, `-t e.3` the epoch time in milliseconds (from 4.2 on), `-u hms` shows hours
 and minutes. `-x` replaces the list by the bytes; `-P -x` prints both. With `-w` the list needs `-P`.
 With `-z` the list comes before the tables, so add `-q` for the tables alone.
@@ -420,7 +457,7 @@ The report reproduces TShark spellings, including `unsigned long` on
 Use `-G column-formats` to look up TShark column format codes. The
 4.6 profile also shows the corresponding column filter names when
 available. This is a reference table only. OxiShark does not load GUI
-preferences or accept `_ws.col.*` filters. `-G plugins` lists loaded
+preferences or accept `_ws.col.*` filters; seven columns can be [printed as fields](#the-packet-list). `-G plugins` lists loaded
 plugins and prints no rows because OxiShark has no plugin loader.
 
 Use `-G fieldcount` to count active field and protocol rows in the

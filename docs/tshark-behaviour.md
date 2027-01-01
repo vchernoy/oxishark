@@ -3083,7 +3083,7 @@ some releases do.
   an empty body and the answer to `HEAD` add nothing. Two messages that end in one frame stand one after the other. A body that cannot be uncompressed shows no type.
   The bytes count more than the type: a body that starts with `<?xml` is `HTTP/XML` under `text/html` too, one with the signature of JPEG is shown as a picture whatever its type, and an MP4 file changes the protocol to `MP4`.
 - **What else the run does can change a line.** A chunked body without data adds ` [Last Chunk]`, but only when something besides the list reads the packets: a display filter,
-  `-z io,phs`, `-z io,stat`, `-z hosts`, or a statistic with a filter. With `-z conv,tcp`, `-x` or `-T psml` it is not there.
+  `-z io,phs`, `-z io,stat`, `-z hosts`, `-T fields` and the other outputs of selected fields, or a statistic with a filter. With `-z conv,tcp`, `-x` or `-T psml` it is not there.
 - **TLS version in the Protocol column.** For a ClientHello **[4.4, 4.6]** take the last version in `supported_versions` unless the server has already
   chosen one; **[4.2]** takes the version of the record. Early data makes the stream `TLSv1.3` from the next frame on.
 - **TLS messages in parts.** A handshake record that holds only the start of a message shows `[Certificate Fragment]`, with the name of the message. An encrypted record whose first bytes happen
@@ -3110,7 +3110,31 @@ some releases do.
 - **Data on unknown ports is looked at.** Many protocols take a stream because its first data looks like theirs, and keep it. Seen with ping: 16 bytes of
   data, or a plausible time in microseconds at bytes 8 to 15, are taken by a protocol for round-trip measurements. UDP port 60001 belongs to a protocol that takes only 38 bytes or more
   and leaves the rest as UDP data. The ports that a protocol owns were read from `tshark -G decodes`.
+  **[4.6]** takes a TCP stream for SSH on any port when its data begins with `SSH-`.
   Some conversations are announced by another one: RTP by SDP or RTSP, the data of FTP by `PORT` or the answer to `PASV`.
+
+### The columns as fields (`_ws.col.*`, #1241)
+
+Observed on 4.0.17, 4.2.2, 4.4.19 and 4.6.10 with `-r web/examples/small.pcap -T fields` (and `json`, `ek`, `pdml`) and `-e` with the names of columns;
+`tools/oracle/packet_list.py` compares all seven for its captures.
+
+- **Names. [4.0]** has only names made from the titles: `_ws.col.No.`, `_ws.col.Time`, `_ws.col.Source`, `_ws.col.Destination`, `_ws.col.Protocol`,
+  `_ws.col.Length` and `_ws.col.Info`. Any other name that starts with `_ws.col.` is accepted and gives an empty value (oxishark refuses it).
+  **[4.2 and later]** the columns are `_ws.col.number`, `cls_time`, `def_src`, `def_dst`, `protocol`, `packet_length` and `info`. The names by title still
+  work and stand for these: `-E header=y`, the keys of JSON and of EK (`_ws_col_info`) and `name=` in PDML have the new name for both. Another name,
+  another case (`_ws.col.INFO`) and a number (`_ws.col.Info#1`) are refused with `Some fields aren't valid` and exit code 1.
+- **Spaces and numbers. [4.4 and later]** `-e '_ws.col.info '` and `-e '_ws.col.info#1'` give the value, `#0` and `#2` an empty one. A name by title takes
+  neither: `-e '_ws.col.Info '` is refused. With a space in front (`-e ' _ws.col.info'`) the value is empty, unless another `-e` of the command begins with the
+  name of a column: then both have their values. 4.2 refuses all of these.
+- **Values** are those of the list without padding. `-t` and `-u` change the time. The same column twice fills only the last place, also when it is given once by
+  each name.
+- **Addresses of cut packets.** Each column has the innermost address that the packet still has: an Ethernet frame that ends behind the source address of its IPv4
+  header (30 bytes) has that one as source and the Ethernet address as destination; one of 7 bytes has only a destination. Linux cooked frames without IP have the Ethernet
+  address of the sender and no destination. On links without addresses (null, loop, PPP) both are `N/A` when there is no IP header; raw IP (types 12, 14 and 101) does
+  the same up to 4.4, and has empty columns on 4.6.10. An IPv4 packet with a source route has the last four bytes of that option as destination.
+- **Reports.** `-G fields` lists the protocol `Wireshark Columns` (`_ws.col`) and the seven fields, all `FT_STRING`, from 4.2 on. With `-z io,phs` and a column, 4.2.2 and 4.4.19
+  have rows of `_ws.col` in the hierarchy.
+- `-Y '_ws.col.protocol == "TCP"'` selects packets from 4.2 on. oxishark does not have this filter.
 
 ### PSML
 
@@ -5966,6 +5990,17 @@ destination port 1-65535 for UDP, TCP and SCTP: the IANA registry lists x11 on t
 ircu on 6665-6669. tshark names only the two end ports of such a range: `Dst Port: x11 (6000)` and
 `x11 (6063)` for UDP and TCP, `ircu (6665)` and `ircu (6669)` for TCP only. Ports inside the range
 (6001, 6062, 6666-6668), the end ports on SCTP and UDP for ircu, and 6062 stay numeric (6064 is a separate registration, ndl-ahp-svc).
+
+**4.4.19, 4.6.4 and 4.6.10** (`-N t -T fields -e _ws.col.Info`, the same capture) also name the ports inside: `x11(6001)`, and `ircu(6667)` for TCP. All releases
+from 4.2.2 on print `urd` for TCP 465, `ipp` for TCP 631 and `nfs` for 2049, and no name for TCP 7151.
+
+Whether the Info text has a name can depend on the packets before:
+
+- **4.0.17** never names a port there.
+- **4.2.2** names a TCP port only after a packet whose tree showed it: in the plain list never, with `-T fields` or `-Y` from the second packet with this port on.
+- **4.4.19** keeps one entry for a port: one that came with UDP first stays a number in later TCP segments, and the other way round. In `corpus/detect/detect_seed2.pcap`
+  port 8080 first comes with UDP (`52006 → http-alt(8080)`), and frame 47 is `51547 → 8080` of TCP.
+- **4.6.4 and 4.6.10** name it always.
 
 ## Live capture (#51)
 
