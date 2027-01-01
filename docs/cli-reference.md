@@ -1029,7 +1029,7 @@ Each filter applies only to its own table.
   covers filters on frame, IPv4 and UDP headers, keeps no payload and stops with a
   diagnostic at more than 4096 pending datagrams. Overlapping conflicting
   content and reuse of an ID before completion are outside this model.
-- DNS over TCP: a message that is never put together (reassembly off, or a segment lost) shows nothing of the ECH parameter of its records. The ports claimed by other UDP dissectors come from a scan (`tools/oracle/scan_ports.py`), not from
+- DNS over TCP with reassembly off: a segment that ends inside a message shows nothing of the ECH parameter of its records, and has no malformed mark for it ([#1534](https://github.com/vchernoy/oxishark/issues/1534)). The ports claimed by other UDP dissectors come from a scan (`tools/oracle/scan_ports.py`), not from
   their code; port 5000 with 4 bytes of data is not modeled.
 - TCP options: MP_JOIN (MPTCP subtype 2) with length 4 or more throws a data-dependent exception, not modeled.
 - Not verified on real traffic: IPv6 (the development environment had no IPv6 on `lo`), packet loss and reordering.
