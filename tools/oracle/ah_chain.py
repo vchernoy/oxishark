@@ -34,8 +34,15 @@ FIELDS = [
     "udp.length",
     "tcp.srcport",
     "tcp.flags",
+    "icmp.checksum",
+    "icmp.checksum.status",
+    "icmpv6.checksum",
+    "icmpv6.checksum.status",
+    "udp.checksum",
+    "udp.checksum.status",
 ]
 FILTERS = [
+    "icmp.checksum_bad",
     "ah",
     "ah.icv",
     "ah.reserved",
@@ -54,15 +61,57 @@ def header(proto, length=4, spi=7):
     return (bytes([proto, length, 0, 0]) + struct.pack(">II", spi, 9)).ljust(size, b"\xab")
 
 
+SRC4, DST4 = "10.0.0.1", "10.0.0.2"
+SRC6, DST6 = "2001:db8::1", "2001:db8::2"
+
+
+def ones_complement(data):
+    """The Internet checksum of `data`."""
+    if len(data) % 2:
+        data += b"\0"
+    total = sum(struct.unpack(f">{len(data) // 2}H", data))
+    while total >> 16:
+        total = (total & 0xFFFF) + (total >> 16)
+    return ~total & 0xFFFF
+
+
+def with_checksum(proto, data, v6, at, wrong=False):
+    """`data` with its checksum at byte `at`: the pseudo-header holds the protocol behind the
+    authentication header and the length without it (RFC 4302); `wrong` adds one to it."""
+    if v6:
+        pseudo = bytes(IPv6(src=SRC6, dst=DST6))[8:40] + struct.pack(">I3xB", len(data), proto)
+    else:
+        src, dst = (bytes(map(int, a.split("."))) for a in (SRC4, DST4))
+        pseudo = src + dst + struct.pack(">BBH", 0, proto, len(data))
+    body = data[:at] + bytes(2) + data[at + 2 :]
+    value = ones_complement(body if proto == 1 else pseudo + body)
+    value = (value + wrong) & 0xFFFF
+    return body[:at] + struct.pack(">H", value) + body[at + 2 :]
+
+
 def payloads(v6):
     echo = bytes(ICMPv6EchoRequest(id=1, seq=2, data=b"ping")) if v6 else bytes(ICMP(id=1, seq=2))
+    echo += b"" if v6 else b"ping"
+    udp = bytes(UDP(sport=1000, dport=2000, len=12)) + b"abcd"
+    tcp = bytes(TCP(sport=1000, dport=2000, flags="S"))
     return {
-        58 if v6 else 1: echo + (b"" if v6 else b"ping"),
-        17: bytes(UDP(sport=1000, dport=2000, len=12)) + b"abcd",
-        6: bytes(TCP(sport=1000, dport=2000, flags="S")),
+        58 if v6 else 1: echo,
+        17: udp,
+        6: tcp,
         99: b"unknown!",
         59: b"",
     }
+
+
+def checksummed(v6):
+    """Messages behind an authentication header with a right and a wrong checksum."""
+    out = {}
+    for proto, body in payloads(v6).items():
+        at = {58: 2, 1: 2, 17: 6, 6: 16}.get(proto)
+        if at is not None:
+            out[proto] = with_checksum(proto, body, v6, at)
+            out[-proto] = with_checksum(proto, body, v6, at, wrong=True)
+    return out
 
 
 def frames(v6):
@@ -79,6 +128,10 @@ def frames(v6):
     for proto, body in payloads(v6).items():
         for length in (4, 2, 7, 1):
             add(51, header(proto, length) + body)
+    for proto, body in checksummed(v6).items():
+        add(51, header(abs(proto), 4) + body)
+        if proto in (58, 1, 17):
+            add(51, header(abs(proto), 2) + body)
     body = payloads(v6)[17]
     add(51, header(51) + header(17, 2) + body)
     add(51, header(51, 1) + header(51, 3) + header(99) + b"x")
