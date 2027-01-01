@@ -99,7 +99,10 @@ impl Attr<'_> {
                 let _ = write!(out, "{value:x}");
             }
             Self::Epoch(_, seconds, nanos) => {
-                let _ = write!(out, "{seconds}.{nanos:09}");
+                // tshark keeps the seconds in a signed 32-bit number here (#1428): from 2038 on the
+                // value is negative, and the fraction stays positive.
+                let wrapped = i32::from_ne_bytes((*seconds as u32).to_ne_bytes());
+                let _ = write!(out, "{wrapped}.{nanos:09}");
             }
         }
         out.push(b'"');
@@ -211,6 +214,22 @@ pub(crate) fn packet(
         }
     }
     tree.out.extend(b"</packet>\n\n\n");
+}
+
+#[test]
+fn the_geninfo_seconds_wrap_like_a_signed_32_bit_number() {
+    for (seconds, text) in [
+        (2_147_483_647, "2147483647.000005000"),
+        (2_147_483_648, "-2147483648.000005000"),
+        (4_294_967_295, "-1.000005000"),
+    ] {
+        let mut out = Vec::new();
+        Attr::Epoch("value", seconds, 5000).write(&mut out);
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            format!(" value=\"{text}\"")
+        );
+    }
 }
 
 #[test]
