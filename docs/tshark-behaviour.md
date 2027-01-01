@@ -3756,6 +3756,11 @@ and 24 for a traceroute; 2, 4, 6 and 8 for a v3 report, then 1, 4 and 8 in each 
 `oxishark` names the five other protocols in
 `-z io,phs`, and does not read them: it has no such mark for theirs. IGMP is read behind IPv6 too.
 
+- Inside the quote of an ICMP or ICMPv6 error (#1112) the header is read the same way: the
+  check value (`ah.icv`) and the protocol behind it (UDP here) are shown, and the quote counts as
+  cut (`_ws.short`) until the whole header and what the protocol behind it needs are captured
+  (`ah_chain.py`, frames with an error message; 4.0.17 to 4.6.10 alike).
+
 ### IGMPv3 group records (#555)
 
 On 4.2.2 a type 0x22 report with a record count at bytes 6 and 7 gives one

@@ -2115,13 +2115,15 @@ fn ah_chain<'a>(
 ) -> Option<(u8, &'a [u8], Option<usize>)> {
     // An empty payload behind an IPv4 header selects nothing; behind IPv6 it is malformed.
     let mut inside = v6;
-    while proto == 51 && !quoted {
-        f.proto("ah");
-        if inside && !f.check((payload.len(), reported.unwrap_or(payload.len())), 2) {
-            return None;
+    while proto == 51 {
+        if !quoted {
+            f.proto("ah");
+            if inside && !f.check((payload.len(), reported.unwrap_or(payload.len())), 2) {
+                return None;
+            }
         }
         inside = true;
-        let (next, size) = authentication_header(payload, reported, true, f)?;
+        let (next, size) = authentication_header(payload, reported, Some(quoted), f)?;
         proto = next;
         payload = payload.get(size..).unwrap_or_default();
         reported = reported.map(|r| r.saturating_sub(size));
@@ -2131,16 +2133,18 @@ fn ah_chain<'a>(
 
 // RFC 4302 section 2. The first two fields appear together. The header is
 // `(length + 2) * 4` bytes: the fixed twelve and the integrity check value, and the
-// protocol it names follows. Returns that protocol and the size of the header when the
+// protocol it names follows. `chain`: `None` for the fields alone, else whether the header is in a
+// quote (no exceptions). Returns that protocol and the size of the header when the
 // payload is to be dissected next (not in a quote); a header cut short throws.
 fn authentication_header(
     data: &[u8],
     reported: Option<usize>,
-    chain: bool,
+    chain: Option<bool>,
     f: &mut Fields,
 ) -> Option<(u8, usize)> {
     let sizes = (data.len(), reported.unwrap_or(data.len()));
-    if chain && sizes.1 > 0 && !(f.check(sizes, 1) && f.check(sizes, 2)) {
+    let quoted = chain == Some(true);
+    if chain == Some(false) && sizes.1 > 0 && !(f.check(sizes, 1) && f.check(sizes, 2)) {
         return None;
     }
     let (Some(next), Some(length)) = (byte(data, 0), byte(data, 1)) else {
@@ -2157,9 +2161,7 @@ fn authentication_header(
     if let Some(seq) = be32(data, 8) {
         f.set("ah.sequence", seq);
     }
-    if !chain {
-        return None;
-    }
+    chain?;
     // The fixed twelve bytes are read whatever the length says; a header announced as shorter
     // overlaps the start of the payload (length 0) and has an empty check value.
     let size = (usize::from(length) + 2) * 4;
@@ -2174,6 +2176,10 @@ fn authentication_header(
         });
     }
     // (one field after the other: the capture can end in one that the packet still holds)
+    if quoted {
+        // A quote that ends inside the header is no error of the message.
+        return (data.len() >= size.max(12)).then_some((next, size));
+    }
     [4, 8, 12, size.max(12)]
         .into_iter()
         .all(|need| f.check(sizes, need))
@@ -2608,7 +2614,7 @@ fn ipv4_upper<'a>(
             if !quoted {
                 f.proto("ah");
             }
-            authentication_header(payload, reported, false, f);
+            authentication_header(payload, reported, None, f);
         }
         50 if header && reported.is_some_and(|n| n > 0) => {
             if !quoted {
@@ -3142,21 +3148,23 @@ fn ipv6_headers<'a>(
                 }
                 8
             }
-            51 if !quoted => {
+            51 => {
                 // Record the IP tap before AH so a truncated AH still counts, and continue the
                 // extension loop so destination/hop-by-hop/routing headers behind AH are read
-                // (#1264, RFC 4302).
-                if !tapped && off <= d.len() {
-                    f.tap_ip(quoted, byte(d, 7).unwrap_or_default());
-                    tapped = true;
-                }
-                f.proto("ah");
+                // (#1264, RFC 4302). A quote shows the header and what is behind it (#1112).
                 let payload = d.get(off..end).unwrap_or(&[]);
                 let reported = claimed.checked_sub(off);
-                if !f.check((payload.len(), reported.unwrap_or(payload.len())), 2) {
-                    return None;
+                if !quoted {
+                    if !tapped && off <= d.len() {
+                        f.tap_ip(quoted, byte(d, 7).unwrap_or_default());
+                        tapped = true;
+                    }
+                    f.proto("ah");
+                    if !f.check((payload.len(), reported.unwrap_or(payload.len())), 2) {
+                        return None;
+                    }
                 }
-                let (after, size) = authentication_header(payload, reported, true, f)?;
+                let (after, size) = authentication_header(payload, reported, Some(quoted), f)?;
                 options_only = false;
                 had_ah = true;
                 nh = after;
@@ -3222,7 +3230,7 @@ fn ipv6_upper<'a>(
             if !quoted {
                 f.proto("ah");
             }
-            authentication_header(payload, reported, false, f);
+            authentication_header(payload, reported, None, f);
         }
         50 if !past_end => {
             if !quoted {
@@ -3595,7 +3603,16 @@ fn transport_min(
         173 => 16,
         224 => 12,
         145 | 147 if compat.is_46() => WHOLE,
-        0 | 4 | 41 | 43 | 44 | 47 | 51 | 60 | 89 | 115 | 132 => WHOLE,
+        // The authentication header, then what the protocol behind it wants (#1112).
+        51 => match (byte(d, 0), byte(d, 1)) {
+            (Some(next), Some(words)) => {
+                let size = ((usize::from(words) + 2) * 4).max(12);
+                let rest = d.get(size..).unwrap_or_default();
+                size + transport_min(next, rest, (reported.saturating_sub(size), address), compat)
+            }
+            _ => WHOLE,
+        },
+        0 | 4 | 41 | 43 | 44 | 47 | 60 | 89 | 115 | 132 => WHOLE,
         _ if IP_PROTOS.iter().any(|&(known, _)| known == proto) => WHOLE,
         _ => 0,
     }
