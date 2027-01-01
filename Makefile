@@ -53,6 +53,7 @@ oracle:
 	python3 tools/oracle/ip_defrag.py
 	python3 tools/oracle/ah.py
 	python3 tools/oracle/ah_chain.py
+	python3 tools/oracle/ah_fragments.py
 	python3 tools/oracle/ip_payloads.py
 	python3 tools/oracle/ipv6_extensions.py
 	python3 tools/oracle/esp.py

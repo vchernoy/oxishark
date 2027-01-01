@@ -2205,7 +2205,8 @@ fn ipv4_taps(d: &[u8], rem: usize, hl: usize, quoted: bool, total: Option<u16>, 
     if !skip {
         f.tap_ip(quoted, byte(d, 8).unwrap_or_default());
     }
-    if quoted || f.5.disabled || byte(d, 9) != Some(17) {
+    // An authentication header is followed through to the UDP header behind it (#1114).
+    if quoted || f.5.disabled || !matches!(byte(d, 9), Some(17 | 51)) {
         return;
     }
     let (Some(id), Some(word), Some(size)) = (be16(d, 4), be16(d, 6), total) else {
