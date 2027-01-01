@@ -1692,7 +1692,7 @@ seeds (`python3 tools/corpus/gen_random.py corpus/gen3 7`, `gen_edge.py <directo
 
 Observed with `tshark -G values`, restricted to the fields oxishark lists (tshark 4.0.17, 4.2.6, 4.4.19, 4.6.4 and 4.6.10):
 
-- **4.6.4 and 4.6.10** differ in one table: `tls.handshake.sig_hash_alg` has the 16 GREASE values (0x0a0a, 0x1a1a ... 0xfafa) only on 4.6.10, listed after `0x91c slhdsa_shake_256f`. In `crates/oxishark-cli/src/values.txt` the first column of a row may also hold a release token: `4.6.4` (4.6.0 to 4.6.9, the profile `V46Early`) or `4.6.10` (4.6.10 and newer, `V46`). A row marked `4.6` is for both. The release is chosen by `OXISHARK_COMPAT` as above: `4.6.4` selects the first, `4.6.10` and a bare `4.6` the second (a bare `4.6` keeps meaning the newest).
+- **4.6.4 and 4.6.10** differ in one table: `tls.handshake.sig_hash_alg` has the 16 GREASE values (0x0a0a, 0x1a1a ... 0xfafa) only on 4.6.10, listed after `0x91c slhdsa_shake_256f`. In `crates/oxishark-filter/src/values.txt` the first column of a row may also hold a release token: `4.6.4` (4.6.0 to 4.6.9, the profile `V46Early`) or `4.6.10` (4.6.10 and newer, `V46`). A row marked `4.6` is for both. The release is chosen by `OXISHARK_COMPAT` as above: `4.6.4` selects the first, `4.6.10` and a bare `4.6` the second (a bare `4.6` keeps meaning the newest).
 - **4.4.19** has the same rows as 4.6.4 but lists the tables `tls.handshake.extensions_supported_group`, `extensions_key_share_group`, `extensions_key_share_selected_group` and `server_named_curve` in another order (for example `0x2f00 p256_frodo640aes` before `0x200 MLKEM512`). oxishark keeps the 4.6 order; `tools/oracle/reports.py` compares those four tables of 4.4 as sets and everything else in order.
 - **4.2.2 and 4.2.6**: 4.2.2 has `tls.handshake.sig_hash_hash 7 SM3` and `tls.handshake.sig_hash_sig 4 SM2`, 4.2.6 does not. The file marks them `4.0,4.2`; `reports.py` skips exactly these two rows on 4.2.6.
 - **4.0.17**: `reports.py` stops before the values at `-G fields` (a `ber` protocol row), an older difference not related to values.
@@ -2277,8 +2277,31 @@ dissected frame; `-Y` runs an optimized evaluator that must give the same answer
     "not supported yet"). And a calculation or `len()` of a field that is not in the frame, as an operand, crashes tshark 4.2.2.
 - **`string()`** gives a number or an address as text, so that `contains`, `matches` and slices work: `string(ip.ttl) matches "4$"`,
   `string(ip.src)[0:2] == "10"`. Numbers are decimal, also of a field that is shown in hexadecimal (`string(tcp.flags) == "24"`). From 4.4 on
-  `dec()` does the same and `hex()` writes hexadecimal with all digits of the field (`hex(ip.ttl) == "0x40"`, `hex(tcp.flags) == "0x0018"`).
+  `dec()` does the same, except for signed fields (`ntp.ppoll`), which it and `hex()` refuse, and `hex()` writes hexadecimal with all digits of the field (`hex(ip.ttl) == "0x40"`, `hex(tcp.flags) == "0x0018"`).
   They take a field only, and no text, time, flag or bytes. A missing field counts as with `lower()` above.
+- **Names of values** (#1449, #918; measured on the same five releases, also with random filters, `named` in the oracle): in a comparison with a
+  field whose values have names (`-G values`), a literal that is no number is such a name: `ip.proto == TCP`, `dns.qry.type in {A, AAAA}`,
+  `tls.handshake.type == "Client Hello"`. It has to be the whole name, in any letter case. Every release has its own names (`AAAA` came with 4.2).
+  - Without quotes a protocol stays a protocol: `ip.proto == tcp` is an error, `ip.proto == TCP` and `ip.proto == "tcp"` are not. oxishark has a
+    list of the names that are also protocols or fields of tshark (`ip.proto == pim`). An unknown name is an error, and so is a number in quotes.
+  - **A name of several values** (`ip.proto == Unassigned`, `arp.opcode == reserved`) is the first of them up to 4.2. From 4.4 on tshark compares
+    the names as texts, so the letter case counts (`== unassigned` finds nothing) and only `==`, `!=` and sets that begin with such a name take
+    it; `<` is an error. A set with such a name behind another element crashes 4.4 and later, oxishark refuses it. Names of ranges (`Unassigned` of
+    `dns.opt.ext_error.info_code`) work from 4.4 on; before, a field with such a range takes only numbers.
+  - **A value without a name** has no text on 4.4: `arp.opcode != reserved` is false for opcode 77 and true in the other releases. On 4.6 its text
+    is the number as `-T fields` shows it, so `arp.opcode matches "^77$"` and `eth.type matches "^0x1234$"` find it.
+  - `matches` searches the name from 4.4 on and `contains` from 4.6 on (`ip.proto matches "^tcp"`), before that both are errors.
+    `vals(ip.proto)` is the name as a text from 4.4 on, for everything that takes a text: `len(vals(ip.proto)) > 4`.
+  - On 4.0 a calculation takes the names of its first field (`ip.proto + 1 == TCP`), later none does. A function never does. On the left a name
+    needs quotes, except on 4.2, and 4.0 takes none there.
+  - **Flags** have texts too: `tcp.flags.syn == Set`, `== "Not set"`, `dns.flags.response == "Message is a query"`, next to `true`, `false` and
+    numbers (below). On 4.4 `matches` and `vals()` take a flag but find nothing.
+  - tshark registers a few fields more than once, each time with other names: `vlan.priority`, `wlan.fc.type`, `wlan.fc.subtype`, and on 4.0
+    `tls.handshake.type`. Up to 4.4 a name in quotes on the right is looked up in the first of these tables, one without quotes or on the left in
+    the last one, which `matches` and `vals()` show too: `vlan.priority == "Spare"` is 2, `vlan.priority == Spare` an error. 4.6 takes all tables;
+    where they disagree the name that the frame shows is compared as a text. Not copied: on 4.4 `vals(vlan.dei)` shows a name of `vlan.priority`.
+- **An operator cannot be a literal:** `http.host == any` is an error, like `in`, `all`, `not`, `eq`, `contains` and the others; write `"any"`. `xor`
+  is a plain word on 4.0, `bitand` up to 4.2.
 - **The bytes of a frame:** `frame contains "GET"`, `frame matches "get.*http"`, `frame[12:2] == 08:00`, `eth.dst == frame[0:6]` and
   `len(frame)` read the captured bytes of this frame, not a reassembled message, so a frame that the capture cut does not contain
   what was cut off. Measured on the same five releases:
@@ -2321,14 +2344,14 @@ dissected frame; `-Y` runs an optimized evaluator that must give the same answer
   field (`http.request.method == GET`) is accepted. Integers are decimal, `0x40`, `0100` (octal) or
   `0b1000000`. `==` with a literal of another type (`ip.ttl == "64"`, `ip.ttl == 64.0`), an address in quotes
   (`ip.src == "10.0.0.1"`), a number above the field's maximum (`ip.ttl == 256`) and `contains` on an address are errors (exit code 4).
-- **Literals for a boolean field** (`http.request`, `tcp.flags.syn`; observed on 4.2.2, #857): `true` and `false` in any
-  letter case, or an integer: `0` (also `0x0`, `00`, `0b0`, `+0`) is false, every other value up to 9223372036854775807
+- **Literals for a boolean field** (`http.request`, `tcp.flags.syn`; #857, #1449): `true` and `false` in any
+  letter case (4.0: only `True`, `TRUE`, `False` and `FALSE`), a text of the flag (above), or an integer: `0` (also `0x0`, `00`, `0b0`, `+0`) is false, every other value up to 9223372036854775807
   is true (`== 2`, `== 0x10`, `== 100`); a character constant is its code (`'a'` and `'0'` are true, `'\0'` false);
   `-1` is "FT_BOOLEAN cannot be negated.", `1.5`, `1e0` and 9223372036854775808 are "is not a valid boolean". In
-  quotes the text is read case-insensitively as a prefix of `True` (including the empty string) or of `False`
+  quotes 4.2 and 4.4 read the text case-insensitively as a prefix of `True` (including the empty string) or of `False`
   (`"t"`, `"Tr"`, `""` true; `"f"`, `"fals"` false); `"1"`, `"0"`, `"yes"` and `"trueX"` are `expected "True" or "False", not
-  "x"` (tshark 4.6.4 refuses every quoted form with exit code 4, as seen in CI; oxishark follows 4.2.2 and the oracle does
-  not test it). `in {1}`, `in {"True"}` and `in {0..1}` work; `http.request != 2` is false on a request (2 means true).
+  "x"`. 4.0 and 4.6 take only the texts of the flag in quotes, which are `"True"` and `"False"` for one that has no others
+  (`http.request == "True"`). `in {1}` and `in {0..1}` work; `http.request != 2` is false on a request (2 means true).
 - **`any` and `all` in front of a comparison** (#857): `any f == x` is `f == x`, `any f != x` is `f !== x` (some value
   differs), `all f == x` is `f === x`, `all f != x` is `f != x`; `all f > x` holds if the field is present and every
   value is greater. They also work with `contains`, `matches` and `in`.
@@ -2342,7 +2365,7 @@ dissected frame; `-Y` runs an optimized evaluator that must give the same answer
   `frame.time_epoch < 4000000000` gives an empty result on 4.2.2 (not checked on other versions) and is not in the oracle.
 - **tshark 4.4 and later:** `http.request.uri` is also set on the response frame, the URI of the request it answers, so `-Y http.request.uri` matches responses too ("The URI on a response", #64).
 - **Not supported (exit code 2, "not supported yet"):** the bytes of a protocol (`tcp[0:2]`, `tcp contains "x"`,
-  `len(tcp)`, `count(tcp)`), one occurrence of a layer (`ip.src#1`), raw bytes of a field (`@ip.src`), the functions `vals()`, `float()`,
+  `len(tcp)`, `count(tcp)`), one occurrence of a layer (`ip.src#1`), raw bytes of a field (`@ip.src`), the functions `float()`,
   `double()`, `ip_rfc1918()` and the others that start with `ip_`, `*` and `/` on times (4.4 and later), and date strings (#1397). `matches` uses
   our own matcher (a PCRE subset: classes, groups, `|`, `* + ? {n,m}`, lazy quantifiers, `\d \w \s \b`, `(?i)`; no back-references or
   look-ahead); group repetitions give up after about a thousand nested steps instead of overflowing the stack.
