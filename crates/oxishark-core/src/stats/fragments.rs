@@ -17,6 +17,20 @@ pub(crate) struct Fragment {
     pub(crate) offset: u16,
     pub(crate) len: u16,
     pub(crate) more: bool,
+    /// What the data starts with: UDP, or an authentication header that can have UDP behind it.
+    pub(crate) protocol: u8,
+}
+
+/// Where the UDP datagram starts in joined data that begins with `protocol`: behind the
+/// authentication headers. `None` if they protect something else.
+fn udp_start(mut protocol: u8, data: &[u8]) -> Option<usize> {
+    let mut at = 0;
+    while protocol == 51 {
+        let [next, length] = *data.get(at..)?.first_chunk::<2>()?;
+        protocol = next;
+        at += (usize::from(length) + 2) * 4;
+    }
+    (protocol == 17).then_some(at)
 }
 
 #[derive(Default)]
@@ -222,7 +236,7 @@ impl UdpPayloads {
                 let data = bytes()?;
                 self.complete.clear();
                 self.complete.extend_from_slice(data);
-                return Ok(self.datagram(src, dst));
+                return Ok(self.datagram(src, dst, fragment));
             }
             Identification::V6(_) if fragment.cut => return Ok(None),
             Identification::V6(_) => None,
@@ -252,22 +266,31 @@ impl UdpPayloads {
         let Some(payload) = self.pending.remove(&key) else {
             return Ok(None);
         };
-        if matches!(fragment.id, Identification::V4(_)) && payload.coverage.header.is_none() {
+        // (the header of UDP can be in the second fragment when others stand in front of it)
+        if matches!(fragment.id, Identification::V4(_))
+            && fragment.protocol == 17
+            && payload.coverage.header.is_none()
+        {
             return Ok(None);
         }
         self.complete = payload.bytes;
-        Ok(self.datagram(src, dst))
+        Ok(self.datagram(src, dst, fragment))
     }
 
-    fn datagram(&self, src: Addr, dst: Addr) -> Option<Datagram<'_>> {
-        let [a, b, c, d, hi, lo, _, _, ..] = self.complete.as_slice() else {
+    fn datagram(&self, src: Addr, dst: Addr, fragment: Fragment) -> Option<Datagram<'_>> {
+        let start = udp_start(fragment.protocol, &self.complete)?;
+        let data = self.complete.get(start..)?;
+        let [a, b, c, d, hi, lo, _, _, ..] = data else {
             return None;
         };
         let sport = u16::from_be_bytes([*a, *b]);
         let dport = u16::from_be_bytes([*c, *d]);
-        let size = usize::from(u16::from_be_bytes([*hi, *lo]));
-        self.complete
-            .get(8..size.min(self.complete.len()))
+        let size = match (u16::from_be_bytes([*hi, *lo]), fragment.id) {
+            // RFC 2675 section 4: the datagram goes on to the end of the packet.
+            (0, Identification::V6(_)) => data.len(),
+            (size, _) => usize::from(size),
+        };
+        data.get(8..size.min(data.len()))
             .map(|bytes| ((src, sport), (dst, dport), bytes))
     }
 }
@@ -282,6 +305,7 @@ fn holes_duplicates_and_reordered_tail() {
         offset: 0,
         len: 8,
         more: true,
+        protocol: 17,
     };
     let last = Fragment {
         offset: 2,
@@ -308,6 +332,7 @@ fn pending_budget_allows_completion() {
             offset,
             len: 8,
             more: offset == 0,
+            protocol: 17,
         });
         t.observe(&mut fields)
     };
@@ -340,6 +365,7 @@ fn payload_conflicts_and_budget() {
             len: 8,
             more,
             at,
+            protocol: 17,
         });
         tracker
             .observe(&frame, &mut fields)
@@ -357,6 +383,23 @@ fn payload_conflicts_and_budget() {
     assert_eq!(feed(Identification::V6(1), 0, true, 0), Ok(false));
     assert!(feed(Identification::V6(1), 0, true, 8).is_err());
     assert!(feed(Identification::V4(256), 0, true, 0).is_err());
+}
+
+#[test]
+fn udp_starts_behind_the_authentication_headers() {
+    // (16 bytes each: the length counts four bytes at a time, less two)
+    let chain = |last: u8| {
+        let mut data = vec![51, 2];
+        data.resize(16, 0);
+        data.extend([last, 2]);
+        data.resize(40, 0);
+        data
+    };
+    assert_eq!(udp_start(17, b""), Some(0));
+    assert_eq!(udp_start(51, &chain(17)), Some(32));
+    assert_eq!(udp_start(51, &chain(6)), None);
+    assert_eq!(udp_start(51, &chain(51)), None); // no room for a third one
+    assert_eq!(udp_start(51, b"\x11"), None);
 }
 
 #[test]
@@ -380,6 +423,7 @@ fn first_ipv6_fragments_do_not_queue_or_consume_an_ipv4_slot() {
             len: 15,
             more: true,
             cut: true,
+            protocol: 17,
         });
         let (_, _, bytes) = tracker.observe(&frame, &mut fields).unwrap().unwrap();
         assert_eq!(bytes, b"payload");

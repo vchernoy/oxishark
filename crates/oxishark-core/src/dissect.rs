@@ -2206,7 +2206,10 @@ fn ipv4_taps(d: &[u8], rem: usize, hl: usize, quoted: bool, total: Option<u16>, 
         f.tap_ip(quoted, byte(d, 8).unwrap_or_default());
     }
     // An authentication header is followed through to the UDP header behind it (#1114).
-    if quoted || f.5.disabled || !matches!(byte(d, 9), Some(17 | 51)) {
+    let Some(protocol @ (17 | 51)) = byte(d, 9) else {
+        return;
+    };
+    if quoted || f.5.disabled {
         return;
     }
     let (Some(id), Some(word), Some(size)) = (be16(d, 4), be16(d, 6), total) else {
@@ -2233,6 +2236,7 @@ fn ipv4_taps(d: &[u8], rem: usize, hl: usize, quoted: bool, total: Option<u16>, 
         offset,
         len: len as u16,
         more,
+        protocol,
     });
 }
 
@@ -3176,7 +3180,10 @@ fn ipv6_headers<'a>(
                     }
                     // RFC 8200 section 4.5. A cut initial fragment can still
                     // supply UDP bytes when IPv6 defragmentation is off.
-                    if !quoted && !f.5.disabled && options_only && byte(d, off) == Some(17) {
+                    let protocol = byte(d, off).filter(|next| matches!(next, 17 | 51));
+                    if let Some(protocol) =
+                        protocol.filter(|_| !quoted && !f.5.disabled && options_only)
+                    {
                         let body = d.get(off + 8..end)?;
                         f.5.fragment = Some(crate::stats::fragments::Fragment {
                             cut: end != 40 + usize::from(plen),
@@ -3185,6 +3192,7 @@ fn ipv6_headers<'a>(
                             offset: word >> 3,
                             more: word & 1 != 0,
                             len: body.len() as u16,
+                            protocol,
                         });
                     }
                     // Without statistics the first fragment is dissected as a whole: the
