@@ -2232,6 +2232,32 @@ dissected frame; `-Y` runs an optimized evaluator that must give the same answer
   With a mask on an IPv6 address tshark also selects frames that cannot match: `ipv6.src & ::ff == 2001:db8::1` is never true,
   but of the 276 IPv6 frames of `dns_seed1.pcap` 4.0.17 selects 79, 4.2.2 185, 4.4.19 36 and 4.6.10 275, and other numbers when the
   filter has one more test. oxishark selects none, and the oracle does not generate such masks.
+- **Arithmetic:** `+ - * / %` on integers, `+` and `-` on times, a minus in front, and braces to group (parentheses are only
+  for whole tests): `ip.ttl + 1 == 65`, `{ip.ttl + 1} * 2 == 130`, `tcp.dstport - tcp.srcport < 0`, `frame.len - ip.len == 14`,
+  `frame.time_epoch - 1700000000 > 5`. `*`, `/` and `%` bind tighter than `+` and `-`, those tighter than `&`, and that tighter than
+  a comparison. Measured on the same five releases, and compared with random calculations (`calculation` in the oracle):
+  - Write blanks around `-` and `/`: they can be part of a word, so `ip.ttl-1` is an unknown name. (4.0 alone reads `18/2` and `ip.ttl/3` as
+    divisions. Here they are errors on 4.0 too.)
+  - A result can be larger than the field (`ip.ttl + 200 > 255`) and below zero. A literal cannot: it must fit the first field of the
+    calculation it is compared with, so `ip.ttl + 1 == 300` is an error, as is `ip.ttl & 1 == 300`.
+  - Division rounds towards zero, and `%` has the sign of the left side. A division by zero, or a result that does not fit in 64 bits (32 bits
+    on 4.0 and 4.2 unless the field has 64), has no value: `ip.ttl / 0 == 1` is false and `ip.ttl / 0 != 1` is true. From 4.4 on
+    a division of two literals by zero is an error.
+  - To the right of an unsigned value, a negative one is read as the very large unsigned number with the same bits, in every release:
+    `ip.ttl / -2` is 0 and `ip.ttl + -1` has no result. Write `ip.ttl - 1`.
+  - Fields with several values give a result for every pair: `tcp.port + tcp.port == 1080` is true for ports 1000 and 80. oxishark
+    stops at 262,144 pairs in a frame and then has no result.
+  - A negative number on the right of an unsigned field is compared correctly only from 4.6 on. On 4.2 every such test is true,
+    even `ip.ttl == -1`. On 4.0 and 4.4 `ip.ttl > -1` and `ip.ttl == -1` are false, while `!=` and all tests of every value are true.
+  - Alone, a calculation is true if the result is not 0: `ip.ttl - 64`. `{ip.ttl}` and `+ip.ttl` alone only ask for the field.
+    `contains`, `matches` and `in` do not take a calculation or braces on the left. A set takes calculations as elements from 4.2 on.
+  - A calculation of literals only (`2 * 32`) can stand on the right in every release, on the left from 4.4 on. The same goes for one
+    that starts with a literal (`1 + ip.ttl == 65`). `100 == ip.ttl + 1` works from 4.2 on.
+  - `frame.time_epoch` is a date and the other times are durations. From 4.2 on they cannot be compared with each other, and on 4.2
+    neither added nor subtracted.
+  - Three things are not copied. On 4.0 a chain with a calculation in the middle (`ip.ttl < tcp.dstport + 1 < 100`) gives wrong answers. Up to
+    4.4 so does a comparison of times more than 68 years apart (`frame.time_epoch + frame.time_epoch > 0` is false). And some calculations
+    crash tshark: `ip.ttl / 0` on 4.2.2, and results that do not fit (`ipv6.plen - -1`) on 4.6.4.
 - **The bytes of a frame:** `frame contains "GET"`, `frame matches "get.*http"`, `frame[12:2] == 08:00`, `eth.dst == frame[0:6]` and
   `len(frame)` read the captured bytes of this frame, not a reassembled message, so a frame that the capture cut does not contain
   what was cut off. Measured on the same five releases:
@@ -2294,10 +2320,9 @@ dissected frame; `-Y` runs an optimized evaluator that must give the same answer
 - **tshark 4.2.2 crashes:** nested `xor` sometimes kills tshark (SIGSEGV/SIGABRT), so the oracle does not generate it.
   `frame.time_epoch < 4000000000` gives an empty result on 4.2.2 (not checked on other versions) and is not in the oracle.
 - **tshark 4.4 and later:** `http.request.uri` is also set on the response frame, the URI of the request it answers, so `-Y http.request.uri` matches responses too ("The URI on a response", #64).
-- **Not supported (exit code 2, "not supported yet"):** arithmetic (`ip.ttl + 1`, also `{...}` and a minus in front of an
-  unsigned number), the bytes of a protocol (`tcp[0:2]`, `tcp contains "x"`, `len(tcp)`, `count(tcp)`), one
-  occurrence of a layer (`ip.src#1`), raw bytes of a field (`@ip.src`), `max()`, `min()`, `abs()`, `string()` and other functions, a
-  field on the right of `&`, and date strings (#1397). `matches` uses
+- **Not supported (exit code 2, "not supported yet"):** the bytes of a protocol (`tcp[0:2]`, `tcp contains "x"`,
+  `len(tcp)`, `count(tcp)`), one occurrence of a layer (`ip.src#1`), raw bytes of a field (`@ip.src`), `max()`, `min()`, `abs()`, `string()`
+  and other functions, `*` and `/` on times (4.4 and later), and date strings (#1397). `matches` uses
   our own matcher (a PCRE subset: classes, groups, `|`, `* + ? {n,m}`, lazy quantifiers, `\d \w \s \b`, `(?i)`; no back-references or
   look-ahead); group repetitions give up after about a thousand nested steps instead of overflowing the stack.
 - Text values of HTTP and DHCP fields keep their control characters, so `http.host == "a\tb"` finds a tab as in tshark (#1262); each output

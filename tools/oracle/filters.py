@@ -702,6 +702,43 @@ COMPUTED = [
     "ip.src & 255.255.255.0 == 10.0.0.0",
     "ip.addr & 0.0.0.1",
     "tcp.flags & 0x12 & 0x02 == 2",
+    "tcp.flags & tcp.flags",
+    "ip.src & ip.dst == ip.dst",
+    # arithmetic
+    "ip.ttl + 1 == 65",
+    "ip.ttl * 2 > 128",
+    "ip.ttl % 2 == 0",
+    "{ip.ttl} == 64",
+    "ip.ttl - 64",
+    "ip.ttl == 60 + {2 * 2}",
+    "tcp.dstport - tcp.srcport < 0",
+    "tcp.dstport - tcp.srcport == -1000",
+    "tcp.port + tcp.port > 60000",
+    "all tcp.port * 2 > 200",
+    "frame.len - {ip.len + 14}",
+    "frame.len - ip.len - 14 == 0",
+    "frame.cap_len - ip.len != 14",
+    "tcp.seq_raw * tcp.ack_raw % 10 == 3",
+    "tcp.ack_raw & 1 + 2",
+    "-ip.ttl < -63",
+    "- -ip.ttl == 64",
+    "ip.ttl == -1",
+    "ip.ttl > -1",
+    "all ip.ttl >= -64",
+    "ip.ttl in {60 + 4, 1 .. ip.ttl - 1}",
+    "ip.ttl in {-1 .. 64}",
+    "len(ip.src) + 1 == 5",
+    "len({eth.src}) * 2 == 12",
+    "1 + ip.ttl == 65",
+    "100 - 36 == ip.ttl",
+    "1 < ip.ttl + 1 < 100",
+    "ip.ttl == 'a' - 33",
+    "udp.srcport + 1 != 5",
+    "frame.time_relative + 1.5 > 2",
+    "frame.time_relative - 0.5 < 0",
+    "-frame.time_relative < -0.01",
+    "frame.time_epoch - 1 > 0",
+    "frame.time_epoch - frame.time_relative > 0",
     # sets
     "ip.ttl not in {64}",
     "tcp.port not in {80, 443}",
@@ -817,6 +854,29 @@ BAD = [
     "count(eth.src[0]) == 1",
     "len(ip.src) in {4}",
     "ip.ttl & 1.5",
+    "ip.ttl & 1 == 300",
+    "ip.ttl + 1 == 300",
+    "ip.ttl +",
+    "{ip.ttl",
+    "ip.ttl + 1}",
+    "{} == 64",
+    "{ip.ttl == 64}",
+    "(ip.ttl + 1) == 65",
+    "{ip.ttl} in {64}",
+    "ip.ttl & 64 in {64}",
+    '{http.host} contains "a"',
+    "ip.src + 1 == 10.0.0.2",
+    "-ip.src == 1",
+    'http.host + "a" == "a"',
+    "tcp.flags.syn + 1 == 2",
+    "eth.src[0] + 1 == 03",
+    "ip.src & eth.src",
+    "ip.ttl + frame.time_relative == 1",
+    "frame.time_relative % 2 == 0",
+    "ip.ttl-1 == 63",
+    "1 + 1 == 2",
+    "-64",
+    "count(ip.ttl + 1) == 1",
     "http.host & 1",
     r'http.host matches "\d"',
     "http.host matches www",
@@ -837,19 +897,13 @@ BAD = [
 
 # Wireshark syntax we do not implement: exit 2 ("not supported yet"); tshark accepts it.
 UNSUPPORTED = [
-    "ip.ttl + 1 == 65",
-    "ip.ttl == -1",
     'frame.time_epoch > "Jan  1, 2020 00:00:00"',
-    "ip.ttl * 2 == 128",
-    "ip.ttl % 2 == 0",
     'tcp matches "x"',
     'tcp contains "x"',
     "tcp[0:2] == 00:50",
     "count(tcp) == 1",
     "max(tcp.srcport, tcp.dstport) == 80",
-    "{ip.ttl} == 64",
     "tcp.port#1 == 80",
-    "tcp.flags & tcp.flags",
 ]
 
 
@@ -1390,10 +1444,44 @@ def frame_bytes(rng, pool):
     )
 
 
+def calculation(rng, pool):
+    """A comparison of calculated integers.
+
+    Every result fits: 4.6.4 crashes on some that do not (a negative number on the right of an
+    unsigned one), and 4.2 on a division by zero. No chains, which 4.0 gets wrong.
+    """
+    fields = [n for n, ty in TYPES.items() if ty in ("u", "h") and pool.get(n)]
+    if not fields:
+        return "frame.len - 14 > 40"
+    f = rng.choice(fields)
+
+    def value(depth):
+        kind = rng.random()
+        if kind < 0.4:
+            return rng.choice(["1", "2", "3", "0x0f", "0b101"])
+        if kind < 0.7 or not depth:
+            return rng.choice(["frame.len", *fields])
+        return "{" + total("+*/%&", depth - 1) + "}"
+
+    def total(ops, depth, first=None):
+        out = first or rng.choice(fields)
+        for _ in range(rng.randint(1, 2)):
+            op = rng.choice(ops)
+            out += f" {op} {rng.choice('123') if op in '*/%' else value(depth)}"
+        return out
+
+    left = rng.choice(["", "", "-"]) + total("+-*/%&", 1, f)
+    right = rng.choice([lit(rng, TYPES[f], f, pool), "1", "-1", value(1), f"-{value(1)}"])
+    op = rng.choice(["==", "!=", "===", "!==", "<", "<=", ">", ">="])
+    return rng.choice([f"{rng.choice(['', 'any ', 'all '])}{left} {op} {right}", left])
+
+
 def computed(rng, pool):  # noqa: PLR0911
     """A test of something that the filter computes (#1397)."""
     if rng.random() < 0.2:
         return frame_bytes(rng, pool)
+    if rng.random() < 0.25:
+        return calculation(rng, pool)
     f = rng.choice([n for n, ty in TYPES.items() if ty in ("s", "s", "v4", "v6", "mac")])
     ty = TYPES[f]
     at, n = rng.randint(-4, 5), rng.randint(1, 3)
