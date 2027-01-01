@@ -1081,12 +1081,10 @@ fn option_fields(ty: u8, units: u8, o: &[u8], f: &mut Fields) {
         4 | 9 | 10 | 12 | 13 => reserved(f, 2),
         11 | 16 => reserved(f, 3),
         17 | 18 => reserved(f, 4),
-        6 => {
+        6 if o.len() >= 3 => {
             // The shortcut limit, then two reserved items.
-            if o.len() >= 3 {
-                f.set("icmpv6.opt.reserved", 1);
-                f.set("icmpv6.opt.reserved", 1);
-            }
+            f.set("icmpv6.opt.reserved", 1);
+            f.set("icmpv6.opt.reserved", 1);
         }
         _ => {}
     }
