@@ -51,11 +51,11 @@ fn field_counts_reflect_the_active_glossary() {
 
 #[test]
 fn reports_follow_the_profile_and_registry() {
-    let unread: std::collections::HashSet<_> = include_str!("data/fields_not_read_on_4.0.txt")
+    let newer: std::collections::HashSet<_> = include_str!("data/fields_4.0_does_not_have.txt")
         .lines()
         .filter(|line| !line.starts_with('#'))
         .collect();
-    assert_eq!(unread.len(), 404);
+    assert_eq!(newer.len(), 76);
     for version in ["4.0", "4.2", "4.4", "4.6"] {
         let rows = report(version, &["-G", "fields"]);
 
@@ -66,8 +66,7 @@ fn reports_follow_the_profile_and_registry() {
         assert!(fields.iter().all(|r| r.split('\t').count() == 8));
         for &name in oxishark_core::table::COLUMNS {
             let present = match name {
-                // (every other field, those of TLS too, has to have a row for 4.0)
-                name if version == "4.0" && unread.contains(name) => false,
+                name if version == "4.0" && newer.contains(name) => false,
                 "tcp.analysis.ambiguous_ack"
                 | "dns.opt.zoneversion.labelcount"
                 | "dns.opt.zoneversion.type"
