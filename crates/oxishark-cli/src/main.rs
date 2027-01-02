@@ -393,6 +393,7 @@ impl<'f> Dissection<'f> {
         } else if let Some(note) = flows.defrag(fr, dissected) {
             note.apply(dissected);
         }
+        dissected.add_protocols();
         true
     }
 }

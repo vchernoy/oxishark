@@ -6255,3 +6255,28 @@ Observed on tshark 4.2.2, 4.2.6, 4.4.19 and 4.6.10 with `corpus/synthetic/tls_tl
 - tshark 4.0.17 has no dissector on TCP 9, 631, 3200, 5201, 7000, 7680, 9389, 16321, 30013, 30015, 34980, 40000 and 48898, and on UDP 9, 902, 4937, 5201, 17224, 17225, 21105, 21106, 34962 and 34980; 4.2.2 has. A DNS message on such a UDP port is `dns` on 4.0.17. Only 4.0.17 has `bgp` on TCP 179, `zebra` on 2600 and `woww` on 8085.
 - tshark 4.6.4 has none on TCP 34980 and 48898 and on UDP 34962 and 34980; 4.2.2, 4.4.19 and 4.6.10 have. TCP 7000 is `uci` on 4.6.4 and `gryphon` on the other three.
 - UDP 500 is `isakmp` only for a datagram of 28 bytes and more, the length of its header, on 4.0.17, 4.2.2, 4.4.19, 4.6.4 and 4.6.10. A shorter DNS message there is `dns`.
+
+## `frame.protocols` and the protocol `data` (#1241)
+
+Observed with tshark 4.0.17, 4.2.2, 4.4.19, 4.6.4 and 4.6.10 on the tracked captures and the generated ones
+(`tools/oracle/frame_protocols.py`), `tshark -n -T fields -e frame.protocols`.
+
+- The value is the chain of protocols, outermost first, joined by `:`. It has no `frame` in front and
+  never an exception (`_ws.short`, `_ws.malformed`) or `tcp.segments`.
+- It names layers that `-z io,phs` has no node for: `ethertype` behind `eth`, `sll` and every VLAN tag
+  (`eth:ethertype:vlan:ethertype:ip`), `llc` instead of it for an 802.3 length, the IPv6 extension headers
+  (`ipv6:ipv6.hopopts`, `ipv6.fraghdr`), the packet that an ICMP error quotes (`icmp:ip:tcp`) and the
+  data of an echo (`icmp:data`, `icmpv6:data`).
+- An IPv4 header whose quote has version 6 lists both (`icmp:ip:ipv6`).
+- `data` in a filter (`-Y data`) is true for a frame whose `frame.protocols` has the layer, whichever
+  position it is in.
+- Releases differ where a dissector is chosen by the data itself (`dtls`, `mbudp`, `modbus`, `iperf3`,
+  `http2`, `ardp` in `corpus/detect` and `corpus/generated/edge_seed1.pcap`): for the same frame 4.0, 4.2,
+  4.4 and 4.6 name other protocols. oxishark marks these frames (below).
+
+oxishark computes the value from the protocol chain and the layers it lists besides. It puts `[oxishark] `
+in front of the value (as the columns of the packet list do) and notes the number of such frames on
+standard error when tshark may list other layers: data that another dissector may take, the body of an
+HTTP message, several messages in one segment, the protocols of a certificate, and ICMP messages other
+than an echo (their quote and data are not all known yet). Without the mark the value was equal to
+tshark's on every frame of the corpora (`python3 tools/oracle/frame_protocols.py`).

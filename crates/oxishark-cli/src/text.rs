@@ -50,7 +50,7 @@ pub(crate) fn psml_start(out: &mut Vec<u8>) {
 pub(crate) fn note(marked: u64, all: u64, list: bool) -> String {
     if !list {
         return format!(
-            "oxishark: tshark may have other values in the columns (_ws.col.*) of {marked} of {all} packets"
+            "oxishark: tshark may have other values in the columns (_ws.col.*) or in frame.protocols of {marked} of {all} packets"
         );
     }
     let (verb, them) = if marked == 1 {

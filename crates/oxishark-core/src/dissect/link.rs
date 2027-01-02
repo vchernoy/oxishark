@@ -31,6 +31,7 @@ pub(super) fn ethernet(d: &[u8], rem: usize, fcs: usize, f: &mut Fields) {
     // Keep the Ethernet header intact on very short frames.
     let end = if rem >= 14 + fcs { rem - fcs } else { rem };
     if let Some(kind) = ethernet_header(d, f) {
+        f.listed_layer("ethertype");
         eth_payload(d.get(..end).unwrap_or(d), end, kind, 14, f);
         if matches!(fcs, 0 | 4) {
             eth_trailer(d, rem, end, payload_end(d, kind, 14), f);
@@ -42,6 +43,7 @@ pub(super) fn ethernet(d: &[u8], rem: usize, fcs: usize, f: &mut Fields) {
         }
     } else if let Some(len) = be16(d, 12).filter(|t| (1..=1500).contains(t)) {
         // 802.3 with LLC. Only the SNAP encapsulation of an EtherType (OUI 0) is followed.
+        f.listed_layer("llc");
         let snap = d.get(14..20) == Some(&[0xaa, 0xaa, 3, 0, 0, 0][..]);
         if let Some(kind) = be16(d, 20).filter(|_| snap) {
             eth_payload(d.get(..end).unwrap_or(d), end, kind, 22, f);
@@ -239,6 +241,7 @@ pub(super) fn cooked(data: &[u8], rem: usize, v2: bool, f: &mut Fields) {
         // Check the wire and snapshot lengths separately, even for an empty payload.
         f.check((data.len(), rem), header + 3);
     } else if kind > 0x0600 {
+        f.listed_layer("ethertype");
         eth_payload(data, rem, kind, header, f);
     }
 }
@@ -327,7 +330,11 @@ pub(super) fn eth_payload(d: &[u8], rem: usize, mut t: u16, mut off: usize, f: &
                 _ => f.set_text("vlan.etype", || hex_number(inner, 4)),
             }
         }
-        f.unlisted_layer();
+        if pair_second {
+            f.5.unlisted = f.5.unlisted.saturating_add(1);
+        } else {
+            f.unlisted_layer("ethertype", f.11.len());
+        }
         t = inner;
         off += 4;
     }

@@ -39,9 +39,21 @@ fn asked(argument: &str) -> &str {
     name.trim_end()
 }
 
+/// The field of the layers of a frame. It is no column, but it needs what the packet list knows
+/// of the data that another dissector may take: its value has the same doubt as the line of the list.
+const PROTOCOLS: &str = "frame.protocols";
+
+/// Whether this argument is the field of the layers of a frame.
+pub(crate) fn is_protocols(name: &str) -> bool {
+    asked(name.trim_start()) == PROTOCOLS
+}
+
 /// Whether the value of this column can differ from tshark's: not the number, the time and the length.
 pub(crate) fn is_judged(name: &str) -> bool {
     let name = asked(name.trim_start());
+    if name == PROTOCOLS {
+        return true;
+    }
     let judged = COLUMNS.iter().enumerate();
     judged
         .filter(|(at, _)| ![0, 1, 5].contains(at))
@@ -85,9 +97,24 @@ pub(crate) fn check(o: &Options, named: bool) -> Result<(), CliError> {
     )))
 }
 
-/// Whether this filter names a column, or has such a name in a text, which is rare enough.
+/// Whether this filter names a column, or has such a name in a text, which is rare enough. The
+/// layers of a frame count: `frame.protocols`, and the protocol `data`, which is one of them.
 pub(crate) fn in_filter(text: &str) -> bool {
-    text.contains("_ws.col.")
+    text.contains("_ws.col.") || text.contains(PROTOCOLS) || names_data(text)
+}
+
+/// Whether `data` stands in the text as a name: alone or in front of `.len` and `.data`.
+fn names_data(text: &str) -> bool {
+    let name = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-');
+    let bytes = text.as_bytes();
+    text.match_indices("data").any(|(at, _)| {
+        let before = at.checked_sub(1).and_then(|i| bytes.get(i));
+        let after = &text[at + 4..];
+        !before.is_some_and(|b| name(*b))
+            && (after.bytes().next().is_none_or(|b| !name(b))
+                || after.starts_with(".len")
+                || after.starts_with(".data"))
+    })
 }
 
 /// What the filters of a run read of the list.
@@ -95,6 +122,8 @@ pub(crate) fn in_filter(text: &str) -> bool {
 pub(crate) struct Read {
     pub(crate) any: bool,
     info: bool,
+    /// The layers of the frame (`frame.protocols`, `data`).
+    protocols: bool,
     /// Another column that tshark may have another value for.
     judged: bool,
 }
@@ -105,9 +134,15 @@ impl Read {
         let [number, time, source, destination, protocol, length, info] = registry::COLUMNS;
         let judged = reads(source) || reads(destination) || reads(protocol);
         let info = reads(info);
+        let protocols = filters
+            .iter()
+            .any(|f| f.references_field(PROTOCOLS) || f.needs().protocols.contains(&"data"))
+            || reads("data.len")
+            || reads("data.data");
         Self {
-            any: info || judged || reads(number) || reads(time) || reads(length),
+            any: info || judged || protocols || reads(number) || reads(time) || reads(length),
             info,
+            protocols,
             judged,
         }
     }
@@ -122,7 +157,10 @@ impl Read {
         compat: Compat,
     ) -> bool {
         let row = Row::new(frame, fields, (context, mac_names));
-        let sure = (row.line.exact || !self.info) && !(row.line.guessed && self.judged);
+        let layers = row.line.guessed || context.claimed || fields.protocols_unsure();
+        let sure = (row.line.exact || !self.info)
+            && !(row.line.guessed && self.judged)
+            && !(layers && self.protocols);
         let values = values(row, time, "");
         add(fields, values, compat);
         sure
@@ -131,7 +169,7 @@ impl Read {
 
 /// Takes the columns out again: the output has one only where it is asked for it.
 pub(crate) fn withdraw(fields: &mut Fields) {
-    fields.0.retain(|(name, _)| !in_filter(name));
+    fields.0.retain(|(name, _)| !name.starts_with("_ws.col."));
 }
 
 /// The columns of a frame. A line that tshark may word differently has the mark in the Info text, as
@@ -151,6 +189,15 @@ pub(crate) fn values(row: Row<'_>, time: &str, mark: &str) -> [String; 7] {
         row.length.to_string(),
         info,
     ]
+}
+
+/// Puts the mark in front of the layers of a frame that tshark may list otherwise.
+pub(crate) fn mark_protocols(fields: &mut Fields) {
+    for (name, value) in &mut fields.0 {
+        if *name == PROTOCOLS {
+            *value = format!("{}{value}", crate::text::MARK);
+        }
+    }
 }
 
 /// Adds the columns of a frame to its fields.

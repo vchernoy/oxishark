@@ -46,6 +46,8 @@ pub(crate) struct RowPlan {
     pub services: Option<reports::Services>,
     /// The list is printed, or a column of it that tshark may have another value for.
     pub judged: bool,
+    /// The output has `frame.protocols`.
+    pub layers: bool,
     /// The zone of the machine, for PDML and for the tables with a local time.
     pub zone: Option<tz::TimeZone>,
     /// The columns of the list that the filters read.
@@ -105,6 +107,7 @@ impl RowPlan {
             tree,
             services,
             judged: o.text_summary() || o.fields.iter().any(|name| crate::columns::is_judged(name)),
+            layers: o.fields.iter().any(|name| crate::columns::is_protocols(name)),
         })
     }
 }

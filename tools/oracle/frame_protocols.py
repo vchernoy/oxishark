@@ -1,0 +1,113 @@
+#!/usr/bin/env python3
+"""`frame.protocols` (and the protocol `data`) against tshark (issue #1241).
+
+`oxishark -T fields -e frame.protocols` puts `[oxishark] ` in front of the value of a frame whose
+layers tshark may list otherwise (data that another dissector may take, the body of an HTTP message,
+the protocols of a certificate, and so on). The check is on the others: in every capture of the
+corpora and in the ones that `packet_list.py` builds, a value without the mark must be equal to
+tshark's, and a display filter on the field (`-Y 'frame.protocols contains "http"'`, `-Y data`) may
+select other frames than tshark's only among the marked ones. The share of frames without the mark
+must not fall either.
+
+  frame_protocols.py [name]    only captures whose name contains this
+"""
+
+import os
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+
+sys.path.insert(0, os.path.dirname(__file__))
+import packet_list
+import tshark_table
+
+MARK = packet_list.MARK
+CLI = packet_list.CLI
+FIELD = ["-T", "fields", "-e", "frame.protocols"]
+# Filters on the layers: by the field, and by the protocol of the data that nobody took.
+FILTERS = (
+    'frame.protocols contains "http"',
+    'frame.protocols matches "tcp:(data|http)$"',
+    'frame.protocols == "eth:ethertype:ip:tcp"',
+    'len(frame.protocols) > 24 && !(frame.protocols contains "icmp")',
+    "data",
+    "!data && tcp",
+    "data && udp",
+)
+# Preferences other than tshark's defaults change the layers of TCP.
+PREFERENCES = [f"tcp.{name}" for name in ("desegment_tcp_streams", "analyze_sequence_numbers")]
+# The share of the frames without the mark, in a hundred.
+LEAST = {"ordinary": 60.0, "all": 40.0}
+
+
+def run(exe, data, env, args):
+    done = subprocess.run([exe, *args], input=data, env=env, capture_output=True, check=False)
+    return done.stdout.split(b"\n")
+
+
+def numbers(exe, data, env, args):
+    lines = run(exe, data, env, ["-nr", "-", "-Y", *args, "-T", "fields", "-e", "frame.number"])
+    return {int(line) for line in lines if line.strip().isdigit()}
+
+
+def compare(name, make, env):
+    """Returns the name, the frames, the frames with the mark and the differences."""
+    data = make()
+    runs = [["-nr", "-"]]
+    if name.startswith("corpus/tcp_cases") or name in packet_list.ORDINARY_TCP:
+        runs += [["-nr", "-", "-o", f"{preference}:FALSE"] for preference in PREFERENCES]
+    count = marked = 0
+    wrong = []
+    for args in runs:
+        want = run("tshark", data, env, [*args, *FIELD])
+        got = run(CLI, data, env, [*args, *FIELD])
+        if len(want) != len(got):
+            return name, 0, 0, [(args, len(want), len(got))]
+        unsure = set()
+        for number, (a, b) in enumerate(zip(want, got, strict=True), 1):
+            if b.startswith(MARK):
+                unsure.add(number)
+            elif a != b:
+                wrong.append((args, a, b))
+        if args is runs[0]:
+            count, marked = len(got) - 1, len(unsure)
+        if "-o" in args:
+            continue
+        for text in FILTERS:
+            seen = numbers("tshark", data, env, [text]) ^ numbers(CLI, data, env, [text])
+            wrong += [((*args, "-Y", text), number, "selected by one only") for number in seen - unsure]
+    return name, count, marked, wrong
+
+
+def main():
+    env = tshark_table.our_env()
+    release = env["OXISHARK_COMPAT"]
+    only = sys.argv[1] if len(sys.argv) > 1 else ""
+    todo = [(name, make) for name, make in packet_list.captures() if only in name]
+    totals = {"ordinary": [0, 0], "all": [0, 0]}
+    failed = 0
+    with ThreadPoolExecutor(os.cpu_count() or 4) as pool:
+        for name, count, marked, wrong in pool.map(lambda c: compare(*c, env), todo):
+            ordinary = name.startswith(packet_list.ORDINARY) and name != packet_list.DAMAGED
+            for kind in ["all"] + ["ordinary"] * ordinary:
+                totals[kind][0] += count
+                totals[kind][1] += marked
+            failed += len(wrong)
+            if wrong:
+                print(f"{name}: {len(wrong)} values without the mark differ")
+            for args, a, b in wrong[:3]:
+                print(f"  {args}\n  tshark   {a!r}\n  oxishark {b!r}")
+    for kind, (count, marked) in totals.items():
+        if not count:
+            continue
+        share = 100 * (count - marked) / count
+        print(f"frame.protocols, {kind}: {count} frames, {share:.2f}% without the mark, on {release}")
+        if not only and share < LEAST[kind] and not release.startswith("4.0"):
+            failed += 1
+            print(f"  fewer than {LEAST[kind]}%")
+    if failed:
+        raise SystemExit("frame.protocols differs from tshark's")
+
+
+if __name__ == "__main__":
+    main()

@@ -76,16 +76,22 @@ pub(crate) fn render(
     let o = env.resolved.unwrap_or(o);
     row.clear();
     let mut line = None;
+    let mut marks = false;
     if lines {
         let stamp = clock.summary_time(o, compat);
         let listed = text::Row::new(fr, dissected, (notes, o.mac_names));
-        line = Some(listed.line.exact || !plan.judged);
+        let unsure = plan.layers && (notes.claimed || listed.line.guessed || dissected.protocols_unsure());
+        line = Some((listed.line.exact || !plan.judged) && !unsure);
+        marks = unsure;
         if summary {
             text::packet(row, &listed, stamp, format.unwrap_or_default());
         } else {
             let values = columns::values(listed, stamp, text::MARK);
             columns::add(dissected, values, compat);
         }
+    }
+    if marks {
+        columns::mark_protocols(dissected);
     }
     if summary {
         if let Some(mode) = o.hex {

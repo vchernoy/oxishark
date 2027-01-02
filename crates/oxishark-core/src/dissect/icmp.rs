@@ -60,6 +60,9 @@ pub(super) fn message(d: &[u8], reported: usize, context: (bool, bool), f: &mut 
             if !quoted {
                 f.note_echo(d.get(8..).unwrap_or_default());
             }
+            if kind < 9 && d.len() > 8 {
+                f.listed_layer("data");
+            }
         }
         _ => {}
     }
@@ -564,6 +567,9 @@ pub(super) fn message_v6(d: &[u8], reported: usize, context: (bool, bool), f: &m
     if matches!(kind, 128 | 129) {
         if !quoted {
             f.note_echo(d.get(8..).unwrap_or_default());
+        }
+        if d.len() > 8 {
+            f.listed_layer("data");
         }
         if let Some(id) = be16(d, 4) {
             f.set_text("icmpv6.echo.identifier", || format!("0x{id:04x}"));

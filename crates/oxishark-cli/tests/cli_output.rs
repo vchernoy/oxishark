@@ -536,7 +536,7 @@ fn a_line_that_tshark_may_word_differently_is_marked() {
     let row = "[oxishark] UDP\t[oxishark] 1234 → 161 Len=2[Malformed Packet]\t10.0.0.1\n";
     assert_eq!(out.lines().nth(1), Some(row.trim_end()), "{out}");
     let note =
-        "oxishark: tshark may have other values in the columns (_ws.col.*) of 1 of 2 packets\n";
+        "oxishark: tshark may have other values in the columns (_ws.col.*) or in frame.protocols of 1 of 2 packets\n";
     assert_eq!(err, note);
     let (out, err) = fields(&[
         "_ws.col.number",
