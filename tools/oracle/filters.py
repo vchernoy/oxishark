@@ -1098,7 +1098,7 @@ UNSUPPORTED = [
     'http contains "x"',
     "http[0:4] == 47:45:54:20",
     "count(http) == 1",
-    "float(ip.ttl) == 64",
+    "@ip.ttl == 40",
     'http.host#1 == "a"',
     "dns#2",
 ]

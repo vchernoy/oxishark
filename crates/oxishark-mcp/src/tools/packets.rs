@@ -203,6 +203,14 @@ fn json_value(name: &str, text: &str, compat: Compat) -> Value {
                 return n.into();
             }
         }
+        (Some(FieldType::Double), _) => {
+            if let Ok(n) = text.parse::<i64>() {
+                return n.into();
+            }
+            if let Some(n) = text.parse::<f64>().ok().filter(|n| n.is_finite()) {
+                return n.into();
+            }
+        }
         _ => {}
     }
     text.into()
@@ -427,6 +435,9 @@ mod tests {
         assert_eq!(value("http.request", "True"), json!(true));
         assert_eq!(value("http.request", "1"), json!("1"));
         assert_eq!(value("http.host", "True"), json!("True"));
+        assert_eq!(value("icmp.resptime", "33.3"), json!(33.3));
+        assert_eq!(value("icmp.resptime", "-2"), json!(-2));
+        assert_eq!(value("icmpv6.resptime", "1e-06"), json!(0.000_001));
         assert_eq!(value("ip.src", "10.0.0.1"), json!("10.0.0.1"));
         let old = |name, text| json_value(name, text, Compat::V40);
         assert_eq!(old("http.request", "1"), json!(true));

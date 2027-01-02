@@ -64,7 +64,7 @@ impl SliceRange {
 /// A number of a range: decimal, `0x` hexadecimal or, with a leading zero, octal, with a sign.
 fn number(text: &str) -> Result<i32, String> {
     let digits = text.strip_prefix(['-', '+']).unwrap_or(text);
-    let Some(n) = crate::value::parse_uint_text(digits) else {
+    let Some(n) = crate::number::parse_uint_text(digits) else {
         return Err(format!("\"{text}\" is not a valid number."));
     };
     let n = i32::try_from(n).map_err(|_| format!("\"{text}\" causes an integer overflow."))?;
