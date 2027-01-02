@@ -6323,3 +6323,11 @@ of an echo. Without the mark the value was equal to tshark's on every frame of t
 generated captures that `python3 tools/oracle/frame_protocols.py` reads, on 4.0.17, 4.2.2, 4.4.19, 4.6.4 and
 4.6.10. About half of the frames (47% on 4.2.2, 43% on 4.4 and 4.6; the corpora hold many random payloads)
 have no mark, 73% of the frames of ordinary captures on 4.2.2. On 4.0 only 7% (19% of the ordinary ones) have none: the list of 4.0 is marked more often (its lines are not all known), and the marks of the layers follow the list.
+
+## Display filters on fields that `-e` emits (#1548)
+
+`tools/oracle/filter_emitted.py` compares the frames that `-Y` selects on tshark and on oxishark for every field of `crates/oxishark-filter/src/emitted.txt` (presence, `!`, `not`, `==`, `!=`, `contains`, `matches`, `in`, `any`, `all`, and comparisons of times), on the tracked corpora. Observations on tshark 4.2.2:
+
+- A bytes field (`tls.handshake.random`, `x509af.serialNumber`) takes a literal of colon-separated hexadecimal bytes; `contains` takes bytes and `matches` a regular expression over the bytes.
+- An absolute time field (`x509ce.notBefore`, `ocsp.thisUpdate`, `dns.rrsig.signature_expiration`) takes a quoted date, the same forms as `frame.time`: `"2025-01-01T00:00:00Z"`, `"2025-01-01 00:00:00"`, `"Jan 1, 2025 00:00:00 UTC"`, and the epoch seconds unquoted. Dates before 1970 or after 2038 are ordered in an odd way (#1561).
+- An OID field (`x509af.algorithm.id`) refuses a quoted dotted literal ("ASN.1 object identifier cannot be converted from a string"), refuses `matches`, and takes an unquoted dotted literal (#1556).

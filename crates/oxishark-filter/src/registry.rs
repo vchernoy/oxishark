@@ -429,7 +429,10 @@ pub fn protocol_present(name: &str, fields: &Fields) -> bool {
 /// Looks a field up by its Wireshark name.
 #[must_use]
 pub fn lookup(name: &str) -> Option<&'static FieldDef> {
-    FIELDS.iter().find(|f| f.name == name)
+    FIELDS
+        .iter()
+        .chain(crate::emitted::fields())
+        .find(|f| f.name == name)
 }
 
 /// Extra fields available when the caller maintains capture and display history.
@@ -581,10 +584,17 @@ pub(crate) fn lookup_as(
 /// Every registered field.
 #[must_use]
 pub fn fields() -> &'static [FieldDef] {
-    FIELDS
+    static ALL: LazyLock<Vec<FieldDef>> = LazyLock::new(|| {
+        FIELDS
+            .iter()
+            .chain(crate::emitted::fields())
+            .copied()
+            .collect()
+    });
+    &ALL
 }
 
-static FIELDS: &[FieldDef] = &[
+pub(crate) static FIELDS: &[FieldDef] = &[
     FieldDef {
         name: "frame.number",
         ty: FieldType::Uint(32),
@@ -6076,7 +6086,7 @@ mod tests {
 
     #[test]
     fn names_are_unique_and_known_to_core() {
-        for (i, f) in FIELDS.iter().enumerate() {
+        for (i, f) in fields().iter().enumerate() {
             assert!(
                 FIELDS.iter().skip(i + 1).all(|g| g.name != f.name),
                 "duplicate {}",

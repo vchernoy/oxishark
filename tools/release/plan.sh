@@ -2,7 +2,9 @@
 # Decide what one run of .github/workflows/release.yml builds and publishes.
 #
 # Inputs (environment): EVENT, REF, REF_TYPE, REF_NAME from the GitHub context; KIND and
-# REQUESTED from the workflow_dispatch inputs. Existing tags are read from origin.
+# REQUESTED from the workflow_dispatch inputs. DESCRIPTION_ONLY is the narrow PR metadata
+# proof from tools/ci/changes.py; only the literal true on a PR disables the dry-run.
+# Existing tags are read from origin.
 # Outputs (to $GITHUB_OUTPUT): version, tag, prerelease, build, publish, official.
 #
 #   pull_request              build and test, never publish
@@ -34,7 +36,12 @@ publish=false
 official=false
 
 case "$EVENT" in
-  pull_request) ;;
+  pull_request)
+    if [ "${DESCRIPTION_ONLY:-}" = true ]; then
+      echo "Only validated description metadata changed; no release build needed for this PR."
+      build=false
+    fi
+    ;;
   push)
     if [ "$REF_TYPE" = tag ]; then
       tag=$REF_NAME
