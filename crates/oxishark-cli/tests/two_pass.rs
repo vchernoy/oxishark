@@ -427,3 +427,22 @@ fn a_segment_after_its_message_shows_the_frame_that_ended_it() {
     assert_eq!(rows(&file, &late, &fields)[0], "16 17");
     assert_eq!(rows(&file, &late, &fields)[3], "19 17");
 }
+
+/// Accurate ECN makes a counter of three TCP flags, which needs the packets before; `-2` has them too
+/// (#1546). Observed on tshark 4.0.17, 4.2.2, 4.4.19 and 4.6.10.
+#[test]
+fn two_passes_show_the_flags_that_accurate_ecn_counts() {
+    let file = corpus("tcp_accecn.pcap");
+    let fields = ["frame.number", "tcp.flags.ace", "tcp.flags.str"];
+    let got = rows(&file, &["-Y", "tcp.flags.ace"], &fields);
+    assert_eq!(got.len(), 3, "{got:?}");
+    assert!(got.iter().all(|row| row.contains('-')), "{got:?}");
+    // The flags themselves, with a read filter: as before.
+    let filter = "tcp.flags.syn == 1 and tcp.flags.ece == 0";
+    let plain = rows(&file, &["-R", filter], &["tcp.flags.ece", "tcp.flags.cwr"]);
+    assert_eq!(plain.len(), 11, "{plain:?}");
+    assert!(
+        plain.iter().all(|row| row.starts_with("False")),
+        "{plain:?}"
+    );
+}

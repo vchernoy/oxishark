@@ -116,6 +116,13 @@ impl Selection {
     }
 }
 
+/// Whether the filter needs the conversation table for more than the flags that accurate ECN turns
+/// into a counter: these follow from the packets kept, which both passes see in order.
+fn tracks(filter: &Filter) -> bool {
+    let needs = filter.needs();
+    needs.flows && !needs.only_ecn_counter
+}
+
 fn validate(o: &Options, read: Option<&Filter>, display: Option<&Filter>) -> Result<(), ExitCode> {
     // The conversation table may run in the second pass for `tcp.reassembled_in`, when no read
     // filter makes the numbers differ from a single pass (#89).
@@ -133,15 +140,17 @@ fn validate(o: &Options, read: Option<&Filter>, display: Option<&Filter>) -> Res
         || o.capture_dns
         || o.capture_names
         || o.decoding.udp_ports.is_some()
-        || (crate::needs_flows(o) && (!tracked || !o.stats.is_empty()))
+        || !o.stats.is_empty()
         || o.fields
             .iter()
             .filter_map(|f| crate::args::field_spec(f, crate::compat()))
             .any(|s| {
                 matches!(s.name, "frame" | "ssdp" | "tcp" | "http")
-                    || (oxishark_core::depends_on_flows(s.name) && !tracked)
+                    || (oxishark_core::depends_on_flows(s.name)
+                        && !oxishark_core::is_ecn_counter_field(s.name)
+                        && !tracked)
             })
-        || (!tracked && read.into_iter().chain(display).any(|f| f.needs().flows))
+        || (!tracked && read.into_iter().chain(display).any(tracks))
     {
         eprintln!(
             "oxishark: -2 currently requires selected fields in fields, json or ek without flow tracking"
@@ -195,6 +204,7 @@ pub(super) fn scan(
     let wants_in = read.is_none() && (o.wants_reassembled_in() || o.wants_tcp_reassembled_in());
     let wants_tcp = read.is_none() && o.wants_tcp_reassembled_in();
     let wants_echo = read.is_none() && o.wants_echo_answers();
+    let wants_counter = read.as_ref().is_some_and(|f| f.needs().flows);
     let mut reassembled = std::collections::HashMap::new();
     let mut echoes = std::collections::HashMap::new();
     let mut enough = false;
@@ -207,7 +217,7 @@ pub(super) fn scan(
         fr.number = keep.kept + 1;
         if read.is_some() || wants_in || wants_echo {
             plan.extract_record(&fr, compat, &mut fields, false, None, Some(&info));
-            let noted = if wants_tcp || wants_echo {
+            let noted = if wants_tcp || wants_echo || wants_counter {
                 flows.annotate(&fr, &fields)
             } else {
                 flows.defrag(&fr, &fields)
