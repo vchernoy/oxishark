@@ -2,15 +2,74 @@
 
 **Inspect a saved packet capture without uploading it.** OxiShark is an open-source packet analyzer written in safe Rust: a browser viewer for local, offline investigations and a CLI for scripted analysis using supported TShark flags and fields. It is not a complete replacement for Wireshark.
 
+Three programs and a web app come from this repository: `oxishark` is the tshark-style command line; [`oxiwatch`](docs/oxiwatch.md) writes Zeek-style connection logs and alerts, also from a live capture; [`oxishark-mcp`](docs/mcp.md) is a read-only server that lets an AI agent query captures. The browser analyzer is the same dissectors built to WebAssembly.
+
 [Open the browser analyzer](https://oxishark.org/) · [Download standalone HTML](https://oxishark.org/pkg/oxishark.html) · [Install the CLI](#install-the-cli) · [Latest official release](https://github.com/vchernoy/oxishark/releases/latest)
 
 Start with the same [DNS capture in the browser and CLI](#try-a-downloaded-capture-in-the-browser-and-cli), or explore [a guided DNS errors exercise](https://oxishark.org/?exercise=nxdomain).
 
-**Measured performance:** in a recorded Linux comparison on 2026-12-31, release 0.3.0 printed 38 fields byte-identical to TShark 4.2.2 and about 12 to 14 times faster, on a 107 MB subset of real traffic (`bigflows`) and a generated 500 MB capture (`gen500`). On the whole public file behind that subset the output is not identical. [Timings, memory and caveats](#latest-test-results).
+**Measured performance:** in one recorded Linux run on 2027-01-01 (a GitHub runner, 4 CPUs), the pre-release 0.3.1-rc.1 binary printed 38 fields byte-identical to tshark 4.2.2 and took 0.36 s against 5.31 s on a 107 MB selection of real traffic (`bigflows`), and 1.21 s against 15.90 s on a generated 500 MB capture (`gen500`): about 13 to 15 times faster. **Read this with it:** `bigflows` is a selection of whole HTTP, DNS, ICMP and ARP conversations, protocols OxiShark reads; it leaves out what OxiShark cannot read. On the whole public file (368 MB) only 95.6% of the compared cells agree, because tshark also decodes the packets quoted inside sFlow samples and numbers TCP streams accordingly ([#591](../../issues/591)); with tshark's sFlow decoding off 99.99% agree. The baseline is tshark 4.2.2; on macOS with tshark 5.0.0 the generated captures agree and `bigflows` does not ([#822](../../issues/822)). [Timings, memory and caveats](#latest-test-results).
 
 This README describes `main`. The hosted analyzer and official releases can be behind it; check the [release page](https://github.com/vchernoy/oxishark/releases) or [build from source](#install-the-cli) for development features.
 
 [CLI reference](docs/cli-reference.md) · [OxiWatch logs and alerts](docs/oxiwatch.md) · [Offline and privacy](docs/privacy.md) · [Compatibility](#comparison-results-against-tshark)
+
+## What it does not do yet
+
+OxiShark reads a small part of what tshark reads. On 2027-01-02, with the build of `main` (`23367d54`) and tshark 4.2.2 on the same machine, `oxishark -G protocols | wc -l` printed 53 protocol entries (some are internal ones such as `frame` and `_ws.malformed`) where `tshark -G protocols | wc -l` printed 3001, and `oxishark -G fields | grep -c '^F'` printed 1250 fields where `tshark -G fields | grep -c '^F'` printed 248574. So about 2% of the protocols and 0.5% of the fields. A protocol that is on the list does not emit all its fields either; see [what is supported](#what-is-supported) below.
+
+Checked against `main` on 2027-01-02 (each line is the command and what happens):
+
+- **Other protocols.** `-Y ssh`, `quic`, `smb`, `sip`, `mqtt`, `kerberos`, `ldap`, `snmp`, `bgp`, `http2`, `ftp`, `smtp`, `imap`, `pop` and `rdp` stop with `neither a field nor a protocol name (or not supported yet)`. Tracked in [#58](../../issues/58); HTTP/2 in [#985](../../issues/985), QUIC in [#986](../../issues/986) and HTTP/3 in [#987](../../issues/987). The packets are still read, with their TCP or UDP fields; the packet list may name a protocol by its port and mark the line `[oxishark]`.
+- **TLS decryption.** `-o tls.keylog_file:...` is rejected; only the unencrypted handshake is read ([#49](../../issues/49)).
+- **Packet trees.** `-V` and `-O` exit with an error (they "currently require selected PDML fields"), and `-T json`, `-T ek` and `-T pdml` work only with `-e` fields, not as full trees ([#61](../../issues/61)).
+- **Statistics.** `-z expert` and `-z http,tree` are refused; only the `-z` names listed in the [CLI reference](docs/cli-reference.md) work ([#57](../../issues/57)).
+- **Decode As** works for UDP ports only: `-d tcp.port==8080,http` is refused ([#48](../../issues/48)). Preferences set with `-o` are limited to a short list ([#60](../../issues/60)).
+- **Tunnel names in filters.** `-Y gre`, `-Y vxlan` and `-Y ipip` are errors, because those names are not registered; select tunnelled packets with `ip.proto==47` (GRE) or `udp.port==4789` (VXLAN), for example. Frames inside the tunnels are described under [Works today](#works-today).
+- **Lua plugins** are out of scope by design ([below](#out-of-scope)).
+
+## What is supported
+
+"Supported" means that the fields we emit match tshark on our own captures. Many fields that tshark registers are not emitted yet. The table is copied from [docs/protocol-coverage.md](docs/protocol-coverage.md), measured on 2027-01-01 at checkout `8fdaad3` with tshark 4.2.2 on the 120 capture files tracked in this repository (`corpus/`, `docs/samples/`, `web/examples/`); it is not recomputed here and the linked page is refreshed weekly.
+
+| Protocol | Fields we emit / fields tshark registers | Of the fields tshark fills on our captures, those we emit |
+| --- | ---: | ---: |
+| Ethernet | 22 / 30 (73.3%) | 22 / 28 (78.6%) |
+| VLAN | 6 / 10 (60.0%) | 6 / 7 (85.7%) |
+| ARP | 16 / 51 (31.4%) | 14 / 14 (100%) |
+| IPv4 | 33 / 131 (25.2%) | 27 / 61 (44.3%) |
+| IPv6 | 32 / 238 (13.4%) | 21 / 36 (58.3%) |
+| ICMP | 64 / 97 (66.0%) | 60 / 63 (95.2%) |
+| ICMPv6 | 86 / 450 (19.1%) | 82 / 107 (76.6%) |
+| TCP | 60 / 249 (24.1%) | 56 / 111 (50.5%) |
+| UDP | 10 / 27 (37.0%) | 10 / 14 (71.4%) |
+| DNS | 177 / 334 (53.0%) | 173 / 179 (96.6%) |
+| DHCP | 104 / 575 (18.1%) | 32 / 34 (94.1%) |
+| HTTP | 20 / 98 (20.4%) | 14 / 39 (35.9%) |
+| TLS | 236 / 339 (69.6%) | 197 / 197 (100%) |
+| NTP | 7 / 294 (2.4%) | 7 / 19 (36.8%) |
+| **All protocols in the measurement** | **1212 / 9654 (12.6%)** | **993 / 1308 (75.9%)** |
+
+On the tracked captures all 1,862,040 compared cells are identical to tshark's. The fields counted as supported but never filled on those captures are listed as "untested" in the [full table](docs/protocol-coverage.md).
+
+## When to use OxiShark, when to use tshark
+
+Use OxiShark when the capture must stay on your machine (the browser analyzer processes the file on your device), when you extract fields from captures of the supported protocols in scripts and want speed and low memory, when you want a single static binary, or when an AI agent should read captures through a small read-only interface.
+
+Use tshark or Wireshark when the capture holds a protocol from the list above, when you need full packet trees, TLS decryption, expert information, Lua, or the statistics and options that are not supported, or when you need all fields of a protocol.
+
+## How this code is written
+
+Most code and documentation in this repository is written by AI agents under the maintainer's direction and checked against automated differential oracles, fuzzing targets, and CI; commits carry co-author attribution. What backs it, counted on `main` on 2027-01-02:
+
+- More than 1,500 Rust `#[test]` functions in `crates/` (1,582), about 250 Python test functions for the tools, and a robustness test that feeds 200 thousand random mutations of known packets to the dissectors.
+- The oracle compares OxiShark's output with tshark's field by field in CI, on the captures in `corpus/`, and its results are published ([how this is checked](#works-today)). The same captures are compared with five tshark releases, 4.0.17 to 4.6.10 ([counts](docs/tshark-versions.md#compatibility-counts)).
+- 40 cargo-fuzz targets run in a nightly workflow ([fuzzing](CONTRIBUTING.md#fuzzing)).
+- The clean-room rule: the tshark and Wireshark source code is never read, only public documentation and observed tshark output ([CLAUDE.md](CLAUDE.md), [CONTRIBUTING.md](CONTRIBUTING.md)).
+
+These checks show that the output agrees with tshark where it was compared. They do not show that the code is free of defects, and the limits above are real.
+
+**Not affiliated with Wireshark.** Wireshark and TShark are trademarks of their respective owners. OxiShark is an independent project; it is not affiliated with, endorsed by or sponsored by the Wireshark project. It is a clean-room, behaviour-compatible implementation: it is written from public documentation (RFCs and other specifications, the Wireshark and TShark user manuals and man pages, the field reference) and from observing the output of the `tshark` binary, and never from Wireshark or TShark source code. Field names and output formats are reproduced so that the two programs can be compared and swapped. See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) for Zeek and the licences.
 
 ## First result in under a minute
 
@@ -159,7 +218,7 @@ cargo install --locked --git https://github.com/vchernoy/oxishark oxishark oxiwa
 
 ## Latest test results
 
-Recorded Linux benchmark, **2027-01-01**: the published **0.3.1-rc.1** static musl binary, a source release build of the same code (glibc) and TShark 4.2.2. The GitHub Ubuntu runner had an Intel Xeon CPU (4 logical CPUs, 16 GB RAM). All extracted the same 38 fields with TCP sessions on; the outputs were byte-identical and OxiShark reported zero flow evictions.
+Recorded Linux benchmark, **2027-01-01**: the published pre-release **0.3.1-rc.1** static musl binary, a source release build of the same code (glibc) and TShark 4.2.2. The GitHub Ubuntu runner had an Intel Xeon CPU (4 logical CPUs, 16 GB RAM). All extracted the same 38 fields with TCP sessions on; the outputs were byte-identical and OxiShark reported zero flow evictions.
 
 | Capture | TShark 4.2.2 wall time | Released 0.3.1-rc.1 (musl) wall time | OxiShark source (glibc) wall time | Peak RSS: TShark / released |
 | --- | ---: | ---: | ---: | ---: |
@@ -168,7 +227,7 @@ Recorded Linux benchmark, **2027-01-01**: the published **0.3.1-rc.1** static mu
 
 **What the subset leaves out.** `bigflows` holds only whole HTTP, DNS, ICMP and ARP conversations, protocols that OxiShark reads. On the [complete public file](docs/benchmarks.md#the-whole-bigflowspcap) (368 MB, 791,615 frames) 95.6% of the same 38 fields agree. Nearly all the rest is `tcp.stream`: TShark also numbers the TCP packets quoted inside sFlow samples, which OxiShark does not read ([#591](../../issues/591)), so later streams have shifted numbers. With TShark's sFlow decoding off, 99.99% agree.
 
-Wall times are medians of five runs (three over 200 MB); peak RSS includes the measuring helper (about 10 MiB on Linux). These are results for this workload, not for all traffic or the browser. On macOS with TShark 5.0.0 the generated captures gave equal output and `bigflows` did not.
+Wall times are medians of five runs (three over 200 MB); peak RSS includes the measuring helper (about 10 MiB on Linux). These are results for this workload, not for all traffic or the browser. On macOS with TShark 5.0.0 the generated captures gave equal output and `bigflows` did not ([#822](../../issues/822)).
 
 [Exact commands, 38 fields, capture generation, repetitions, output checks and additional results](docs/benchmarks.md#linux-and-macos-2027-01-01) · [Recorded benchmark and agreement notes](docs/cli-reference.md#recorded-benchmark-notes)
 
@@ -181,7 +240,7 @@ Wall times are medians of five runs (three over 200 MB); peak RSS includes the m
 | Files | pcap, pcapng and Ethernet snoop, plain or compressed with gzip, LZ4 or Zstandard, from a file, standard input or a named pipe |
 | Live capture | `-i` with tshark's options, through an installed `dumpcap` or `tcpdump` ([details](docs/cli-reference.md#live-capture)) |
 | Link layers | Ethernet with VLAN and QinQ tags, Linux cooked v1 and v2, BSD null and loopback, PPP, raw IP, radiotap with basic 802.11 headers |
-| Network | ARP, IPv4 with defragmentation, IPv6 with extension headers and defragmentation, ICMP and ICMPv6, tunnels (IP in IP, GRE, VXLAN up to the inner Ethernet header) |
+| Network | ARP, IPv4 with defragmentation, IPv6 with extension headers and defragmentation, ICMP and ICMPv6, tunnels: IP in IP and GRE that carries IPv4 are decoded down to the inner packet; GRE that carries Ethernet and VXLAN (UDP port 4789) are decoded only up to the inner Ethernet header, and what is inside is not dissected. `gre`, `vxlan` and `ipip` are not filter names ([details](#what-it-does-not-do-yet)) |
 | Transport | UDP; TCP with streams, relative numbers, `tcp.analysis.*` and reassembly |
 | Applications | DNS over UDP and TCP, mDNS and LLMNR (record contents, EDNS, DNSSEC and SVCB), HTTP/1.x main fields, TLS handshake without decryption (every message; the extensions, of which QUIC transport parameters, the values of `oid_filters` and EC-JPAKE are not read; X.509 certificates, stapled OCSP responses, JA3 and JA4), DHCPv4 |
 | First fields only | NTP, DHCPv6, SSDP, IGMP, OSPF, VRRP, SCTP, DCCP, MPLS, LLDP, AH, ESP |
@@ -260,99 +319,7 @@ aggregate percentages; review the summary before sharing it. Method and reproduc
 
 ## CLI reference
 
-For command syntax, formats, supported fields, live input, logs, statistics and limitations, see the [CLI reference](docs/cli-reference.md). The original README section names below remain as links for existing bookmarks.
-
-### Run from a checkout
-
-[Read this section in the CLI reference](docs/cli-reference.md#run-from-a-checkout).
-
-### Automatic session resets
-
-[Read this section in the CLI reference](docs/cli-reference.md#automatic-session-resets).
-
-### Two-pass read filters
-
-[Read this section in the CLI reference](docs/cli-reference.md#two-pass-read-filters).
-
-### Relative timestamps
-
-[Read this section in the CLI reference](docs/cli-reference.md#relative-timestamps).
-
-### Compressed CLI input
-
-[Read this section in the CLI reference](docs/cli-reference.md#compressed-cli-input).
-
-### PSML summary XML
-
-[Read this section in the CLI reference](docs/cli-reference.md#psml-summary-xml).
-
-### The packet list
-
-[Read this section in the CLI reference](docs/cli-reference.md#the-packet-list).
-
-### Hex dumps
-
-[Read this section in the CLI reference](docs/cli-reference.md#hex-dumps).
-
-### Export selected fields as PDML
-
-[Read this section in the CLI reference](docs/cli-reference.md#export-selected-fields-as-pdml).
-
-### Inspect raw offsets
-
-[Read this section in the CLI reference](docs/cli-reference.md#inspect-raw-offsets).
-
-### Inspect the reference profile
-
-[Read this section in the CLI reference](docs/cli-reference.md#inspect-the-reference-profile).
-
-### Require an input format
-
-[Read this section in the CLI reference](docs/cli-reference.md#require-an-input-format).
-
-### Zeek-style logs in the same run
-
-[Read this section in the CLI reference](docs/cli-reference.md#zeek-style-logs-in-the-same-run).
-
-### Export HTTP objects
-
-[Read this section in the CLI reference](docs/cli-reference.md#export-http-objects).
-
-### Save selected packets
-
-[Read this section in the CLI reference](docs/cli-reference.md#save-selected-packets).
-
-### Shell completion
-
-[Read this section in the CLI reference](docs/cli-reference.md#shell-completion).
-
-### Interval statistics
-
-[Read this section in the CLI reference](docs/cli-reference.md#interval-statistics).
-
-### Known gaps
-
-[Read this section in the CLI reference](docs/cli-reference.md#known-gaps).
-
-### Capture overview
-
-[Read this section in the CLI reference](docs/cli-reference.md#capture-overview).
-
-### Live capture
-
-[Read this section in the CLI reference](docs/cli-reference.md#live-capture).
-
-### Live input and flush policy
-
-[Read this section in the CLI reference](docs/cli-reference.md#live-input-and-flush-policy).
-
-### Statistics snapshots of a long run
-
-[Read this section in the CLI reference](docs/cli-reference.md#statistics-snapshots-of-a-long-run).
-
-### Streaming JSON and Elasticsearch bulk output
-
-[Read this section in the CLI reference](docs/cli-reference.md#streaming-json-and-elasticsearch-bulk-output).
+For command syntax, formats, supported fields, live input, logs, statistics and limitations, see the [CLI reference](docs/cli-reference.md).
 
 ## The idea
 
@@ -391,7 +358,6 @@ docs/                  notes on tshark behavior, benchmarks, profiling, the brow
   random mutations, random bytes and garbage files. `cargo-fuzz` targets live in `fuzz/` (nightly toolchain, run by a
   nightly workflow and `make fuzz-smoke`, not by `make ci`).
 - `cargo deny` (licenses, advisories), `ruff` for Python, `rustfmt`, `.editorconfig`.
-- **How this code is written:** Most code and documentation in this repository is written by AI agents under the maintainer's direction and checked against automated differential oracles, fuzzing targets, and CI; commits carry co-author attribution.
 
 ## Plans
 

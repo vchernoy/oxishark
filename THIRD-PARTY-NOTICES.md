@@ -3,6 +3,20 @@
 This repository is dual-licensed under `MIT OR Apache-2.0` (see
 [`LICENSE-MIT`](LICENSE-MIT) and [`LICENSE-APACHE`](LICENSE-APACHE)).
 
+## Wireshark and TShark (no code used)
+
+Wireshark and TShark are trademarks of their respective owners. `oxishark` is an
+independent project. It is not affiliated with, endorsed by or sponsored by the
+Wireshark project.
+
+`oxishark` is a clean-room, behaviour-compatible implementation. It is written
+from public documentation (RFCs and other specifications, the Wireshark and
+TShark user manuals and man pages, the field reference) and from observing the
+output of the `tshark` binary. Wireshark and TShark source code is never read,
+and none of it is included. Field names and output formats are reproduced for
+compatibility. The rule is in [`CLAUDE.md`](CLAUDE.md) and
+[`CONTRIBUTING.md`](CONTRIBUTING.md).
+
 ## Zeek (BSD-3-Clause)
 
 `oxiwatch` is an independent project. It is not part of the Zeek Project, nor
