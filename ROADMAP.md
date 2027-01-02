@@ -145,4 +145,4 @@ This table records the original implementation sequence. For current work, use [
 | [#11](../../issues/11) | Release on crates.io, English README | after #6, #7 (closed) |
 | [#12](../../issues/12) | Research: parallel parsing by connection | separate, when nobody is changing the code: after #6, #7, #8 (closed) |
 | [#13](../../issues/13) | Research: plugin system | after the main tracks (closed) |
-| [#18](../../issues/18) | Research: what beats tshark in the AI era, see [`docs/research/ai-era.md`](docs/research/ai-era.md) | owner's decision (closed) |
+| [#18](../../issues/18) | Research: what beats tshark in the AI era, see [`docs/internal/ai-era.md`](docs/internal/ai-era.md) | owner's decision (closed) |
