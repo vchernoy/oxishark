@@ -392,7 +392,11 @@ fn parse_iso_time(t: &str) -> Option<i128> {
     let (date, clock) = t.split_once('T')?;
     let mut parts = date.split('-').map(|x| x.parse::<i64>().ok());
     let (year, month, day) = (parts.next()??, parts.next()??, parts.next()??);
-    if parts.next().is_some() || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+    if parts.next().is_some()
+        || !(1..=9999).contains(&year)
+        || !(1..=12).contains(&month)
+        || !(1..=31).contains(&day)
+    {
         return None;
     }
     let (hms, frac) = clock.split_once('.').unwrap_or((clock, ""));
@@ -402,7 +406,11 @@ fn parse_iso_time(t: &str) -> Option<i128> {
         clock_parts.next()??,
         clock_parts.next()??,
     );
-    if clock_parts.next().is_some() || hour > 23 || minute > 59 || second > 60 {
+    if clock_parts.next().is_some()
+        || !(0..=23).contains(&hour)
+        || !(0..=59).contains(&minute)
+        || !(0..=60).contains(&second)
+    {
         return None;
     }
     // (days from civil, for the proleptic Gregorian calendar)
@@ -434,13 +442,19 @@ fn parse_named_time(t: &str) -> Option<i128> {
     parse_iso_time(&format!("{year}-{m:02}-{day:0>2}T{clock}Z"))
 }
 
-fn parse_time(t: &str) -> Option<i128> {
+/// The text of a field as the dissector recorded it: seconds, or one of the two dates. (A literal of
+/// a filter is never a date for a relative time, so it is read by [`parse_time`] alone.)
+fn parse_stored_time(t: &str) -> Option<i128> {
     if t.ends_with(" UTC") {
-        return parse_named_time(t);
+        parse_named_time(t)
+    } else if t.contains('T') {
+        parse_iso_time(t)
+    } else {
+        parse_time(t)
     }
-    if t.contains('T') {
-        return parse_iso_time(t);
-    }
+}
+
+fn parse_time(t: &str) -> Option<i128> {
     let negative = t.starts_with('-');
     let t = t.strip_prefix('-').unwrap_or(t);
     let (int, frac) = t.split_once('.').unwrap_or((t, ""));
@@ -639,7 +653,7 @@ pub fn parse_field_text(ty: FieldType, text: &str) -> Option<Value> {
             "0" | "False" => Some(Value::Bool(false)),
             _ => None,
         },
-        FieldType::Time => parse_time(text).map(Value::Time),
+        FieldType::Time => parse_stored_time(text).map(Value::Time),
         FieldType::Ipv4 => Ipv4Addr::from_str(text)
             .ok()
             .map(|a| Value::V4(u32::from(a), u32::MAX)),
@@ -683,7 +697,7 @@ pub(crate) fn parse_field_val(ty: FieldType, text: &str) -> Option<Val<'_>> {
             "0" | "False" => Some(Val::Bool(false)),
             _ => None,
         },
-        FieldType::Time => parse_time(text).map(Val::Time),
+        FieldType::Time => parse_stored_time(text).map(Val::Time),
         FieldType::Ipv4 => Ipv4Addr::from_str(text)
             .ok()
             .map(|a| Val::V4(u32::from(a), u32::MAX)),
@@ -713,6 +727,60 @@ mod tests {
         assert_eq!(text("1970-01-01T00:00:00Z"), Some(Value::Time(0)));
         assert_eq!(text("2025-13-01T00:00:00Z"), None);
         assert_eq!(text("nonsense UTC"), None);
+    }
+
+    #[test]
+    fn extreme_dates_are_refused_not_computed() {
+        let text = |t| parse_field_text(FieldType::Time, t);
+        for bad in [
+            "999999999999999999-01-01T00:00:00Z",
+            "-5-01-01T00:00:00Z",
+            "0-01-01T00:00:00Z",
+            "10000-01-01T00:00:00Z",
+            "12345-06-07T08:09:10Z",
+            "9223372036854775807-12-31T23:59:59.999999999Z",
+            "2025-01-01T99999999999999999999:00:00Z",
+            "2025-01-01T-1:00:00Z",
+            "Jan 1, 99999999999999999999 00:00:00 UTC",
+            "Jan 99999999999999999999, 2025 00:00:00 UTC",
+        ] {
+            assert_eq!(text(bad), None, "{bad}");
+        }
+        assert!(text("9999-12-31T23:59:59Z").is_some());
+        assert!(text("0001-01-01T00:00:00Z").is_some());
+        // (tshark: "is not a valid time" for a date in a relative time)
+        for literal in ["2025-01-01T00:00:00Z", "999999999999999999-01-01T00:00:00Z"] {
+            assert!(parse_literal(FieldType::Time, literal, false).is_err());
+            assert!(crate::Filter::parse(&format!("udp.time_delta == {literal}")).is_err());
+            assert!(crate::Filter::parse(&format!("frame.time_delta == {literal}")).is_err());
+        }
+    }
+
+    #[test]
+    fn time_texts_never_panic() {
+        // A fixed pseudo-random walk over the characters that times are made of.
+        let alphabet: Vec<char> = "0123456789-:.TZ +UTCJanMay,e".chars().collect();
+        let mut seed = 0x2545_f491_4f6c_dd1d_u64;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        for _ in 0..20_000 {
+            let len = next() % 40;
+            let text: String = (0..len)
+                .map(|_| alphabet[(next() % alphabet.len() as u64) as usize])
+                .collect();
+            let _ = parse_field_text(FieldType::Time, &text);
+            let _ = parse_literal(FieldType::Time, &text, false);
+            let _ = crate::Filter::parse(&format!("udp.time_delta == {text}"));
+            let _ = crate::Filter::parse(&format!("x509ce.notBefore == \"{text}\""));
+            let _ = crate::Filter::parse(&format!("frame.time == \"{text}\""));
+        }
+        for text in ["2025-01-01T00:00:00Z", "99999999999999999-01-01T00:00:00Z"] {
+            let _ = crate::Filter::parse(&format!("x509ce.notBefore == \"{text}\""));
+        }
     }
 
     #[test]

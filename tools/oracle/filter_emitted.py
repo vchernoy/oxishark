@@ -163,10 +163,16 @@ def tests(name, kind, found):
         return out
     v = firsts[0]
     if kind == "bytes":
+        # (some dissectors write an address with colons: `02:00:00:00:00:01`)
+        v = v.replace(":", "")
+        if not re.fullmatch(r"([0-9a-f]{2})+", v):
+            sys.exit(f"{name}: the value {v!r} is not bytes in hexadecimal: no literal for it")
         if len(v) // 2 > LONGEST:
             return out
         colon = ":".join(v[i : i + 2] for i in range(0, len(v), 2))
         head = colon[: 3 * 8 - 1]
+        # (a set with a six-byte element and a shorter one is refused by tshark, see #1579)
+        zeros = ":".join(["00"] * (len(v) // 2))
         out += [
             f"{name} == {colon}",
             f"{name} != {colon}",
@@ -174,7 +180,7 @@ def tests(name, kind, found):
             f"all {name} == {colon}",
             f"all {name} != {colon}",
             f"{name} contains {head}",
-            f"{name} in {{{colon} 00:01}}",
+            f"{name} in {{{colon}, {zeros}}}",
             f'{name} matches "^.."',
             f'{name} matches "^.{{{len(v) // 2 + 1}}}"',
             f"{name} >= {colon}",
@@ -192,7 +198,7 @@ def tests(name, kind, found):
             f"{name} contains {quote(v[:3])}",
             f"{name} matches {quote('^' + regex(v[:2]))}",
             f"{name} matches {quote(regex(v[-2:]) + '$')}",
-            f'{name} in {{{quote(v)} "x"}}',
+            f'{name} in {{{quote(v)}, "x"}}',
             f"{name} >= {quote(v)}",
         ]
     elif kind in ("abstime", "reltime"):
@@ -229,6 +235,9 @@ def check_one(job):
     name, path, expr, env = job
     t_refused, theirs = frames("tshark", path, expr, os.environ)
     o_refused, ours = frames(str(CLI), path, expr, env)
+    if t_refused and o_refused:
+        # every filter is made from a value that the field has: tshark must take it
+        return name, f"{Path(path).name}: {expr}: both refuse it, so nothing is compared"
     if t_refused != o_refused:
         return (
             name,
