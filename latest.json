@@ -1,5 +1,5 @@
 {
-  "commit": "1db28f6115b61b3bb334ee1866a6ecc0bd3f8441",
+  "commit": "b45fe65cb5f33c83a9a871242b768a2dd8b99ada",
   "environment": {
     "arch": "x86_64",
     "libc": "glibc 2.43",
@@ -12,64 +12,86 @@
     "fields13": {
       "alloc_blocks": 12378,
       "alloc_blocks_per_frame": 0.62,
-      "alloc_bytes": 213334,
-      "heap_peak_bytes": 88489,
-      "info_cpu_s": 0.015,
+      "alloc_bytes": 213382,
+      "heap_peak_bytes": 88537,
+      "info_cpu_s": 0.0252,
       "info_peak_rss_kib": 78160,
-      "info_wall_s": 0.0152,
-      "ir": 203071173,
-      "ir_per_frame": 10153.6
+      "info_wall_s": 0.0254,
+      "ir": 204152459,
+      "ir_per_frame": 10207.6
     },
     "fields7": {
       "alloc_blocks": 159,
       "alloc_blocks_per_frame": 0.01,
-      "alloc_bytes": 94305,
-      "heap_peak_bytes": 85967,
-      "info_cpu_s": 0.0121,
+      "alloc_bytes": 94353,
+      "heap_peak_bytes": 86015,
+      "info_cpu_s": 0.019,
       "info_peak_rss_kib": 78160,
-      "info_wall_s": 0.0122,
-      "ir": 144792041,
-      "ir_per_frame": 7239.6
+      "info_wall_s": 0.0191,
+      "ir": 145786413,
+      "ir_per_frame": 7289.3
     },
     "fields7_tcp_stream": {
       "alloc_blocks": 3206,
       "alloc_blocks_per_frame": 0.16,
-      "alloc_bytes": 969293,
-      "heap_peak_bytes": 827708,
-      "info_cpu_s": 0.0188,
+      "alloc_bytes": 969341,
+      "heap_peak_bytes": 827756,
+      "info_cpu_s": 0.0291,
       "info_peak_rss_kib": 78160,
-      "info_wall_s": 0.019,
-      "ir": 205101189,
-      "ir_per_frame": 10255.1
+      "info_wall_s": 0.0293,
+      "ir": 205958028,
+      "ir_per_frame": 10297.9
     },
     "flows_tcp_analysis": {
       "alloc_blocks": 3176,
       "alloc_blocks_per_frame": 0.16,
-      "alloc_bytes": 965803,
-      "heap_peak_bytes": 826458,
-      "info_cpu_s": 0.0165,
+      "alloc_bytes": 965851,
+      "heap_peak_bytes": 826506,
+      "info_cpu_s": 0.025,
       "info_peak_rss_kib": 78160,
-      "info_wall_s": 0.0167,
-      "ir": 159570361,
-      "ir_per_frame": 7978.5
+      "info_wall_s": 0.0253,
+      "ir": 160535611,
+      "ir_per_frame": 8026.8
     },
     "http_reassembly": {
       "alloc_blocks": 26105,
       "alloc_blocks_per_frame": 1.31,
-      "alloc_bytes": 33607996,
-      "heap_peak_bytes": 17917048,
-      "info_cpu_s": 0.0271,
+      "alloc_bytes": 33800140,
+      "heap_peak_bytes": 18013192,
+      "info_cpu_s": 0.0385,
       "info_peak_rss_kib": 78160,
-      "info_wall_s": 0.0274,
-      "ir": 163252268,
-      "ir_per_frame": 8162.6
+      "info_wall_s": 0.0388,
+      "ir": 165068091,
+      "ir_per_frame": 8253.4
+    },
+    "json13": {
+      "alloc_blocks": 52381,
+      "alloc_blocks_per_frame": 2.62,
+      "alloc_bytes": 783795,
+      "heap_peak_bytes": 89225,
+      "info_cpu_s": 0.0435,
+      "info_peak_rss_kib": 78160,
+      "info_wall_s": 0.0437,
+      "ir": 384060432,
+      "ir_per_frame": 19203.0
+    },
+    "packet_list": {
+      "alloc_blocks": 161306,
+      "alloc_blocks_per_frame": 8.07,
+      "alloc_bytes": 8421742,
+      "heap_peak_bytes": 2357050,
+      "info_cpu_s": 0.0719,
+      "info_peak_rss_kib": 78160,
+      "info_wall_s": 0.072,
+      "ir": 489129343,
+      "ir_per_frame": 24456.5
     },
     "wasm_open": {
-      "info_open_ms": 302.8,
-      "info_rows5000_ms": 227.7,
-      "info_scan_tcp443_ms": 11.1,
+      "info_open_ms": 360.5,
+      "info_rows5000_ms": 419.2,
+      "info_scan_tcp443_ms": 20.3,
       "wasm_index_bytes": 3572720,
-      "wasm_mem_after_open": 26673152
+      "wasm_mem_after_open": 27066368
     }
   }
 }
