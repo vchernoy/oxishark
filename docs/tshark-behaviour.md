@@ -305,7 +305,10 @@ Rules found by cross-checking (all in `crates/oxishark-core/src/dissect.rs` with
     on). A continuation line with no colon ends the headers like any line with no colon. A request or response line in the
     middle of the headers starts a new message. A line without a colon ends the headers, and the body starts with that line itself.
   - Headers shown as text (#1241): `User-Agent`, `Content-Type`, `Server`, `Referer`, `Cookie`, `Set-Cookie` and `Location` give
-    `http.user_agent`, `http.content_type`, `http.server`, `http.referer`, `http.cookie`, `http.set_cookie` and `http.location`,
+    `http.user_agent`, `http.content_type`, `http.server`, `http.referer`, `http.cookie`, `http.set_cookie` and `http.location`
+    (`Accept`, `Accept-Encoding`, `Accept-Language`, `Connection`, `Transfer-Encoding`, `Cache-Control`, `Last-Modified`, `Upgrade`,
+    `Range` and `Content-Range` (4.2 on), `Proxy-Authenticate`, `Proxy-Authorization`, `WWW-Authenticate` and the five
+    `Sec-WebSocket-*` headers work the same way: `http.accept` to `http.sec_websocket_version`),
     in requests and responses alike and in the order of the headers. Every repeated header is a value of its own
     (4.2.2, 4.4.19 and 4.6.10, reassembly off and on; `text_headers` in `tools/corpus/gen_http_header.py`):
     - blanks and tabs in front of the value are dropped, those behind it stay; a header with nothing or only blanks behind the
@@ -873,6 +876,15 @@ the request, and a plan that leaves out the request's frame needs it all the sam
 
 The oracle used to drop these URIs from the reference (`drop_copied_uris`); it compares them now, on all versions.
 Cases: `URI_CASES` in `tools/corpus/gen_tcp_cases.py`, `crates/oxishark-core/tests/http_request_uri.rs`.
+
+### The parts of a request URI (#1241)
+
+Observed on tshark 4.0.17, 4.2.6, 4.4.19 and 4.6.10 with `corpus/http_header` (the `uri_*` streams of `tools/corpus/gen_http_header.py`), every printable ASCII byte as separator, and single requests; `request_uri_parts_follow_tshark` in `crates/oxishark-core/tests/tshark_rules.rs`. Only a request has these fields; the response that shows the URI of its request (4.4 on) does not show them.
+
+- The URI is cut at its first `?`: `http.request.uri.path` is what is in front of it (it may be empty: `?x=1`) and `http.request.uri.query` what is behind it (it may be empty: `/a?`); a `#` is no separator, the fragment stays in the query. Without a `?` there is no path and no query.
+- Separators are `! $ & ' ( ) * + , ;` (not `=`, not `%3B`). A part of the path (`http.request.uri.path.segment`, 4.2 on) or of the query (`http.request.uri.query.parameter`) ends at the first separator behind its first byte, so `&a` is one part and `a&&b` is `a` and `&b`; an empty rest is no part (`a&` is `a`).
+- With no `?` the path is shown only when it has a separator, and then it is the whole URI (`/a;b` gives the path `/a;b` and the segments `/a`, `b`); a path with no separator and no `?` gives nothing. With a `?` the segments are shown when the path has a separator. A query with no separator has its whole text as its only parameter, except that an empty query has none.
+- **[4.0]** There are no segments; the path and the query need a query with something in it (`/a?` gives nothing); the parameters are cut at every `&` and only there, and the empty ones are dropped.
 
 ### The full request URI (#1241)
 

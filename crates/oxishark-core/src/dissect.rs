@@ -205,13 +205,17 @@ struct Asked {
 }
 
 /// What a conversation adds to nearly every TCP segment and neither a statistic nor the summary of a
-/// frame reads, and the payload of a segment: their texts are only made for an output or a filter
+/// frame reads, the payload of a segment and the parts of a request URI: their texts are only made for an output or a filter
 /// that has one of them.
-const ON_REQUEST: [&str; 4] = [
+const ON_REQUEST: [&str; 8] = [
     "tcp.window_size",
     "tcp.time_relative",
     "tcp.time_delta",
     "tcp.payload",
+    "http.request.uri.path",
+    "http.request.uri.path.segment",
+    "http.request.uri.query",
+    "http.request.uri.query.parameter",
 ];
 
 /// What a [`FieldPlan`] leaves out although it keeps everything else.

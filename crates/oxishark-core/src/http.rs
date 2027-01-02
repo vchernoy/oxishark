@@ -189,13 +189,14 @@ fn is_start(l: &[u8]) -> bool {
 
 /// Request line `METHOD SP URI SP VERSION`; the fields are split at the first two spaces and the
 /// URI can be present and empty even when there is no version field.
-fn request_line(l: &[u8], truncated: bool, f: &mut Fields) -> bool {
+fn request_line(l: &[u8], rest: &[u8], truncated: bool, f: &mut Fields) -> bool {
     let Some(m) = method(l) else { return false };
     let mut parts = l.splitn(3, |&c| c == b' ');
     parts.next();
     ascii(f, "http.request.method", m);
     let uri = parts.next().unwrap_or(&[]);
     ascii(f, "http.request.uri", uri);
+    uri_parts(f, uri, rest.get(m.len()..).unwrap_or_default());
     if f.tracks_uris() {
         f.5.http.push(Msg::Request {
             target: Target::new(plain(uri)),
@@ -208,6 +209,96 @@ fn request_line(l: &[u8], truncated: bool, f: &mut Fields) -> bool {
         ascii(f, "http.request.version", parts.next().unwrap_or(&[]));
     }
     true
+}
+
+/// Names of the fields [`uri_parts`] makes.
+pub(crate) const URI_PART_FIELDS: [&str; 4] = [
+    "http.request.uri.path",
+    "http.request.uri.path.segment",
+    "http.request.uri.query",
+    "http.request.uri.query.parameter",
+];
+
+/// Whether `c` splits the segments of a path and the parameters of a query: the sub-delimiters of
+/// RFC 3986 but `=` (observed on 4.0.17, 4.2.6, 4.4.19 and 4.6.10).
+fn splits(c: u8) -> bool {
+    matches!(
+        c,
+        b'!' | b'$' | b'&' | b'\'' | b'(' | b')' | b'*' | b'+' | b',' | b';'
+    )
+}
+
+/// The parts of `text` between separators, and whether there was a separator. A part ends at the
+/// first separator behind its first byte (so `&a` is one part), and an empty rest is no part.
+fn parts(text: &str) -> (Vec<&str>, bool) {
+    let b = text.as_bytes();
+    let (mut out, mut found, mut start) = (Vec::new(), false, 0);
+    while start < b.len() {
+        let next = b
+            .get(start + 1..)
+            .and_then(|r| r.iter().position(|&c| splits(c)));
+        if let Some(i) = next {
+            out.push(&text[start..start + 1 + i]);
+            found = true;
+            start += i + 2;
+        } else {
+            out.push(&text[start..]);
+            break;
+        }
+    }
+    (out, found)
+}
+
+/// The fields of the parts of a request URI: `http.request.uri.path` and `.query` when the URI has
+/// a `?` (either may be empty), the segments of the path and the parameters of the query, cut at
+/// the separators of [`splits`]. Without a `?` the path is there only when it has segments, and
+/// then it is the whole URI; and an empty URI has a path, also empty, when a separator follows anywhere in the data (4.0 differs, see below). A response to the request shows none of them (observed on 4.0.17,
+/// 4.2.6, 4.4.19 and 4.6.10, `.path.segment` from 4.2 on).
+fn uri_parts(f: &mut Fields, uri: &[u8], tail: &[u8]) {
+    // (nothing reads them in a summary or a statistic)
+    if !f.wants_on_request() || !URI_PART_FIELDS.iter().any(|n| f.wants(n)) {
+        return;
+    }
+    let text = plain_text(uri);
+    let (path, query) = match text.split_once('?') {
+        Some((path, query)) => (path, Some(query)),
+        None => (&*text, None),
+    };
+    if f.compat() == Compat::V40 {
+        // 4.0 has no segments, needs a query with something in it, and cuts the parameters at
+        // every `&`, without the empty ones.
+        if let Some(query) = query.filter(|q| !q.is_empty()) {
+            f.set_text("http.request.uri.path", || path.to_owned());
+            f.set_text("http.request.uri.query", || query.to_owned());
+            for parameter in query.split('&').filter(|p| !p.is_empty()) {
+                f.set_text("http.request.uri.query.parameter", || parameter.to_owned());
+            }
+        }
+        return;
+    }
+    if uri.is_empty() {
+        // Observed: a separator anywhere in the rest of the data, in a header, in the body or in
+        // the messages that follow, gives the path of a URI with nothing in it.
+        if tail.iter().any(|&c| splits(c)) {
+            f.set_text("http.request.uri.path", String::new);
+        }
+        return;
+    }
+    let (segments, found) = parts(path);
+    if query.is_some() || found {
+        f.set_text("http.request.uri.path", || path.to_owned());
+        if found {
+            for segment in segments {
+                f.set_text("http.request.uri.path.segment", || segment.to_owned());
+            }
+        }
+    }
+    if let Some(query) = query {
+        f.set_text("http.request.uri.query", || query.to_owned());
+        for parameter in parts(query).0 {
+            f.set_text("http.request.uri.query.parameter", || parameter.to_owned());
+        }
+    }
 }
 
 /// `http.request.full_uri` of a request whose headers were read: the last `Host` with the URI behind
@@ -635,7 +726,7 @@ fn headers(
 
 /// The field that shows the value of a header as [`plain`] text.
 fn text_field(name: &[u8]) -> Option<&'static str> {
-    const FIELDS: [(&[u8], &str); 11] = [
+    const FIELDS: [(&[u8], &str); 29] = [
         (b"user-agent", "http.user_agent"),
         (b"content-type", "http.content_type"),
         (b"content-encoding", "http.content_encoding"),
@@ -647,6 +738,24 @@ fn text_field(name: &[u8]) -> Option<&'static str> {
         (b"date", "http.date"),
         (b"authorization", "http.authorization"),
         (b"x-forwarded-for", "http.x_forwarded_for"),
+        (b"accept", "http.accept"),
+        (b"accept-encoding", "http.accept_encoding"),
+        (b"accept-language", "http.accept_language"),
+        (b"connection", "http.connection"),
+        (b"transfer-encoding", "http.transfer_encoding"),
+        (b"cache-control", "http.cache_control"),
+        (b"last-modified", "http.last_modified"),
+        (b"upgrade", "http.upgrade"),
+        (b"range", "http.range"),
+        (b"content-range", "http.content_range"),
+        (b"proxy-authenticate", "http.proxy_authenticate"),
+        (b"proxy-authorization", "http.proxy_authorization"),
+        (b"www-authenticate", "http.www_authenticate"),
+        (b"sec-websocket-accept", "http.sec_websocket_accept"),
+        (b"sec-websocket-extensions", "http.sec_websocket_extensions"),
+        (b"sec-websocket-key", "http.sec_websocket_key"),
+        (b"sec-websocket-protocol", "http.sec_websocket_protocol"),
+        (b"sec-websocket-version", "http.sec_websocket_version"),
     ];
     let field = FIELDS.iter().find(|(n, _)| name.eq_ignore_ascii_case(n));
     field.map(|&(_, field)| field)
@@ -741,7 +850,8 @@ fn message(
     }
     f.7.no_headers_yet();
     let fields_before = f.0.len();
-    let kind_request = request_line(first, pos + first.len() == d.len(), f);
+    let rest = d.get(pos..).unwrap_or_default();
+    let kind_request = request_line(first, rest, pos + first.len() == d.len(), f);
     let status = status_code(first);
     let kind_response = status.is_some();
     let code = status.flatten();

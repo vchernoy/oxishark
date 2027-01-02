@@ -5731,6 +5731,26 @@ static FIELDS: &[FieldDef] = &[
         source: Source::Direct("http.request.uri"),
     },
     FieldDef {
+        name: "http.request.uri.path",
+        ty: FieldType::Str,
+        source: Source::Direct("http.request.uri.path"),
+    },
+    FieldDef {
+        name: "http.request.uri.path.segment",
+        ty: FieldType::Str,
+        source: Source::Direct("http.request.uri.path.segment"),
+    },
+    FieldDef {
+        name: "http.request.uri.query",
+        ty: FieldType::Str,
+        source: Source::Direct("http.request.uri.query"),
+    },
+    FieldDef {
+        name: "http.request.uri.query.parameter",
+        ty: FieldType::Str,
+        source: Source::Direct("http.request.uri.query.parameter"),
+    },
+    FieldDef {
         name: "http.request.version",
         ty: FieldType::Str,
         source: Source::Direct("http.request.version"),
@@ -5804,6 +5824,96 @@ static FIELDS: &[FieldDef] = &[
         name: "http.x_forwarded_for",
         ty: FieldType::Str,
         source: Source::Direct("http.x_forwarded_for"),
+    },
+    FieldDef {
+        name: "http.accept",
+        ty: FieldType::Str,
+        source: Source::Direct("http.accept"),
+    },
+    FieldDef {
+        name: "http.accept_encoding",
+        ty: FieldType::Str,
+        source: Source::Direct("http.accept_encoding"),
+    },
+    FieldDef {
+        name: "http.accept_language",
+        ty: FieldType::Str,
+        source: Source::Direct("http.accept_language"),
+    },
+    FieldDef {
+        name: "http.connection",
+        ty: FieldType::Str,
+        source: Source::Direct("http.connection"),
+    },
+    FieldDef {
+        name: "http.transfer_encoding",
+        ty: FieldType::Str,
+        source: Source::Direct("http.transfer_encoding"),
+    },
+    FieldDef {
+        name: "http.cache_control",
+        ty: FieldType::Str,
+        source: Source::Direct("http.cache_control"),
+    },
+    FieldDef {
+        name: "http.last_modified",
+        ty: FieldType::Str,
+        source: Source::Direct("http.last_modified"),
+    },
+    FieldDef {
+        name: "http.upgrade",
+        ty: FieldType::Str,
+        source: Source::Direct("http.upgrade"),
+    },
+    FieldDef {
+        name: "http.range",
+        ty: FieldType::Str,
+        source: Source::Direct("http.range"),
+    },
+    FieldDef {
+        name: "http.content_range",
+        ty: FieldType::Str,
+        source: Source::Direct("http.content_range"),
+    },
+    FieldDef {
+        name: "http.proxy_authenticate",
+        ty: FieldType::Str,
+        source: Source::Direct("http.proxy_authenticate"),
+    },
+    FieldDef {
+        name: "http.proxy_authorization",
+        ty: FieldType::Str,
+        source: Source::Direct("http.proxy_authorization"),
+    },
+    FieldDef {
+        name: "http.www_authenticate",
+        ty: FieldType::Str,
+        source: Source::Direct("http.www_authenticate"),
+    },
+    FieldDef {
+        name: "http.sec_websocket_accept",
+        ty: FieldType::Str,
+        source: Source::Direct("http.sec_websocket_accept"),
+    },
+    FieldDef {
+        name: "http.sec_websocket_extensions",
+        ty: FieldType::Str,
+        source: Source::Direct("http.sec_websocket_extensions"),
+    },
+    FieldDef {
+        name: "http.sec_websocket_key",
+        ty: FieldType::Str,
+        source: Source::Direct("http.sec_websocket_key"),
+    },
+    FieldDef {
+        name: "http.sec_websocket_protocol",
+        ty: FieldType::Str,
+        source: Source::Direct("http.sec_websocket_protocol"),
+    },
+    FieldDef {
+        name: "http.sec_websocket_version",
+        ty: FieldType::Str,
+        source: Source::Direct("http.sec_websocket_version"),
     },
     FieldDef {
         name: "http.request",

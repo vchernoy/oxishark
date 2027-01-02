@@ -919,7 +919,7 @@ fn a_line_feed_in_front_of_a_message_is_not_http() {
 }
 
 /// The headers whose value is shown as text, and their fields.
-const HEADER_FIELDS: [(&str, &str); 11] = [
+const HEADER_FIELDS: [(&str, &str); 29] = [
     ("User-Agent", "http.user_agent"),
     ("Content-Type", "http.content_type"),
     ("Content-Encoding", "http.content_encoding"),
@@ -931,6 +931,24 @@ const HEADER_FIELDS: [(&str, &str); 11] = [
     ("Date", "http.date"),
     ("Authorization", "http.authorization"),
     ("X-Forwarded-For", "http.x_forwarded_for"),
+    ("Accept", "http.accept"),
+    ("Accept-Encoding", "http.accept_encoding"),
+    ("Accept-Language", "http.accept_language"),
+    ("Connection", "http.connection"),
+    ("Transfer-Encoding", "http.transfer_encoding"),
+    ("Cache-Control", "http.cache_control"),
+    ("Last-Modified", "http.last_modified"),
+    ("Upgrade", "http.upgrade"),
+    ("Range", "http.range"),
+    ("Content-Range", "http.content_range"),
+    ("Proxy-Authenticate", "http.proxy_authenticate"),
+    ("Proxy-Authorization", "http.proxy_authorization"),
+    ("WWW-Authenticate", "http.www_authenticate"),
+    ("Sec-WebSocket-Accept", "http.sec_websocket_accept"),
+    ("Sec-WebSocket-Extensions", "http.sec_websocket_extensions"),
+    ("Sec-WebSocket-Key", "http.sec_websocket_key"),
+    ("Sec-WebSocket-Protocol", "http.sec_websocket_protocol"),
+    ("Sec-WebSocket-Version", "http.sec_websocket_version"),
 ];
 
 /// Observed on 4.2.2, 4.4.19 and 4.6.10, in requests and in responses (#1241).
@@ -975,6 +993,90 @@ fn header_fields_show_the_value_as_text() {
             }
         }
     }
+}
+
+/// The parts of a request URI, observed on 4.0.17, 4.2.6, 4.4.19 and 4.6.10 (#1241).
+#[test]
+fn request_uri_parts_follow_tshark() {
+    const NAMES: [&str; 4] = [
+        "http.request.uri.path",
+        "http.request.uri.path.segment",
+        "http.request.uri.query",
+        "http.request.uri.query.parameter",
+    ];
+    type Parts<'a> = [&'a [&'a str]; 4];
+    // (URI, 4.2 and later, 4.0)
+    let cases: &[(&str, Parts<'_>, Parts<'_>)] = &[
+        ("/", [&[], &[], &[], &[]], [&[], &[], &[], &[]]),
+        ("/a/b", [&[], &[], &[], &[]], [&[], &[], &[], &[]]),
+        // A path shows only with a query, or with segments.
+        (
+            "/a;b",
+            [&["/a;b"], &["/a", "b"], &[], &[]],
+            [&[], &[], &[], &[]],
+        ),
+        ("/a;", [&["/a;"], &["/a"], &[], &[]], [&[], &[], &[], &[]]),
+        ("/;", [&["/;"], &["/"], &[], &[]], [&[], &[], &[], &[]]),
+        (";a", [&[], &[], &[], &[]], [&[], &[], &[], &[]]),
+        ("/a?", [&["/a"], &[], &[""], &[]], [&[], &[], &[], &[]]),
+        (
+            "?x=1",
+            [&[""], &[], &["x=1"], &["x=1"]],
+            [&[""], &[], &["x=1"], &["x=1"]],
+        ),
+        (
+            "/a?x=1&y=2",
+            [&["/a"], &[], &["x=1&y=2"], &["x=1", "y=2"]],
+            [&["/a"], &[], &["x=1&y=2"], &["x=1", "y=2"]],
+        ),
+        // A part ends at the first separator behind its first byte.
+        (
+            "/p?x=&=y&&z=1=2",
+            [&["/p"], &[], &["x=&=y&&z=1=2"], &["x=", "=y", "&z=1=2"]],
+            [&["/p"], &[], &["x=&=y&&z=1=2"], &["x=", "=y", "z=1=2"]],
+        ),
+        (
+            "/p?&",
+            [&["/p"], &[], &["&"], &["&"]],
+            [&["/p"], &[], &["&"], &[]],
+        ),
+        (
+            "/p?a&",
+            [&["/p"], &[], &["a&"], &["a"]],
+            [&["/p"], &[], &["a&"], &["a"]],
+        ),
+        // The separators are the sub-delimiters of RFC 3986 but `=`; the first `?` splits.
+        (
+            "/a+b,c;d?p+q=r,s?t",
+            [
+                &["/a+b,c;d"],
+                &["/a", "b", "c", "d"],
+                &["p+q=r,s?t"],
+                &["p", "q=r", "s?t"],
+            ],
+            [&["/a+b,c;d"], &[], &["p+q=r,s?t"], &["p+q=r,s?t"]],
+        ),
+        (
+            "/a#f?x",
+            [&["/a#f"], &[], &["x"], &["x"]],
+            [&["/a#f"], &[], &["x"], &["x"]],
+        ),
+    ];
+    for (uri, new, old) in cases {
+        let mut segment = tcp(5, 20);
+        segment.extend(format!("GET {uri} HTTP/1.1\r\nHost: h\r\n\r\n").bytes());
+        for (compat, want) in [(Compat::V42, new), (Compat::V40, old)] {
+            let fields = run(&eth([8, 0], &ipv4(6, &[], &segment)), compat);
+            for (name, want) in NAMES.iter().zip(want) {
+                assert_eq!(all(&fields, name), *want, "{uri} {name} {compat:?}");
+            }
+        }
+    }
+    // A response shows none of them.
+    let mut segment = tcp(5, 20);
+    segment.extend(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+    let fields = run(&eth([8, 0], &ipv4(6, &[], &segment)), Compat::V46);
+    assert!(NAMES.iter().all(|name| all(&fields, name).is_empty()));
 }
 
 #[test]
