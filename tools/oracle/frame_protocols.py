@@ -157,20 +157,34 @@ def hello_records():
     return record(1, client), record(2, server)
 
 
+def decode_ports():
+    """The TCP ports of this tshark's decode table, each with its neighbors."""
+    out = subprocess.run(["tshark", "-G", "decodes"], capture_output=True, text=True, check=True)
+    ports = set(PORTS)
+    for line in out.stdout.splitlines():
+        table, _, rest = line.partition("\t")
+        if table == "tcp.port":
+            port = int(rest.partition("\t")[0])
+            ports.update(range(max(port - 1, 1), min(port + 1, 65535) + 1))
+    return sorted(ports)
+
+
 def bare_tls():
-    """TLS records on the ports of other protocols, with and without a handshake in the frame:
-    tshark shows `tcp` alone, or `tcp:tds:tls` on 1433, where the TLS dissector does not take the
-    stream. Application data, an alert, a ClientHello, a record and a hello in one segment, and
-    data after a handshake."""
+    """TLS records on ports of other protocols, with and without a handshake in the frame: tshark
+    shows `tcp` alone, or `tcp:tds:tls` on 1433, where the TLS dissector does not take the stream.
+    A sweep of the ports that the decode table of tshark has and their neighbors, each as the port
+    of the server and as the port of the client: application data, an alert, a ClientHello, a
+    ServerHello, a record and a hello in one segment, and data after a handshake."""
     pcap = packet_list.Pcap()
     data = bytes.fromhex("1703030005") + b"hello"
     alert = bytes.fromhex("1503030002") + bytes([1, 0])
     change = bytes.fromhex("1403030001") + bytes([1])
     client, server = hello_records()
-    for port in PORTS:
-        for record in (data, alert, change):
+    for port in decode_ports():
+        for record in (data, alert):
             pcap.tcp(port, ("c", record), ("s", record))
         pcap.tcp(port, ("c", client), ("s", server))
+        pcap.tcp(port, ("s", client), ("c", server))
         pcap.tcp(port, ("c", change + client), ("s", server))
         pcap.tcp(port, ("c", client), ("s", server), ("c", data), ("s", data))
     return bytes(pcap.out)

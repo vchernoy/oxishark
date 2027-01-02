@@ -21,6 +21,7 @@ mod cut_udp_payload_tests;
 mod icmp;
 mod link;
 mod tcp;
+mod tcp_ports;
 mod udp;
 use tcp::tcp;
 use udp::{check_udp_length, heuristics_need, udp};
@@ -209,12 +210,6 @@ struct Asked {
 
 /// The field of the layers of a frame, the only one that is not made by a dissector.
 pub const PROTOCOLS: &str = "frame.protocols";
-
-/// TCP ports whose dissector reassembles the stream itself: a TLS record there is not shown as TLS
-/// (observed with tshark 4.0 to 4.6, see `docs/tshark-behaviour.md`).
-const STREAM_PORTS: [u16; 15] = [
-    43, 79, 323, 389, 427, 564, 647, 988, 1065, 1090, 1433, 1521, 3268, 5432, 5672,
-];
 
 /// What a conversation adds to nearly every TCP segment and neither a statistic nor the summary of a
 /// frame reads, the payload of a segment and the parts of a request URI: their texts are only made
@@ -1059,16 +1054,18 @@ impl Fields {
         if !self.compat().is_40_or_42() && text.ends_with(":tcp:data") {
             return true;
         }
-        // A TLS record on a port whose own dissector owns the stream is not shown as TLS by
-        // tshark (`tcp` alone, or `tcp:tds:tls` on 1433), on every release tried. Where the
-        // dissector of the port has nothing to do with it, a record with no handshake in the frame
-        // (application data, an alert) is not found by the TLS dissector either.
+        // A TLS record on a port that a dissector other than TLS is registered for: tshark often
+        // shows `tcp` alone (or `tcp:tds:tls` on 1433), as the dissector of the port takes the stream.
+        // Which ports, and which records, differs by release and by the bytes, so every `tcp:tls`
+        // on a port of the decode tables of 4.0 to 5.0 is marked (the table, not the exact
+        // behaviour). A record with no handshake in the frame (application data, an alert) is not
+        // found by the TLS dissector on any port but its own.
         if text.ends_with(":tcp:tls") {
             let port = |name| self.get(name).and_then(|v| v.parse::<u16>().ok());
             let owned = [port("tcp.srcport"), port("tcp.dstport")]
                 .into_iter()
                 .flatten()
-                .any(|p| STREAM_PORTS.contains(&p));
+                .any(|p| tcp_ports::TCP_DECODE_PORTS.binary_search(&p).is_ok());
             if owned || self.get("tls.handshake.type").is_none() {
                 return true;
             }

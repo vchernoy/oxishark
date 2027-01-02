@@ -6338,16 +6338,24 @@ standard error when tshark may list other layers: data that another dissector ma
 HTTP message, several messages in one segment, the protocols of a certificate, a datagram put together
 from fragments, ICMP messages other than an echo (their quote and data are not all known yet), from 4.4 on
 a payload that a dissector may want more of (`tcp:data`, `tcp:tls` without a record), and from 4.6 the data
-of an echo, and a TLS record on a TCP port whose own dissector owns the stream. On ports 43, 79, 323, 389,
-427, 564, 647, 988, 1065, 1090, 1433, 1521, 3268, 5432 and 5672 tshark 4.0 to 4.6 shows a record with no handshake in the
-frame (application data, an alert), and on most of them also a complete ClientHello or ServerHello, as `tcp`
-alone (`tcp:tds:tls` on 1433 now and then), not as `tcp:tls`. oxishark marks every `tcp:tls` on these ports (the packet list has the same difference, unmarked: #1588) and every
-one with no handshake in the frame. Without the mark the value was equal to
+of an echo, and a TLS record on a TCP port that another dissector is registered for. There tshark 4.0 to 4.6
+often shows the record as `tcp` alone (`tcp:tds:tls` on 1433 now and then), and not as `tcp:tls`: a
+record with no handshake in the frame (application data, an alert) on almost every such port, a complete
+ClientHello, ServerHello or certificate on many (for instance 43, 79, 389, 1433, 3268, 4840, 5222, 5672).
+Which ports and which records differ by release and by the bytes, and the list is not complete in
+any release. oxishark marks by the port table, not by the exact behaviour: every `tcp:tls` on a port of
+the `tcp.port` table of `tshark -G decodes` (4.0.17 to 5.0.1, other than TLS's own ports; 576 ports, see
+`tools/oracle/tcp_decode_ports.py`) and every one with no handshake in the frame. The packet list has
+the same difference, unmarked: #1588. Without the mark the value was equal to
 tshark's on every frame of the captures that `python3 tools/oracle/frame_protocols.py` reads (the
 corpora, the generated captures and synthetic ones), on 4.0.17, 4.2.2, 4.4.19, 4.6.4 and 4.6.10. That
 is what was measured, not a proof: a frame of another kind of traffic may still differ without the
-mark. In `-T json -e frame.protocols` a marked value is written with the mark (`"[oxishark] eth:..."`). About half of the frames (47% on 4.2.2, 43% on 4.4 and 4.6; the corpora hold many random payloads)
-have no mark, 73% of the frames of ordinary captures on 4.2.2. On 4.0 only 7% (19% of the ordinary ones) have none: the list of 4.0 is marked more often (its lines are not all known), and the marks of the layers follow the list.
+mark. In `-T json -e frame.protocols` a marked value is written with the mark (`"[oxishark]
+eth:..."`). About half of the frames (47% on 4.2.2, 43% on 4.4 and 4.6; the corpora hold many random
+payloads)
+have no mark, 73% of the frames of ordinary captures on 4.2.2. On 4.0 only 7% (19% of the ordinary
+ones) have none: the list of 4.0 is marked more often (its lines are not all known), and the marks
+of the layers follow the list.
 
 ## Display filters on fields that `-e` emits (#1548)
 
