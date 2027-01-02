@@ -18,15 +18,25 @@
 
 ## Rust toolchain
 
-Every build uses one exact compiler, rustc 1.101.0: `rust-toolchain.toml` (local builds), each
-`dtolnay/rust-toolchain@1.101.0` step of the workflows (CI, release and packaging builds) and this text. The exceptions are
-the MSRV job (`1.85`, the `rust-version` of `Cargo.toml`) and the fuzz workflow (nightly, for `-Zsanitizer`).
-Each of those steps also installs the components of `rust-toolchain.toml` (`rustfmt`, `clippy`), because rustup adding them on first use raced inside `cargo zigbuild`. `tools/ci/test_toolchain.py` fails when they disagree.
+Every build uses one exact compiler, rustc 1.101.0, so local, CI and release builds agree and the
+release binaries come from a known compiler. It is named in `rust-toolchain.toml` (local builds), in each
+`dtolnay/rust-toolchain@1.101.0` step of the workflows (CI, release and packaging builds) and in this text.
+The exceptions are the MSRV job (`1.85`, the `rust-version` of `Cargo.toml`) and the fuzz workflow
+(nightly, for `-Zsanitizer`).
 
-To bump the compiler, open one pull request that changes all of them together (`grep -rn 1.101.0 rust-toolchain.toml .github
-CONTRIBUTING.md`) and run `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --check` and `make ci` on the new
-compiler first: a new stable usually adds lints. Do it once a month, or when a new stable appears, and have the pull request
-reviewed by a person. Dependabot does not track the toolchain, and nothing in this repository builds with "the latest stable".
+- Every workflow job that runs `cargo` has such a step (or sets `RUSTUP_TOOLCHAIN`), so no job depends on
+  the compiler that the runner image happens to carry.
+- Each step also installs the components of `rust-toolchain.toml` (`rustfmt`, `clippy`): rustup adding
+  them on first use raced inside `cargo zigbuild`.
+- `tools/ci/test_toolchain.py` fails when these places disagree. It reads the workflows only, so a
+  script that hard-codes a toolchain (`cargo +...`, `RUSTUP_TOOLCHAIN=...`) is checked for that by the same test.
+
+To bump the compiler, open one pull request that changes all of them together
+(`grep -rn 1.101.0 rust-toolchain.toml .github CONTRIBUTING.md`). Before that, run
+`cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --check` and `make ci` on the new
+compiler: a new stable usually adds lints. Do it once a month, or when a new stable appears, and have a
+person review the pull request. Dependabot does not track the toolchain, and nothing in this repository
+builds with "the latest stable".
 
 ## Test a CLI package
 

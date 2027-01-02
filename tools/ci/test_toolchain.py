@@ -90,6 +90,44 @@ class ToolchainPin(unittest.TestCase):
                     self.assertLessEqual(want, have, f"{path.name}: {step}")
         self.assertGreater(seen, 10)
 
+    def test_every_job_that_runs_cargo_has_the_pin(self):
+        """A job without the step would use whatever the runner carries and auto-install the
+        version of rust-toolchain.toml with the default profile (heldout.yml, #1586)."""
+        command = re.compile(
+            r"(^|&&|;|\|\||\$\()\s*(\w+=\S+\s+)*(cargo|rustc|rustup)\s+[-+\w]", re.M
+        )
+        for path in WORKFLOWS:
+            doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+            for name, job in doc["jobs"].items():
+                steps = job.get("steps", [])
+                runs = "\n".join(str(step.get("run", "")) for step in steps)
+                code = "\n".join(  # comments and echoed text do not run cargo
+                    line
+                    for line in runs.splitlines()
+                    if not line.lstrip().startswith(("#", "echo"))
+                )
+                if not command.search(code):
+                    continue
+                pinned_step = any(
+                    str(step.get("uses", "")).startswith("dtolnay/rust-toolchain@")
+                    for step in steps
+                )
+                env_pin = "RUSTUP_TOOLCHAIN" in (
+                    str(doc.get("env", "")) + str(job.get("env", "")) + runs
+                )
+                self.assertTrue(
+                    pinned_step or env_pin, f"{path.name}: job {name} runs cargo unpinned"
+                )
+
+    def test_scripts_do_not_hard_code_a_toolchain(self):
+        for path in [*(ROOT / "tools").rglob("*.sh"), *(ROOT / "tools").rglob("*.py")]:
+            if path.name == "test_toolchain.py":
+                continue
+            text = path.read_text(encoding="utf-8", errors="replace")
+            for match in re.finditer(r"RUSTUP_TOOLCHAIN=(\S+)|cargo \+(\w[\w.]*)", text):
+                value = (match.group(1) or match.group(2)).strip("\"'")
+                self.assertEqual(value, pinned(), f"{path.relative_to(ROOT)}: {match.group(0)}")
+
     def test_no_floating_channel(self):
         for name, ref in values(r"dtolnay/rust-toolchain@(\S+)"):
             self.assertNotIn(ref, {"stable", "beta"}, name)

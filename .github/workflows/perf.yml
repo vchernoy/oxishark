@@ -71,6 +71,9 @@ jobs:
         run: |
           git worktree add ../base-src "${{ inputs.base_ref }}"
           cd ../base-src
+          # An old ref has its own rust-toolchain.toml (for example "stable", not installed here);
+          # use the install with the wasm32 target, like this ref.
+          export RUSTUP_TOOLCHAIN=1.101.0
           cargo build --release --locked
           cargo build --locked -p oxishark-wasm --target wasm32-unknown-unknown --release
           wasm-bindgen --target nodejs --no-typescript --out-dir wasm-node-pkg \
