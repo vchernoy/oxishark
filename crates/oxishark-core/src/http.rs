@@ -626,8 +626,6 @@ fn headers(
     let mut awaited = Awaited::default();
     // (the header names that give a field that is kept)
     let wanted = wanted_texts(f);
-    // (a run that keeps none of the newer fields reads the lines as it always did)
-    let any_new = wanted as u32 != 0;
     // (each time the second of the two headers is read, whatever comes behind it)
     let both = |length: Option<u64>, coding, f: &mut Fields| {
         if length.is_some() && coding != Coding::Unsaid {
@@ -680,12 +678,7 @@ fn headers(
             .take_while(|&&c| c == b' ' || c == b'\t')
             .count();
         let value = value.get(lead..).unwrap_or(&[]);
-        let shown = if any_new {
-            header_text(name, wanted)
-        } else {
-            text_field(name)
-        };
-        if let Some(field) = shown {
+        if let Some(field) = header_text(name, wanted) {
             f.7.found = true;
             f.set_text(field, || plain(value));
         }
@@ -791,12 +784,17 @@ const fn hashed() -> [(u32, u64); 22] {
 
 /// The field that shows the value of a header as text, when the run keeps it (the eleven older
 /// ones are always found, they cost no more than they did).
+#[inline(always)]
+#[allow(clippy::inline_always)] // one call for each header line
 fn header_text(name: &[u8], wanted: u64) -> Option<&'static str> {
-    text_field(name).or_else(|| {
-        looks(wanted, name)
-            .then(|| new_text_field(name, wanted as u32))
-            .flatten()
-    })
+    let old = text_field(name);
+    // (a run that keeps none of the newer fields reads the lines as it always did)
+    if old.is_some() || wanted as u32 == 0 {
+        return old;
+    }
+    looks(wanted, name)
+        .then(|| new_text_field(name, wanted as u32))
+        .flatten()
 }
 
 /// Whether a header of this name can give a field that is kept, by its first letter.
