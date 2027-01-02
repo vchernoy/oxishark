@@ -21,7 +21,7 @@
 Every build uses one exact compiler, rustc 1.101.0: `rust-toolchain.toml` (local builds), each
 `dtolnay/rust-toolchain@1.101.0` step of the workflows (CI, release and packaging builds) and this text. The exceptions are
 the MSRV job (`1.85`, the `rust-version` of `Cargo.toml`) and the fuzz workflow (nightly, for `-Zsanitizer`).
-`tools/ci/test_toolchain.py` fails when they disagree.
+Each of those steps also installs the components of `rust-toolchain.toml` (`rustfmt`, `clippy`), because rustup adding them on first use raced inside `cargo zigbuild`. `tools/ci/test_toolchain.py` fails when they disagree.
 
 To bump the compiler, open one pull request that changes all of them together (`grep -rn 1.101.0 rust-toolchain.toml .github
 CONTRIBUTING.md`) and run `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --check` and `make ci` on the new

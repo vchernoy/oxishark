@@ -34,6 +34,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@1.101.0
+        with:
+          components: rustfmt, clippy
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'

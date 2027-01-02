@@ -10,6 +10,7 @@ import unittest
 from pathlib import Path
 
 import tomllib
+import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = sorted((ROOT / ".github" / "workflows").glob("*.yml"))
@@ -70,6 +71,24 @@ class ToolchainPin(unittest.TestCase):
             self.assertEqual(value, pinned(), f"{name}: {value}")
         for name, value in values(r"RUSTUP_TOOLCHAIN=(\S+)"):
             self.assertEqual(value, pinned(), f"{name}: {value}")
+
+    def test_every_pinned_step_installs_the_components(self):
+        """rustup adds the components of rust-toolchain.toml on first use; in parallel that races
+        (cargo zigbuild failed with a file conflict), so the action installs them up front."""
+        want = set(
+            tomllib.loads((ROOT / "rust-toolchain.toml").read_text())["toolchain"]["components"]
+        )
+        seen = 0
+        for path in WORKFLOWS:
+            jobs = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]
+            for job in jobs.values():
+                for step in job.get("steps", []):
+                    if step.get("uses") != f"dtolnay/rust-toolchain@{pinned()}":
+                        continue
+                    seen += 1
+                    have = set(re.split(r"[,\s]+", step.get("with", {}).get("components", "")))
+                    self.assertLessEqual(want, have, f"{path.name}: {step}")
+        self.assertGreater(seen, 10)
 
     def test_no_floating_channel(self):
         for name, ref in values(r"dtolnay/rust-toolchain@(\S+)"):

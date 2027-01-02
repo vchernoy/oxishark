@@ -72,6 +72,8 @@ jobs:
         run: docker pull --quiet "$ZEEK_IMAGE"
       - uses: dtolnay/rust-toolchain@1.101.0
         if: steps.detect.outputs.metadata_only != 'true'
+        with:
+          components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
         if: steps.detect.outputs.metadata_only != 'true'
       - run: cargo build --release -p oxiwatch

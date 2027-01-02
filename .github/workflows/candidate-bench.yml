@@ -86,6 +86,8 @@ jobs:
           mkdir evidence
           python3 -I tools/bench/release_candidate.py fetch > evidence/provenance.json
       - uses: dtolnay/rust-toolchain@1.101.0
+        with:
+          components: rustfmt, clippy
       - name: Mount the signed macOS reference
         if: runner.os == 'macOS'
         timeout-minutes: 10

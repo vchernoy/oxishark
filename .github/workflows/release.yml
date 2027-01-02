@@ -130,6 +130,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.101.0
         with:
           targets: ${{ matrix.target }}
+          components: rustfmt, clippy
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
@@ -531,6 +532,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.101.0
         with:
           targets: ${{ matrix.target }}
+          components: rustfmt, clippy
       - name: Install the musl C toolchain
         if: endsWith(matrix.target, 'linux-musl')
         run: |
@@ -679,6 +681,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@1.101.0
+        with:
+          components: rustfmt, clippy
       - uses: rust-lang/crates-io-auth-action@v1
         id: auth
       - name: cargo publish, in dependency order, skipping versions already on crates.io

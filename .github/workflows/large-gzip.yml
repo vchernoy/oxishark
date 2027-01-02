@@ -54,6 +54,8 @@ jobs:
         run: python3 -m unittest discover -s tools/bench -p test_large_gzip.py
       - uses: dtolnay/rust-toolchain@1.101.0
         if: github.event_name == 'schedule'
+        with:
+          components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
         if: github.event_name == 'schedule'
       - name: Build the current source for the weekly baseline
@@ -140,6 +142,8 @@ jobs:
             echo '- Fixed gen100 input, seed 1, raw PCAP on stdin; the separate compressed job measures gzip.'
           } > "$RUNNER_TEMP/mixed-benchmark/report.md"
       - uses: dtolnay/rust-toolchain@1.101.0
+        with:
+          components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
       - name: Install and verify the reference
         run: |
