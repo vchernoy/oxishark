@@ -58,22 +58,30 @@ def measure(a):
                 for rnd in range(a.rounds):
                     names = list(tools) if rnd % 2 == 0 else list(reversed(tools))
                     for name in names:
-                        before = load()
-                        wall, cpu, rss, code = run(shlex.split(tools[name]), args, path)
-                        row = {
-                            "cap": cap,
-                            "mode": mode,
-                            "tool": name,
-                            "rnd": rnd,
-                            "wall": wall,
-                            "cpu": cpu,
-                            "rss_kib": rss,
-                            "load0": before,
-                            "load1": load(),
-                            "rc": code,
-                        }
-                        out.write(json.dumps(row) + "\n")
-                        out.flush()
+                        for _attempt in range(a.retries + 1):
+                            before = load()
+                            wall, cpu, rss, code = run(shlex.split(tools[name]), args, path)
+                            after = load()
+                            # Too much load during the run: keep the line, marked, and run again.
+                            busy = a.max_load is not None and max(before, after) > a.max_load
+                            row = {
+                                "cap": cap,
+                                "mode": mode,
+                                "tool": name,
+                                "rnd": rnd,
+                                "wall": wall,
+                                "cpu": cpu,
+                                "rss_kib": rss,
+                                "load0": before,
+                                "load1": after,
+                                "rc": code,
+                            }
+                            if busy:
+                                row["discarded"] = True
+                            out.write(json.dumps(row) + "\n")
+                            out.flush()
+                            if not busy:
+                                break
 
 
 def summary(path):
@@ -81,6 +89,8 @@ def summary(path):
     with open(path) as f:
         for line in f:
             r = json.loads(line)
+            if r.get("discarded"):
+                continue
             runs[(r["cap"], r["mode"], r["tool"])].append(r)
     cells = sorted({k[:2] for k in runs})
     tools = sorted({k[2] for k in runs})
@@ -118,6 +128,10 @@ def main():
     ap.add_argument("--capture", action="append", default=[], help="NAME=PATH")
     ap.add_argument("--rounds", type=int, default=7)
     ap.add_argument("--out", default="runs.jsonl")
+    ap.add_argument(
+        "--max-load", type=float, help="discard and repeat a run if the load average exceeds this"
+    )
+    ap.add_argument("--retries", type=int, default=5, help="repeats of a discarded run")
     ap.add_argument("--summary", metavar="RUNS.JSONL", help="print the tables of a finished run")
     a = ap.parse_args()
     if a.summary:

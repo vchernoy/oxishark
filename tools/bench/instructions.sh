@@ -2,7 +2,7 @@
 # Instruction counts (valgrind --tool=callgrind, "Collected") of one run over a capture with the 38
 # fields and TCP sessions on of tools/bench/repro.py, as used for docs/benchmarks.md (gen10).
 #   OXISHARK_COMPAT=4.6.10 instructions.sh CAPTURE NAME PROGRAM
-# The program must be the binary itself, not a wrapper script: valgrind does not follow exec.
+# Run it from the repository root (it imports tools/compare_capture.py). The program must be the binary itself, not a wrapper script: valgrind does not follow exec.
 # gen10: python3 tools/bench/gen_proto.py gen10.pcap 10 1
 set -eu
 capture=$1 name=$2 cmd=$3

@@ -225,7 +225,7 @@ average was 5 to 30 (medians per cell in the wall-time table below). The headlin
 CPU time (user plus system seconds of the process, from `wait4`), which load disturbs less than wall time (over the 20 cells of the
 tables the largest of the 7 runs divided by the smallest was 1.03 to 1.14 in 18 cells, median 1.06, and 1.20 and 1.48 in two:
 tshark 4.2.2 and musl on `gen100` with sessions off; the medians are robust to that), and instruction counts, which do not depend
-on load. Wall medians are given too, with the load. Other processes still
+on load. Wall medians are given too, with the load; a later quiet-machine wall-time table follows them. Other processes still
 affect CPU time through shared caches and hyper-threads, so treat these as figures from a busy machine, not as a quiet-machine
 benchmark.
 
@@ -294,8 +294,8 @@ much for every program (15.5 MiB for each oxishark cell); its `rss_kib` field is
 | bigflows | sessions-on | 329 | 388 | 408 | 11.4 | 9.9 |
 | bigflows | sessions-off | 174 | 237 | 248 | 9.6 | 8.0 |
 
-Wall time, median of 7 in seconds, with the load at the start of the runs of the cell (median, maximum). This is the less
-flattering side: where the load was high, tshark and oxishark were disturbed unequally and the wall ratios differ from the CPU
+Wall time on the busy machine (the same runs as the CPU tables above), median of 7 in seconds, with the load at the start of the
+runs of the cell (median, maximum). This is the less flattering side: where the load was high, tshark and oxishark were disturbed unequally and the wall ratios differ from the CPU
 ratios.
 
 | capture | mode | 4.2.2 | 4.6.10 | 5.0.1 | glibc | musl | glibc vs 4.2.2, 4.6.10, 5.0.1 | musl vs 4.2.2, 4.6.10, 5.0.1 | musl / glibc | load |
@@ -304,6 +304,28 @@ ratios.
 | gen100 | sessions-off | 4.62 | 2.80 | 3.15 | 0.25 | 0.32 | 18.8x, 11.4x, 12.8x | 14.2x, 8.7x, 9.7x | 1.32 | 6.2, 18.1 |
 | bigflows | sessions-on | 14.90 | 10.81 | 10.61 | 0.89 | 1.04 | 16.7x, 12.1x, 11.9x | 14.3x, 10.4x, 10.2x | 1.17 | 29.1, 29.7 |
 | bigflows | sessions-off | 5.18 | 3.45 | 3.31 | 0.28 | 0.32 | 18.6x, 12.4x, 11.9x | 16.4x, 10.9x, 10.5x | 1.14 | 15.2, 28.5 |
+
+Wall time on a quiet machine, measured later the same day with the same harness (`tools/bench/cpu_compare.py`, `--max-load 2`: a run
+with a load average above 2 before or after it would have been discarded and repeated; none was). The virtual machine had just been
+restarted, the other jobs were paused, and the load average was 0.13 to 1.08 (median 0.99; the measured process itself accounts for 1).
+The same archives (checksums checked again), the same five programs, captures and options; two passes of 7 rounds each, so 14 runs per
+cell. The table gives the median of the 14 runs (minimum in brackets), in seconds; wall and CPU time differ by under 1% here. The
+raw runs, with a `pass` field, are in [`v0.3.2-rc.1-quiet-runs.jsonl`](../tools/bench/results/v0.3.2-rc.1-quiet-runs.jsonl).
+
+| capture | mode | 4.2.2 | 4.6.10 | 5.0.1 | glibc | musl | glibc vs 4.2.2, 4.6.10, 5.0.1 | musl vs 4.2.2, 4.6.10, 5.0.1 | musl / glibc |
+|---|---|---|---|---|---|---|---|---|---:|
+| gen100 | sessions-on | 4.18 (3.96) | 4.23 (3.32) | 3.26 (3.01) | 0.29 (0.26) | 0.40 (0.31) | 14.5x, 14.6x, 11.3x | 10.3x, 10.5x, 8.1x | 1.38 |
+| gen100 | sessions-off | 3.97 (3.77) | 2.73 (2.57) | 2.76 (2.53) | 0.22 (0.20) | 0.25 (0.24) | 18.2x, 12.5x, 12.6x | 15.9x, 10.9x, 11.0x | 1.14 |
+| bigflows | sessions-on | 7.66 (6.72) | 5.79 (4.87) | 5.66 (4.77) | 0.42 (0.40) | 0.51 (0.47) | 18.3x, 13.8x, 13.5x | 15.1x, 11.4x, 11.2x | 1.21 |
+| bigflows | sessions-off | 5.68 (5.37) | 3.94 (3.55) | 3.73 (3.39) | 0.34 (0.28) | 0.35 (0.32) | 16.9x, 11.7x, 11.1x | 16.0x, 11.1x, 10.5x | 1.03 |
+
+These runs are noisier than the busy-machine ones, although the load was lower: for each program and cell the slowest of the 14
+runs was 1.33 to 2.05 times the fastest (median 1.65), against a median of 1.06 over 7 runs on the busy machine. The two passes
+differ as well (for example tshark 4.6.10 on `gen100` with sessions on: medians 3.93 s and 4.22 s). `/proc/stat` showed 0.04% steal
+time, so the cause is not known; the virtual machine's host is a candidate. Read the table as the medians and the minima it gives, not
+as a precise figure: the ratio of the minima, glibc vs 4.2.2, is 15.0x, 18.5x, 16.8x and 19.5x in the row order above, in the same range
+as the medians and the CPU figures. The musl / glibc ratio of 1.38 on `gen100` with sessions on comes from a noisy cell (musl minimum 0.31 s,
+median 0.40 s); its ratio of minima is 1.16. Output agreement is that of the next paragraph and does not depend on the run.
 
 Output agreement. `python3 tools/bench/repro.py --captures gen100,gen500,bigflows --repeats 1 --no-trimmed --oxishark <musl>
 --released <glibc> --tshark <tshark>`, once per tshark, so the comparison is byte for byte and normalised cell by cell. The two
