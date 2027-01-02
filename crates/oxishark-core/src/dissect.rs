@@ -747,13 +747,15 @@ impl HeaderPresence {
 }
 
 /// A packet queued for the IP taps. `error`: it is the copy quoted in an ICMP error, which the
-/// conversation and endpoint tables leave out.
+/// conversation and endpoint tables leave out. `cut`: the header ends before its tap, and is here
+/// for its addresses alone.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct TapIp {
     pub(crate) ttl: u8,
     pub(crate) src: Addr,
     pub(crate) dst: Addr,
     pub(crate) error: bool,
+    pub(crate) cut: bool,
 }
 
 /// A datagram queued for the UDP taps; `error` as for [`TapIp`].
@@ -1287,14 +1289,34 @@ impl Fields {
         if self.5.disabled {
             return;
         }
+        if self.5.ip.last().is_some_and(|ip| ip.cut) {
+            self.5.ip.pop();
+        }
         if let Some((src, dst)) = self.3 {
             self.5.ip.push(TapIp {
                 ttl,
                 src,
                 dst,
                 error,
+                cut: false,
             });
         }
+    }
+    /// The addresses of an IP header inside another one, before its tap: a packet that ends there
+    /// has those that are captured, and the other one of the header around it.
+    fn inner_addrs(&mut self, src: Option<&[u8]>, dst: Option<&[u8]>) {
+        let outer = self.5.ip.iter().rev().find(|ip| !ip.error);
+        let Some(outer) = outer.filter(|_| src.is_some()) else {
+            return;
+        };
+        let inner = TapIp {
+            ttl: 0,
+            src: src.and_then(Addr::new).unwrap_or(outer.src),
+            dst: dst.and_then(Addr::new).unwrap_or(outer.dst),
+            error: false,
+            cut: true,
+        };
+        self.5.ip.push(inner);
     }
     #[inline(always)]
     #[allow(clippy::inline_always, clippy::needless_pass_by_value)] // see `FieldPlan::may_want`
@@ -2341,6 +2363,10 @@ fn ipv4_layer<'a>(
     // With a source route the destination, as far as TCP, UDP and the statistics go, is the last
     // address of the route.
     f.set_addrs(slice(d, 12, 4), slice(d, dst_at, 4));
+    if !quoted {
+        let dst = slice(d, dst_at, 4).filter(|_| !dsts.is_empty());
+        f.inner_addrs(slice(d, 12, 4), dst);
+    }
     for a in dsts {
         f.set_text("ip.dst", || ipv4_addr(a));
     }
@@ -3124,6 +3150,9 @@ fn ipv6_headers<'a>(
         labels.addresses(d, true, None);
     }
     f.set_addrs(slice(d, 8, 16), slice(d, 24, 16));
+    if !quoted {
+        f.inner_addrs(slice(d, 8, 16), slice(d, 24, 16));
+    }
     let (Some(plen), Some(mut nh)) = (plen, nxt) else {
         return None;
     };

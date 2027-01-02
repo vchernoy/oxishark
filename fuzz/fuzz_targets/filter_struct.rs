@@ -21,6 +21,13 @@ const SLICES: &[&str] = &[
     "[0]", "[-1]", "[0:3]", "[1-2]", "[:2]", "[3:]", "[-3:2]", "[0:0]", "[2-1]", "[]", "[4294967296:1]", "[0:,0:]", "[1,2:3,-4:]",
     "[0:4294967295]", "[-9999999999]", "[0x1:2]",
 ];
+/// The layers of a protocol, directly behind the field.
+const LAYERS: &[&str] = &[
+    "#0", "#1", "#2", "#[-1]", "#[1-2]", "#[2:]", "#[:2]", "#[-2:1]", "#[1,-1]", "#[2:2147483647]", "#[-2147483648]", "#-1", "#",
+];
+const FUNCTIONS: [&str; 8] = [
+    "abs", "string", "hex", "vals", "ip_rfc1918", "ip_multicast", "ip_special_name", "ip_special_mask",
+];
 const NUMS: &[&str] = &[
     "0", "1", "255", "256", "65535", "65536", "4294967295", "4294967296", "18446744073709551615",
     "18446744073709551616", "-1", "0x", "0xffffffffffffffff", "0b101", "017", "1.5", "1e308", "1.7976931348623157e309", "10.0.0.0/8",
@@ -96,6 +103,10 @@ impl G<'_> {
             _ => self.field(),
         }
         .to_string();
+        let k = usize::from(self.s.u8());
+        if k % 4 == 0 {
+            a += LAYERS[k / 4 % LAYERS.len()];
+        }
         if self.s.u8() % 3 > 0 {
             return a;
         }
@@ -121,7 +132,7 @@ impl G<'_> {
                 }
                 // (a chain of signs and braces that an integer keeps its type in)
                 7 => format!("{{{a} + 1}} * 3"),
-                14 | 15 => format!("{}({a})", ["abs", "string", "hex", "vals"][k / 16 % 4]),
+                14 | 15 => format!("{}({a})", FUNCTIONS[k / 16 % FUNCTIONS.len()]),
                 k => format!("{}({a})", ["len", "count", "upper", "lower"][k - 8]),
             };
         }
@@ -299,6 +310,10 @@ fuzz_target!(|data: &[u8]| {
                 6 => "0x0012".to_string(),
                 _ => "10.0.0.1".to_string(),
             };
+            if s.u8() % 4 == 0 {
+                let notes = oxishark_core::layers::LAYERS;
+                fr.0.push((notes[usize::from(s.u8()) % notes.len()].1, "20:4500".to_string()));
+            }
             fr.0.push((n, v));
             if mode & 1 == 0 && s.u8() % 3 == 0 {
                 // Repeated field: many values of one name.

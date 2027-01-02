@@ -189,6 +189,9 @@ jobs:
         if: needs.changes.outputs.rust == 'true'
       - run: python tools/windows/ctrl_c.py
         if: needs.changes.outputs.rust == 'true'
+      # The zone of the machine comes from the registry there (#1551).
+      - run: python tools/windows/local_time.py
+        if: needs.changes.outputs.rust == 'true'
       - run: cargo test --locked -p oxishark-input --lib console
         if: needs.changes.outputs.rust == 'true'
 

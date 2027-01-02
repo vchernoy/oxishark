@@ -1362,6 +1362,13 @@ descending address text, not numeric order. In the 4.2 table the longest
 indented address can widen the first column beyond the All Addresses label.
 The 4.0.17 package lacks this tree.
 
+**In a tunnel** every IP header of the family counts, but with the addresses of the innermost header, of whatever family (#1541).
+So 10.0.0.1 > 10.0.0.2 with 192.168.0.1 > 192.168.0.2 inside gives `192.168.0.1` and `192.168.0.2` twice each and no row for the outer
+addresses, and IPv6 inside IPv4 puts IPv6 addresses into the IPv4 tree. This holds on 4.2.2 and 4.6.10 for `ip_hosts`, `ip_srcdst`, `dests`,
+`ip_ttl` (with the TTL of each header) and their IPv6 forms. A packet quoted by an ICMP error changes nothing. If the capture ends
+inside the inner header, its source counts when it is there, with the destination of the header around it. Not the same: on 4.2.2, when the
+capture ends one byte before the end of an inner source route, tshark has the last address of the route and `oxishark` the outer destination.
+
 ## All IPv6 addresses (`-z ipv6_hosts,tree`, #57)
 
 With `-n -q -r docs/samples/dns_basic.pcap -z ipv6_hosts,tree`, the
@@ -2351,6 +2358,16 @@ dissected frame; `-Y` runs an optimized evaluator that must give the same answer
   `string(ip.src)[0:2] == "10"`. Numbers are decimal, also of a field that is shown in hexadecimal (`string(tcp.flags) == "24"`). From 4.4 on
   `dec()` does the same, except for signed fields (`ntp.ppoll`), which it and `hex()` refuse, and `hex()` writes hexadecimal with all digits of the field (`hex(ip.ttl) == "0x40"`, `hex(tcp.flags) == "0x0018"`).
   They take a field only, and no text, time, flag or bytes. A missing field counts as with `lower()` above.
+- **Functions of addresses** (4.4 and later; 4.0.17 and 4.2.2 say that they do not exist; measured on 4.4.19, 4.6.4 and 4.6.10 with
+  `tools/oracle/filter_addresses.py`): `ip_rfc1918(ip.src)` is true for a private IPv4 address, `ip_ula(ipv6.src)` for a unique local IPv6 one,
+  `ip_linklocal()` and `ip_multicast()` take both families. They give a flag: alone they ask whether it is true for some value, and `== 0`, `== False`
+  and `!= 1` work, but no calculation. Like other functions they do not stand on the left of `in`.
+  - `ip_special_name(ip.src) == "Private-Use"` has the name of the block in the IANA registry of special-purpose addresses, and
+    `ip_special_mask(ip.src) & 1` its properties: source 16, destination 8, forwardable 4, globally reachable 2, reserved by protocol 1. An address
+    outside all blocks has neither, so every comparison with it is false, `!=` too.
+  - All blocks are in `crates/oxishark-filter/src/addresses.rs`. Some are not what one may expect: `"This host on this network"` is 0.0.0.0
+    alone and has the quotation marks in its name, 192.0.0.0/24, 192.88.99.0/24 and 2001::/23 have no name of their own, and neither do
+    the multicast addresses.
 - **Names of values** (#1449, #918; measured on the same five releases, also with random filters, `named` in the oracle): in a comparison with a
   field whose values have names (`-G values`), a literal that is no number is such a name: `ip.proto == TCP`, `dns.qry.type in {A, AAAA}`,
   `tls.handshake.type == "Client Hello"`. It has to be the whole name, in any letter case. Every release has its own names (`AAAA` came with 4.2).
@@ -2408,6 +2425,17 @@ dissected frame; `-Y` runs an optimized evaluator that must give the same answer
     byte long, and version 6 is no `ip`. A total length below that of the header does not cut the data. A TCP header length below 20 makes the
     header as long as the segment.
   - In a datagram that is put together from fragments these protocols are those of the datagram, in the frame that completes it.
+- **One layer of a protocol:** `ip.src#2 == 10.0.0.1` tests the second IPv4 header of a tunnel, `ip#2` asks whether there is one, and `udp#1[0:2]`
+  reads its bytes. The `#` stands directly behind a field or a protocol (a space in front of it is allowed, not behind it). Measured on 4.0.17, 4.2.2, 4.4.19,
+  4.6.4 and 4.6.10 (`tools/oracle/filter_layers.py`), the same on all:
+  - Every protocol numbers its own layers from 1, in the order of the frame, with the packet that an ICMP error quotes. `#0` and a layer that
+    the frame does not have give no value. `frame` has one layer. An extension header is a protocol of its own, so `ipv6.opt.type#1` is that
+    of the first hop-by-hop and of the first destination options header.
+  - In brackets stand ranges as for bytes, several with commas: `#[2]`, `#[1-2]` (first and last), `#[2:3]` (three from the second on), `#[2:]`, `#[:2]`. But they
+    start at 0, where there is nothing (`#[:2]` is the first layer alone), and may go past the last layer.
+  - A negative number counts from the last layer **that has the field**: `#[-1]` is the last one. A range between two negative numbers (`#[-2--1]`) has nothing.
+  - `oxishark` knows the layers of `eth`, `vlan`, `arp`, `ip`, `ipv6` with its extension headers, `icmp`, `icmpv6`, `tcp`, `udp`, `dhcp`, `dhcpv6`, `ntp` and `frame`. For others, as
+    DNS and HTTP (where a layer can have several messages), for the trailer and the padding, and for an extension header without a field (`ipv6.dstopts#2`; `ipv6.dstopts.nxt#2` works) it says that it is not supported.
 - **`tcp.payload`** is everything behind the TCP header. It is missing in a segment with RST, and in the one whose FIN ends an HTTP message that was
   waiting for it.
 - **Bytes in a filter:** pairs with `:` or `-` between them, a text in quotes, or a character constant. Up to 4.2 a bare word is hexadecimal
@@ -2461,8 +2489,8 @@ dissected frame; `-Y` runs an optimized evaluator that must give the same answer
   `frame.time_epoch < 4000000000` gives an empty result on 4.2.2 (not checked on other versions) and is not in the oracle.
 - **tshark 4.4 and later:** `http.request.uri` is also set on the response frame, the URI of the request it answers, so `-Y http.request.uri` matches responses too ("The URI on a response", #64).
 - **Not supported (exit code 2, "not supported yet"):** the bytes of protocols above UDP and TCP other than DNS, DHCP and NTP (`http contains "x"`, `http[0:4]`,
-  `count(tls)`) and of other ones, `max()` and `min()` of protocols, one occurrence of a layer (`ip.src#1`), raw bytes of a field (`@ip.src`), the functions `float()`,
-  `double()`, `ip_rfc1918()` and the others that start with `ip_`, and `*` and `/` on times (4.4 and later) (#1397). `matches` uses
+  `count(tls)`) and of other ones, `max()` and `min()` of protocols, the layers of some protocols (`dns.qry.name#1`, see above), raw bytes of a field (`@ip.src`), the functions `float()` and
+  `double()`, and `*` and `/` on times (4.4 and later) (#1397). `matches` uses
   our own matcher (a PCRE subset: classes, groups, `|`, `* + ? {n,m}`, lazy quantifiers, `\d \w \s \b`, `(?i)`; no back-references or
   look-ahead); group repetitions give up after about a thousand nested steps instead of overflowing the stack.
 - Text values of HTTP and DHCP fields keep their control characters, so `http.host == "a\tb"` finds a tab as in tshark (#1262); each output
@@ -3269,6 +3297,14 @@ summary and bytes. See `tools/oracle/text_summary.py` on 4.0.17,
 `-t` and `-u` say. Observed with eleven zones on 4.0.17, 4.2.2, 4.4.19 and 4.6.10 (`check_local` in `tools/oracle/time_fields.py`):
 
 - Up to 4.4 it is `Nov  4, 2023 17:13:20.000000000 EST`: the day in two columns, and the short name of the zone.
+- **Windows** (#1551; all 142 zones with tshark 4.6.10 on Windows Server 2022, `tools/windows/local_time.py`): without `TZ`, or with an
+  empty one, the time is in the zone of the settings. Its rules of today hold for the packets of every year: 2006-03-20 12:00 UTC is 08:00 in
+  New York, although the summer time began in April then, and a zone that has given up its summer time never had one. oxishark takes offset and
+  rules from the registry and has the same times. A `TZ` with an offset (`JST-9`, `EST5EDT`) works as elsewhere. Two things are not copied. A name such
+  as `America/New_York`, for which Windows has no file, is UTC with the summer time of the United States for tshark (13:00 for 12:00 UTC in July)
+  and plain UTC for oxishark. And tshark has the dates of the United States, those of before 2007 too, for the summer time of every `TZ`, whatever
+  rules stand in it (`CET-1CEST,M3.5.0,M10.5.0/3`), which oxishark obeys. Where a time has the name of its zone (`-T pdml`, `frame.time` up to 4.4),
+  that is the offset (`-0500`).
 - 4.6 writes `2023-11-04T17:13:20.000000000-0500` in `-T fields`, `json`, `ek` and `pdml`.
 
 `-e frame.time_utc` (4.2 and newer) is the same time in UTC: `Nov  4, 2023 21:13:20.000000000 UTC`, on 4.6 `2023-11-04T21:13:20.000000000Z`.

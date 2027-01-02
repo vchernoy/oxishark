@@ -290,7 +290,7 @@ impl Table {
         let sent = |v4| {
             f.5.ip
                 .iter()
-                .filter(move |p| !p.error && p.src.is_v4() == v4)
+                .filter(move |p| !p.error && !p.cut && p.src.is_v4() == v4)
                 .map(plain)
                 .collect()
         };
@@ -304,6 +304,7 @@ impl Table {
                             src,
                             dst,
                             error: false,
+                            cut: false,
                         })
                     })
                     .collect()

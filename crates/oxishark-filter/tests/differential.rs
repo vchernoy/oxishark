@@ -437,6 +437,8 @@ fn atoms(pool: &BTreeMap<&'static str, Vec<String>>) -> Vec<String> {
         "http.request.uri contains max(http.host, \"a\")",
         "max(frame.time_epoch, 5) > abs(-5)",
         "upper(hex(tcp.flags)) == \"0X0018\"",
+        "ip_rfc1918(ip.addr) and not ip_multicast(ip.dst)",
+        "ip_special_name(ip.src) != \"Private-Use\" or ip_special_mask(ipv6.src) & 1",
         "ip.proto == TCP",
         "ip.proto in {ICMP, UDP}",
         "dns.qry.type in {A, AAAA}",
@@ -459,6 +461,15 @@ fn atoms(pool: &BTreeMap<&'static str, Vec<String>>) -> Vec<String> {
         "frame not in {00:01}",
         "len(frame) == frame.cap_len",
         "len(frame[14:]) > 40",
+        "ip.src#1 == 10.0.0.1 or ip.src#2 in {10.0.0.0/8}",
+        "count(ip.addr#[-1]) == 2",
+        "all ip.addr#[1-2] != 10.0.0.1",
+        "ip#1 contains 00:01 and not udp#2",
+        "udp#[1:][0:2] == 00:35",
+        "ip.version#2 == ip.version#1",
+        "ipv6.opt.type#[-1] == 1",
+        "max(tcp.port#1, udp.port#1) > 80",
+        "frame#2 or frame#1 contains \"GET\"",
     ] {
         out.push(e.to_owned());
     }

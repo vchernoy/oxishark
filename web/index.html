@@ -431,9 +431,11 @@
       <code>len(http.host) &gt; 20</code> and <code>count(ip.addr) &gt; 2</code>, and ignore case with <code>lower(http.host) contains "example"</code>.
       Calculate with <code>+ - * / %</code> and braces, with spaces around the signs: <code>frame.len - ip.len &gt; 14</code>, <code>{ip.ttl + 1} * 2 == 130</code>.
       <code>max(…)</code> and <code>min(…)</code> pick one of several values, <code>abs(…)</code> drops a minus, and <code>string(ip.ttl) matches "4$"</code> searches a number as text.
+      <code>ip_rfc1918(ip.src)</code> is true for a private address, <code>ip_multicast(ip.dst)</code> for a group.
       Where a value has a name, you can write the name: <code>ip.proto == TCP</code>, <code>dns.qry.type in {A, AAAA}</code>, <code>tls.handshake.type == "Client Hello"</code>.
       Search all bytes of the packets with <code>frame contains "GET"</code>, <code>frame contains 47:45:54</code> or <code>frame matches "get.*http"</code>,
-      and those of one protocol with <code>tcp contains "GET"</code>. <code>udp[2:2] == 00:35</code> tests bytes of its header.</p>
+      and those of one protocol with <code>tcp contains "GET"</code>. <code>udp[2:2] == 00:35</code> tests bytes of its header.
+      In a tunnel, <code>ip.src#1</code> is the outer address, <code>ip.src#2</code> the next one and <code>ip.src#[-1]</code> the innermost.</p>
     <p>For TCP ports, <code>== 80</code> tests either end, <code>=== 80</code> requires both.
       <code>!= 80</code> requires both ports to differ from 80. With <code>!== 80</code> one different port is enough.</p>
     <strong>Choose an example to replace the filter after opening a capture.</strong>

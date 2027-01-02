@@ -74,6 +74,8 @@ THREADED = {
     "oracle/versions.py --check-metrics": 32,
     "oracle/run_all.py flags loopback": 19,
     "oracle/run_all.py stats loopback": 11,
+    "oracle/filter_layers.py": 9,
+    "oracle/filter_addresses.py": 5,
 }
 # Nothing else may run meanwhile: one captures from the loopback interface, the other measures how
 # soon an alert comes.

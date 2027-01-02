@@ -205,6 +205,44 @@ impl Fields {
         }
     }
 
+    /// The fields without the values of `names` that are in the wrong layer: `keep` gets the number
+    /// of the layer, from 1, and the highest one with such a value. A layer starts at each item
+    /// with one of the names in `starts`, which are notes or fields, each of another protocol with
+    /// its own numbers. The protocols of a group have the highest number in common.
+    #[must_use]
+    pub fn in_layers(
+        &self,
+        starts: &[&[&str]],
+        names: &[&str],
+        keep: impl Fn(usize, usize) -> bool,
+    ) -> Self {
+        let numbered = starts.iter().enumerate();
+        let mut counts: Vec<(&str, usize, usize)> = numbered
+            .flat_map(|(group, starts)| starts.iter().map(move |start| (*start, group, 0)))
+            .collect();
+        let mut last = vec![0; starts.len()];
+        let mut now = (0, 0);
+        let layers: Vec<Option<(usize, usize)>> = (self.0.iter())
+            .map(|(name, _)| {
+                if let Some((_, group, n)) = counts.iter_mut().find(|(start, ..)| start == name) {
+                    *n += 1;
+                    now = (*group, *n);
+                }
+                let (group, n) = names.contains(name).then_some(now)?;
+                let last = last.get_mut(group)?;
+                *last = n.max(*last);
+                Some(now)
+            })
+            .collect();
+        let mut layers = layers.into_iter();
+        let mut part = self.clone();
+        part.0.retain(|_| match layers.next().flatten() {
+            Some((group, n)) => n > 0 && last.get(group).is_some_and(|last| keep(n, *last)),
+            None => true,
+        });
+        part
+    }
+
     /// Notes an IPv4 packet; of a `quoted` one the chain does not have the `ip` layer.
     #[cold]
     pub(crate) fn note_ipv4(&mut self, d: &[u8], quoted: bool) {
