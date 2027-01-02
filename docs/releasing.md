@@ -61,7 +61,7 @@ sources differ from the commit), from the commit cargo recorded at publishing fo
 ### The glibc builds
 
 Linux has two builds of each program. The musl one is fully static and runs on any kernel-compatible
-system, but it is 6 to 59 % slower than a glibc build (table in
+system, but it takes 1.10 to 1.59 times as long as a glibc build (10 to 59 % more; table in
 [benchmarks](benchmarks.md#musl-or-glibc-on-linux), [#767](https://github.com/vchernoy/oxishark/issues/767)).
 The glibc one (`*-unknown-linux-gnu`) is dynamically linked against glibc only (`libc`, `libm`, `libpthread`,
 `libdl`) and runs on every system whose glibc is **2.17 or newer** (CentOS/RHEL 7, Debian 8, Ubuntu 14.04 and
@@ -88,7 +88,9 @@ glibc 2.13 or newer, so only systems with glibc 2.13 to 2.16 are left out, and t
 Each release run tests the installer: `tools/release/test_install_libc.sh` (faked `uname`, `getconf` and `ldd`: every glibc
 around the minimum, musl, `OXISHARK_LIBC`, macOS, an old release), a real install with each value of `OXISHARK_LIBC`
 on the Linux and macOS runners, and installs in Ubuntu 20.04 (glibc 2.31), CentOS 7 (glibc 2.17, the minimum) and
-Alpine containers. The glibc builds add two build jobs and two test jobs to a release run, which run in parallel
+Alpine containers. These installer tests run in every release run that builds (dry runs, pre-releases and official
+releases); the full test suite on the two glibc targets runs in dry runs and official releases only, like the
+other targets. The glibc builds add two build jobs and two test jobs to a release run, which run in parallel
 with the other targets.
 
 Archive names carry no version, so `https://github.com/vchernoy/oxishark/releases/latest/download/<file>`

@@ -34,7 +34,7 @@ Each release has two Linux builds: a fully static musl one (`oxishark-<cpu>-unkn
 Linux) and a glibc one (`oxishark-<cpu>-unknown-linux-gnu.tar.gz`, needs glibc 2.17 or newer, which every
 distribution from about 2014 on has). `install.sh` takes the glibc build wherever it runs, and the musl build
 otherwise; `OXISHARK_LIBC=musl` or `gnu` forces one. **Pick glibc for speed and musl when glibc is missing or too old
-(Alpine, very old systems) or when one file that depends on nothing is worth more than up to 30 % of the time.**
+(Alpine, very old systems) or when one file that depends on nothing is worth more than up to 59 % more time (1.10 to 1.59 times, table below).**
 
 The reason is [#767](https://github.com/vchernoy/oxishark/issues/767): the allocator and `memcpy` of musl are slower
 than those of glibc. CPU time on 100 MB of `gen_proto.py` on stdin (`-n`, output to `/dev/null`, user plus sys,

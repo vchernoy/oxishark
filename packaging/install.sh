@@ -138,11 +138,12 @@ fetch "$base/SHA256SUMS" "$tmp/SHA256SUMS" || die "could not download $base/SHA2
 # Releases up to 0.3.1 have no glibc archive: unless it was asked for, use the musl one.
 if [ "$libc" = gnu ] && ! awk -v name="$archive" '$2 == name || $2 == "*" name { found = 1 } END { exit !found }' "$tmp/SHA256SUMS"; then
   [ -z "$forced" ] || die "this release has no glibc build ($archive); use OXISHARK_LIBC=musl"
-  say "this release has no glibc build, using the static musl build"
+  say "this release has no glibc build; installing the musl build"
   libc=musl
+  libc_note=
   archive="oxishark-$arch-unknown-linux-musl.tar.gz"
 fi
-[ -z "$libc" ] || say "Linux build: $libc ($libc_note)"
+[ -z "$libc" ] || [ -z "$libc_note" ] || say "Linux build: $libc ($libc_note)"
 
 say "downloading $archive from $base"
 fetch "$base/$archive" "$tmp/$archive" || die "could not download $base/$archive"
