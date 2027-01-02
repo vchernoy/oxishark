@@ -30,6 +30,8 @@ on:
       - docs/upstream/**
       - Cargo.lock
       - .github/workflows/zeek.yml
+      - tools/ci/changes.py
+      - tools/ci/test_changes.py
   workflow_dispatch:
 
 permissions:
@@ -57,14 +59,28 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
+      - id: detect
+        if: github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: python3 tools/ci/changes.py --metadata-only "$BASE" "$HEAD" "$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - name: Pull Zeek
+        if: steps.detect.outputs.metadata_only != 'true'
         run: docker pull --quiet "$ZEEK_IMAGE"
       - uses: dtolnay/rust-toolchain@stable
+        if: steps.detect.outputs.metadata_only != 'true'
       - uses: Swatinem/rust-cache@v2
+        if: steps.detect.outputs.metadata_only != 'true'
       - run: cargo build --release -p oxiwatch
+        if: steps.detect.outputs.metadata_only != 'true'
       - name: Unit tests of compare.py
+        if: steps.detect.outputs.metadata_only != 'true'
         run: python3 -m unittest discover -s tools/zeek -p 'test_*.py'
       - name: Thresholds of the base branch (they may only go up)
+        if: steps.detect.outputs.metadata_only != 'true'
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
@@ -74,6 +90,7 @@ jobs:
             git show "$BASE:tools/zeek/thresholds.json" > "$RUNNER_TEMP/base-thresholds.json"
           fi
       - name: Zeek and oxiwatch on every capture, compared
+        if: steps.detect.outputs.metadata_only != 'true'
         run: |
           echo "## oxiwatch vs Zeek 9.0.2" >> "$GITHUB_STEP_SUMMARY"
           # shellcheck disable=SC2086
@@ -85,7 +102,7 @@ jobs:
             --report zeek-comparison.json \
             --markdown "$GITHUB_STEP_SUMMARY"
       - name: Differences, row by row
-        if: always()
+        if: always() && steps.detect.outputs.metadata_only != 'true'
         run: |
           for log in $(python3 -c 'import json; print(*json.load(open("tools/zeek/thresholds.json"))["logs"])'); do
             python3 tools/zeek/compare.py "$RUNNER_TEMP/zeek" --log "$log" -v \
@@ -93,7 +110,7 @@ jobs:
           done > zeek-differences.txt
           cat zeek-differences.txt
       - uses: actions/upload-artifact@v7
-        if: always()
+        if: always() && steps.detect.outputs.metadata_only != 'true'
         with:
           name: zeek-comparison
           path: |

@@ -59,7 +59,9 @@ jobs:
           TARGET: ${{ github.event.pull_request.base.ref }}
         run: |
           # A pull request on top of another one can be retargeted to main without a new run.
-          if [ "$EVENT" = pull_request ] && [ "$TARGET" = main ]; then set -- "$BASE" "$HEAD"; fi
+          if [ "$EVENT" = pull_request ] && [ "$TARGET" = main ]; then
+            set -- "$BASE" "$HEAD" "$(git rev-parse HEAD)"
+          fi
           # Not through a pipe, which would hide a failure and leave every group off.
           python3 tools/ci/changes.py "$@" > groups.txt
           tee -a "$GITHUB_OUTPUT" < groups.txt

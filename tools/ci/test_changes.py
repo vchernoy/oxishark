@@ -3,6 +3,7 @@
 `python3 tools/ci/test_changes.py --table` prints them as a table.
 """
 
+import os
 import re
 import subprocess
 import sys
@@ -11,7 +12,8 @@ import unittest
 from pathlib import Path
 
 import changes
-from changes import ALL, GROUPS, groups, select
+import yaml
+from changes import ALL, FORMULA, GROUPS, WATCH_MANIFEST, groups, select
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -97,6 +99,10 @@ TAGS = (
     '<meta name="twitter:card" content="summary_large_image">\n'
 )
 WITH_TAGS = HEAD.replace("<link", TAGS + "<link")
+MANIFEST = b'[package]\nname = "oxiwatch"\ndescription = "Network logs"\nversion.workspace = true\n'
+FORMULA_TEXT = b'# Formula\nclass Oxishark < Formula\n  desc "Packet analyzer"\n  homepage "https://oxishark.org/"\nend\n'
+MANIFEST_NEW = MANIFEST.replace(b"Network logs", b"Network connection logs")
+FORMULA_NEW = FORMULA_TEXT.replace(b"Packet analyzer", b"Packet and connection analyzer")
 
 
 class Classify(unittest.TestCase):
@@ -133,6 +139,71 @@ class Classify(unittest.TestCase):
             with self.subTest(page):
                 self.assertEqual(select(paths, [HEAD, page]), WEB)
         self.assertEqual(select([*paths, "web/app.js"], [HEAD, WITH_TAGS]), WEB)
+
+
+class Description(unittest.TestCase):
+    def test_strict_literal_changes(self):
+        for path, old, new in (
+            (WATCH_MANIFEST, MANIFEST, MANIFEST_NEW),
+            (FORMULA, FORMULA_TEXT, FORMULA_NEW),
+        ):
+            with self.subTest(path):
+                self.assertTrue(changes.only_description(path, old, new))
+                self.assertFalse(changes.only_description(path, old, old))
+                self.assertFalse(changes.only_description(path, old, new + b"# added comment\n"))
+                self.assertFalse(changes.only_description(path, old, new.replace(b"\n", b"\r\n")))
+                self.assertFalse(
+                    changes.only_description(path, old, new.replace(b'"\n', b'" #comment\n'))
+                )
+
+    def test_manifest_ambiguity_or_real_change(self):
+        for new in (
+            MANIFEST_NEW.replace(b"version.workspace = true", b'version = "1.0.0"'),
+            MANIFEST_NEW + b'[dependencies]\nnew = "1"\n',
+            MANIFEST_NEW.replace(b"Network connection logs", b'""Network connection logs""'),
+            MANIFEST_NEW.replace(b"Network connection logs", b"Network\nconnection logs"),
+            MANIFEST_NEW.replace(b"Network connection logs", b"Network\\tlogs"),
+            MANIFEST_NEW.replace(b"Network connection logs", b"Network\tlogs"),
+            MANIFEST_NEW.replace(b"Network connection logs", b""),
+            MANIFEST_NEW.replace(b"Network connection logs", b"Network\xfflogs"),
+            MANIFEST_NEW.replace(b"name =", b"name  ="),
+            MANIFEST_NEW.replace(b'name = "oxiwatch"\n', b"") + b'name = "oxiwatch"\n',
+            MANIFEST_NEW + b'description = "duplicate"\n',
+            MANIFEST_NEW.replace(b"description =", b"description  ="),
+        ):
+            with self.subTest(new):
+                self.assertFalse(changes.only_description(WATCH_MANIFEST, MANIFEST, new))
+
+    def test_formula_ambiguity_or_real_change(self):
+        for new in (
+            FORMULA_NEW.replace(b"https://oxishark.org/", b"https://example.org/"),
+            FORMULA_NEW.replace(b"Packet and connection analyzer", b'Packet"; system("x") #'),
+            FORMULA_NEW.replace(b"Packet and connection analyzer", b"#{system('x')}"),
+            FORMULA_NEW.replace(b"Packet and connection analyzer", b"#@variable"),
+            FORMULA_NEW.replace(b"Packet and connection analyzer", b"#$variable"),
+            FORMULA_NEW.replace(b"Packet and connection analyzer", b"{{VERSION}}"),
+            FORMULA_NEW.replace(b"Packet and connection analyzer", b"Packet\\n analyzer"),
+            FORMULA_NEW.replace(b"Packet and connection analyzer", b"Packet\n analyzer"),
+            FORMULA_NEW.replace(b"Packet and connection analyzer", b"Packet\x00analyzer"),
+            FORMULA_NEW.replace(b"Packet and connection analyzer", b" A packet analyzer"),
+            FORMULA_NEW.replace(b"Packet and connection analyzer", b"A packet analyzer"),
+            FORMULA_NEW.replace(b"Packet and connection analyzer", b"packet analyzer"),
+            FORMULA_NEW.replace(b"Packet and connection analyzer", b"Packet analyzer."),
+            FORMULA_NEW.replace(b"Packet and connection analyzer", b"x" * 81),
+            FORMULA_NEW.replace(b"Packet and connection analyzer", b"Oxishark packet analyzer"),
+            FORMULA_NEW.replace(b"  desc", b"    desc"),
+        ):
+            with self.subTest(new):
+                self.assertFalse(changes.only_description(FORMULA, FORMULA_TEXT, new))
+
+    def test_gate_only_accepts_metadata_and_optional_readme(self):
+        self.assertFalse(changes.metadata_only(["README.md"], set()))
+        self.assertFalse(changes.metadata_only([], {FORMULA}))
+        self.assertTrue(
+            changes.metadata_only([WATCH_MANIFEST, "README.md"], {WATCH_MANIFEST}, {"README.md"})
+        )
+        self.assertFalse(changes.metadata_only([FORMULA, "docs/wasm.md"], {FORMULA}))
+        self.assertFalse(changes.metadata_only([WATCH_MANIFEST, FORMULA], {FORMULA}))
 
 
 class Preview(unittest.TestCase):
@@ -183,6 +254,11 @@ class SkippedCode(unittest.TestCase):
         self.assert_only(r"crates/oxishark-wasm\S*", r"^$", oracle)
         self.assert_only(r"tools/(?!oracle|corpus)[a-z]+/", r"^tools/wasm/$", oracle)
 
+    def test_description_is_not_used_by_rust(self):
+        rust = list(self.strings("crates/**/*.rs"))
+        self.assertGreater(len(rust), 10_000)
+        self.assert_only(r"CARGO_PKG_DESCRIPTION", r"^$", rust)
+
     def test_native_and_browser_checks(self):
         code = [*self.strings("tools/wasm/*.mjs"), *self.strings("tools/wasm/*.py")]
         self.assert_only(r"(?<=[\"'`])tools/[a-z]+/", r"^tools/(oracle|wasm)/$", code)
@@ -194,6 +270,11 @@ class Git(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         self.git("init", "-q")
+        self.git("config", "core.autocrlf", "false")
+        self.write(WATCH_MANIFEST, MANIFEST)
+        self.write(FORMULA, FORMULA_TEXT)
+        for path in changes.DESCRIPTION_COMPANIONS:
+            self.write(path, "original prose")
         self.write("web/index.html", HEAD)
         self.write("new-file", "some text that git recognizes after a rename\n" * 9)
         self.base = self.commit()
@@ -204,8 +285,8 @@ class Git(unittest.TestCase):
         return subprocess.run(cmd, check=True, capture_output=True, text=True).stdout.strip()
 
     def write(self, path, text):
-        (self.root / path).parent.mkdir(exist_ok=True)
-        (self.root / path).write_text(text)
+        (self.root / path).parent.mkdir(parents=True, exist_ok=True)
+        (self.root / path).write_bytes(text if isinstance(text, bytes) else text.encode("utf-8"))
 
     def commit(self):
         self.git("add", "-A")
@@ -222,8 +303,161 @@ class Git(unittest.TestCase):
         ).stdout
         return {line.partition("=")[0] for line in out.splitlines() if line.endswith("=true")}
 
+    def merge(self, base=None):
+        head = self.commit()
+        base = base or self.base
+        self.git("checkout", "-q", "--detach", base)
+        self.git("merge", "-q", "--no-ff", "--no-edit", head)
+        return base, head, self.git("rev-parse", "HEAD")
+
+    def assert_gate(self, args, groups_want, metadata_want=False):
+        self.assertEqual(self.output(*args), groups_want)
+        self.assertEqual(
+            self.output("--metadata-only", *args), {"metadata_only"} if metadata_want else set()
+        )
+
     def test_push(self):
-        self.assertEqual(self.output(), ALL)
+        self.assert_gate([], ALL)
+
+    def test_both_descriptions_and_readme(self):
+        self.write(WATCH_MANIFEST, MANIFEST_NEW)
+        self.write(FORMULA, FORMULA_NEW)
+        self.write("README.md", "changed text")
+        self.assert_gate(self.merge(), {"site", "oracle"}, True)
+
+    def test_exact_launch_honesty_paths(self):
+        self.write(WATCH_MANIFEST, MANIFEST_NEW)
+        self.write(FORMULA, FORMULA_NEW)
+        for path in changes.DESCRIPTION_COMPANIONS:
+            self.write(path, "updated prose")
+        self.assert_gate(self.merge(), {"site", "oracle"}, True)
+
+    def test_other_markdown_does_not_qualify_release_gate(self):
+        self.write(WATCH_MANIFEST, MANIFEST_NEW)
+        self.write("docs/wasm.md", "other docs")
+        self.assert_gate(self.merge(), ALL)
+
+    def test_added_companion_is_not_proven(self):
+        (self.root / "THIRD-PARTY-NOTICES.md").unlink()
+        self.base = self.commit()
+        self.write(FORMULA, FORMULA_NEW)
+        self.write("THIRD-PARTY-NOTICES.md", "new notices")
+        self.assert_gate(self.merge(), ALL)
+
+    @unittest.skipUnless(os.name == "posix", "requires a filesystem with Unix file modes")
+    def test_mode_changed_companion_is_not_proven(self):
+        self.write(WATCH_MANIFEST, MANIFEST_NEW)
+        self.write("README.md", "updated prose")
+        (self.root / "README.md").chmod(0o755)
+        self.assert_gate(self.merge(), ALL)
+
+    def test_deleted_or_renamed_companions_do_not_qualify(self):
+        for path in changes.DESCRIPTION_COMPANIONS:
+            for operation in ("deleted", "renamed"):
+                with self.subTest(path=path, operation=operation):
+                    self.git("checkout", "-q", "--detach", self.base)
+                    self.write(FORMULA, FORMULA_NEW)
+                    if operation == "deleted":
+                        (self.root / path).unlink()
+                    else:
+                        self.git("mv", path, "moved.md")
+                    self.assert_gate(self.merge(), ALL)
+
+    @unittest.skipUnless(os.name == "posix", "requires a filesystem with Unix symlinks")
+    def test_symlinked_companions_do_not_qualify(self):
+        for path in changes.DESCRIPTION_COMPANIONS:
+            with self.subTest(path):
+                self.git("checkout", "-q", "--detach", self.base)
+                self.write(FORMULA, FORMULA_NEW)
+                (self.root / path).unlink()
+                (self.root / path).symlink_to("elsewhere")
+                self.assert_gate(self.merge(), ALL)
+
+    def test_manifest_description_only(self):
+        self.write(WATCH_MANIFEST, MANIFEST_NEW)
+        self.assert_gate(self.merge(), set(), True)
+
+    def test_formula_description_only(self):
+        self.write(FORMULA, FORMULA_NEW)
+        self.assert_gate(self.merge(), set(), True)
+
+    def test_dependencies_with_description(self):
+        self.write(WATCH_MANIFEST, MANIFEST_NEW + b'[dependencies]\nnew = "1"\n')
+        self.write(FORMULA, FORMULA_NEW)
+        self.assert_gate(self.merge(), ALL)
+
+    def test_formula_code_with_description(self):
+        self.write(FORMULA, FORMULA_NEW.replace(b"https://oxishark.org/", b"https://example.org/"))
+        self.assert_gate(self.merge(), ALL)
+
+    def test_detector_code_changes_force_full_gate(self):
+        self.write(FORMULA, FORMULA_NEW)
+        self.write("tools/ci/changes.py", "# change")
+        self.assert_gate(self.merge(), ALL)
+
+    def test_workflow_changes_force_full_gate(self):
+        self.write(WATCH_MANIFEST, MANIFEST_NEW)
+        self.write(".github/workflows/zeek.yml", "# change")
+        self.assert_gate(self.merge(), ALL)
+
+    def test_mixed_recognized_paths_do_not_skip_any_gate(self):
+        self.write(WATCH_MANIFEST, MANIFEST_NEW)
+        self.write("web/style.css", "changed CSS")
+        self.assert_gate(self.merge(), ALL)
+
+    @unittest.skipUnless(os.name == "posix", "requires a filesystem with Unix file modes")
+    def test_mode_change_is_not_description(self):
+        self.write(WATCH_MANIFEST, MANIFEST_NEW)
+        (self.root / WATCH_MANIFEST).chmod(0o755)
+        self.assert_gate(self.merge(), ALL)
+
+    @unittest.skipUnless(os.name == "posix", "requires a filesystem with Unix symlinks")
+    def test_symlink_is_not_description(self):
+        (self.root / FORMULA).unlink()
+        (self.root / FORMULA).symlink_to("elsewhere")
+        self.assert_gate(self.merge(), ALL)
+
+    def test_deleted_description_file(self):
+        (self.root / FORMULA).unlink()
+        self.assert_gate(self.merge(), ALL)
+
+    def test_renamed_description_file(self):
+        self.git("mv", FORMULA, "notes.md")
+        self.assert_gate(self.merge(), ALL)
+
+    def test_added_description_file(self):
+        (self.root / WATCH_MANIFEST).unlink()
+        self.base = self.commit()
+        self.write(WATCH_MANIFEST, MANIFEST_NEW)
+        self.assert_gate(self.merge(), ALL)
+
+    def test_missing_wrong_or_stale_merge_never_skips(self):
+        self.write(WATCH_MANIFEST, MANIFEST_NEW)
+        base, head, merge = self.merge()
+        for args in (
+            (base, head),
+            (base, head, head),
+            (base, head, ""),
+            ("", head, merge),
+            (base, "f" * 40, merge),
+        ):
+            with self.subTest(args):
+                self.assert_gate(args, ALL)
+        self.git("checkout", "-q", "--detach", base)
+        self.write("new-main-file", "unrelated new main")
+        new_base = self.commit()
+        self.assert_gate((new_base, head, merge), ALL)
+        self.git("merge", "-q", "--no-ff", "--no-edit", head)
+        self.assert_gate((new_base, head, self.git("rev-parse", "HEAD")), set(), True)
+
+    def test_merge_checkout_bytes_must_also_be_description_only(self):
+        self.write(WATCH_MANIFEST, MANIFEST_NEW)
+        base, head, _ = self.merge()
+        self.write(WATCH_MANIFEST, MANIFEST_NEW + b'[dependencies]\nnew = "1"\n')
+        self.git("add", "-A")
+        tree = self.git("write-tree")
+        merge = self.git("commit-tree", tree, "-p", base, "-p", head, "-m", "artificial merge")
+        self.assert_gate((base, head, merge), ALL)
 
     def test_preview_tags(self):
         self.write("web/index.html", WITH_TAGS)
@@ -258,6 +492,101 @@ class Workflow(unittest.TestCase):
         used = set(re.findall(r"needs\.changes\.outputs\.(\w+)", text))
         self.assertEqual(used, set(GROUPS))
         self.assertNotRegex(text, r"changes\.py[^\n]*\|")  # a pipe hides its failure
+
+    def test_metadata_workflow_contract(self):
+        def workflow(name):
+            return yaml.load(
+                (ROOT / f".github/workflows/{name}.yml").read_text(), Loader=yaml.BaseLoader
+            )
+
+        main = workflow("ci")["jobs"]["changes"]["steps"][-1]
+        self.assertIn('set -- "$BASE" "$HEAD" "$(git rev-parse HEAD)"', main["run"])
+        for name, job in (("release", "version"), ("zeek", "zeek")):
+            flow = workflow(name)
+            paths = flow["on"]["pull_request"]["paths"]
+            self.assertIn("tools/ci/changes.py", paths)
+            self.assertIn("tools/ci/test_changes.py", paths)
+            self.assertNotIn("paths-ignore", flow["on"]["pull_request"])
+            steps = flow["jobs"][job]["steps"]
+            detect = next(step for step in steps if step.get("id") == "detect")
+            self.assertEqual(
+                detect["if"],
+                "github.event_name == 'pull_request' && "
+                "github.event.pull_request.base.ref == 'main'",
+            )
+            self.assertIn("--metadata-only", detect["run"])
+            self.assertIn('"$BASE" "$HEAD" "$(git rev-parse HEAD)"', detect["run"])
+            self.assertIn("'0'", steps[0]["with"]["fetch-depth"])
+            if name == "release":
+                self.assertEqual(
+                    steps[-1]["env"]["DESCRIPTION_ONLY"],
+                    "${{ steps.detect.outputs.metadata_only }}",
+                )
+                self.assertEqual(
+                    flow["jobs"]["build"]["if"], "needs.version.outputs.build == 'true'"
+                )
+            else:
+                self.assertEqual(flow["jobs"][job]["name"], "Zeek comparison (oxiwatch logs)")
+                for step in steps[2:]:
+                    self.assertIn("steps.detect.outputs.metadata_only != 'true'", step["if"])
+
+
+class ReleasePlan(unittest.TestCase):
+    git = Git.git
+    write = Git.write
+    commit = Git.commit
+
+    def setUp(self):
+        # A local Git remote with no tags: test the actual planner without contacting GitHub.
+        Git.setUp(self)
+        self.write("Cargo.toml", '[workspace.package]\nversion = "9.9.9"\n')
+        self.write("docs/release-notes/9.9.9.md", "test notes")
+        self.commit()
+
+    def plan(self, event, description, **extra):
+        out = self.root / "output.txt"
+        out.unlink(missing_ok=True)
+        env = {
+            **os.environ,
+            "EVENT": event,
+            "REF": "refs/heads/main",
+            "REF_TYPE": "branch",
+            "REF_NAME": "main",
+            "KIND": "dry-run",
+            "REQUESTED": "9.9.9",
+            "DESCRIPTION_ONLY": description,
+            "REMOTE": str(self.root),
+            "GITHUB_OUTPUT": str(out),
+            **extra,
+        }
+        subprocess.run(
+            ["bash", ROOT / "tools/release/plan.sh"],
+            cwd=self.root,
+            env=env,
+            check=True,
+            capture_output=True,
+        )
+        return dict(line.split("=", 1) for line in out.read_text().splitlines())
+
+    def test_release_event_plan(self):
+        for description in ("", "false", "TRUE", "unexpected"):
+            plan = self.plan("pull_request", description)
+            self.assertEqual((plan["build"], plan["publish"]), ("true", "false"))
+        plan = self.plan("pull_request", "true")
+        self.assertEqual((plan["build"], plan["publish"]), ("false", "false"))
+        for kind in ("dry-run", "prerelease", "official"):
+            self.assertEqual(
+                self.plan("workflow_dispatch", "true", KIND=kind),
+                self.plan("workflow_dispatch", "false", KIND=kind),
+            )
+        self.assertEqual(self.plan("push", "true"), self.plan("push", "false"))
+        self.assertEqual(
+            self.plan("push", "true", REF_TYPE="tag", REF_NAME="v9.9.9"),
+            self.plan("push", "false", REF_TYPE="tag", REF_NAME="v9.9.9"),
+        )
+        self.git("tag", "v9.9.9-rc.1")
+        self.assertEqual(self.plan("push", "true"), self.plan("push", "false"))
+        self.assertEqual(self.plan("push", "true")["build"], "false")
 
 
 def table():
