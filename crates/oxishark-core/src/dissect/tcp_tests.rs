@@ -2739,7 +2739,10 @@ fn hashed(text: &str) -> u64 {
 fn render(f: &Fields) -> String {
     let mut out = f.chain().join(",");
     let _ = write!(out, ";presence={:?}", f.9);
-    for (name, value) in &f.0 {
+    for (name, value) in
+        f.0.iter()
+            .filter(|(name, _)| !super::FIELDS_AFTER_PINS.contains(name))
+    {
         let _ = write!(out, ";{name}={value}");
     }
     out

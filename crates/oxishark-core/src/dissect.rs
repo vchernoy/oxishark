@@ -40,9 +40,16 @@ mod reuse_tests;
 mod short_payload_tests;
 #[cfg(test)]
 mod tcp_tests;
+
 mod udp_ports;
 #[cfg(test)]
 mod udp_tests;
+
+/// Fields that were added after the output pins (`*_golden.txt`, `flow/*_pin_golden.txt`) were
+/// recorded. The pins leave them out, so that they go on pinning what the code said before; these
+/// fields have tests of their own and are compared with tshark by `tools/oracle/tcp_fields.py`.
+#[cfg(test)]
+pub(crate) const FIELDS_AFTER_PINS: &[&str] = &["tcp.flags.str", "tcp.checksum.status"];
 
 /// Whether a packet sits inside an ICMP error, and in which IP version.
 #[derive(Clone, Copy, PartialEq, Eq)]

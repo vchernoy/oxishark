@@ -774,7 +774,10 @@ fn setups() -> [Setup; 5] {
 
 fn render(f: &Fields, out: &mut String) {
     let _ = write!(out, "{};{:?};{:?}", f.chain().join(","), f.7, f.5.http);
-    for (name, value) in &f.0 {
+    for (name, value) in
+        f.0.iter()
+            .filter(|(name, _)| !crate::dissect::FIELDS_AFTER_PINS.contains(name))
+    {
         let _ = write!(out, ";{name}={value}");
     }
 }
