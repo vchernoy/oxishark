@@ -1196,6 +1196,7 @@ pub const COLUMNS: &[&str] = &[
 /// Fields `-e` can print and filters can test but the default table has no column for: link-layer
 /// detail (address bits and OUIs, 802.3 lengths, VLAN tags, ARP sizes and kinds).
 pub const EXTRA: &[&str] = &[
+    "frame.protocols",
     "eth.padding",
     "eth.trailer",
     "eth.fcs",
@@ -1400,6 +1401,7 @@ pub fn record_fields_with(
         note.apply(&mut fields);
     }
     info.interface.add_fields(&mut fields);
+    fields.add_protocols();
     fields
 }
 

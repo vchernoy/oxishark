@@ -779,3 +779,19 @@ fn summary_protocols_match_io_phs() {
         "{edge:?}"
     );
 }
+
+#[test]
+fn a_filter_on_the_layers_of_a_frame_selects_what_the_protocol_does() {
+    let matched = |filter: &str| {
+        answer(
+            "packets",
+            &json!({"capture": "varied.pcap", "filter": filter, "limit": 1, "count": true}),
+        )["matched"]
+            .as_u64()
+    };
+    let dns = matched("dns");
+    assert!(dns > Some(0));
+    assert_eq!(matched(r#"frame.protocols contains "dns""#), dns);
+    let rest = matched("!dns");
+    assert_eq!(matched(r#"!(frame.protocols contains "dns")"#), rest);
+}

@@ -32,7 +32,8 @@ updates:
         patterns: ["*"]
         update-types: [patch]
     ignore:
-      # `@1.85` is the pinned MSRV toolchain, not an action version
+      # `@1.85` (MSRV) and `@1.101.0` (the pinned compiler) are toolchain versions, not action versions;
+      # bump them by hand (CONTRIBUTING.md, "Rust toolchain")
       - dependency-name: dtolnay/rust-toolchain
   - package-ecosystem: pip
     directory: /tools

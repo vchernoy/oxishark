@@ -76,6 +76,8 @@ pub(super) fn tcp(
                 .map_or(end, |at| at.min(end))
         };
         f.layer("tcp", (d.len(), rep), 4, need);
+    } else {
+        f.listed_layer("tcp");
     }
     if let (Some(src), Some(dst)) = (be16(d, 0), be16(d, 2)) {
         if f.reads_layers() {

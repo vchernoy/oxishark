@@ -590,3 +590,15 @@ fn the_overview_fits_on_a_screen() {
     let attempts = !failed.contains(" 0 failed TCP attempts");
     assert_eq!(failed.contains(remark), attempts, "{failed}");
 }
+
+#[test]
+fn a_scope_on_the_layers_of_a_frame_selects_what_the_protocol_does() {
+    let path = fixture("varied.pcap");
+    let scoped = |scope: &str| machine(&path, scope)["capture"]["scoped_frames"].as_u64();
+    let dns = scoped("dns");
+    assert!(dns > Some(0));
+    assert_eq!(scoped(r#"frame.protocols contains "dns""#), dns);
+    let rest = scoped("!dns");
+    assert!(rest > Some(0));
+    assert_eq!(scoped(r#"!(frame.protocols contains "dns")"#), rest);
+}

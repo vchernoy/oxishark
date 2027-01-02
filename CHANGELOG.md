@@ -9,9 +9,11 @@ automatically before each official release and are listed on the
 
 ## In preparation
 
-- **0.3.1**: the version on `main`. Pre-release
-  [0.3.1-rc.1](https://github.com/vchernoy/oxishark/releases/tag/v0.3.1-rc.1) was published on 2027-01-01.
-  Notes: [docs/release-notes/0.3.1.md](docs/release-notes/0.3.1.md).
+- **0.3.2**: the version on `main`. Version 0.3.1 was skipped: its pre-release
+  [0.3.1-rc.1](https://github.com/vchernoy/oxishark/releases/tag/v0.3.1-rc.1) was published on 2027-01-01, and the
+  next official release after 0.3.0 is 0.3.2. Its notes cover everything since 0.3.0:
+  [docs/release-notes/0.3.2.md](docs/release-notes/0.3.2.md). The notes of the pre-release are in
+  [docs/release-notes/0.3.1.md](docs/release-notes/0.3.1.md).
 
 ## Official releases
 

@@ -621,6 +621,11 @@ pub(crate) static FIELDS: &[FieldDef] = &[
         source: Source::Direct("frame.cap_len"),
     },
     FieldDef {
+        name: "frame.protocols",
+        ty: FieldType::Str,
+        source: Source::Direct("frame.protocols"),
+    },
+    FieldDef {
         name: "frame.time_epoch",
         ty: FieldType::Time,
         source: Source::Direct("frame.time_epoch"),

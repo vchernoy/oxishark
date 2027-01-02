@@ -329,6 +329,7 @@ impl Store {
                 f.remove_time();
             }
         }
+        f.add_protocols();
         f
     }
 
@@ -527,6 +528,7 @@ impl Session {
         if let Some(a) = &note {
             a.apply(&mut fields);
         }
+        fields.add_protocols();
         let info = FrameInfo {
             interface,
             orig_len: fr.orig_len,
@@ -1304,6 +1306,82 @@ impl Session {
 mod tests {
     use super::spool::SPOOL_HDR;
     use super::*;
+
+    fn varied() -> Vec<u8> {
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web/examples/varied.pcap");
+        std::fs::read(path).unwrap()
+    }
+
+    const BY_FIELD: &str = r#"frame.protocols contains "dns""#;
+
+    /// The frames of `varied.pcap` that the protocol `dns` selects in the list.
+    fn dns_frames(s: &mut Session) -> Vec<u32> {
+        assert!(s.set_filter("dns").starts_with("{\"ok\":true"));
+        let all = s.frames();
+        let dns = s.scan(0, all);
+        assert_ne!(dns, Vec::<u32>::new());
+        dns
+    }
+
+    // A filter on the layers of a frame (`frame.protocols`) must select what the protocol's name
+    // does on every path that evaluates a filter: the list, the colouring rules, the counts of
+    // the legend and the statistics. One test for each.
+    #[test]
+    fn a_filter_on_the_layers_of_a_frame_works_in_the_list() {
+        let mut s = Session::from_bytes(&varied()).unwrap();
+        let dns = dns_frames(&mut s);
+        assert!(s.set_filter(BY_FIELD).starts_with("{\"ok\":true"));
+        let all = s.frames();
+        assert_eq!(s.scan(0, all), dns);
+    }
+
+    #[test]
+    fn a_filter_on_the_layers_of_a_frame_works_in_the_rules() {
+        let mut s = Session::from_bytes(&varied()).unwrap();
+        let dns = dns_frames(&mut s);
+        assert!(s.set_rules(BY_FIELD, &[1]).contains("true"));
+        let indices: Vec<u32> = (0..s.frames()).collect();
+        let colours = s.rule_colors(&indices);
+        let coloured: Vec<u32> = indices
+            .iter()
+            .copied()
+            .filter(|&i| colours[i as usize] == 0)
+            .collect();
+        assert_eq!(coloured, dns);
+    }
+
+    #[test]
+    fn a_filter_on_the_layers_of_a_frame_works_in_the_counts_of_the_legend() {
+        let mut counted = Session::streaming();
+        assert!(counted.set_count_filters(&format!("dns\n{BY_FIELD}")));
+        for chunk in varied().chunks(4096) {
+            counted.push(chunk).unwrap();
+        }
+        counted.finish().unwrap();
+        let counts = counted.filter_counts();
+        assert!(counts[0] > 0);
+        assert_eq!(counts[0], counts[1]);
+    }
+
+    #[test]
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    fn a_filter_on_the_layers_of_a_frame_works_in_the_statistics() {
+        let mut s = Session::from_bytes(&varied()).unwrap();
+        let mut run = |filter: &str| {
+            assert!(
+                s.stats_begin("plen,tree", filter)
+                    .starts_with("{\"ok\":true")
+            );
+            while s.stats_progress()[2] as u8 == 0 {
+                assert!(s.stats_step(50) > 0);
+            }
+            s.stats_result()
+        };
+        let by_name = run("dns");
+        assert_ne!(by_name, run("!dns"));
+        assert_eq!(run(BY_FIELD), by_name);
+    }
 
     /// pcap header (little endian, Ethernet) plus two Ethernet/IPv4/UDP frames, ports 53 and 9.
     pub(super) fn capture() -> Vec<u8> {

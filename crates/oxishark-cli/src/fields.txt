@@ -377,6 +377,7 @@
 4.0,4.2,4.4|F|Frame length stored into the capture file|frame.cap_len|FT_UINT32|frame|BASE_DEC|0x0|
 4.6|F|Frame Length|frame.len|FT_UINT32|frame|BASE_DEC|0x0|Frame length on the wire
 4.6|F|Capture Length|frame.cap_len|FT_UINT32|frame|BASE_DEC|0x0|Frame length stored into the capture file
+*|F|Protocols in frame|frame.protocols|FT_STRING|frame||0x0|Protocols carried by this frame
 *|F|Section number|frame.section_number|FT_UINT32|frame|BASE_DEC|0x0|The number of the file section this frame is in
 *|F|Interface id|frame.interface_id|FT_UINT32|frame|BASE_DEC|0x0|
 *|F|Interface name|frame.interface_name|FT_STRING|frame||0x0|The friendly name for this interface
