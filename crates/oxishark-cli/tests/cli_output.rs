@@ -5,7 +5,7 @@
 
 mod common;
 
-use common::{run, run_as, sample_pcap};
+use common::{run, run_as, run_as_utc, run_utc, sample_pcap};
 use std::io::Write;
 use std::process::{Command, Stdio};
 
@@ -158,7 +158,7 @@ fn selected_json_and_bulk_records() {
         "-Y",
         "frame.number == 2",
     ];
-    let (status, text, _) = run_as("4.6", &args, &cap);
+    let (status, text, _) = run_as_utc("4.6", &args, &cap);
     assert_eq!(status, Some(0));
     assert_eq!(
         text,
@@ -181,16 +181,16 @@ fn selected_json_and_bulk_records() {
 "#
     );
     assert_eq!(
-        run(&["-r-", "-Tjson", "-eip.src", "-Y", "tcp"], &cap).1,
+        run_utc(&["-r-", "-Tjson", "-eip.src", "-Y", "tcp"], &cap).1,
         "[]\n"
     );
     assert_eq!(
-        run(&["-r-", "-Tek", "-eip.src", "-c1"], &cap).1,
+        run_utc(&["-r-", "-Tek", "-eip.src", "-c1"], &cap).1,
         r#"{"index":{"_index":"packets-1970-01-01","_type":"doc"}}
 {"timestamp":"1000","layers":{"ip_src":["10.0.0.1"]}}
 "#
     );
-    assert_eq!(run(&["-r-", "-Tek", "-enosuch"], &cap).0, Some(1));
+    assert_eq!(run_utc(&["-r-", "-Tek", "-enosuch"], &cap).0, Some(1));
 }
 
 #[test]
@@ -203,19 +203,19 @@ fn json_index_offset_crosses_midnight_without_shifting_timestamps() {
             (cap.as_slice(), "-03:30", "1970-01-01", "1969-12-31"),
             (tokyo.as_slice(), "+09:00", "2023-11-14", "2023-11-15"),
         ] {
-            let (status, base, _) = run(&args, input);
+            let (status, base, _) = run_utc(&args, input);
             assert_eq!(status, Some(0));
             assert!(base.contains(utc));
             let mut local = args.to_vec();
             local.extend(["--index-offset", offset]);
-            let (status, text, _) = run(&local, input);
+            let (status, text, _) = run_utc(&local, input);
             assert_eq!(status, Some(0));
             assert_eq!(text, base.replace(utc, shifted));
         }
     }
     for invalid in ["+24:00", "-00:60", "09:00", "+a0:00", "+9:00", "🦀"] {
         assert_eq!(
-            run(
+            run_utc(
                 &["-r-", "-Tek", "-eip.src", "--index-offset", invalid],
                 &cap
             )

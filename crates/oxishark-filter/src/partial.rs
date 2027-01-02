@@ -74,6 +74,9 @@ pub struct Needs {
     /// `tcp.analysis.*` and the like, and takes `http.*` / `dns.*` away from segments that
     /// are retransmissions or parts of a reassembled message.
     pub flows: bool,
+    /// The conversation table is needed only for the TCP flags that accurate ECN turns into a
+    /// counter ([`oxishark_core::is_ecn_counter_field`]).
+    pub only_ecn_counter: bool,
 }
 
 fn collect_needs(e: &Expr, out: &mut Needs) {
@@ -134,7 +137,15 @@ pub fn needs(e: &Expr) -> Needs {
     n.fields.dedup();
     n.protocols.sort_unstable();
     n.protocols.dedup();
-    n.flows |= n.fields.iter().any(|f| oxishark_core::depends_on_flows(f));
+    let own = n.flows || n.protocols.iter().any(|p| p.starts_with("_ws."));
+    let mut of_flows = n
+        .fields
+        .iter()
+        .filter(|f| oxishark_core::depends_on_flows(f))
+        .peekable();
+    n.flows |= of_flows.peek().is_some();
+    n.only_ecn_counter =
+        !own && n.flows && of_flows.all(|f| oxishark_core::is_ecn_counter_field(f));
     // An exception (`_ws.short`, `_ws.malformed`) can come from a protocol that needs the
     // conversation table (DNS over TCP reassembled across segments).
     n.flows |= n.protocols.iter().any(|p| p.starts_with("_ws."));

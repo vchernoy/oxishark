@@ -1114,8 +1114,6 @@ impl Annotation {
         }
     }
 
-    /// Puts the TLS fields of the conversation in place of the ones that the segment alone has, which
-    /// begin at `at`.
     /// Accurate ECN: the flags AE, CWR and ECE are a counter (`tcp.flags.ace`), which the string
     /// of the flags shows in their places. The flags of the segment, if they are a counter.
     fn counter(&self, flags: Option<u16>, out: &mut Wanted<'_>) -> Option<u16> {
@@ -1124,6 +1122,7 @@ impl Annotation {
         Some(flags)
     }
 
+    /// Puts the counter in the string of the flags.
     fn show_counter(counter: Option<u16>, f: &mut Fields) {
         let Some(flags) = counter else { return };
         if let Some(text) = f.0.iter_mut().find(|(n, _)| *n == "tcp.flags.str") {
@@ -1131,6 +1130,8 @@ impl Annotation {
         }
     }
 
+    /// Puts the TLS fields of the conversation in place of the ones that the segment alone has, which
+    /// begin at `at`.
     fn apply_tls(&self, f: &mut Fields, at: usize, tunnel: bool, show_flagged: bool) {
         if self.drop_payload || tunnel || self.tls.is_some() {
             f.forget_tls_malformed();
@@ -1295,6 +1296,13 @@ const ACE_FIELDS: [&str; 5] = [
     "tcp.flags.ece",
     "tcp.flags.cwr",
 ];
+
+/// Whether `name` is one of the TCP flag fields that accurate ECN turns into a counter. They need
+/// only the flags of the packets before, so a run with `-2` can have them.
+#[must_use]
+pub fn is_ecn_counter_field(name: &str) -> bool {
+    ACE_FIELDS.contains(&name)
+}
 
 /// Whether the value of field `name` can depend on the conversation a segment belongs to: the
 /// fields the table adds, and the application protocol fields it can take away (a retransmitted
