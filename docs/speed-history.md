@@ -1,7 +1,7 @@
 # Speed history against tshark
 
 One row per benchmark run, newest last, so the trend over time is visible. Speed is tshark wall time
-divided by oxishark wall time on the same capture (the 2027-01-02 row is the exception: it gives CPU-time ratios, because the machine was busy), fields and options, both reading stdin with
+divided by oxishark wall time on the same capture (the first 2027-01-02 row is the exception: it gives CPU-time ratios, because the machine was busy; the second gives wall-time ratios from a quiet machine), fields and options, both reading stdin with
 `-n`; memory is peak RSS. Methods and full tables are in [benchmarks.md](benchmarks.md); agreement
 numbers are in [protocol coverage](protocol-coverage.md) and [blind checks](blind-checks.md).
 
