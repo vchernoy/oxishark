@@ -66,6 +66,7 @@ oracle:
 	python3 tools/oracle/lldp.py
 	python3 tools/oracle/mpls.py
 	python3 tools/oracle/link_fields.py
+	python3 tools/oracle/tcp_fields.py
 	python3 tools/oracle/dccp.py
 	python3 tools/oracle/ospf.py
 	python3 tools/oracle/sctp.py
