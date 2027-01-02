@@ -33,8 +33,31 @@ pub fn run(args: &[&str], stdin: &[u8]) -> (Option<i32>, String, String) {
 
 /// Runs oxishark imitating the given tshark release (`OXISHARK_COMPAT`).
 pub fn run_as(compat: &str, args: &[&str], stdin: &[u8]) -> (Option<i32>, String, String) {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_oxishark"))
-        .env("OXISHARK_COMPAT", compat)
+    run_as_with_zone(compat, None, args, stdin)
+}
+
+/// Runs a golden-output test whose expected dates are in UTC, independently of the host zone.
+pub fn run_utc(args: &[&str], stdin: &[u8]) -> (Option<i32>, String, String) {
+    run_as_utc("4.2", args, stdin)
+}
+
+/// Runs the selected compatibility release with an explicit UTC zone in the child only (#1563).
+pub fn run_as_utc(compat: &str, args: &[&str], stdin: &[u8]) -> (Option<i32>, String, String) {
+    run_as_with_zone(compat, Some("UTC0"), args, stdin)
+}
+
+fn run_as_with_zone(
+    compat: &str,
+    zone: Option<&str>,
+    args: &[&str],
+    stdin: &[u8],
+) -> (Option<i32>, String, String) {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_oxishark"));
+    command.env("OXISHARK_COMPAT", compat);
+    if let Some(zone) = zone {
+        command.env("TZ", zone);
+    }
+    let mut child = command
         .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
