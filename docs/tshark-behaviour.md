@@ -889,10 +889,12 @@ Observed on tshark 4.0.17, 4.2.6, 4.4.19 and 4.6.10 with `corpus/http_header` (t
 
 
 Known gap on 4.0.17 (found in the review of #1568). The new header and URI fields show up in a
-few cells of the 4.0.17 comparison that did not differ before: 4 cells of the `tcp_cases` reassembly
-captures (the spurious retransmission case) and 7 of the generated `http` stage0 captures, all of them
-cells that only differ by a field that is new (a counting by the reviewer, not a tshark observation). It moves the generated 4.0.17 mismatches from 418 to 487
-frames. A response ended by FIN (#1570) is one such case; the rest was not investigated.
+few cells of the 4.0.17 comparison that did not differ before: 4 cells of the `tcp_cases`
+reassembly captures (the spurious retransmission case) and 7 of the generated `http` stage0
+captures. The generated 4.0.17 mismatches went from 418 to 487 cells (not frames: the frames went
+from 142 to 145). Of the 69 extra cells about 62 are in rows that already differed, and only 7 are
+new-field-only cells. These counts are the reviewer's, not tshark observations. A response that a
+FIN ends (#1570) is one such case; the rest was not investigated.
 
 ### The full request URI (#1241)
 
@@ -6343,19 +6345,21 @@ often shows the record as `tcp` alone (`tcp:tds:tls` on 1433 now and then), and 
 record with no handshake in the frame (application data, an alert) on almost every such port, a complete
 ClientHello, ServerHello or certificate on many (for instance 43, 79, 389, 1433, 3268, 4840, 5222, 5672).
 Which ports and which records differ by release and by the bytes, and the list is not complete in
-any release. oxishark marks by the port table, not by the exact behaviour: every `tcp:tls` on a port of
-the `tcp.port` table of `tshark -G decodes` (4.0.17 to 5.0.1, other than TLS's own ports; 576 ports, see
-`tools/oracle/tcp_decode_ports.py`) and every one with no handshake in the frame. The packet list has
-the same difference, unmarked: #1588. Without the mark the value was equal to
+any release. oxishark marks by the port table, not by the exact behaviour: every `tcp:tls` on a port
+of the `tcp.port` table of `tshark -G decodes` (4.0.17 to 5.0.1, other than TLS's own ports; 576
+ports, see `tools/oracle/tcp_decode_ports.py`) and every one with no handshake in the frame. Either
+port of the frame counts, so a client-side ephemeral port that is in the table (for instance 40000 or
+one of 30000 to 30200) marks a TLS record on 443 as well (606 of the 37,490 frames of the corpora).
+The packet list has the same difference, unmarked: #1588. Without the mark the value was equal to
 tshark's on every frame of the captures that `python3 tools/oracle/frame_protocols.py` reads (the
-corpora, the generated captures and synthetic ones), on 4.0.17, 4.2.2, 4.4.19, 4.6.4 and 4.6.10. That
-is what was measured, not a proof: a frame of another kind of traffic may still differ without the
-mark. In `-T json -e frame.protocols` a marked value is written with the mark (`"[oxishark]
-eth:..."`). About half of the frames (47% on 4.2.2, 43% on 4.4 and 4.6; the corpora hold many random
-payloads)
-have no mark, 73% of the frames of ordinary captures on 4.2.2. On 4.0 only 7% (19% of the ordinary
-ones) have none: the list of 4.0 is marked more often (its lines are not all known), and the marks
-of the layers follow the list.
+corpora, the generated captures and synthetic ones), on 4.0.17, 4.2.2, 4.4.19, 4.6.4 and 4.6.10.
+That is what was measured, not a proof: a frame of another kind of traffic may still differ without
+the mark. tshark 5.0.1 was swept by hand (`tools/oracle/frame_protocols.py` does not run on it). In
+`-T json -e frame.protocols` a marked value is written with the mark
+(`"[oxishark] eth:..."`). About half of the frames have no mark (52% on 4.2.2, 49% on 4.4 and 48%
+on 4.6; the corpora hold many random payloads), and 71% of the frames of ordinary captures on 4.2.2
+(64% on 4.6). On 4.0 only 6% (19% of the ordinary ones) have none: the list of 4.0 is marked more
+often (its lines are not all known), and the marks of the layers follow the list.
 
 ## Display filters on fields that `-e` emits (#1548)
 
