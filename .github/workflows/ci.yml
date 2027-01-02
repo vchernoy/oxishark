@@ -93,7 +93,7 @@ jobs:
     needs: changes
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.101.0
         if: needs.changes.outputs.rust == 'true'
         with:
           components: rustfmt, clippy
@@ -154,8 +154,10 @@ jobs:
     needs: changes
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.101.0
         if: needs.changes.outputs.rust == 'true'
+        with:
+          components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
         if: needs.changes.outputs.rust == 'true'
         with:
@@ -181,8 +183,10 @@ jobs:
     needs: changes
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.101.0
         if: needs.changes.outputs.rust == 'true'
+        with:
+          components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
         if: needs.changes.outputs.rust == 'true'
         with:
@@ -264,10 +268,11 @@ jobs:
       WASM_BINDGEN_VERSION: "0.2.131"
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.101.0
         if: needs.changes.outputs.site == 'true'
         with:
           targets: wasm32-unknown-unknown
+          components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
         if: needs.changes.outputs.site == 'true'
       - uses: actions/cache@v6
@@ -679,7 +684,9 @@ jobs:
       OXISHARK_REQUIRE_CAPTURE: dumpcap tcpdump
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.101.0
+        with:
+          components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
         with:
           # The first part builds the most.

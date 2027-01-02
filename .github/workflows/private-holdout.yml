@@ -52,6 +52,10 @@ jobs:
           rm -rf "$HOLDOUT_DIR/.git"
           echo "fetched=true" >> "$GITHUB_ENV"
           echo "OXISHARK_HOLDOUT_DIR=$HOLDOUT_DIR" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@1.101.0
+        if: env.fetched == 'true'
+        with:
+          components: rustfmt, clippy
       - name: Build oxishark and install tshark
         if: env.fetched == 'true'
         run: |
