@@ -12,8 +12,9 @@ Wireshark project.
 `oxishark` is a clean-room, behaviour-compatible implementation. It is written
 from public documentation (RFCs and other specifications, the Wireshark and
 TShark user manuals and man pages, the field reference) and from observing the
-output of the `tshark` binary. Wireshark and TShark source code is never read,
-and none of it is included. Field names and output formats are reproduced for
+output of the `tshark` binary. The project's rule for contributors and agents is that Wireshark and
+TShark source code is not read, the authors did not read it, and none of it is
+included. Field names and output formats are reproduced for
 compatibility. The rule is in [`CLAUDE.md`](CLAUDE.md) and
 [`CONTRIBUTING.md`](CONTRIBUTING.md).
 

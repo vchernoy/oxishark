@@ -4,11 +4,13 @@
 
 Three programs and a web app come from this repository: `oxishark` is the tshark-style command line; [`oxiwatch`](docs/oxiwatch.md) writes Zeek-style connection logs and alerts, also from a live capture; [`oxishark-mcp`](docs/mcp.md) is a read-only server that lets an AI agent query captures. The browser analyzer is the same dissectors built to WebAssembly.
 
+Install on Linux or macOS: `curl -fsSL https://github.com/vchernoy/oxishark/releases/latest/download/install.sh | sh` ([other systems and options](#install-the-cli)). Reading files needs nothing else; live capture (`-i`) needs `dumpcap` or `tcpdump` to be installed.
+
 [Open the browser analyzer](https://oxishark.org/) · [Download standalone HTML](https://oxishark.org/pkg/oxishark.html) · [Install the CLI](#install-the-cli) · [Latest official release](https://github.com/vchernoy/oxishark/releases/latest)
 
 Start with the same [DNS capture in the browser and CLI](#try-a-downloaded-capture-in-the-browser-and-cli), or explore [a guided DNS errors exercise](https://oxishark.org/?exercise=nxdomain).
 
-**Measured performance:** in one recorded Linux run on 2027-01-01 (a GitHub runner, 4 CPUs), the pre-release 0.3.1-rc.1 binary printed 38 fields byte-identical to tshark 4.2.2 and took 0.36 s against 5.31 s on a 107 MB selection of real traffic (`bigflows`), and 1.21 s against 15.90 s on a generated 500 MB capture (`gen500`): about 13 to 15 times faster. **Read this with it:** `bigflows` is a selection of whole HTTP, DNS, ICMP and ARP conversations, protocols OxiShark reads; it leaves out what OxiShark cannot read. On the whole public file (368 MB) only 95.6% of the compared cells agree, because tshark also decodes the packets quoted inside sFlow samples and numbers TCP streams accordingly ([#591](../../issues/591)); with tshark's sFlow decoding off 99.99% agree. The baseline is tshark 4.2.2; on macOS with tshark 5.0.0 the generated captures agree and `bigflows` does not ([#822](../../issues/822)). [Timings, memory and caveats](#latest-test-results).
+**Measured performance:** in one recorded Linux run on 2027-01-01 (a GitHub runner, 4 CPUs), the pre-release 0.3.1-rc.1 binary printed 38 fields byte-identical to tshark 4.2.2 and took 0.36 s against 5.31 s on a 107 MB selection of real traffic (`bigflows`), and 1.21 s against 15.90 s on a generated 500 MB capture (`gen500`): about 13 to 15 times faster. **Read this with it:** `bigflows` is a selection of whole HTTP, DNS, ICMP and ARP conversations, protocols OxiShark reads; it leaves out what OxiShark cannot read. On the whole public file (368 MB) a separate run on 2026-12-31 with release 0.3.0 found only 95.6% of the compared cells in agreement, because tshark also decodes the packets quoted inside sFlow samples and numbers TCP streams accordingly ([#591](../../issues/591)); with tshark's sFlow decoding off, 99.99% agreed in that run. The baseline is tshark 4.2.2; on macOS with tshark 5.0.0 the generated captures agree and `bigflows` does not ([#822](../../issues/822)). [Timings, memory and caveats](#latest-test-results).
 
 This README describes `main`. The hosted analyzer and official releases can be behind it; check the [release page](https://github.com/vchernoy/oxishark/releases) or [build from source](#install-the-cli) for development features.
 
@@ -48,7 +50,7 @@ Checked against `main` on 2027-01-02 (each line is the command and what happens)
 | HTTP | 20 / 98 (20.4%) | 14 / 39 (35.9%) |
 | TLS | 236 / 339 (69.6%) | 197 / 197 (100%) |
 | NTP | 7 / 294 (2.4%) | 7 / 19 (36.8%) |
-| **All protocols in the measurement** | **1212 / 9654 (12.6%)** | **993 / 1308 (75.9%)** |
+| **All 52 measured protocols (not only the rows above)** | **1212 / 9654 (12.6%)** | **993 / 1308 (75.9%)** |
 
 On the tracked captures all 1,862,040 compared cells are identical to tshark's. The fields counted as supported but never filled on those captures are listed as "untested" in the [full table](docs/protocol-coverage.md).
 
@@ -62,14 +64,14 @@ Use tshark or Wireshark when the capture holds a protocol from the list above, w
 
 Most code and documentation in this repository is written by AI agents under the maintainer's direction and checked against automated differential oracles, fuzzing targets, and CI; commits carry co-author attribution. What backs it, counted on `main` on 2027-01-02:
 
-- More than 1,500 Rust `#[test]` functions in `crates/` (1,582), about 250 Python test functions for the tools, and a robustness test that feeds 200 thousand random mutations of known packets to the dissectors.
-- The oracle compares OxiShark's output with tshark's field by field in CI, on the captures in `corpus/`, and its results are published ([how this is checked](#works-today)). The same captures are compared with five tshark releases, 4.0.17 to 4.6.10 ([counts](docs/tshark-versions.md#compatibility-counts)).
+- At least 1,582 Rust `#[test]` functions in `crates/` and about 255 Python test functions for the tools (counted with `grep` for `#[test]` and `def test_`), and a robustness test that feeds 200 thousand random mutations of known packets to the dissectors.
+- The oracle compares OxiShark's output with tshark's field by field in CI, on the captures in `corpus/`, and its results are published ([how this is checked](#works-today)). The same captures are compared with five tshark releases, 4.0.17 to 4.6.10: the non-empty cells agree in 99.96% to 100% of cases on each corpus, and the oldest release, 4.0.17, is the lowest ([counts](docs/tshark-versions.md#compatibility-counts)).
 - 40 cargo-fuzz targets run in a nightly workflow ([fuzzing](CONTRIBUTING.md#fuzzing)).
-- The clean-room rule: the tshark and Wireshark source code is never read, only public documentation and observed tshark output ([CLAUDE.md](CLAUDE.md), [CONTRIBUTING.md](CONTRIBUTING.md)).
+- The clean-room rule for contributors and agents: tshark and Wireshark source code is not to be read, only public documentation and observed tshark output, and the authors did not read it ([CLAUDE.md](CLAUDE.md), [CONTRIBUTING.md](CONTRIBUTING.md)).
 
 These checks show that the output agrees with tshark where it was compared. They do not show that the code is free of defects, and the limits above are real.
 
-**Not affiliated with Wireshark.** Wireshark and TShark are trademarks of their respective owners. OxiShark is an independent project; it is not affiliated with, endorsed by or sponsored by the Wireshark project. It is a clean-room, behaviour-compatible implementation: it is written from public documentation (RFCs and other specifications, the Wireshark and TShark user manuals and man pages, the field reference) and from observing the output of the `tshark` binary, and never from Wireshark or TShark source code. Field names and output formats are reproduced so that the two programs can be compared and swapped. See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) for Zeek and the licences.
+**Not affiliated with Wireshark.** Wireshark and TShark are trademarks of their respective owners. OxiShark is an independent project; it is not affiliated with, endorsed by or sponsored by the Wireshark project. It is a clean-room, behaviour-compatible implementation: it is written from public documentation (RFCs and other specifications, the Wireshark and TShark user manuals and man pages, the field reference) and from observing the output of the `tshark` binary. The project's rule for contributors and agents is that Wireshark and TShark source code is not read, and the authors did not read it. Field names and output formats are reproduced so that the two programs can be compared and swapped. See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) for Zeek and the licences.
 
 ## First result in under a minute
 
@@ -225,7 +227,7 @@ Recorded Linux benchmark, **2027-01-01**: the published pre-release **0.3.1-rc.1
 | `bigflows` (107 MB, subset of public real traffic) | 5.31 s | 0.36 s | 0.31 s | 330 / 12.0 MiB |
 | `gen500` (generated 500 MB HTTP/DNS/ICMP/ARP) | 15.90 s | 1.21 s | 1.06 s | 929 / 18.6 MiB |
 
-**What the subset leaves out.** `bigflows` holds only whole HTTP, DNS, ICMP and ARP conversations, protocols that OxiShark reads. On the [complete public file](docs/benchmarks.md#the-whole-bigflowspcap) (368 MB, 791,615 frames) 95.6% of the same 38 fields agree. Nearly all the rest is `tcp.stream`: TShark also numbers the TCP packets quoted inside sFlow samples, which OxiShark does not read ([#591](../../issues/591)), so later streams have shifted numbers. With TShark's sFlow decoding off, 99.99% agree.
+**What the subset leaves out.** `bigflows` holds only whole HTTP, DNS, ICMP and ARP conversations, protocols that OxiShark reads. On the [complete public file](docs/benchmarks.md#the-whole-bigflowspcap) (368 MB, 791,615 frames), measured on 2026-12-31 with release 0.3.0, 95.6% of the same 38 fields agree. Nearly all the rest is `tcp.stream`: TShark also numbers the TCP packets quoted inside sFlow samples, which OxiShark does not read ([#591](../../issues/591)), so later streams have shifted numbers. With TShark's sFlow decoding off, 99.99% agreed in that run.
 
 Wall times are medians of five runs (three over 200 MB); peak RSS includes the measuring helper (about 10 MiB on Linux). These are results for this workload, not for all traffic or the browser. On macOS with TShark 5.0.0 the generated captures gave equal output and `bigflows` did not ([#822](../../issues/822)).
 
