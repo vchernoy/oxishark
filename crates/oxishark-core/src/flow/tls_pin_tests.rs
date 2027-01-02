@@ -454,6 +454,17 @@ fn tls_scripts_more() -> Vec<Script> {
         c(record(23, V12, &bytes(40, 1))),
         s(record(23, V12, &bytes(40, 2))),
     ];
+    // a record and the first bytes of a request behind it; the rest of the request follows
+    let mut head = record(23, V12, &bytes(20, 1));
+    head.extend(b"GE");
+    let split = vec![
+        c(hello.clone()),
+        s(record(22, V12, &server_hello(false, 0))),
+        c(head),
+        c(b"T /f HTTP/1.1\r\nHost: h\r\n\r\n".to_vec()),
+        s(reply.clone()),
+    ];
+    let hello_from_b = hello_from.clone();
     vec![
         script("hole_tail", None, pieces(end)),
         script("hole_tail_text", None, pieces(end_text)),
@@ -467,6 +478,9 @@ fn tls_scripts_more() -> Vec<Script> {
             }
             cut
         }),
+        script("two_owners", Some(993), hello_from_b),
+        script("text_split", None, split.clone()),
+        script("text_split_fin", None, split),
     ]
 }
 
@@ -514,13 +528,23 @@ fn lines(
                     continue;
                 }
                 let mut rng = Lcg(SEED ^ ((n as u64) << 16 | (s as u64) << 8 | k as u64));
-                let packets = segments(
+                let mut packets = segments(
                     script,
                     (style, spoil),
                     port,
                     u8::try_from(n % 7).unwrap_or(0),
                     &mut rng,
                 );
+                if script.name.ends_with("_fin") {
+                    // the last segment that has data from the client carries the FIN
+                    if let Some(p) = packets
+                        .iter_mut()
+                        .rev()
+                        .find(|p| p.from_client && !p.payload.is_empty())
+                    {
+                        p.flags |= 0x01;
+                    }
+                }
                 let mut line = format!("{group}.{}.{style_name}.{spoil_name}.{port}", script.name);
                 for compat in COMPATS {
                     let mut hash = SEED;

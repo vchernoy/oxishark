@@ -546,15 +546,15 @@ pub(super) enum Spoil {
 #[derive(Clone)]
 pub(super) struct Packet {
     conv: u8,
-    from_client: bool,
-    flags: u8,
+    pub(super) from_client: bool,
+    pub(super) flags: u8,
     seq: u32,
     ack: u32,
     port: u16,
     /// The port of the client, when the script says.
     client: Option<u16>,
     window: u16,
-    payload: Vec<u8>,
+    pub(super) payload: Vec<u8>,
     /// How many of the payload bytes the capture keeps.
     keeps: Option<usize>,
     /// The IP datagram is the first of several (the flag of more fragments).
@@ -606,7 +606,7 @@ pub(super) fn segments(
             port,
             client: match script.name {
                 "hart_always" => Some(5094),
-                "owner_calls" | "owner_calls_cut" => Some(443),
+                "owner_calls" | "owner_calls_cut" | "two_owners" => Some(443),
                 _ => None,
             },
             window: 0x2000,
