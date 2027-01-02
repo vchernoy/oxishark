@@ -1,8 +1,8 @@
 //! The parsed filter: a tree of boolean combinations of typed tests.
 
+use crate::layers::FieldRef;
 use crate::names::Names;
 use crate::regex::Regex;
-use crate::registry::FieldDef;
 use crate::slice::SliceRange;
 use crate::value::{FieldType, Value};
 use std::cmp::Ordering;
@@ -124,11 +124,11 @@ pub enum Written {
 #[derive(Debug, Clone)]
 pub enum Operand {
     /// A field (any of its values).
-    Field(&'static FieldDef),
+    Field(FieldRef),
     /// The captured bytes of the frame.
     Frame,
     /// The bytes of a protocol: `udp[0:2]`, `tcp contains "x"`.
-    Layer(&'static FieldDef),
+    Layer(FieldRef),
     /// A literal.
     Const(Value),
     /// `a + b` and the like, with the type of the result.
@@ -140,7 +140,7 @@ pub enum Operand {
     /// `len(a)`.
     Len(Box<Operand>, Unit),
     /// `count(field)`: how many values the frame has.
-    Count(&'static FieldDef),
+    Count(FieldRef),
     /// `upper(a)`.
     Upper(Box<Operand>),
     /// `lower(a)`.
@@ -150,9 +150,9 @@ pub enum Operand {
     /// `abs(a)`, with the type of the result.
     Abs(Box<Operand>, FieldType),
     /// `string(field)`, `dec(field)` or `hex(field)`.
-    Written(Written, &'static FieldDef),
+    Written(Written, FieldRef),
     /// `vals(field)`: the names of its values, without those that have none.
-    Name(&'static FieldDef, Names),
+    Name(FieldRef, Names),
 }
 
 impl Operand {
@@ -196,7 +196,7 @@ impl Operand {
     }
 
     /// Calls `f` on every field the operand reads.
-    pub fn each_field(&self, f: &mut impl FnMut(&'static FieldDef)) {
+    pub fn each_field(&self, f: &mut impl FnMut(&FieldRef)) {
         match self {
             Self::Field(d)
             | Self::Layer(d)
@@ -254,7 +254,7 @@ pub enum SetItem {
 #[derive(Debug, Clone)]
 pub enum Test {
     /// A field on its own: it is present in the frame.
-    Present(&'static FieldDef),
+    Present(FieldRef),
     /// Something computed on its own (`tcp.flags & 2`, `ip.ttl - 1`, `len(http.host)`): some
     /// value of it is not zero or, for a slice and a text, not empty.
     NonZero(Operand),
@@ -294,7 +294,7 @@ impl Test {
     }
 
     /// Calls `f` on every field the test reads.
-    pub fn each_field(&self, f: &mut impl FnMut(&'static FieldDef)) {
+    pub fn each_field(&self, f: &mut impl FnMut(&FieldRef)) {
         if let Self::Present(d) = self {
             f(d);
         }

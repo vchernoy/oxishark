@@ -10,6 +10,7 @@ use super::{
 };
 use crate::ast::{Extreme, Operand, Written};
 use crate::error::{ErrorKind, FilterError};
+use crate::layers::FieldRef;
 use crate::registry::FRAME;
 use crate::value::{FieldType, Value};
 use oxishark_core::Compat;
@@ -153,8 +154,7 @@ impl Parser<'_> {
             return self.written(&f);
         }
         let whole = self.word_is("frame");
-        let protocol = self.protocol();
-        let known = whole || protocol.is_some();
+        let known = whole || self.protocol().is_some();
         if matches!(self.peek(), Some(Tok::Word(w)) if !known && PROTOCOLS.contains(&w.as_str())) {
             return err(
                 ErrorKind::Unsupported,
@@ -167,15 +167,8 @@ impl Parser<'_> {
         let grouped = matches!(self.peek(), Some(Tok::LBrace | Tok::Plus));
         let arg = if grouped || nested && self.starts_operand() {
             self.argument(&f, nested)?
-        } else if let Some(def) = self.field() {
-            self.i += 1;
-            Operand::Field(def)
-        } else if whole {
-            self.i += 1;
-            Operand::Frame
-        } else if let Some(def) = protocol {
-            self.i += 1;
-            Operand::Layer(def)
+        } else if let Some(part) = self.part_of_frame()? {
+            part
         } else {
             return match self.peek() {
                 Some(Tok::Word(w)) if looks_like_name(w) && !self.starts_operand() => {
@@ -202,7 +195,7 @@ impl Parser<'_> {
         }
         match (f.as_str(), arg) {
             ("count", Operand::Field(def) | Operand::Layer(def)) => Ok(Operand::Count(def)),
-            ("count", Operand::Frame) => Ok(Operand::Count(&FRAME)),
+            ("count", Operand::Frame) => Ok(Operand::Count(FieldRef::from(&FRAME))),
             ("upper", arg) if ty == FieldType::Str => Ok(Operand::Upper(Box::new(arg))),
             ("lower", arg) if ty == FieldType::Str => Ok(Operand::Lower(Box::new(arg))),
             ("len", arg) if is_sequence(ty) => Ok(Operand::Len(Box::new(arg), self.unit())),

@@ -9,8 +9,9 @@ use super::terms::{Kind, Term};
 use super::{Parser, Tok, err};
 use crate::ast::{CmpOp, Operand};
 use crate::error::{ErrorKind, FilterError};
+use crate::layers::FieldRef;
 use crate::names::{Found, Names, choices, find};
-use crate::registry::{FieldDef, PROTOCOLS};
+use crate::registry::PROTOCOLS;
 use crate::value::{FieldType, LiteralError, Value, literal_as};
 use oxishark_core::Compat;
 
@@ -73,7 +74,7 @@ pub(super) enum Named {
 }
 
 /// The field whose names a comparison with `a` takes: on 4.0 also the first one of a calculation.
-fn named_field(a: &Operand, compat: Compat) -> Option<&'static FieldDef> {
+fn named_field(a: &Operand, compat: Compat) -> Option<&FieldRef> {
     match a {
         Operand::Field(def) => Some(def),
         Operand::Calc(_, a, ..) | Operand::Neg(a) if compat == Compat::V40 => {
@@ -87,7 +88,7 @@ fn named_field(a: &Operand, compat: Compat) -> Option<&'static FieldDef> {
 fn searched(a: Operand, compat: Compat) -> Operand {
     match &a {
         Operand::Field(def) if def.ty != FieldType::Str => match Names::of(def, compat) {
-            Some(names) => Operand::Name(def, names),
+            Some(names) => Operand::Name(def.clone(), names),
             None => a,
         },
         _ => a,
@@ -179,7 +180,7 @@ impl Parser<'_> {
             (Some(Found::One(n)), _) => Ok(Some(Named::One(Operand::Const(value(n))))),
             (Some(Found::Several), _) => Ok(Names::of(def, self.compat).map(|names| {
                 let text = Value::Str(text.into_bytes());
-                Named::Several(Operand::Name(def, names), Operand::Const(text))
+                Named::Several(Operand::Name(def.clone(), names), Operand::Const(text))
             })),
             // (4.2 and 4.4 also take "True", "False" and their beginnings)
             (_, FieldType::Bool) if quoted && !prefixes => err(
@@ -262,8 +263,8 @@ impl Parser<'_> {
     }
 
     /// `vals(field)`: the names of its values.
-    pub(super) fn vals(&self, def: &'static FieldDef, pos: usize) -> Result<Operand, FilterError> {
-        match Names::of(def, self.compat) {
+    pub(super) fn vals(&self, def: FieldRef, pos: usize) -> Result<Operand, FilterError> {
+        match Names::of(&def, self.compat) {
             Some(names) => Ok(Operand::Name(def, names)),
             None => err(
                 ErrorKind::Type,

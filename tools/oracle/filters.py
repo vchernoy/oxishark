@@ -938,6 +938,11 @@ COMPUTED = [
     "len(tcp.payload) == tcp.len",
     "udp.payload[2:2] == 01:00",
     "len(udp.payload) > 40",
+    "ip.src#1 == 10.0.0.0/8",
+    "ip.src#2 or ipv6.src#2",
+    "ip.ttl#1 != ip.ttl#2",
+    "count(ip.addr#[-1]) == 2 and !udp#1",
+    "udp#[1-2][2:2] == 00:35",
 ]
 # The units of [`COMPUTED`].
 COMPUTED_UNITS = ("synthetic", "http_seed1", "dns_seed1")
@@ -1088,7 +1093,8 @@ UNSUPPORTED = [
     "http[0:4] == 47:45:54:20",
     "count(http) == 1",
     "float(ip.ttl) == 64",
-    "tcp.port#1 == 80",
+    'http.host#1 == "a"',
+    "dns#2",
 ]
 
 
