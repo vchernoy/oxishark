@@ -1,6 +1,6 @@
 # Benchmarks: speed and memory against tshark
 
-Reproduce the README speed claim: [Reproduce](#reproduce-same-output-tcp-sessions-on-in-both) (`make bench-repro`).
+Reproduce the README speed claim: [Reproduce](#reproduce-same-output-tcp-sessions-on-in-both) (`make bench-repro`); newest measurement: [v0.3.2-rc.1, 2027-01-02](#v032-rc1-2027-01-02).
 Results of every run over time: [speed history](speed-history.md).
 oxiwatch against Zeek (time and memory): [oxiwatch.md](oxiwatch.md#speed-and-memory-against-zeek).
 Older benchmarks: `make bench` (speed, generated files), `make bench-mem` (peak memory), `make bench-mawi` (real MAWI
@@ -209,6 +209,110 @@ Reading the results:
 - The generated captures are synthetic: every conversation is clean, with no loss or reordering, and
   they repeat the same few request shapes. Real traffic (bigFlows) gives a speedup of the same order.
 
+### v0.3.2-rc.1 (2027-01-02)
+
+Pre-release **v0.3.2-rc.1** (tag commit `062a95299b00`), the x86_64 Linux archives from its
+[release page](https://github.com/vchernoy/oxishark/releases/tag/v0.3.2-rc.1), measured against three tshark versions on
+one shared machine. This section is the newest measurement; the sections after it are earlier runs, kept as they were
+(with the notes they carried then). Nothing here covers aarch64, macOS or Windows, or any commit made on `main` after the tag.
+Issues [#1536](https://github.com/vchernoy/oxishark/issues/1536), [#767](https://github.com/vchernoy/oxishark/issues/767)
+(musl against glibc), [#822](https://github.com/vchernoy/oxishark/issues/822), [#1552](https://github.com/vchernoy/oxishark/issues/1552),
+[#1555](https://github.com/vchernoy/oxishark/issues/1555) and [#1594](https://github.com/vchernoy/oxishark/issues/1594)
+(output differences below).
+
+**The wall times of this run are not published.** The machine was shared with other jobs and never quiet: the 1-minute load
+average was 5 to 30 (medians per cell in the last table). Wall time was recorded but is not used. The figures below are
+CPU time (user plus system seconds of the process, from `wait4`), which stayed within about 5% between repetitions in cells
+where wall time varied by a factor of two, and instruction counts, which do not depend on load. Other processes still
+affect CPU time through shared caches and hyper-threads, so treat these as figures from a busy machine, not as a quiet-machine
+benchmark.
+
+| item | value |
+|---|---|
+| archives | `oxishark-x86_64-unknown-linux-gnu.tar.gz` (glibc) SHA-256 `e77f41ea6e1cfd28dc9173366049fa9cefdff2edfb29573732a4e0b9378b02b5`; `oxishark-x86_64-unknown-linux-musl.tar.gz` (static) SHA-256 `8841e7f032f406f9f0cdbfb062e01434119893c10a4b12508900d115ff08b791`; both checked against the release's `SHA256SUMS`; `oxishark --version` prints `0.3.2 (062a95299b00)` |
+| machine | Intel Xeon 2.10 GHz, 4 vCPU, 16 GB, Linux 6.18.44, a container shared with other jobs |
+| tshark 4.2.2 | Ubuntu 24.04 package `4.2.2-1.1build3` |
+| tshark 4.6.10 | Wireshark stable PPA, Ubuntu noble build |
+| tshark 5.0.1 | built from the official source tarball (SHA-256 `5be0b0432a0d9db9a178d71ac3f58b7fc6b53471bfcbdd18be93d4caf79aa251`, checked against wireshark.org), GCC 13.3, Release, tshark only. 5.0.1 is the newest stable on the Wireshark download page (tarball dated 2026-12-16); 4.6.11 of the same date is the old stable and was not measured |
+| compatibility profile | `OXISHARK_COMPAT` set to the version of the tshark compared with; oxishark has no 5.x profile, so 5.0.1 is compared with the 4.6.10 behaviour (`V46`). For the timing runs both oxishark builds used `4.6.10` |
+| captures | `gen100` (100,497,498 bytes, SHA-256 `ba825e29e3e6adf5c5cdc6290ed4d841301f77d4cadbb8fbc4476752709d6e0c`), `bigflows` (the 107 MB selection of `bigFlows.pcap` of `tools/bench/bigflows.py`), `gen10` for instruction counts. `gen500` was not timed in this run |
+| fields and options | the 38 fields with TCP sessions on and the 29 without, exactly as in [Reproduce](#reproduce-same-output-tcp-sessions-on-in-both) |
+
+Method. Five programs (tshark 4.2.2, 4.6.10, 5.0.1, oxishark glibc, oxishark musl) ran in turn, 7 rounds per capture and mode;
+the order was reversed in every second round so that drift on the machine affects all of them alike. Input on standard input,
+output to `/dev/null`, `LC_ALL=C`. Every run recorded wall time, user plus system CPU time and peak resident memory from
+`wait4`, and the load average before and after. The tables give the median of the 7 runs (minimum in brackets). Instruction
+counts are `valgrind --tool=callgrind` totals of one run on `gen10` with sessions on, 38 fields.
+
+CPU time, median s (min), 7 rounds:
+
+| capture | mode | tshark 4.2.2 | tshark 4.6.10 | tshark 5.0.1 | oxishark glibc | oxishark musl |
+|---|---|---|---|---|---|---|
+| gen100 | sessions-on | 3.94 (3.77) | 3.28 (3.21) | 3.03 (2.98) | 0.27 (0.25) | 0.31 (0.29) |
+| gen100 | sessions-off | 3.98 (3.72) | 2.68 (2.61) | 2.65 (2.47) | 0.21 (0.21) | 0.24 (0.24) |
+| bigflows | sessions-on | 7.20 (6.93) | 5.27 (5.17) | 5.01 (4.99) | 0.41 (0.40) | 0.49 (0.49) |
+| bigflows | sessions-off | 5.17 (4.90) | 3.45 (3.38) | 3.31 (3.23) | 0.28 (0.27) | 0.32 (0.30) |
+
+Speedup, tshark CPU time divided by oxishark CPU time, from the medians:
+
+| capture | mode | glibc vs 4.2.2 | glibc vs 4.6.10 | glibc vs 5.0.1 | musl vs 4.2.2 | musl vs 4.6.10 | musl vs 5.0.1 | musl CPU / glibc CPU |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| gen100 | sessions-on | 14.7x | 12.2x | 11.3x | 12.8x | 10.7x | 9.9x | 1.15 |
+| gen100 | sessions-off | 18.8x | 12.7x | 12.5x | 16.2x | 10.9x | 10.8x | 1.16 |
+| bigflows | sessions-on | 17.6x | 12.9x | 12.2x | 14.7x | 10.7x | 10.2x | 1.20 |
+| bigflows | sessions-off | 18.7x | 12.4x | 11.9x | 16.3x | 10.9x | 10.5x | 1.14 |
+
+The speedups on `bigflows` with sessions on against 4.6.10, and on `bigflows` against 5.0.1, are for output that is not
+identical (see below). Against 4.2.2 the output is identical in every cell.
+
+Instruction counts, `gen10`, sessions on, 38 fields (two runs of each oxishark build gave the same count to within 0.002%):
+
+| program | instructions | oxishark glibc = 1 |
+|---|---:|---:|
+| oxishark glibc | 267.93 million | 1.000 |
+| oxishark musl | 273.27 million | 1.020 |
+| tshark 4.2.2 | 3,920 million | 14.6 |
+| tshark 4.6.10 | 3,364 million | 12.6 |
+| tshark 5.0.1 | 3,008 million | 11.2 |
+
+The musl build executes 2.0% more instructions than the glibc build but needs 14 to 20% more CPU time in the table, so its cost
+is in cycles per instruction (memory allocation and copying), not in extra work; this is the gap of #767 and #1536. tshark got
+faster between releases: 4.6.10 needs 18 to 33% less CPU time than 4.2.2 in these cells, 5.0.1 a further 1 to 8% less than
+4.6.10 (11% fewer instructions on `gen10`) with about 4% more memory, so the speedup of oxishark shrinks against newer tshark.
+
+Peak resident memory of the process, MiB, median (`ru_maxrss` from `wait4`):
+
+| capture | mode | tshark 4.2.2 | tshark 4.6.10 | tshark 5.0.1 | oxishark (both builds) |
+|---|---|---:|---:|---:|---:|
+| gen100 | sessions-on | 302 | 345 | 360 | 15.5 |
+| gen100 | sessions-off | 166 | 209 | 220 | 15.5 |
+| bigflows | sessions-on | 329 | 388 | 408 | 15.5 |
+| bigflows | sessions-off | 173 | 237 | 248 | 15.5 |
+
+Load average at the start of each run, per cell (median, maximum): gen100 sessions-on 5.6, 6.3; gen100 sessions-off 6.2, 18.1;
+bigflows sessions-on 29.1, 29.7; bigflows sessions-off 15.2, 28.5.
+
+Output agreement. `python3 tools/bench/repro.py --captures gen100,gen500,bigflows --repeats 1 --no-trimmed --oxishark <musl>
+--released <glibc> --tshark <tshark>`, once per tshark, so the comparison is byte for byte and normalised cell by cell. The two
+oxishark builds agree with each other in every cell. Results:
+
+| tshark | gen100, gen500 (both modes) | bigflows sessions-on | bigflows sessions-off |
+|---|---|---|---|
+| 4.2.2 | identical | identical | identical |
+| 4.6.10 | identical | 2 of 2,906,323 populated cells differ: `tcp.reassembled.length` 1, `tcp.segment.count` 1 ([#1594](https://github.com/vchernoy/oxishark/issues/1594)) | identical |
+| 5.0.1 | identical | 15,641 of 2,906,447 differ: `tcp.analysis.bytes_in_flight` 15,497, `tcp.analysis.flags` 124, `http.request.uri` 12, `http.request.method` 6, `tcp.reassembled.length` 1, `tcp.segment.count` 1 ([#822](https://github.com/vchernoy/oxishark/issues/822)) | 244 of 2,176,099 differ: `http.request.uri` 200, `http.request.method` 42, `http.host` 1, `http.content_length` 1 ([#822](https://github.com/vchernoy/oxishark/issues/822)) |
+
+Running the oracle scripts of `make oracle` against 5.0.1 (an interrupted dry run on `main` at `23367d54`, not on the release
+archives) found two more differences, both in protocol output rather than in these 38 fields: DNS messages with more bytes than
+their declared record counts ([#1552](https://github.com/vchernoy/oxishark/issues/1552)) and an `index:` line per packet in
+the YAML `follow` output ([#1555](https://github.com/vchernoy/oxishark/issues/1555)). The run did not finish, so the list is
+not complete.
+
+These are results for this workload on this machine at this time: synthetic and selected captures, not all traffic. The
+single-repeat times that `repro.py` printed in the agreement runs were taken under load and are not used.
+
+**Earlier runs.** The sections below are earlier runs (older releases, other machines and tshark versions). They are not updated; where a sentence in them is superseded, a note says so.
+
 ### Rerun on 2026-12-23
 
 `python3 tools/bench/repro.py --captures gen100 --repeats 3` at `0b496a3`, on another machine (Intel Xeon @ 2.30GHz,
@@ -279,7 +383,7 @@ Peak RSS, MiB, tshark / oxishark (source build). It includes the measuring helpe
   most of the difference is in `http.request.uri` and, with sessions on, `tcp.analysis.bytes_in_flight`
   ([#822](https://github.com/vchernoy/oxishark/issues/822)). The macOS speedups are therefore for a slightly different output.
 - **Released binary:** 1.8 to 2.2 times the time of the source build on Linux, 1.2 to 1.5 times on macOS. On Linux the static
-  musl build alone costs about 2 times (#767, table above). On macOS there is no musl, so there the gap probably comes
+  musl build alone cost about 2 times in that run (#767, table above); on 0.3.2-rc.1 it costs 1.14 to 1.20 times the CPU time of the glibc build ([measured 2027-01-02](#v032-rc1-2027-01-02)). On macOS there is no musl, so there the gap probably comes
   from the older code: 0.0.2 does not have #790. The two causes were not measured separately.
 
 ### Linux and macOS, 2026-12-25
