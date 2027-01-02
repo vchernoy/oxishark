@@ -122,6 +122,8 @@ oracle:
 	python3 tools/oracle/text_summary.py
 	@# The packet list: every line without the mark [oxishark] equals tshark's (#61).
 	python3 tools/oracle/packet_list.py
+	@# frame.protocols: every value without the mark [oxishark] equals tshark's (#1241).
+	python3 tools/oracle/frame_protocols.py
 	python3 tools/oracle/packet_blocks.py
 	python3 tools/oracle/snoop.py
 	python3 tools/oracle/read_format.py

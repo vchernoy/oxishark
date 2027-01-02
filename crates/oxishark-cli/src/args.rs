@@ -1041,7 +1041,7 @@ impl Options {
             || self
                 .fields
                 .iter()
-                .any(|name| crate::columns::is_column(name))
+                .any(|name| crate::columns::is_column(name) || crate::columns::is_protocols(name))
     }
 
     /// The output or a filter has what the packet list shows.

@@ -446,3 +446,27 @@ fn two_passes_show_the_flags_that_accurate_ecn_counts() {
         "{plain:?}"
     );
 }
+
+#[test]
+fn a_read_filter_on_the_layers_of_a_frame_is_refused_not_answered_wrongly() {
+    let path = format!(
+        "{}/../../web/examples/varied.pcap",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let out = Command::new(env!("CARGO_BIN_EXE_oxishark"))
+        .args([
+            "-n",
+            "-2",
+            "-r",
+            &path,
+            "-R",
+            r#"frame.protocols contains "dns""#,
+        ])
+        .args(["-T", "fields", "-e", "frame.number"])
+        .output()
+        .expect("run");
+    assert!(!out.status.success());
+    assert_eq!(out.stdout, b"");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("cannot be combined with -2"), "{err}");
+}

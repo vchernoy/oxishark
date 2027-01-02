@@ -95,6 +95,7 @@ pub(super) fn udp(d: &[u8], on_wire: Option<usize>, (v6, quoted): (bool, bool), 
     let length = be16(d, 4);
     let jumbo = v6 && length == Some(0);
     if quoted {
+        f.listed_layer("udp");
         // Only a length that is too small is odd here: a quote ends early anyway. The mark stands
         // among the fields, so that it goes with a quoted first fragment that shows as data (#869).
         let least = if jumbo {

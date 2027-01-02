@@ -202,7 +202,13 @@ struct Asked {
     fewer: bool,
     /// A filter reads the bytes of protocols (see [`crate::layers`]).
     layers: bool,
+    /// Nothing reads `frame.protocols`: the layers that its chain has and the hierarchy has not are
+    /// not written down.
+    no_protocols: bool,
 }
+
+/// The field of the layers of a frame, the only one that is not made by a dissector.
+pub const PROTOCOLS: &str = "frame.protocols";
 
 /// What a conversation adds to nearly every TCP segment and neither a statistic nor the summary of a
 /// frame reads, and the payload of a segment: their texts are only made for an output or a filter
@@ -309,6 +315,7 @@ impl FieldPlan {
             .iter()
             .any(|name| selection.keeps(name_hash(name), name));
         let layers = selection.fields.iter().any(crate::layers::is_note);
+        let no_protocols = !selection.keeps(name_hash(PROTOCOLS), PROTOCOLS);
         Self(
             Some(Arc::new(selection)),
             Unread::Nothing,
@@ -317,6 +324,7 @@ impl FieldPlan {
             Asked {
                 fewer: !asked,
                 layers,
+                no_protocols,
             },
         )
     }
@@ -411,6 +419,7 @@ impl FieldPlan {
         let asked = Asked {
             fewer: true,
             layers: false,
+            no_protocols: true,
         };
         Self(None, Unread::Certificates, false, false, asked)
     }
@@ -423,12 +432,14 @@ impl FieldPlan {
         let start = Asked {
             fewer: true,
             layers: false,
+            no_protocols: true,
         };
         let (unread, asked) =
             (readers.into_iter()).fold((Unread::Tls, start), |(unread, asked), plan| {
                 let asked = Asked {
                     fewer: asked.fewer && !plan.wants_on_request(),
                     layers: asked.layers || plan.4.layers,
+                    no_protocols: asked.no_protocols && plan.4.no_protocols,
                 };
                 (unread.min(plan.unread()), asked)
             });
@@ -847,6 +858,9 @@ pub(crate) struct Taps {
     /// The layers so far that tshark counts but the protocol chain leaves out: `EtherType`, LLC
     /// and the IPv6 extension headers (see [`Fields::depth`]).
     pub(crate) unlisted: u16,
+    /// The same layers by name and the length of the chain where each stands, for `frame.protocols`
+    /// (only written down when a plan asks for it).
+    pub(crate) unlisted_names: Vec<(u16, &'static str)>,
     /// Source and destination of every Ethernet header whose 14 bytes were captured.
     pub(crate) eth: Vec<(Addr, Addr)>,
     /// The frame is an ICMP error whose quoted packet the capture cut short: tshark's `io,stat` tap
@@ -945,6 +959,110 @@ impl Fields {
     fn empty_icmpv6(&mut self) {
         self.9.mark(HeaderPresence::ICMPV6);
         self.note_layer("icmpv6.@", 0, &[]);
+    }
+
+    /// Puts `frame.protocols` among the fields, if the plan reads it: call it when everything
+    /// that changes the chain (the conversations, see [`crate::Note::apply`]) is done.
+    #[inline]
+    pub fn add_protocols(&mut self) {
+        if !self.8.4.no_protocols {
+            self.add_protocols_slow();
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn add_protocols_slow(&mut self) {
+        if self.0.iter().any(|(n, _)| *n == PROTOCOLS) {
+            return;
+        }
+        let text = self.protocols_text();
+        self.0.push((PROTOCOLS, text));
+    }
+
+    /// Whether `frame.protocols` may list other layers than [`Fields::protocols_text`] does, for a
+    /// reason that the dissection knows: the body of an HTTP message (which tshark gives to the
+    /// dissector of its type), several messages in one segment, the protocols of a certificate and
+    /// what an ICMP error quotes beyond a header and a segment. It is no judgement of the
+    /// protocols that another dissector may take the data for (see [`crate::info::Claims`]).
+    #[must_use]
+    pub fn protocols_unsure(&self) -> bool {
+        let body = |name: &str| {
+            name.starts_with("(http.")
+                || name.starts_with("x509")
+                || name.starts_with("tls.handshake.cert")
+        };
+        if self.0.iter().any(|(name, _)| body(name)) {
+            return true;
+        }
+        // (a layer twice in a row: several messages in one segment)
+        let text = self.protocols_text();
+        let mut layers = text.split(':');
+        let mut last = layers.next();
+        for layer in layers {
+            if last == Some(layer) {
+                return true;
+            }
+            last = Some(layer);
+        }
+        // A datagram put together from fragments: its layers come from the reassembly.
+        if self.get("ip.reassembled.length").is_some()
+            || self.get("ipv6.reassembled.length").is_some()
+        {
+            return true;
+        }
+        // A quote of an ICMP error: its layers are not all known, and a message of another kind
+        // than an echo may carry data.
+        let kind = |name: &str| self.get(name).and_then(|v| v.parse::<u8>().ok());
+        // From 4.4 on, a payload that a dissector wants more of is shown as TCP alone, and data that
+        // a heuristic dissector takes is not `data`.
+        if !self.compat().is_40_or_42() && text.ends_with(":tcp:data") {
+            return true;
+        }
+        // A TLS record with no handshake in the frame (application data, an alert) on a port whose
+        // own dissector reassembles its stream is not shown as TLS by tshark (`tcp` alone, or
+        // `tcp:tds:tls`), on every release tried.
+        if text.ends_with(":tcp:tls") && self.get("tls.handshake.type").is_none() {
+            return true;
+        }
+        // (4.6 lets the heuristic dissectors look at the data of an echo)
+        let echo_data = self.compat().is_46() && text.ends_with(":data");
+        if self.11.contains(&"icmp") {
+            return echo_data || !matches!(kind("icmp.type"), Some(0 | 8));
+        }
+        if self.11.contains(&"icmpv6") {
+            return echo_data || kind("icmpv6.type").is_none_or(|kind| kind < 128 || kind == 134);
+        }
+        false
+    }
+
+    /// The colon-separated layers of the frame as tshark's `frame.protocols` lists them: the chain
+    /// of the hierarchy statistics plus the layers that only this list has (see
+    /// `Taps::unlisted_names`).
+    #[must_use]
+    pub fn protocols_text(&self) -> String {
+        let mut out = String::new();
+        let mut extra = self.5.unlisted_names.iter().peekable();
+        let add = |out: &mut String, name: &str| {
+            if !out.is_empty() {
+                out.push(':');
+            }
+            out.push_str(name);
+        };
+        // (the exceptions and the reassembly are no layers of the list)
+        let listed = |name: &str| !name.starts_with("_ws.") && name != "tcp.segments";
+        for (i, name) in self.11.iter().enumerate() {
+            while let Some((_, n)) = extra.next_if(|(at, _)| usize::from(*at) <= i) {
+                add(&mut out, n);
+            }
+            if listed(name) {
+                add(&mut out, name);
+            }
+        }
+        for (_, n) in extra {
+            add(&mut out, n);
+        }
+        out
     }
 
     /// The protocols of the frame, outermost first, as tshark's protocol hierarchy statistics see
@@ -1185,9 +1303,31 @@ impl Fields {
         self.11.len() + usize::from(self.5.unlisted)
     }
 
-    /// Counts a layer that is not in the chain.
-    fn unlisted_layer(&mut self) {
+    /// Notes a layer that `frame.protocols` lists and the chain does not have (those of an ICMP
+    /// error's quote, which the hierarchy does not count), if a plan reads it.
+    #[inline]
+    pub(crate) fn listed_layer(&mut self, name: &'static str) {
+        if !self.8.4.no_protocols {
+            self.push_listed(name);
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn push_listed(&mut self, name: &'static str) {
+        let at = u16::try_from(self.11.len()).unwrap_or(u16::MAX);
+        self.5.unlisted_names.push((at, name));
+    }
+
+    /// Counts a layer that is not in the chain, and notes its name for `frame.protocols` if a plan
+    /// reads that. `at` is the length of the chain that is in front of it.
+    #[inline(never)]
+    fn unlisted_layer(&mut self, name: &'static str, at: usize) {
         self.5.unlisted = self.5.unlisted.saturating_add(1);
+        if !self.8.4.no_protocols {
+            let at = u16::try_from(at).unwrap_or(u16::MAX);
+            self.5.unlisted_names.push((at, name));
+        }
     }
 
     /// Whether the messages read are noted for the matching of responses with requests: the
@@ -1513,6 +1653,7 @@ fn prepare(fields: &mut Fields, compat: Compat, collect_stats: bool) {
             udp_hdr,
             pending_extension,
             unlisted,
+            unlisted_names,
             eth,
             io_skipped,
             past_end,
@@ -1554,6 +1695,7 @@ fn prepare(fields: &mut Fields, compat: Compat, collect_stats: bool) {
     *udp_hdr = None;
     *pending_extension = None;
     *unlisted = 0;
+    unlisted_names.clear();
     eth.clear();
     *io_skipped = false;
     *past_end = false;
@@ -1609,7 +1751,7 @@ fn fill(frame: &Frame<'_>, f: &mut Fields, fcs: usize, timed: bool) {
                 f.proto("raw");
                 ipv4(frame.data, rem, false, f);
             } else if version == Some(6) {
-                f.unlisted_layer(); // tshark's chain is `ip:ipv6`
+                f.unlisted_layer("ip", 0); // tshark's chain is `ip:ipv6`
                 ipv6(frame.data, rem, false, f);
             } else {
                 ipv4(frame.data, rem, false, f);
@@ -2285,7 +2427,9 @@ fn ipv4_layer<'a>(
     f: &mut Fields,
 ) -> Option<(&'a [u8], usize, bool)> {
     // A bogus version or IHL ends the hierarchy after just the first byte.
-    if !quoted {
+    if quoted {
+        f.listed_layer("ip");
+    } else {
         f.layer("ip", (d.len(), rem), 1, 1);
     }
     let b0 = byte(d, 0)?;
@@ -2603,9 +2747,10 @@ fn reassembled_extensions<'a>(proto: u8, data: &'a [u8], f: &mut Fields) -> Opti
         } else if !check_ipv6_options(rest, rest.len(), size, f) {
             return None;
         }
+        let this = nh;
         nh = byte(rest, 0)?;
         rest = rest.get(size..)?;
-        f.unlisted_layer();
+        f.unlisted_layer(ext_name(this), f.11.len());
     }
     if let (Some(hop), Some((_, dst))) = (hop, f.3.as_mut()) {
         *dst = hop;
@@ -2690,6 +2835,7 @@ fn ipv4_upper<'a>(
         17 => udp(payload, reported, (false, quoted), f),
         33 | 89 | 112 | 132 => plain_header(proto, payload, sizes, quoted, f),
         _ if !quoted => ip_other(proto, sizes.0, sizes.1, f),
+        _ if !payload.is_empty() => f.listed_layer("data"),
         _ => {}
     }
     None
@@ -2754,6 +2900,16 @@ fn ipv6_fraghdr_fields(h: &[u8], f: &mut Fields) {
         f.set("ipv6.fraghdr.reserved_bits", (word >> 1) & 3);
         f.set("ipv6.fraghdr.more", bool_text(word & 1 != 0, f.compat()));
         f.set_text("ipv6.fraghdr.ident", || hex_number(id, 8));
+    }
+}
+
+/// The name that `frame.protocols` gives an IPv6 extension header.
+fn ext_name(nh: u8) -> &'static str {
+    match nh {
+        0 => "ipv6.hopopts",
+        43 => "ipv6.routing",
+        44 => "ipv6.fraghdr",
+        _ => "ipv6.dstopts",
     }
 }
 
@@ -3076,6 +3232,9 @@ fn ipv6_layer<'a>(
     f: &mut Fields,
 ) -> Option<(&'a [u8], usize, bool)> {
     let mut first_fragment = None;
+    if quoted {
+        f.listed_layer("ipv6");
+    }
     let inner = ipv6_headers(d, rem, quoted, &mut first_fragment, f);
     // (a header behind the fragment header can end in the next fragment, like the upper layer)
     if let Some(depth) = first_fragment {
@@ -3245,6 +3404,7 @@ fn ipv6_headers<'a>(
                     if first && !quoted && f.5.disabled && f.5.defrag[1].is_some() {
                         *first_fragment = Some(f.11.len());
                     } else if quoted || usize::from(plen) != ext + 8 {
+                        f.listed_layer("ipv6.fraghdr");
                         if !quoted && end > off + 8 {
                             f.proto("data");
                         }
@@ -3281,10 +3441,11 @@ fn ipv6_headers<'a>(
         };
         // Keep routing and nested Fragment headers outside UDP Follow.
         options_only &= matches!(nh, 0 | 60);
+        let this = nh;
         nh = byte(d, off)?;
         off += step;
         ext += step;
-        f.unlisted_layer();
+        f.unlisted_layer(ext_name(this), f.11.len());
     }
     // An extension header cut short by the end of the capture throws before the tap.
     if !tapped && off <= d.len() {
@@ -3372,6 +3533,7 @@ fn ipv6_upper<'a>(
             f.reads(sizes, &[3]);
         }
         _ if !quoted => ip_other(nh, sizes.0, sizes.1, f),
+        _ if !payload.is_empty() => f.listed_layer("data"),
         _ => {}
     }
     None
@@ -3383,6 +3545,10 @@ fn quoted_packet(d: &[u8], rem: usize, v6_error: bool, f: &mut Fields) {
     let depth = f.11.len();
     let is_v6 = byte(d, 0).is_some_and(|b| b >> 4 == 6);
     if is_v6 {
+        // (an ICMP error of IPv4 hands a packet of version 6 over)
+        if !v6_error {
+            f.listed_layer("ip");
+        }
         ipv6(d, rem, true, f);
     } else if !v6_error {
         ipv4(d, rem, true, f);
@@ -3418,8 +3584,12 @@ fn icmp_reads(d: &[u8], v6: bool) -> usize {
 
 /// `context`: the message is quoted in an error, it is the first piece of a fragmented packet, and
 /// all of that piece is there.
+#[allow(clippy::too_many_lines)]
 fn icmp(d: &[u8], reported: Option<usize>, context: (bool, bool, bool), f: &mut Fields, v6: bool) {
     let (quoted, fragmented, _) = context;
+    if quoted {
+        f.listed_layer(if v6 { "icmpv6" } else { "icmp" });
+    }
     // tshark: ICMP shorter than 6 bytes is Malformed with no fields at all; ICMPv6 starts
     // yielding the type with the first byte (verified by truncating every length).
     if !quoted {

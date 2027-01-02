@@ -72,6 +72,7 @@ THREADED = {
     "oracle/run_all.py stats generated": 91,
     "oracle/presence.py": 46,
     "oracle/packet_list.py": 38,
+    "oracle/frame_protocols.py": 40,
     "oracle/versions.py --check-metrics": 32,
     "oracle/run_all.py flags loopback": 19,
     "oracle/run_all.py stats loopback": 11,
