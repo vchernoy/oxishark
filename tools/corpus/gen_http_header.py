@@ -125,7 +125,7 @@ def text_headers():
 def uris(rnd):
     """Request URIs with `?`, separators (`&;+,...`), `#`, percent signs, empty and odd parts, and
     the response that answers each (#1241: path, segments, query, parameters)."""
-    alphabet = b"ab/?&;+,=!$'()*#%:@.-_~\x01\x7f\xc3\xa9[]{}|"
+    alphabet = b"ab/?&;+,=!$'()*#%:@.-_~\x00\x01\x7f\xc3\xa9[]{}|"
     fixed = [b"/", b"/a?", b"?", b"?x=1", b"/a;b", b"/a?&", b"&&?&&", b";?;", b"/a?b?c;d;e", b"*"]
     fixed += [b"", b"", b""]
     out = {}

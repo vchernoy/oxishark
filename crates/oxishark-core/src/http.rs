@@ -219,6 +219,8 @@ pub(crate) const URI_PART_FIELDS: [&str; 4] = [
     "http.request.uri.query.parameter",
 ];
 
+const URI_PART_HASHES: [u32; 4] = crate::dissect::hashes(&URI_PART_FIELDS);
+
 /// Whether `c` splits the segments of a path and the parameters of a query: the sub-delimiters of
 /// RFC 3986 but `=` (observed on 4.0.17, 4.2.6, 4.4.19 and 4.6.10).
 fn splits(c: u8) -> bool {
@@ -230,11 +232,10 @@ fn splits(c: u8) -> bool {
 
 /// The parts of `text` between separators, and whether there was a separator. A part ends at the
 /// first separator behind its first byte (so `&a` is one part), and an empty rest is no part.
-fn parts(text: &str) -> (Vec<&str>, bool) {
-    let b = text.as_bytes();
+fn parts(text: &[u8]) -> (Vec<&[u8]>, bool) {
     let (mut out, mut found, mut start) = (Vec::new(), false, 0);
-    while start < b.len() {
-        let next = b
+    while start < text.len() {
+        let next = text
             .get(start + 1..)
             .and_then(|r| r.iter().position(|&c| splits(c)));
         if let Some(i) = next {
@@ -249,25 +250,28 @@ fn parts(text: &str) -> (Vec<&str>, bool) {
     (out, found)
 }
 
-/// The fields of the parts of a request URI: `http.request.uri.path` and `.query` when the URI has
-/// a `?` (either may be empty), the segments of the path and the parameters of the query, cut at
-/// the separators of [`splits`]. Without a `?` the path is there only when it has segments, and
-/// then it is the whole URI; and an empty URI has a path, also empty, when a separator follows anywhere in the data (4.0 differs, see below). A response to the request shows none of them (observed on 4.0.17,
-/// 4.2.6, 4.4.19 and 4.6.10, `.path.segment` from 4.2 on).
+/// The fields of the parts of a request URI: `http.request.uri.path` and `.query` when the URI
+/// has a `?` (either may be empty), the segments of the path and the parameters of the query, cut
+/// at the separators of [`splits`]. Without a `?` the path is there only when it has segments,
+/// and then it is the whole URI. An empty URI has a path, also empty, when a separator follows
+/// anywhere in the data. 4.0 differs. A response to the request shows none of them (observed on
+/// 4.0.17, 4.2.6, 4.4.19 and 4.6.10, `.path.segment` from 4.2 on). The URI is cut into its parts
+/// first and each part then ends at a NUL, as the whole URI does for `http.request.uri`.
 fn uri_parts(f: &mut Fields, uri: &[u8], tail: &[u8]) {
     // (nothing reads them in a summary or a statistic)
-    if !f.wants_on_request() || !URI_PART_FIELDS.iter().any(|n| f.wants(n)) {
+    if !f.wants_on_request() || !f.may_want_any(&URI_PART_HASHES) {
         return;
     }
-    let text = plain_text(uri);
-    let (path, query) = match text.split_once('?') {
-        Some((path, query)) => (path, Some(query)),
-        None => (&*text, None),
+    let (path, query) = match uri.iter().position(|&c| c == b'?') {
+        Some(at) => (&uri[..at], Some(&uri[at + 1..])),
+        None => (uri, None),
     };
     if f.compat() == Compat::V40 {
-        // 4.0 has no segments, needs a query with something in it, and cuts the parameters at
-        // every `&`, without the empty ones.
-        if let Some(query) = query.filter(|q| !q.is_empty()) {
+        // 4.0 has no segments, needs a query with something in it, cuts the parameters at every
+        // `&` without the empty ones, and cuts the URI at a NUL before it splits it.
+        let text = plain_text(uri);
+        let query = text.split_once('?').filter(|(_, q)| !q.is_empty());
+        if let Some((path, query)) = query {
             f.set_text("http.request.uri.path", || path.to_owned());
             f.set_text("http.request.uri.query", || query.to_owned());
             for parameter in query.split('&').filter(|p| !p.is_empty()) {
@@ -286,17 +290,17 @@ fn uri_parts(f: &mut Fields, uri: &[u8], tail: &[u8]) {
     }
     let (segments, found) = parts(path);
     if query.is_some() || found {
-        f.set_text("http.request.uri.path", || path.to_owned());
+        f.set_text("http.request.uri.path", || plain(path));
         if found {
             for segment in segments {
-                f.set_text("http.request.uri.path.segment", || segment.to_owned());
+                f.set_text("http.request.uri.path.segment", || plain(segment));
             }
         }
     }
     if let Some(query) = query {
-        f.set_text("http.request.uri.query", || query.to_owned());
+        f.set_text("http.request.uri.query", || plain(query));
         for parameter in parts(query).0 {
-            f.set_text("http.request.uri.query.parameter", || parameter.to_owned());
+            f.set_text("http.request.uri.query.parameter", || plain(parameter));
         }
     }
 }
@@ -621,6 +625,8 @@ fn headers(
 ) -> (Option<u64>, Coding, End) {
     let (mut length, mut coding) = carry;
     let mut awaited = Awaited::default();
+    // (the header names that can give a field that is kept, by their first letter)
+    let letters = wanted_letters(f);
     // (each time the second of the two headers is read, whatever comes behind it)
     let both = |length: Option<u64>, coding, f: &mut Fields| {
         if length.is_some() && coding != Coding::Unsaid {
@@ -673,7 +679,11 @@ fn headers(
             .take_while(|&&c| c == b' ' || c == b'\t')
             .count();
         let value = value.get(lead..).unwrap_or(&[]);
-        if let Some(field) = text_field(name) {
+        let looked = name.first().is_some_and(|&c| {
+            let at = c.to_ascii_lowercase().wrapping_sub(b'a');
+            at < 26 && letters >> at & 1 != 0
+        });
+        if let Some(field) = looked.then(|| text_field(name)).flatten() {
             f.7.found = true;
             f.set_text(field, || plain(value));
         }
@@ -724,40 +734,126 @@ fn headers(
     }
 }
 
+/// The fields of [`text_field`].
+const TEXT_FIELDS: [&str; 29] = [
+    "http.accept",
+    "http.accept_encoding",
+    "http.accept_language",
+    "http.authorization",
+    "http.cache_control",
+    "http.connection",
+    "http.content_encoding",
+    "http.content_range",
+    "http.content_type",
+    "http.cookie",
+    "http.date",
+    "http.last_modified",
+    "http.location",
+    "http.proxy_authenticate",
+    "http.proxy_authorization",
+    "http.range",
+    "http.referer",
+    "http.sec_websocket_accept",
+    "http.sec_websocket_extensions",
+    "http.sec_websocket_key",
+    "http.sec_websocket_protocol",
+    "http.sec_websocket_version",
+    "http.server",
+    "http.set_cookie",
+    "http.transfer_encoding",
+    "http.upgrade",
+    "http.user_agent",
+    "http.www_authenticate",
+    "http.x_forwarded_for",
+];
+
+/// The first letters of the header names (one bit each, `a` is bit 0) that a scan of the lines of
+/// a header section has to look at: all of them for a message with no start line (any field found
+/// makes something of it), else the ones of the fields that are kept. Made for each section, so
+/// that the lines of a message nobody reads the headers of cost no more than a letter test.
+fn wanted_letters(f: &Fields) -> u32 {
+    const BITS: [u32; 29] = {
+        let mut out = [0; 29];
+        let mut i = 0;
+        while i < 29 {
+            // (the name behind `http.`)
+            out[i] = 1 << (TEXT_FIELDS[i].as_bytes()[5] - b'a');
+            i += 1;
+        }
+        out
+    };
+    if !f.7.found {
+        return !0;
+    }
+    if !f.may_want_any(&TEXT_HASHES) {
+        return 0;
+    }
+    let mut letters = 0;
+    for (bit, hash) in BITS.iter().zip(TEXT_HASHES) {
+        if f.may_want_any(&[hash]) {
+            letters |= bit;
+        }
+    }
+    letters
+}
+
+const TEXT_HASHES: [u32; 29] = crate::dissect::hashes(&TEXT_FIELDS);
+
 /// The field that shows the value of a header as [`plain`] text.
 fn text_field(name: &[u8]) -> Option<&'static str> {
-    const FIELDS: [(&[u8], &str); 29] = [
-        (b"user-agent", "http.user_agent"),
-        (b"content-type", "http.content_type"),
-        (b"content-encoding", "http.content_encoding"),
-        (b"server", "http.server"),
-        (b"referer", "http.referer"),
-        (b"cookie", "http.cookie"),
-        (b"set-cookie", "http.set_cookie"),
-        (b"location", "http.location"),
-        (b"date", "http.date"),
-        (b"authorization", "http.authorization"),
-        (b"x-forwarded-for", "http.x_forwarded_for"),
+    type Group = &'static [(&'static [u8], &'static str)];
+    const A: Group = &[
         (b"accept", "http.accept"),
         (b"accept-encoding", "http.accept_encoding"),
         (b"accept-language", "http.accept_language"),
+        (b"authorization", "http.authorization"),
+    ];
+    const C: Group = &[
+        (b"content-type", "http.content_type"),
+        (b"content-encoding", "http.content_encoding"),
+        (b"cookie", "http.cookie"),
         (b"connection", "http.connection"),
-        (b"transfer-encoding", "http.transfer_encoding"),
         (b"cache-control", "http.cache_control"),
-        (b"last-modified", "http.last_modified"),
-        (b"upgrade", "http.upgrade"),
-        (b"range", "http.range"),
         (b"content-range", "http.content_range"),
+    ];
+    const L: Group = &[
+        (b"location", "http.location"),
+        (b"last-modified", "http.last_modified"),
+    ];
+    const P: Group = &[
         (b"proxy-authenticate", "http.proxy_authenticate"),
         (b"proxy-authorization", "http.proxy_authorization"),
-        (b"www-authenticate", "http.www_authenticate"),
+    ];
+    const R: Group = &[(b"referer", "http.referer"), (b"range", "http.range")];
+    const S: Group = &[
+        (b"server", "http.server"),
+        (b"set-cookie", "http.set_cookie"),
         (b"sec-websocket-accept", "http.sec_websocket_accept"),
         (b"sec-websocket-extensions", "http.sec_websocket_extensions"),
         (b"sec-websocket-key", "http.sec_websocket_key"),
         (b"sec-websocket-protocol", "http.sec_websocket_protocol"),
         (b"sec-websocket-version", "http.sec_websocket_version"),
     ];
-    let field = FIELDS.iter().find(|(n, _)| name.eq_ignore_ascii_case(n));
+    const U: Group = &[
+        (b"user-agent", "http.user_agent"),
+        (b"upgrade", "http.upgrade"),
+    ];
+    // (the first byte picks at most seven names to compare: this runs for every header line)
+    let group: Group = match name.first()?.to_ascii_lowercase() {
+        b'a' => A,
+        b'c' => C,
+        b'd' => &[(b"date", "http.date")],
+        b'l' => L,
+        b'p' => P,
+        b'r' => R,
+        b's' => S,
+        b't' => &[(b"transfer-encoding", "http.transfer_encoding")],
+        b'u' => U,
+        b'w' => &[(b"www-authenticate", "http.www_authenticate")],
+        b'x' => &[(b"x-forwarded-for", "http.x_forwarded_for")],
+        _ => return None,
+    };
+    let field = group.iter().find(|(n, _)| name.eq_ignore_ascii_case(n));
     field.map(|&(_, field)| field)
 }
 

@@ -205,8 +205,8 @@ struct Asked {
 }
 
 /// What a conversation adds to nearly every TCP segment and neither a statistic nor the summary of a
-/// frame reads, the payload of a segment and the parts of a request URI: their texts are only made for an output or a filter
-/// that has one of them.
+/// frame reads, the payload of a segment and the parts of a request URI: their texts are only made
+/// for an output or a filter that has one of them.
 const ON_REQUEST: [&str; 8] = [
     "tcp.window_size",
     "tcp.time_relative",
@@ -217,6 +217,17 @@ const ON_REQUEST: [&str; 8] = [
     "http.request.uri.query",
     "http.request.uri.query.parameter",
 ];
+
+/// The hashes of field names, made when the program is built.
+pub(crate) const fn hashes<const N: usize>(names: &[&str; N]) -> [u32; N] {
+    let mut out = [0; N];
+    let mut i = 0;
+    while i < N {
+        out[i] = name_hash(names[i]);
+        i += 1;
+    }
+    out
+}
 
 /// What a [`FieldPlan`] leaves out although it keeps everything else.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -1337,6 +1348,12 @@ impl Fields {
     }
     pub(crate) fn wants(&self, name: &str) -> bool {
         self.8.wants(name)
+    }
+    /// False only when none of the fields with these hashes (see [`hashes`]) is kept: a bit test
+    /// for each, so that a field that is not kept may be said to be.
+    #[inline]
+    pub(crate) fn may_want_any<const N: usize>(&self, hashes: &[u32; N]) -> bool {
+        hashes.iter().any(|&hash| self.8.may_want(hash))
     }
     #[inline(always)]
     #[allow(clippy::inline_always)] // see `FieldPlan::may_want`

@@ -45,3 +45,22 @@ fn every_type_is_found_in_any_case() {
         assert!(!listed(other));
     }
 }
+
+/// `TEXT_FIELDS` is the set of fields `text_field` gives, whatever the case of the header name.
+#[test]
+fn every_text_field_is_found_by_its_header() {
+    use super::{TEXT_FIELDS, text_field};
+    let mut seen = Vec::new();
+    for name in TEXT_FIELDS {
+        let header = name.trim_start_matches("http.").replace('_', "-");
+        for h in [header.clone(), header.to_uppercase()] {
+            assert_eq!(text_field(h.as_bytes()), Some(name), "{h}");
+        }
+        seen.push(name);
+    }
+    seen.sort_unstable();
+    seen.dedup();
+    assert_eq!(seen.len(), TEXT_FIELDS.len());
+    assert_eq!(text_field(b"etag"), None);
+    assert_eq!(text_field(b""), None);
+}
