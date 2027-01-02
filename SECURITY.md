@@ -16,7 +16,7 @@ report against the latest official release or current `main`:
 
 ## Verify a Release
 
-Files of releases after 0.3.0 carry a build provenance attestation, a signature that names the
+Files of the official releases from 0.3.2 on (and of the pre-releases from 0.3.1-rc.1 on) carry a build provenance attestation, a signature that names the
 workflow and the commit they were built from. [Releasing](docs/releasing.md#check-where-a-file-comes-from)
 has the command that checks it.
 
