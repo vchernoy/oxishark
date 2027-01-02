@@ -299,6 +299,10 @@ Use `-t r` (relative, default), `-t e` (epoch), `-t d` (previous input frame)
 or `-t dd` (previous displayed frame). UTC modes are `-t u` (clock),
 `-t ud` (calendar date and clock) and `-t udoy` (year, ordinal day and clock).
 For the corresponding local times, use `-t a`, `-t ad` or `-t adoy`.
+These modes also set the times of the tables: `-q -t ad -z io,stat,60` starts
+every interval with its date, and `-q -t ad -z conv,tcp` shows when each
+conversation began. `io,stat` refuses `-t e`, `-t d` and `-t dd`; `conv` takes
+the last two as `-t r`. The other statistics have no such times.
 The CLI reads `TZ` or the system zone on Unix. With no `TZ` on other
 platforms it uses UTC. A named zone requires installed zoneinfo files.
 An empty `TZ` selects UTC. The CLI reports an error for an unreadable zone.
@@ -1029,7 +1033,7 @@ Each filter applies only to its own table.
   covers filters on frame, IPv4 and UDP headers, keeps no payload and stops with a
   diagnostic at more than 4096 pending datagrams. Overlapping conflicting
   content and reuse of an ID before completion are outside this model.
-- DNS: the contents of the ECH parameter in SVCB/HTTPS records are not dissected ([#730](https://github.com/vchernoy/oxishark/issues/730)); the ports claimed by other UDP dissectors come from a scan (`tools/oracle/scan_ports.py`), not from
+- DNS over TCP with reassembly off: a segment that ends inside a message shows nothing of the ECH parameter of its records, and has no malformed mark for it ([#1534](https://github.com/vchernoy/oxishark/issues/1534)). The ports claimed by other UDP dissectors come from a scan (`tools/oracle/scan_ports.py`), not from
   their code; port 5000 with 4 bytes of data is not modeled.
 - TCP options: MP_JOIN (MPTCP subtype 2) with length 4 or more throws a data-dependent exception, not modeled.
 - Not verified on real traffic: IPv6 (the development environment had no IPv6 on `lo`), packet loss and reordering.

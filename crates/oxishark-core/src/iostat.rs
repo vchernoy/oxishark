@@ -12,6 +12,7 @@
 
 use crate::capture::Frame;
 use crate::dissect::{Compat, Fields};
+use crate::stats::Times;
 mod aggregate;
 mod data;
 use aggregate::Aggregate;
@@ -200,6 +201,9 @@ pub struct IoStat {
     aggregates: Vec<Option<(Aggregate, String, usize)>>,
     /// Timestamp of the first frame, nanoseconds since the epoch.
     base: Option<i128>,
+    /// Whole seconds since 1970 at which tshark before 4.6 starts: those of the first frame that a
+    /// column counted less those of its relative time.
+    second: Option<i128>,
     /// Time of the last frame relative to the first, microseconds (the duration).
     last_us: i64,
     /// The current interval of each column: the highest one a frame that its filter accepts reached.
@@ -257,6 +261,7 @@ impl IoStat {
             cur: vec![0; spec.columns.len()],
             spec,
             base: None,
+            second: None,
             last_us: 0,
             counted_us: 0,
             buckets: BTreeMap::new(),
@@ -293,6 +298,9 @@ impl IoStat {
         let us = if ns < base { self.counted_us } else { us };
         if matches.contains(&true) {
             self.counted_us = us;
+            let second = 1_000_000_000;
+            self.second
+                .get_or_insert(ns.div_euclid(second) - (ns - base) / second);
         }
         let idx = if self.spec.interval_us == 0 {
             0
@@ -350,7 +358,7 @@ impl IoStat {
     pub fn render(&self, compat: Compat) -> String {
         let mut output = Vec::new();
         // Writing into a Vec cannot return an I/O error and formatting emits UTF-8.
-        let _ = Layout::new(self, compat).render(self, &mut output, false);
+        let _ = Layout::new(self, compat, Times::Relative).render(self, &mut output, false);
         String::from_utf8(output).unwrap_or_default()
     }
 
@@ -362,13 +370,27 @@ impl IoStat {
     /// an error from the writer. Check [`Self::text_limit_exceeded`] while feeding to bound
     /// the occupied buckets as well.
     pub fn render_to(&self, compat: Compat, out: &mut impl std::io::Write) -> std::io::Result<()> {
+        self.render_times_to(compat, Times::Relative, out)
+    }
+
+    /// Like [`Self::render_to`], with the start of each interval as `times` shows it.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::render_to`].
+    pub fn render_times_to(
+        &self,
+        compat: Compat,
+        times: Times<'_>,
+        out: &mut impl std::io::Write,
+    ) -> std::io::Result<()> {
         if self.text_limit_exceeded() {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
                 "io,stat interval-column limit exceeded",
             ));
         }
-        Layout::new(self, compat).render(self, out, true)
+        Layout::new(self, compat, times).render(self, out, true)
     }
 }
 
@@ -388,7 +410,10 @@ fn interval_rows(dur_us: u64, iv: u64) -> u64 {
 }
 
 /// The numbers that decide how the table is laid out.
-struct Layout {
+struct Layout<'a> {
+    times: Times<'a>,
+    /// When the first interval starts, nanoseconds since 1970.
+    base: i128,
     modern: bool,
     /// Use whole-capture precision and column widths, even for the boundary row (#305).
     whole: bool,
@@ -406,8 +431,8 @@ struct Layout {
     width: usize,
 }
 
-impl Layout {
-    fn new(io: &IoStat, compat: Compat) -> Self {
+impl<'a> Layout<'a> {
+    fn new(io: &IoStat, compat: Compat, times: Times<'a>) -> Self {
         let modern = !matches!(compat, Compat::V40 | Compat::V42 | Compat::V44);
         let dur_us = u64::try_from(io.last_us).unwrap_or(0);
         let iv = io.spec.interval_us;
@@ -428,6 +453,11 @@ impl Layout {
             };
             (p, iv)
         };
+        let start = if modern {
+            io.base.unwrap_or(0)
+        } else {
+            io.second.unwrap_or(0) * 1_000_000_000
+        };
         let dsc = round_scaled(dur_us, p, false);
         // The interval layout reserves at most five whole-second digits.
         let d_round = digits(dsc / 10u64.pow(p)).min(5);
@@ -447,6 +477,8 @@ impl Layout {
             };
         }
         Self {
+            times,
+            base: start,
             modern,
             whole,
             p,
@@ -500,7 +532,7 @@ impl Layout {
         let natural = self.header_cell() + 2 + body;
         // Narrow aggregate columns expose the minimum width of the time headings.
         let floor = if self.whole {
-            30 + self.texts().0.len()
+            31 + self.d_trunc + self.p as usize
         } else {
             25 + self.d_round + if self.p == 0 { 0 } else { self.p as usize + 1 }
         };
@@ -548,7 +580,7 @@ impl Layout {
             String::new()
         };
         let mut h1 = format!("|{}", " ".repeat(inner));
-        let mut h2 = format!("| {:<w$}", "Interval", w = inner - 1);
+        let mut h2 = self.title();
         for (i, (&(f, b), agg)) in widths.iter().zip(&io.aggregates).enumerate() {
             let _ = write!(h1, "|{:<w$}", i + 1, w = span((f, b)) - 1);
             if let Some((op, _, _)) = agg {
@@ -557,8 +589,7 @@ impl Layout {
                 let _ = write!(h2, "| {} | {} ", centre("Frames", f), centre("Bytes", b));
             }
         }
-        writeln!(out, "{h1}|{pad_tail}")?;
-        writeln!(out, "{h2}|{pad_tail}")?;
+        writeln!(out, "{h1}|{pad_tail}{h2}|{pad_tail}")?;
         if pad_tail.is_empty() {
             writeln!(out, "{}", rule('-'))?;
         } else {
@@ -633,13 +664,34 @@ impl Layout {
         }
     }
 
+    /// The title of the interval column, with the end of the line before it.
+    fn title(&self) -> String {
+        let width = self.header_cell() - 1;
+        let title = match self.times {
+            Times::Relative | Times::Epoch => "Interval",
+            // tshark before 4.6 begins no line for the time of UTC and leaves its title out.
+            Times::Utc(_) if !self.modern => return " ".repeat(width - 8),
+            Times::Local(_) | Times::Utc(_) => "Time",
+            Times::LocalDate(_) | Times::UtcDate(_) => "Date and time",
+        };
+        format!("\n| {title:<width$}")
+    }
+
     /// Width of the interval column in the table header.
     fn header_cell(&self) -> usize {
-        if self.whole {
-            let text_len = fmt_scaled(round_scaled(self.dur_us, self.p, self.modern), self.p).len();
+        let cell = if self.whole {
+            // (a tie goes down in a single interval, as in its own text)
+            let up = self.modern && self.nint > 1;
+            let text_len = fmt_scaled(round_scaled(self.dur_us, self.p, up), self.p).len();
             (2 * text_len + 6).min(20)
         } else {
             self.cell
+        };
+        // A date and a time of day, from 4.6 on with the digits of the interval and a `Z`.
+        match (self.times.is_date(), self.modern) {
+            (false, _) => cell,
+            (true, false) => cell.max(21),
+            (true, true) => 23 + self.p as usize,
         }
     }
 
@@ -659,9 +711,12 @@ impl Layout {
         };
         // Before 4.6 both headings retain the same trailing padding even
         // when rounding adds a digit to the duration alone (9.999999 s).
-        let carry = usize::from(
-            !self.modern && self.whole && self.nint == 2 && self.d_round > self.d_trunc,
-        );
+        let apart = if self.whole {
+            self.nint == 2
+        } else {
+            self.p > 0
+        };
+        let carry = usize::from(!self.modern && apart && self.d_round > self.d_trunc);
         (time_width(self.dur_us), time_width(self.iv_us) - carry)
     }
 
@@ -715,6 +770,16 @@ impl Layout {
     /// `| 0.0 <> 0.5 |` for interval `i`.
     fn label_cell(&self, i: u64) -> String {
         let p = self.p;
+        if let Some(text) = self.times.write() {
+            let at = self.base + i128::from(i) * i128::from(self.iv_us) * 1000;
+            return if self.modern {
+                let room = self.header_cell() - 2;
+                let zone = if self.times.is_utc() { "Z" } else { "" };
+                format!("| {:<room$} |", text(at, p) + zone)
+            } else {
+                format!("| {} |", text(at, 0))
+            };
+        }
         let (first, second) = self.label_pair(i);
         if self.whole {
             return if self.modern {

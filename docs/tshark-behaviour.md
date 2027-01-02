@@ -230,8 +230,19 @@ Rules found by cross-checking (all in `crates/oxishark-core/src/dissect.rs` with
     (2 bytes each, while inside the value), 1 ALPN (length byte and text, repeated; a zero length shows an empty text), 2 no default
     ALPN (reads nothing), 3 port (one 2-byte read), 4 and 6 address hints (4 and 16 bytes each, repeated), 7 DoH path (4.2 and
     later: text, a NUL ends it), 32769 ODoH config (hex, `<MISSING>` when empty); every other kind shows its bytes as
-    `dns.svcb.svcparam.value` (nothing when empty). Kind 5 (ECH) is not read yet (4.0 shows `dns.svcb.svcparam.echconfig`; 4.2 and
-    later hand the bytes to the TLS dissector and are malformed on plain bytes).
+    `dns.svcb.svcparam.value` (nothing when empty).
+    Kind 5 (ECH, #730): 4.0 shows the bytes as `dns.svcb.svcparam.echconfig`, later releases read a list of configurations with
+    the fields that TLS uses (`tls.ech.echconfiglist_length`, `tls.ech.echconfig.*`, ...), without a `tls` layer: the filter `tls` does
+    not match.
+  - **Configurations of Encrypted Client Hello**, in an `ech` parameter and in the `encrypted_client_hello` extension of TLS
+    (#730, `tools/oracle/dns_records.py`; 20,000 random messages on 4.0.17, 4.2.2, 4.4.19, 4.6.4 and 4.6.10, 30% of them cut by the capture,
+    the same fields and marks). A list longer than what holds it is not read and marked (`tls.malformed.buffer_too_small`, which
+    `_ws.malformed` matches). The length of a configuration only says where the next one starts: the key and the name are read
+    with their own lengths, up to the end of the value, and a read past that end is malformed. The cipher suites and the
+    extensions have to fit in the value (up to 4.6.9) or in the configuration (4.6.10); if not, they are marked and what follows is read
+    where the value or the configuration ends. Suites that are no multiple of 4 bytes add `tls.malformed.trailing_data`. A last
+    configuration that claims more than the list is marked; up to 4.6.9 the packet also ends there if the value has no such
+    bytes. In DNS the next parameter starts at the end of the list, not of the value.
   - **EDNS options** (#675, `corpus/synthetic/dns_edns.pcap`, `tools/corpus/gen_dns_edns.py`; byte for byte on 4.0.17, 4.2.6, 4.4.19,
     4.6.4 and 4.6.10, fields and `io,phs`). The data of an OPT record (type 41) is read as options: `dns.opt` (shown as 1), `dns.opt.code`,
     `dns.opt.len` and `dns.opt.data` (hex; `<MISSING>` when the option is empty) for every option, set once the 4-byte header can be
@@ -239,7 +250,7 @@ Rules found by cross-checking (all in `crates/oxishark-core/src/dissect.rs` with
     data, which is the end of the message if that is earlier. Kinds: 5, 6 and 7 (DAU, DHU, N3U) one `dns.opt.dau`/`dhu`/`n3u`
     per byte; 8 and 20730 (client subnet) `family` (2 bytes), `netmask`, `scope`, then the rest of the option as `dns.opt.client.addr4`
     (family 1, padded with zeros to 4 bytes) or `addr6` (family 2, 16 bytes) or, for any other family, `addr` (hex, `<MISSING>`
-    when empty); 10 (cookie) `client` (8 bytes read from the message, so an option under 8 bytes runs into what follows it) and `server`
+    when empty), and more than 16 bytes of address are marked malformed whatever the family; 10 (cookie) `client` (8 bytes read from the message, so an option under 8 bytes runs into what follows it) and `server`
     (the rest of the option, `<MISSING>` when none); 11 `edns_tcp_keepalive.timeout` (only for a length of 2); 12 `padding` (hex,
     `<MISSING>` when empty); 13 `chain.fqdn` (the option bytes as text); 15 `ext_error.info_code` and `extra_text` (text up to a NUL);
     18 `agent_domain` (a name; 4.4 and later); 19 zone version (4.6 only): label count and type, then for type 0 the SOA serial
@@ -1351,6 +1362,13 @@ descending address text, not numeric order. In the 4.2 table the longest
 indented address can widen the first column beyond the All Addresses label.
 The 4.0.17 package lacks this tree.
 
+**In a tunnel** every IP header of the family counts, but with the addresses of the innermost header, of whatever family (#1541).
+So 10.0.0.1 > 10.0.0.2 with 192.168.0.1 > 192.168.0.2 inside gives `192.168.0.1` and `192.168.0.2` twice each and no row for the outer
+addresses, and IPv6 inside IPv4 puts IPv6 addresses into the IPv4 tree. This holds on 4.2.2 and 4.6.10 for `ip_hosts`, `ip_srcdst`, `dests`,
+`ip_ttl` (with the TTL of each header) and their IPv6 forms. A packet quoted by an ICMP error changes nothing. If the capture ends
+inside the inner header, its source counts when it is there, with the destination of the header around it. Not the same: on 4.2.2, when the
+capture ends one byte before the end of an inner source route, tshark has the last address of the route and `oxishark` the outer destination.
+
 ## All IPv6 addresses (`-z ipv6_hosts,tree`, #57)
 
 With `-n -q -r docs/samples/dns_basic.pcap -z ipv6_hosts,tree`, the
@@ -1469,6 +1487,9 @@ tunnel (GRE with protocol 0x6558) is a second hit; we do not dissect tunnels yet
   is `src <-> dst` of its first packet, `<-` counts the other direction. `frame.len` is the byte count, not the captured
   length. Times are relative to the first frame of the capture, `start` has nine decimals and the duration four, both
   computed with the same `double` arithmetic as tshark.
+- **`-t`** (#1507; `tools/oracle/table_times.py`, the same on 4.0.17 to 4.6.10) changes the start of a conversation: a time of day under `Absolute Time`,
+  a date and time under `Absolute Date`, both in whole seconds and without a zone letter, and the heading of the byte counts is then `Size`; with `-t e` the seconds since 1970
+  as a `double` with nine decimals (`1700000000.900000095`). `-t d` and `-t dd` are the same as `-t r`. Digits (`-t ad.3`) change nothing.
 - Byte counts print as `format_size`: `7556 bytes`, `11 kB`, `3 MB` (a unit from 10 000 on, powers of 1000).
 - Several `-z` options print their tables in the **reverse** order of the command line, after the packet output.
 - **[4.6]** the endpoint tables use another layout (byte counts with units, other column widths); the conversation
@@ -1629,9 +1650,10 @@ compares `tshark -z io,stat,...` with oxishark byte for byte).
   the operator name, with an extra space on the left for odd padding.
   Width includes intermediate values. Lengths 1034 then 42 leave both MIN
   and AVG four digits wide, while reversing them leaves both three wide.
-  With narrow columns the minimum table width is 30 plus the displayed time
-  length for a whole capture and 25 plus the interval label's numeric width
-  otherwise. A single spare character becomes two.
+  With narrow columns the minimum table width is 30 plus the length of the
+  duration for a whole capture (its seconds before rounding, at most five digits)
+  and 25 plus the interval label's numeric width otherwise. A single spare
+  character becomes two.
 - **Interval.** Read like `strtod`, taken as microseconds rounded half up. An interval below 5e-7 (but not 0) or too large is an error
   (rc 1; rc 10 on 4.2.2). 0, a negative one or NaN: the whole capture is one row. So is an interval longer than the capture.
 - **Interval equal to duration** (#305). For two frames 19.355676 seconds apart,
@@ -1661,6 +1683,16 @@ compares `tshark -z io,stat,...` with oxishark byte for byte).
   current row, and only the frames that the filter of the column accepts move it (#1282). A frame stamped before the first
   frame takes the time of the last frame that any column counted. Up to 4.4 that time is one for all `io,stat` of a run;
   here every one has its own, as on 4.6 (not modelled). The duration is the largest relative time.
+- **Times of `-t`** (#1507; `tools/oracle/table_times.py`, 400 random captures in four zones on 4.0.17, 4.2.2, 4.4.19, 4.6.4 and
+  4.6.10). `-t a`, `ad`, `adoy`, `u`, `ud` and `udoy` put the start of each interval in place of its two ends, under `Time` or `Date and time`;
+  `-t d`, `dd` and `e` end with status 1 and `invalid -t operand. io,stat only supports -t <r|a|ad|adoy|u|ud|udoy>`.
+  - **4.6** counts from the first frame, prints as many decimals as the interval has (cut, not rounded) and a `Z` for UTC. The column of dates is
+    23 characters and the decimals wide. The column of a time of day keeps the width it has without `-t`, so the `Z` can stand one past it.
+  - **4.0 to 4.4** print whole seconds and no `Z`. They count from a whole second: that of the first frame that a column counted, less the whole seconds
+    of its relative time. A frame at 21.1 s in a capture that begins at 20.9 s makes the first interval start at 21. The column of dates is at least 21
+    wide, its rows are not padded, and the heading of `-t u` has neither its line break nor the word `Time`.
+  - **No frame counted:** 4.0 to 4.4 count from 1970. 4.6 prints a time that was never set (`1970-01-01 00:00:01.(11474836Z`);
+    oxishark prints the times of the intervals there.
 - **Frames.** Every frame of the capture counts, whatever `-Y` says (tshark ignores it), `-c` limits it. A column is `Frames and bytes`,
   with an empty filter or a display filter; the bytes are `frame.len`. Commas split the columns (4.6 keeps `{a,b}` together).
 - **Layout.** The table is drawn between `=` lines whose width follows the widest of: the interval label, the
@@ -2326,6 +2358,16 @@ dissected frame; `-Y` runs an optimized evaluator that must give the same answer
   `string(ip.src)[0:2] == "10"`. Numbers are decimal, also of a field that is shown in hexadecimal (`string(tcp.flags) == "24"`). From 4.4 on
   `dec()` does the same, except for signed fields (`ntp.ppoll`), which it and `hex()` refuse, and `hex()` writes hexadecimal with all digits of the field (`hex(ip.ttl) == "0x40"`, `hex(tcp.flags) == "0x0018"`).
   They take a field only, and no text, time, flag or bytes. A missing field counts as with `lower()` above.
+- **Functions of addresses** (4.4 and later; 4.0.17 and 4.2.2 say that they do not exist; measured on 4.4.19, 4.6.4 and 4.6.10 with
+  `tools/oracle/filter_addresses.py`): `ip_rfc1918(ip.src)` is true for a private IPv4 address, `ip_ula(ipv6.src)` for a unique local IPv6 one,
+  `ip_linklocal()` and `ip_multicast()` take both families. They give a flag: alone they ask whether it is true for some value, and `== 0`, `== False`
+  and `!= 1` work, but no calculation. Like other functions they do not stand on the left of `in`.
+  - `ip_special_name(ip.src) == "Private-Use"` has the name of the block in the IANA registry of special-purpose addresses, and
+    `ip_special_mask(ip.src) & 1` its properties: source 16, destination 8, forwardable 4, globally reachable 2, reserved by protocol 1. An address
+    outside all blocks has neither, so every comparison with it is false, `!=` too.
+  - All blocks are in `crates/oxishark-filter/src/addresses.rs`. Some are not what one may expect: `"This host on this network"` is 0.0.0.0
+    alone and has the quotation marks in its name, 192.0.0.0/24, 192.88.99.0/24 and 2001::/23 have no name of their own, and neither do
+    the multicast addresses.
 - **Names of values** (#1449, #918; measured on the same five releases, also with random filters, `named` in the oracle): in a comparison with a
   field whose values have names (`-G values`), a literal that is no number is such a name: `ip.proto == TCP`, `dns.qry.type in {A, AAAA}`,
   `tls.handshake.type == "Client Hello"`. It has to be the whole name, in any letter case. Every release has its own names (`AAAA` came with 4.2).
@@ -2383,6 +2425,17 @@ dissected frame; `-Y` runs an optimized evaluator that must give the same answer
     byte long, and version 6 is no `ip`. A total length below that of the header does not cut the data. A TCP header length below 20 makes the
     header as long as the segment.
   - In a datagram that is put together from fragments these protocols are those of the datagram, in the frame that completes it.
+- **One layer of a protocol:** `ip.src#2 == 10.0.0.1` tests the second IPv4 header of a tunnel, `ip#2` asks whether there is one, and `udp#1[0:2]`
+  reads its bytes. The `#` stands directly behind a field or a protocol (a space in front of it is allowed, not behind it). Measured on 4.0.17, 4.2.2, 4.4.19,
+  4.6.4 and 4.6.10 (`tools/oracle/filter_layers.py`), the same on all:
+  - Every protocol numbers its own layers from 1, in the order of the frame, with the packet that an ICMP error quotes. `#0` and a layer that
+    the frame does not have give no value. `frame` has one layer. An extension header is a protocol of its own, so `ipv6.opt.type#1` is that
+    of the first hop-by-hop and of the first destination options header.
+  - In brackets stand ranges as for bytes, several with commas: `#[2]`, `#[1-2]` (first and last), `#[2:3]` (three from the second on), `#[2:]`, `#[:2]`. But they
+    start at 0, where there is nothing (`#[:2]` is the first layer alone), and may go past the last layer.
+  - A negative number counts from the last layer **that has the field**: `#[-1]` is the last one. A range between two negative numbers (`#[-2--1]`) has nothing.
+  - `oxishark` knows the layers of `eth`, `vlan`, `arp`, `ip`, `ipv6` with its extension headers, `icmp`, `icmpv6`, `tcp`, `udp`, `dhcp`, `dhcpv6`, `ntp` and `frame`. For others, as
+    DNS and HTTP (where a layer can have several messages), for the trailer and the padding, and for an extension header without a field (`ipv6.dstopts#2`; `ipv6.dstopts.nxt#2` works) it says that it is not supported.
 - **`tcp.payload`** is everything behind the TCP header. It is missing in a segment with RST, and in the one whose FIN ends an HTTP message that was
   waiting for it.
 - **Bytes in a filter:** pairs with `:` or `-` between them, a text in quotes, or a character constant. Up to 4.2 a bare word is hexadecimal
@@ -2436,8 +2489,8 @@ dissected frame; `-Y` runs an optimized evaluator that must give the same answer
   `frame.time_epoch < 4000000000` gives an empty result on 4.2.2 (not checked on other versions) and is not in the oracle.
 - **tshark 4.4 and later:** `http.request.uri` is also set on the response frame, the URI of the request it answers, so `-Y http.request.uri` matches responses too ("The URI on a response", #64).
 - **Not supported (exit code 2, "not supported yet"):** the bytes of protocols above UDP and TCP other than DNS, DHCP and NTP (`http contains "x"`, `http[0:4]`,
-  `count(tls)`) and of other ones, `max()` and `min()` of protocols, one occurrence of a layer (`ip.src#1`), raw bytes of a field (`@ip.src`), the functions `float()`,
-  `double()`, `ip_rfc1918()` and the others that start with `ip_`, and `*` and `/` on times (4.4 and later) (#1397). `matches` uses
+  `count(tls)`) and of other ones, `max()` and `min()` of protocols, the layers of some protocols (`dns.qry.name#1`, see above), raw bytes of a field (`@ip.src`), the functions `float()` and
+  `double()`, and `*` and `/` on times (4.4 and later) (#1397). `matches` uses
   our own matcher (a PCRE subset: classes, groups, `|`, `* + ? {n,m}`, lazy quantifiers, `\d \w \s \b`, `(?i)`; no back-references or
   look-ahead); group repetitions give up after about a thousand nested steps instead of overflowing the stack.
 - Text values of HTTP and DHCP fields keep their control characters, so `http.host == "a\tb"` finds a tab as in tshark (#1262); each output
@@ -3248,7 +3301,7 @@ summary and bytes. See `tools/oracle/text_summary.py` on 4.0.17,
 
 `-e frame.time_utc` (4.2 and newer) is the same time in UTC: `Nov  4, 2023 21:13:20.000000000 UTC`, on 4.6 `2023-11-04T21:13:20.000000000Z`.
 
-A `TZ` that names no zone (`Foo/Bar`, `garbage`, `posix/Europe/Paris`, `:`) is no error: tshark shows UTC, and 4.2.2 takes the letters at the start of `TZ` as the name (`Foo`); a number after them is the offset in hours to the west (`foo5bar` is `foo`, five hours behind). `oxishark` does the same (#1442). Not the same: `TZ=` (empty) is `Universal` with 4.2.2 and `UTC` here, and a name of more than seven letters is `UTC` here; a rule for summer time after the offset is ignored in that case.
+A `TZ` that names no zone (`Foo/Bar`, `garbage`, `posix/Europe/Paris`, `:`) is no error: tshark shows UTC, and 4.2.2 takes the letters at the start of `TZ` as the name (`Foo`); a number after them is the offset in hours to the west (`foo5` is `foo`, five hours behind). With a second name (`foo5bar`, and `EST5EDT` where the machine has no file of that name, as on Ubuntu 26.04) that is the one of summer time, from the second Sunday of March to the first one of November. `oxishark` does the same (#1442). Not the same: `TZ=` (empty) is `Universal` with 4.2.2 and `UTC` here, and a name of more than seven letters is `UTC` here. Where the machine has a file `posixrules`, the C library takes the dates from it, which differ before 2007.
 
 ### Dates in a display filter (#1241)
 

@@ -710,8 +710,12 @@ fn filters_on_the_columns_of_the_list() {
             assert!(all.starts_with(want), "{filter} {quiet:?} {out}");
         }
     }
-    let time = ["-nr", "-", "-q", "-tdd", "-z", "plen,tree,ip"];
-    assert_eq!(run_as("4.6.10", &time, data).0, Some(2));
+    // (a table without times is the same with every `-t`)
+    let time = ["-nr", "-", "-q", "-z", "plen,tree,ip", "-tdd"];
+    assert_eq!(
+        run_as("4.6.10", &time, data),
+        run_as("4.6.10", &time[..5], data)
+    );
     for more in [&["-2"][..], &["-H", "/dev/null"]] {
         let (code, out, err) = show("4.6.10", protocol, more);
         assert!(code == Some(2) && out.is_empty(), "{more:?}");
@@ -950,5 +954,96 @@ fn the_list_shows_tcp_http_and_tls() {
         assert_eq!(code, Some(0), "{err}");
         assert_eq!(out.lines().count(), 1, "{out}");
         assert!(out.trim_end_matches('\n').ends_with(want), "{out}");
+    }
+}
+
+/// An `HTTPS` record whose `ech` parameter holds one configuration, which says that it is `length`
+/// bytes long (it is 22).
+fn ech_message(length: u8) -> Vec<u8> {
+    let config = [
+        &[7, 0, 32, 0, 2, 9, 9, 0, 4, 0, 1, 0, 1, 64, 5][..],
+        b"a.net\0\0",
+    ]
+    .concat();
+    assert_eq!(config.len(), 22);
+    [
+        &[0, 7, 0x81, 0x80, 0, 0, 0, 1, 0, 0, 0, 0, 0][..],
+        &[0, 65, 0, 1, 0, 0, 0, 60, 0, 35],
+        &[0, 1, 0, 0, 5, 0, 28, 0, 26, 0xfe, 0x0d, 0, length],
+        &config,
+    ]
+    .concat()
+}
+
+/// As tshark 4.0.17, 4.2.2, 4.4.19, 4.6.4 and 4.6.10 print the same packets (#730).
+#[test]
+fn a_record_shows_the_configurations_of_encrypted_client_hello() {
+    let print = |release: &str, length: u8, args: &[&str]| {
+        let args = [&["-nr", "-"], args].concat();
+        let (code, out, err) = run_as(release, &args, &dns_capture(&ech_message(length)));
+        assert_eq!(code, Some(0), "{err}");
+        out.trim_end().to_owned()
+    };
+    let fields = [
+        "-Tfields",
+        "-etls.ech.echconfiglist_length",
+        "-etls.ech.echconfig.length",
+        "-etls.ech.hpke.keyconfig.public_key",
+        "-etls.ech.hpke.keyconfig.cipher_suite.aead_id",
+        "-etls.ech.echconfigcontents.public_name",
+        "-edns.svcb.svcparam.value",
+    ];
+    let number = ["-Tfields", "-eframe.number"];
+    for release in ["4.2.2", "4.4.19", "4.6.4", "4.6.10"] {
+        assert_eq!(
+            print(release, 22, &fields),
+            "26\t22\t0909\t1\ta.net",
+            "{release}"
+        );
+        for (filter, want) in [
+            ("tls.ech.echconfig", "1"),
+            ("tls", ""),
+            ("_ws.malformed", ""),
+        ] {
+            let args = [&["-Y", filter][..], &number].concat();
+            assert_eq!(print(release, 22, &args), want, "{release} {filter}");
+        }
+        // A length that leaves four bytes out: they are one more configuration, and the first one
+        // is checked against its length only by the newest release.
+        assert_eq!(
+            print(release, 18, &fields),
+            "26\t18,0\t0909\t1\ta.net",
+            "{release}"
+        );
+        let args = [&["-Y", "_ws.malformed"][..], &number].concat();
+        let want = if release == "4.6.10" { "1" } else { "" };
+        assert_eq!(print(release, 18, &args), want, "{release}");
+        // One that goes past the list ends the packet in the older ones.
+        assert_eq!(print(release, 23, &args), "1", "{release}");
+        let args = ["-q", "-z", "io,phs"];
+        let ends = print(release, 23, &args).contains("_ws.malformed");
+        assert_eq!(ends, release != "4.6.10", "{release}");
+    }
+    let bytes = ["-Tfields", "-edns.svcb.svcparam.echconfig"];
+    let shown = print("4.0.17", 23, &bytes);
+    assert!(shown.starts_with("001afe0d0017070020"), "{shown}");
+}
+
+/// The client subnet option takes up to 16 bytes of address, whatever the family says.
+#[test]
+fn a_client_subnet_that_is_too_long_is_malformed() {
+    for (family, size, want) in [(1, 16, ""), (1, 17, "1\t1.2.3.4"), (3, 17, "1\t")] {
+        let mut message = vec![0, 7, 0x81, 0x80, 0, 0, 0, 0, 0, 0, 0, 1, 0];
+        message.extend([0, 41, 4, 208, 0, 0, 0, 0, 0, size + 8]);
+        message.extend([0, 8, 0, size + 4, 0, family, 24, 0]);
+        message.extend(1..=size);
+        for release in ["4.0.17", "4.2.2", "4.6.10"] {
+            let args = ["-nr", "-", "-Y_ws.malformed", "-Tfields", "-eframe.number"];
+            let args = [&args[..], &["-edns.opt.client.addr4"]].concat();
+            let (code, out, err) = run_as(release, &args, &dns_capture(&message));
+            assert_eq!(code, Some(0), "{err}");
+            let out = out.trim_end_matches('\n');
+            assert_eq!(out, want, "{release} {family} {size}");
+        }
     }
 }

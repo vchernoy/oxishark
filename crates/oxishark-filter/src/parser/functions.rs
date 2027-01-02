@@ -8,8 +8,10 @@ use super::{
     PROTOCOL_BYTES, PROTOCOLS, Parser, Tok, err, is_sequence, looks_like_name, name, no_value,
     unknown_name,
 };
+use crate::addresses::About;
 use crate::ast::{Extreme, Operand, Written};
 use crate::error::{ErrorKind, FilterError};
+use crate::layers::FieldRef;
 use crate::registry::FRAME;
 use crate::value::{FieldType, Value};
 use oxishark_core::Compat;
@@ -90,8 +92,9 @@ impl Parser<'_> {
         let release = match f {
             "len" | "count" | "upper" | "lower" | "string" => return Ok(()),
             "dec" | "hex" | "vals" if !self.compat.is_40_or_42() => return Ok(()),
+            f if !self.compat.is_40_or_42() && About::of(f).is_some() => return Ok(()),
             "float" | "double" => matches!(self.compat, Compat::V46 | Compat::V46Early),
-            f => f.starts_with("ip_") && !self.compat.is_40_or_42() && ADDRESSES.contains(&f),
+            _ => false,
         };
         if release {
             return err(
@@ -153,8 +156,7 @@ impl Parser<'_> {
             return self.written(&f);
         }
         let whole = self.word_is("frame");
-        let protocol = self.protocol();
-        let known = whole || protocol.is_some();
+        let known = whole || self.protocol().is_some();
         if matches!(self.peek(), Some(Tok::Word(w)) if !known && PROTOCOLS.contains(&w.as_str())) {
             return err(
                 ErrorKind::Unsupported,
@@ -167,15 +169,8 @@ impl Parser<'_> {
         let grouped = matches!(self.peek(), Some(Tok::LBrace | Tok::Plus));
         let arg = if grouped || nested && self.starts_operand() {
             self.argument(&f, nested)?
-        } else if let Some(def) = self.field() {
-            self.i += 1;
-            Operand::Field(def)
-        } else if whole {
-            self.i += 1;
-            Operand::Frame
-        } else if let Some(def) = protocol {
-            self.i += 1;
-            Operand::Layer(def)
+        } else if let Some(part) = self.part_of_frame()? {
+            part
         } else {
             return match self.peek() {
                 Some(Tok::Word(w)) if looks_like_name(w) && !self.starts_operand() => {
@@ -190,6 +185,16 @@ impl Parser<'_> {
         };
         self.closed(&f, apos)?;
         let ty = arg.ty();
+        if let Some(about) = About::of(&f) {
+            return match about.refuses(ty) {
+                None => Ok(Operand::Address(about, Box::new(arg))),
+                Some(kind) => err(
+                    ErrorKind::Type,
+                    apos,
+                    format!("Only {kind} fields can be used as a parameter for {f}()"),
+                ),
+            };
+        }
         if f == "len" && picks(&arg) {
             return err(
                 ErrorKind::Type,
@@ -202,7 +207,7 @@ impl Parser<'_> {
         }
         match (f.as_str(), arg) {
             ("count", Operand::Field(def) | Operand::Layer(def)) => Ok(Operand::Count(def)),
-            ("count", Operand::Frame) => Ok(Operand::Count(&FRAME)),
+            ("count", Operand::Frame) => Ok(Operand::Count(FieldRef::from(&FRAME))),
             ("upper", arg) if ty == FieldType::Str => Ok(Operand::Upper(Box::new(arg))),
             ("lower", arg) if ty == FieldType::Str => Ok(Operand::Lower(Box::new(arg))),
             ("len", arg) if is_sequence(ty) => Ok(Operand::Len(Box::new(arg), self.unit())),
@@ -492,13 +497,3 @@ impl Parser<'_> {
         Ok(())
     }
 }
-
-/// The functions that tshark has for addresses from 4.4 on.
-const ADDRESSES: &[&str] = &[
-    "ip_linklocal",
-    "ip_multicast",
-    "ip_rfc1918",
-    "ip_special_mask",
-    "ip_special_name",
-    "ip_ula",
-];

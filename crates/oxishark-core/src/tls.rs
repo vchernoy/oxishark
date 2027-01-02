@@ -263,6 +263,11 @@ impl Sink<'_> {
         }
     }
 
+    /// See [`Fields::tree_full`].
+    pub(crate) fn full(&self) -> bool {
+        matches!(self, Self::Frame(f) if f.tree_full())
+    }
+
     /// Whether a field of a certificate is asked for: only then are certificates read.
     pub(crate) fn wants_certificates(&self) -> bool {
         match self {

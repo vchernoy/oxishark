@@ -1,6 +1,7 @@
 //! Ordered output and cross-option validation after parsing; the caller owns check order.
 
-use super::{CliError, Options, bad, check_live, field_spec, unsupported};
+use super::{CliError, Options, StatArg, bad, check_live, field_spec, unsupported};
+use crate::hex::Time;
 use oxishark_core::Compat;
 
 fn check_pdml_layers(layers: &[(char, &str)], compat: Compat) -> Result<(), CliError> {
@@ -75,9 +76,19 @@ pub(super) fn check_hex(opts: &mut Options) -> Result<(), CliError> {
             "-u requires selected fields, text summaries or --hexdump time",
         ));
     }
-    if opts.time_format.is_some() && !timed {
+    // (the tables show the times so too, or have none)
+    if opts.time_format.is_some() && !timed && opts.stats.is_empty() {
         return Err(unsupported(
-            "-t requires selected fields, text summaries or --hexdump time",
+            "-t requires selected fields, text summaries, statistics or --hexdump time",
+        ));
+    }
+    if matches!(
+        opts.time_format,
+        Some(Time::Delta | Time::DisplayedDelta | Time::Epoch)
+    ) && opts.stats.iter().any(|stat| matches!(stat, StatArg::Io(_)))
+    {
+        return Err(bad(
+            "invalid -t operand. io,stat only supports -t <r|a|ad|adoy|u|ud|udoy>",
         ));
     }
     if opts.hex.is_some() {

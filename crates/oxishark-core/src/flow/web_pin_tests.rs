@@ -537,6 +537,10 @@ pub(super) enum Spoil {
     Resync,
     /// The peer closes its window, and the segment is a probe of one byte, twice.
     Probe,
+    /// Every segment that has data is the first fragment of a datagram.
+    Fragment,
+    /// The segments that have data come in the opposite order.
+    Reverse,
 }
 
 #[derive(Clone)]
@@ -553,10 +557,13 @@ pub(super) struct Packet {
     payload: Vec<u8>,
     /// How many of the payload bytes the capture keeps.
     keeps: Option<usize>,
+    /// The IP datagram is the first of several (the flag of more fragments).
+    fragment: bool,
 }
 
 const PSH_ACK: u8 = 0x18;
 
+#[allow(clippy::too_many_lines)]
 pub(super) fn segments(
     script: &Script,
     (style, spoil): (Style, Spoil),
@@ -601,6 +608,7 @@ pub(super) fn segments(
             window: 0x2000,
             payload,
             keeps: None,
+            fragment: false,
         };
         next[d] = next[d].wrapping_add(u32::try_from(p.payload.len()).unwrap_or(0));
         if flags & 0x03 != 0 {
@@ -644,6 +652,21 @@ pub(super) fn segments(
             out.insert(at, closed);
             out.insert(at + 2, again);
         }
+        Spoil::Reverse => {
+            let at: Vec<usize> = (0..out.len())
+                .filter(|&i| !out[i].payload.is_empty() && out[i].from_client)
+                .collect();
+            let mut data: Vec<Packet> = at.iter().map(|&i| out[i].clone()).collect();
+            data.reverse();
+            for (i, p) in at.into_iter().zip(data) {
+                out[i] = p;
+            }
+        }
+        Spoil::Fragment => {
+            for p in &mut out {
+                p.fragment = !p.payload.is_empty();
+            }
+        }
         Spoil::Resync => {
             // A segment that starts a few bytes before where the last one ended.
             let mut again = out[at].clone();
@@ -677,7 +700,20 @@ fn frame_bytes(p: &Packet) -> (Vec<u8>, u32) {
         (100 + p.conv, 1 + p.conv)
     };
     let mut data = vec![2, 0, 0, 0, 0, 2, 2, 0, 0, 0, 0, 1, 8, 0];
-    data.extend([0x45, 0, total[0], total[1], 0, 1, 0, 0, 64, 6, 0, 0]);
+    data.extend([
+        0x45,
+        0,
+        total[0],
+        total[1],
+        0,
+        1,
+        if p.fragment { 0x20 } else { 0 },
+        0,
+        64,
+        6,
+        0,
+        0,
+    ]);
     data.extend([10, 0, 0, from, 10, 0, 0, to]);
     data.extend(tcp);
     let whole = u32::try_from(data.len()).unwrap_or(0);
@@ -794,6 +830,303 @@ pub(super) fn run(compat: Compat, setup: Setup, packets: &[Packet]) -> (u64, usi
     (hash, shown, tunnels)
 }
 
+/// One line of the golden: a script cut and disturbed one way, sent to one port, run on the compats
+/// and in every setup.
+fn emit(
+    got: &mut String,
+    script: &Script,
+    (n, s, k): (usize, usize, usize),
+    ((style_name, style), (spoil_name, spoil)): ((&str, Style), (&str, Spoil)),
+    port: u16,
+    compats: &[Compat],
+) {
+    let mut rng = Lcg(SEED ^ ((n as u64) << 16 | (s as u64) << 8 | k as u64));
+    let packets = segments(
+        script,
+        (style, spoil),
+        port,
+        u8::try_from(n % 7).unwrap_or(0),
+        &mut rng,
+    );
+    let mut line = format!("{}.{style_name}.{spoil_name}.{port}", script.name);
+    let mut seen = (0, 0);
+    for &compat in compats {
+        let mut hash = SEED;
+        for setup in setups() {
+            let (h, shown, tunnels) = run(compat, setup, &packets);
+            fnv(&mut hash, &h.to_string());
+            seen = (seen.0 + shown, seen.1 + tunnels);
+        }
+        let _ = write!(line, " {:08x}", hash >> 32);
+    }
+    let _ = writeln!(
+        got,
+        "{line} frames={} fields={} tunnels={}",
+        packets.len(),
+        seen.0,
+        seen.1
+    );
+}
+
+fn connect_to(i: usize) -> Item {
+    let host = format!("h{i}.example:{}", 20_000 + i);
+    req(&format!("CONNECT {host} HTTP/1.1\r\nHost: {host}\r\n\r\n"))
+}
+
+/// CONNECT inside CONNECT `depth` times, each to a host and a port of its own.
+fn nest_distinct(depth: usize) -> Vec<Item> {
+    let mut items = Vec::new();
+    for i in 0..depth {
+        items.push(connect_to(i));
+        items.push(rsp(CONNECTED));
+    }
+    items.push(req(GET_A));
+    items.push(rsp(OK_5));
+    items
+}
+
+const POST_10: &str = "POST /p HTTP/1.1\r\nHost: h\r\nContent-Length: 10\r\n\r\nabcdefg";
+
+/// A header that never ends, of `n` bytes in all.
+fn endless(n: usize) -> Item {
+    let mut text = b"GET /x HTTP/1.1\r\nX: ".to_vec();
+    text.resize(n, b'a');
+    (true, text)
+}
+
+fn chunk_of(n: usize, head: &[u8]) -> Item {
+    let mut text = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n".to_vec();
+    text.extend(format!("{n:x}\r\n").bytes());
+    let mut data = head.to_vec();
+    data.resize(n, b'p');
+    text.extend(data);
+    (false, text)
+}
+
+#[allow(clippy::too_many_lines)]
+fn scripts_more() -> Vec<Script> {
+    let s = |name, port, items| Script { name, port, items };
+    let mut out = Vec::new();
+    for depth in 15..=19 {
+        for port in [3128, 80] {
+            let name: &'static str = Box::leak(format!("nd{depth}_{port}").into_boxed_str());
+            out.push(s(name, Some(port), nest_distinct(depth)));
+        }
+    }
+    out.push(s(
+        "connect_split",
+        None,
+        vec![
+            req(&format!("{CONNECT_PLAIN}GET /a HTT")),
+            rsp(CONNECTED),
+            req("P/1.1\r\nHost: h\r\n\r\n"),
+            rsp(OK_5),
+        ],
+    ));
+    out.push(s(
+        "continue_notify",
+        None,
+        vec![
+            rsp(&format!("{CONTINUE}{NOTIFY}")),
+            req(GET_A),
+            rsp(OK_5),
+            req(GET_B),
+            rsp(&format!("{CONTINUE}{NOTIFY}")),
+            rsp(OK_0),
+        ],
+    ));
+    for (name, status) in [
+        ("body_099", "HTTP/1.1 099 Low"),
+        ("body_100", "HTTP/1.1 100 Continue"),
+        ("body_101", "HTTP/1.1 102 Processing"),
+        ("body_199", "HTTP/1.1 199 Odd"),
+        ("body_200", "HTTP/1.1 200 OK"),
+        ("body_203", "HTTP/1.1 203 Other"),
+        ("body_204", "HTTP/1.1 204 None"),
+        ("body_205", "HTTP/1.1 205 Reset"),
+        ("body_304", "HTTP/1.1 304 Same"),
+    ] {
+        out.push(s(
+            name,
+            Some(80),
+            vec![
+                req(GET_A),
+                rsp(&format!("{status}\r\nContent-Length: 5\r\n\r\nhello")),
+                rsp(OK_0),
+                req(GET_B),
+                rsp(OK_5),
+            ],
+        ));
+    }
+    let gets = GET_A.repeat(12);
+    out.push(s(
+        "behind_12",
+        None,
+        vec![req(POST_10), req(&gets), rsp(OK_0), rsp(OK_5)],
+    ));
+    out.push(s(
+        "behind_rest",
+        None,
+        vec![
+            req(POST_10),
+            req(&format!("hij{gets}")),
+            rsp(OK_0),
+            rsp(OK_5),
+        ],
+    ));
+    for (name, status) in [
+        ("connect_299", "HTTP/1.1 299 Odd"),
+        ("connect_300", "HTTP/1.1 300 Multiple"),
+        ("connect_200_body", "HTTP/1.1 200 OK"),
+        ("connect_199", "HTTP/1.1 199 Odd"),
+    ] {
+        out.push(s(
+            name,
+            Some(3128),
+            vec![
+                req(CONNECT_PLAIN),
+                rsp(&format!("{status}\r\nContent-Length: 3\r\n\r\nabc")),
+                req(GET_A),
+                rsp(OK_5),
+            ],
+        ));
+    }
+    out.push(s(
+        "connect_interim",
+        Some(3128),
+        vec![
+            req(CONNECT_PLAIN),
+            rsp(CONTINUE),
+            rsp(CONTINUE),
+            rsp(CONNECTED),
+            req(GET_A),
+            rsp(OK_5),
+        ],
+    ));
+    for waiting in [6, 7, 8, 9, 10] {
+        let name: &'static str = Box::leak(format!("stash_{waiting}").into_boxed_str());
+        let mut items = vec![req(POST_10)];
+        items.extend((0..waiting).map(|_| req(GET_A)));
+        items.push(req("hij"));
+        items.push(rsp(OK_0));
+        out.push(s(name, None, items));
+    }
+    for n in [262_143usize, 262_144, 262_145] {
+        let name: &'static str = Box::leak(format!("held_{n}").into_boxed_str());
+        out.push(s(name, None, vec![endless(n), raw(true, b"b"), rsp(OK_0)]));
+    }
+    for n in [1023usize, 1024, 1025] {
+        let name: &'static str = Box::leak(format!("unknown_{n}").into_boxed_str());
+        out.push(s(
+            name,
+            None,
+            vec![
+                req(GET_A),
+                chunk_of(n, b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"),
+                raw(false, b"\r\n0\r\n\r\n"),
+            ],
+        ));
+    }
+    out
+}
+
+/// What was added after the golden was first recorded: its lines follow the older ones.
+fn report_more(got: &mut String) {
+    let ports: [u16; 2] = [80, 3128];
+    let (whole, cut) = (("whole", Style::Whole), ("cut40", Style::Cut(40)));
+    let clean = ("clean", Spoil::None);
+    let all = [COMPATS[0], COMPATS[1], COMPATS[2], COMPATS[3], COMPATS[4]];
+    for (n, script) in scripts_more().iter().enumerate() {
+        let big = script.name.starts_with("held_");
+        let styles: &[(&str, Style)] = if big {
+            &[("cut60000", Style::Cut(60_000))]
+        } else {
+            &[whole, cut]
+        };
+        let compats: &[Compat] = if big {
+            &[Compat::V42, Compat::V46]
+        } else {
+            &all
+        };
+        for (s, &style) in styles.iter().enumerate() {
+            let port = script.port.unwrap_or(ports[(n + s) % ports.len()]);
+            emit(got, script, (100 + n, s, 0), (style, clean), port, compats);
+        }
+    }
+    // messages that come in the opposite order wait behind each other
+    for waiting in [5, 7, 8, 9, 10, 12] {
+        let name: &'static str = Box::leak(format!("train_{waiting}").into_boxed_str());
+        let items: Vec<Item> = (0..waiting)
+            .map(|i| req(&format!("GET /t{i} HTTP/1.1\r\nHost: h\r\n\r\n")))
+            .chain([rsp(OK_0)])
+            .collect();
+        let script = Script {
+            name,
+            port: None,
+            items,
+        };
+        for (s, style) in [whole, cut].into_iter().enumerate() {
+            let port = ports[s % ports.len()];
+            emit(
+                got,
+                &script,
+                (300 + waiting, s, 8),
+                (style, ("reverse", Spoil::Reverse)),
+                port,
+                &all,
+            );
+        }
+    }
+    let writes: Vec<Item> = (0..10)
+        .map(|i| {
+            req(&format!(
+                "POST /q{i} HTTP/1.1\r\nHost: h\r\nContent-Length: 6\r\n\r\nabcdef"
+            ))
+        })
+        .collect();
+    let script = Script {
+        name: "posts_10",
+        port: None,
+        items: writes,
+    };
+    for (s, style) in [whole, cut].into_iter().enumerate() {
+        emit(
+            got,
+            &script,
+            (400, s, 8),
+            (style, ("reverse", Spoil::Reverse)),
+            80,
+            &all,
+        );
+    }
+    // the first fragment of a datagram: data segments that are not all of theirs
+    let fragment = ("fragment", Spoil::Fragment);
+    let old = scripts();
+    for (n, script) in old.iter().enumerate() {
+        if !matches!(
+            script.name,
+            "one"
+                | "keepalive"
+                | "pipeline"
+                | "chunked"
+                | "post_chunked"
+                | "connect_http"
+                | "head"
+                | "bad"
+                | "continue"
+                | "upgrade_ws"
+                | "to_close"
+                | "connect_nested_3"
+        ) {
+            continue;
+        }
+        for (s, style) in [whole, cut].into_iter().enumerate() {
+            let port = script.port.unwrap_or(ports[(n + s) % ports.len()]);
+            emit(got, script, (200 + n, s, 7), (style, fragment), port, &all);
+        }
+    }
+}
+
 fn report() -> String {
     let mut got = String::new();
     let setups = setups();
@@ -826,31 +1159,13 @@ fn report() -> String {
                 if !wanted {
                     continue;
                 }
-                let mut rng = Lcg(SEED ^ ((n as u64) << 16 | (s as u64) << 8 | k as u64));
-                let packets = segments(
+                emit(
+                    &mut got,
                     script,
-                    (style, spoil),
+                    (n, s, k),
+                    ((style_name, style), (spoil_name, spoil)),
                     port,
-                    u8::try_from(n % 7).unwrap_or(0),
-                    &mut rng,
-                );
-                let mut line = format!("{}.{style_name}.{spoil_name}.{port}", script.name);
-                let mut seen = (0, 0);
-                for compat in COMPATS {
-                    let mut hash = SEED;
-                    for setup in setups {
-                        let (h, shown, tunnels) = run(compat, setup, &packets);
-                        fnv(&mut hash, &h.to_string());
-                        seen = (seen.0 + shown, seen.1 + tunnels);
-                    }
-                    let _ = write!(line, " {:08x}", hash >> 32);
-                }
-                let _ = writeln!(
-                    got,
-                    "{line} frames={} fields={} tunnels={}",
-                    packets.len(),
-                    seen.0,
-                    seen.1
+                    &COMPATS,
                 );
             }
         }
@@ -894,6 +1209,8 @@ fn report() -> String {
             let _ = writeln!(got, "{line} frames={}", mixed.len());
         }
     }
+    // (what follows was added after the lines above were recorded)
+    report_more(&mut got);
     got
 }
 
