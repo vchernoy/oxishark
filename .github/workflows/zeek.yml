@@ -70,7 +70,7 @@ jobs:
       - name: Pull Zeek
         if: steps.detect.outputs.metadata_only != 'true'
         run: docker pull --quiet "$ZEEK_IMAGE"
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.101.0
         if: steps.detect.outputs.metadata_only != 'true'
       - uses: Swatinem/rust-cache@v2
         if: steps.detect.outputs.metadata_only != 'true'

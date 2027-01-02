@@ -16,6 +16,18 @@
    `args.rs`; a test compares the help with the parser, but not the values of an option (a new `-z` name, say). Commands under "Examples" are run by a test.
 5. Panics are not allowed: access bytes only through `get`, and the robustness test must pass.
 
+## Rust toolchain
+
+Every build uses one exact compiler, rustc 1.101.0: `rust-toolchain.toml` (local builds), each
+`dtolnay/rust-toolchain@1.101.0` step of the workflows (CI, release and packaging builds) and this text. The exceptions are
+the MSRV job (`1.85`, the `rust-version` of `Cargo.toml`) and the fuzz workflow (nightly, for `-Zsanitizer`).
+`tools/ci/test_toolchain.py` fails when they disagree.
+
+To bump the compiler, open one pull request that changes all of them together (`grep -rn 1.101.0 rust-toolchain.toml .github
+CONTRIBUTING.md`) and run `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --check` and `make ci` on the new
+compiler first: a new stable usually adds lints. Do it once a month, or when a new stable appears, and have the pull request
+reviewed by a person. Dependabot does not track the toolchain, and nothing in this repository builds with "the latest stable".
+
 ## Test a CLI package
 
 Run `cargo build --locked --release -p oxishark` and

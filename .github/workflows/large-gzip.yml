@@ -52,7 +52,7 @@ jobs:
           dpkg-query -W tshark
       - name: Harness unit checks
         run: python3 -m unittest discover -s tools/bench -p test_large_gzip.py
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.101.0
         if: github.event_name == 'schedule'
       - uses: Swatinem/rust-cache@v2
         if: github.event_name == 'schedule'
@@ -139,7 +139,7 @@ jobs:
             echo "- Event: $GITHUB_EVENT_NAME; run $GITHUB_RUN_ID attempt $GITHUB_RUN_ATTEMPT"
             echo '- Fixed gen100 input, seed 1, raw PCAP on stdin; the separate compressed job measures gzip.'
           } > "$RUNNER_TEMP/mixed-benchmark/report.md"
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.101.0
       - uses: Swatinem/rust-cache@v2
       - name: Install and verify the reference
         run: |
