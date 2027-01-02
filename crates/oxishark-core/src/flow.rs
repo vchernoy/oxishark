@@ -1054,7 +1054,20 @@ impl Annotation {
                 out.add(name, || value.clone());
             }
         }
+        // Accurate ECN: the flags AE, CWR and ECE are a counter (`tcp.flags.ace`), which the
+        // string of the flags shows in their places.
+        let counter = seg
+            .filter(|_| self.marks.has(SegmentMarks::COUNTS_CE))
+            .map(|s| s.flags);
+        if let Some(flags) = counter {
+            out.add("tcp.flags.ace", || (flags >> 6 & 7).text());
+        }
         let mut out = out.into_fields();
+        if let Some(flags) = counter {
+            if let Some(text) = f.0.iter_mut().find(|(n, _)| *n == "tcp.flags.str") {
+                text.1 = crate::dissect::flags_text(flags, true);
+            }
+        }
         // Right after the TCP fields: where the dissector said they end.
         let at = f.segment().map_or(f.0.len(), |s| s.at).min(f.0.len());
         let chain_at = f
@@ -1270,6 +1283,15 @@ impl Annotation {
     }
 }
 
+/// The fields that show a counter in accurate ECN, and so need the state of the conversation.
+const ACE_FIELDS: [&str; 5] = [
+    "tcp.flags.str",
+    "tcp.flags.ace",
+    "tcp.flags.ae",
+    "tcp.flags.ece",
+    "tcp.flags.cwr",
+];
+
 /// Whether the value of field `name` can depend on the conversation a segment belongs to: the
 /// fields the table adds, and the application protocol fields it can take away (a retransmitted
 /// segment is not handed to HTTP or DNS). A run that asks for no such field (and has no display
@@ -1286,6 +1308,11 @@ pub fn depends_on_flows(name: &str) -> bool {
             | "tcp.time_relative"
             | "tcp.time_delta"
             | "tcp.payload"
+            | "tcp.flags.str"
+            | "tcp.flags.ace"
+            | "tcp.flags.ae"
+            | "tcp.flags.ece"
+            | "tcp.flags.cwr"
             | "udp.stream"
             | "udp.time_relative"
             | "udp.time_delta"
@@ -1791,8 +1818,12 @@ impl Flows {
         conv.last_frame = frame;
         let (since_first, since_last) = conv.tick(ts, starts);
         let lines = self.plan.has_lines();
-        if lines {
+        // (accurate ECN changes what the flags show: see `Annotation::apply`)
+        let ce = lines || ACE_FIELDS.iter().any(|n| self.plan.wants(n));
+        if ce {
             conv.note_ce(flags);
+        }
+        if lines {
             if flags & (SYN | ACK) == SYN | ACK && ta.as_ref().is_some_and(|ta| ta.flags != 0) {
                 // (messages of the conversation before may go on in this one)
                 conv.dirs[0].marks.set(Marks::RESUMED, true);
@@ -1802,6 +1833,9 @@ impl Flows {
         (ann.since_first, ann.since_last) = (since_first, since_last);
         if lines {
             conv.mark_lines_start(resumed, flags, seg.payload_len, prefs, &mut ann);
+        } else if ce {
+            let counts = conv.counts_ce && flags & SYN == 0;
+            ann.marks.mark(SegmentMarks::COUNTS_CE, counts);
         }
         let tap = if self.http_tap {
             Some(&mut self.http_last)

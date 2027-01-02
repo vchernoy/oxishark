@@ -273,6 +273,7 @@ pub const COLUMNS: &[&str] = &[
     "tcp.hdr_len",
     "tcp.flags",
     "tcp.flags.str",
+    "tcp.flags.ace",
     "tcp.window_size_value",
     "tcp.checksum",
     "tcp.checksum.status",

@@ -893,6 +893,7 @@
 *|F|Accurate ECN|tcp.flags.ae|FT_BOOLEAN|tcp|12|0x100|
 *|F|Congestion Window Reduced|tcp.flags.cwr|FT_BOOLEAN|tcp|12|0x80|
 *|F|ECN-Echo|tcp.flags.ece|FT_BOOLEAN|tcp|12|0x40|
+*|F|ACE|tcp.flags.ace|FT_UINT8|tcp|BASE_DEC|0x0|
 *|F|Urgent|tcp.flags.urg|FT_BOOLEAN|tcp|12|0x20|
 *|F|Acknowledgment|tcp.flags.ack|FT_BOOLEAN|tcp|12|0x10|
 *|F|Push|tcp.flags.push|FT_BOOLEAN|tcp|12|0x8|

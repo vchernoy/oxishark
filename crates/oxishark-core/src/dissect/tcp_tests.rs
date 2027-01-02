@@ -6,6 +6,8 @@
 //! compared with `tcp_golden.txt`, which was recorded from the code before it moved.
 //! (The 125 lines with an HTTP request were recorded again after #1439, which notes
 //! `http.request.full_uri` for every request. Without that field they are as before.)
+//! (All the lines were recorded again after `tcp.flags.str` and `tcp.checksum.status`, which every
+//! TCP frame shows now; nothing else in them changed.)
 
 use super::{Compat, Fields, dissect_into, fill, tunnelled};
 use crate::capture::Frame;
@@ -2739,10 +2741,7 @@ fn hashed(text: &str) -> u64 {
 fn render(f: &Fields) -> String {
     let mut out = f.chain().join(",");
     let _ = write!(out, ";presence={:?}", f.9);
-    for (name, value) in
-        f.0.iter()
-            .filter(|(name, _)| !super::FIELDS_AFTER_PINS.contains(name))
-    {
+    for (name, value) in &f.0 {
         let _ = write!(out, ";{name}={value}");
     }
     out

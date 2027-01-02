@@ -25,12 +25,19 @@ fn mark_end(f: &mut Fields) {
 }
 
 /// The twelve flag bits as tshark's `tcp.flags.str` shows them: one place per bit, its letter when
-/// the bit is set and a middle dot when not (`·······AP···` for ACK and PSH).
-fn flags_text(v: u16) -> String {
+/// the bit is set and a middle dot when not (`·······AP···` for ACK and PSH). With `counts` (accurate
+/// ECN, see `Conv::counts_ce`) the places of AE, CWR and ECE hold the counter instead: `-5-`.
+pub(crate) fn flags_text(v: u16, counts: bool) -> String {
     const LETTERS: &[u8; 12] = b"RRRACEUAPRSF";
     let mut text = String::with_capacity(12 * 2);
     for (i, letter) in LETTERS.iter().enumerate() {
-        if v & (0x800 >> i) != 0 {
+        if counts && i == 3 {
+            text.push('-');
+            text.push(char::from(b'0' + (v >> 6 & 7) as u8));
+            text.push('-');
+        } else if counts && (i == 4 || i == 5) {
+            // (the counter took these places)
+        } else if v & (0x800 >> i) != 0 {
             text.push(char::from(*letter));
         } else {
             text.push('\u{b7}');
@@ -150,7 +157,7 @@ pub(super) fn tcp(
     }
     if let Some(v) = be16(d, 12) {
         f.set_text("tcp.flags", || hex_number(v & 0x0fff, 4));
-        f.set_text("tcp.flags.str", || flags_text(v));
+        f.set_text("tcp.flags.str", || flags_text(v, false));
     }
     if let Some(v) = be16(d, 14) {
         f.set("tcp.window_size_value", v);
@@ -238,15 +245,24 @@ mod tests {
     #[test]
     fn flag_strings_follow_the_bits() {
         // Observed on tshark 4.2.2 to 4.6.10 (`-e tcp.flags.str`).
-        assert_eq!(flags_text(0x000), "\u{b7}".repeat(12));
+        assert_eq!(flags_text(0x000, false), "\u{b7}".repeat(12));
         assert_eq!(
-            flags_text(0x018),
+            flags_text(0x018, false),
             "\u{b7}\u{b7}\u{b7}\u{b7}\u{b7}\u{b7}\u{b7}AP\u{b7}\u{b7}\u{b7}"
         );
-        assert_eq!(flags_text(0x002), "\u{b7}".repeat(10) + "S\u{b7}");
-        assert_eq!(flags_text(0x0ff), "\u{b7}\u{b7}\u{b7}\u{b7}CEUAPRSF");
+        assert_eq!(flags_text(0x002, false), "\u{b7}".repeat(10) + "S\u{b7}");
+        // (accurate ECN: the counter 5 is CWR and AE; the three places hold it)
         assert_eq!(
-            flags_text(0xf00),
+            flags_text(0x150, true),
+            "\u{b7}\u{b7}\u{b7}-5-\u{b7}A\u{b7}\u{b7}\u{b7}\u{b7}"
+        );
+        assert_eq!(
+            flags_text(0x000, true),
+            "\u{b7}\u{b7}\u{b7}-0-\u{b7}\u{b7}\u{b7}\u{b7}\u{b7}\u{b7}"
+        );
+        assert_eq!(flags_text(0x0ff, false), "\u{b7}\u{b7}\u{b7}\u{b7}CEUAPRSF");
+        assert_eq!(
+            flags_text(0xf00, false),
             "RRRA\u{b7}\u{b7}\u{b7}\u{b7}\u{b7}\u{b7}\u{b7}\u{b7}"
         );
     }
