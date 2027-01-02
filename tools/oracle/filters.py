@@ -802,6 +802,9 @@ COMPUTED = [
     'hex(ip.ttl) == "0x40"',
     'dec(tcp.flags) == "24"',
     'upper(hex(tcp.srcport)) contains "X0"',
+    "ip_rfc1918(ip.src) and not ip_multicast(ip.dst)",
+    'ip_special_name(ip.dst) contains "Use"',
+    "ip_special_mask(ipv6.src) & 1",
     # names of values
     "ip.proto == TCP",
     'ip.proto == "udp"',
@@ -1063,6 +1066,9 @@ BAD = [
     'string(http.host) == "a"',
     'string(ip.ttl + 1) == "65"',
     'hex(ip.src) == "1"',
+    "ip_rfc1918(ipv6.src)",
+    "ip_ula(ip.src)",
+    "ip_multicast(eth.dst)",
     "MAX(ip.ttl) == 64",
     "ip.proto == tcp",
     "ip.proto == pim",
@@ -1114,7 +1120,7 @@ UNSUPPORTED = [
     'http contains "x"',
     "http[0:4] == 47:45:54:20",
     "count(http) == 1",
-    "float(ip.ttl) == 64",
+    "@ip.ttl == 40",
     'http.host#1 == "a"',
     "dns#2",
 ]

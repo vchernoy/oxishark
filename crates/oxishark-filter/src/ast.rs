@@ -1,7 +1,9 @@
 //! The parsed filter: a tree of boolean combinations of typed tests.
 
+use crate::addresses::About;
 use crate::layers::FieldRef;
 use crate::names::Names;
+use crate::number::Precision;
 use crate::regex::Regex;
 use crate::slice::SliceRange;
 use crate::value::{FieldType, Value};
@@ -153,6 +155,10 @@ pub enum Operand {
     Written(Written, FieldRef),
     /// `vals(field)`: the names of its values, without those that have none.
     Name(FieldRef, Names),
+    /// `ip_rfc1918(a)` and the other functions of an address.
+    Address(About, Box<Operand>),
+    /// `float(a)` and `double(a)`: the number or the time in seconds as a floating-point number.
+    Float(Precision, Box<Operand>),
 }
 
 impl Operand {
@@ -173,6 +179,8 @@ impl Operand {
             Self::Frame | Self::Layer(_) | Self::Slice(..) => FieldType::Bytes,
             Self::Len(..) | Self::Count(_) => FieldType::Uint(32),
             Self::Upper(_) | Self::Lower(_) | Self::Written(..) | Self::Name(..) => FieldType::Str,
+            Self::Address(about, _) => about.ty(),
+            Self::Float(..) => FieldType::Double,
         }
     }
 
@@ -191,7 +199,9 @@ impl Operand {
             | Self::Count(_)
             | Self::Abs(..)
             | Self::Written(..)
-            | Self::Name(..) => 1,
+            | Self::Name(..)
+            | Self::Address(..)
+            | Self::Float(..) => 1,
         }
     }
 
@@ -214,7 +224,9 @@ impl Operand {
             | Self::Slice(a, ..)
             | Self::Len(a, _)
             | Self::Upper(a)
-            | Self::Lower(a) => a.each_field(f),
+            | Self::Lower(a)
+            | Self::Address(_, a)
+            | Self::Float(_, a) => a.each_field(f),
         }
     }
 
@@ -236,7 +248,9 @@ impl Operand {
             | Self::Slice(a, ..)
             | Self::Len(a, _)
             | Self::Upper(a)
-            | Self::Lower(a) => a.reads_frame(),
+            | Self::Lower(a)
+            | Self::Address(_, a)
+            | Self::Float(_, a) => a.reads_frame(),
         }
     }
 }

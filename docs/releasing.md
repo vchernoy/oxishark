@@ -9,6 +9,8 @@ Starting with 0.3.0, native releases package `oxishark`, `oxiwatch` and `oxishar
 |---|---|
 | `oxishark-x86_64-unknown-linux-musl.tar.gz` | Linux x86_64, fully static (musl) |
 | `oxishark-aarch64-unknown-linux-musl.tar.gz` | Linux arm64, fully static (musl) |
+| `oxishark-x86_64-unknown-linux-gnu.tar.gz` | Linux x86_64, glibc 2.17 or newer; faster than musl |
+| `oxishark-aarch64-unknown-linux-gnu.tar.gz` | Linux arm64, glibc 2.17 or newer; faster than musl |
 | `oxishark-aarch64-apple-darwin.tar.gz` | macOS, Apple Silicon |
 | `oxishark-x86_64-apple-darwin.tar.gz` | macOS, Intel |
 | `oxishark-x86_64-pc-windows-msvc.zip` | Windows x64, static C runtime |
@@ -56,6 +58,41 @@ The commit comes from each crate's `build.rs`: from git in a checkout (with `-mo
 sources differ from the commit), from the commit cargo recorded at publishing for
 `cargo install`, and `unknown commit` when neither is there.
 
+### The glibc builds
+
+Linux has two builds of each program. The musl one is fully static and runs on any kernel-compatible
+system, but it takes 1.10 to 1.59 times as long as a glibc build (10 to 59 % more; table in
+[benchmarks](benchmarks.md#musl-or-glibc-on-linux), [#767](https://github.com/vchernoy/oxishark/issues/767)).
+The glibc one (`*-unknown-linux-gnu`) is dynamically linked against glibc only (`libc`, `libm`, `libpthread`,
+`libdl`) and runs on every system whose glibc is **2.17 or newer** (CentOS/RHEL 7, Debian 8, Ubuntu 14.04 and
+everything after them). It is not static: libzstd is still compiled from the bundled sources into the binary, but
+the C library is the system's. Which one to download: glibc on an ordinary Linux distribution, musl on Alpine, on
+systems with a glibc older than 2.17, or when you want a file that needs nothing from the system.
+
+How it is built: `cargo zigbuild --target <cpu>-unknown-linux-gnu.2.17` with `ziglang` and `cargo-zigbuild` (both
+pinned in `release.yml`), on the same native runners as the musl builds. zig links against its own copy of the glibc
+2.17 headers and symbol versions, so the runner's glibc (2.39) does not matter, and zig's C compiler builds the bundled
+libzstd. The alternative, a build on an older runner, is not possible: GitHub offers Ubuntu 22.04 (glibc 2.35) at
+the oldest, which would exclude every distribution older than 2022. `tools/release/package.py` fails the build if a
+binary needs a library that is not part of glibc or a symbol version newer than 2.17, and the smoke test runs the
+unpacked archive like for every other target. The full test suite also runs on the glibc targets, built the same way.
+
+`packaging/install.sh` takes the glibc build when `getconf GNU_LIBC_VERSION` (or, if that fails, `ldd --version`)
+reports 2.17 or newer and the CPU is x86_64 or arm64, and the musl build otherwise (for example Alpine). The minimum
+is `min_glibc` in `install.sh` and `MIN_GLIBC` in `package.py`; change both together. `OXISHARK_LIBC=musl` or
+`OXISHARK_LIBC=gnu` forces one build (any other value is an error; on macOS the variable is ignored with a note). A release
+without glibc archives (0.3.1 and older) installs the musl build. macOS and Windows have one build each, and their
+archives did not change. The Homebrew formula uses the glibc archives on Linux: Homebrew on Linux itself needs
+glibc 2.13 or newer, so only systems with glibc 2.13 to 2.16 are left out, and they can use `install.sh`.
+
+Each release run tests the installer: `tools/release/test_install_libc.sh` (faked `uname`, `getconf` and `ldd`: every glibc
+around the minimum, musl, `OXISHARK_LIBC`, macOS, an old release), a real install with each value of `OXISHARK_LIBC`
+on the Linux and macOS runners, and installs in Ubuntu 20.04 (glibc 2.31), CentOS 7 (glibc 2.17, the minimum) and
+Alpine containers. These installer tests run in every release run that builds (dry runs, pre-releases and official
+releases); the full test suite on the two glibc targets runs in dry runs and official releases only, like the
+other targets. The glibc builds add two build jobs and two test jobs to a release run, which run in parallel
+with the other targets.
+
 Archive names carry no version, so `https://github.com/vchernoy/oxishark/releases/latest/download/<file>`
 always points at the newest full release.
 
@@ -85,7 +122,7 @@ Nobody has to push a tag: the workflow creates the tag itself, in the same run t
 
 On every push to `main` the workflow reads `version` under `[workspace.package]` in `Cargo.toml`.
 If that version has no tag yet (neither `vX.Y.Z` nor any `vX.Y.Z-rc.N`), the run builds and
-smoke-tests all six targets, creates `vX.Y.Z-rc.1` on that commit and publishes it as a GitHub
+smoke-tests all eight targets, creates `vX.Y.Z-rc.1` on that commit and publishes it as a GitHub
 pre-release. If a tag exists, the run stops after reading the version. So:
 
 - raising the version in `Cargo.toml` (with `docs/release-notes/X.Y.Z.md`, see above) and merging
@@ -121,7 +158,7 @@ them pass:
   newer, fully tested main commit for a new release request. Never substitute a PR run
   or a different commit's artifact.
 - **The full test suite on every release target**: `cargo test --workspace --release` natively on
-  Linux musl x86_64 and arm64, macOS Apple Silicon and Intel (Rosetta 2), Windows x64 and ARM64,
+  Linux musl and glibc (2.17 link) x86_64 and arm64, macOS Apple Silicon and Intel (Rosetta 2), Windows x64 and ARM64,
   with the same static settings as the shipped binaries. Dry runs, also those of pull requests that
   touch the release files, run it too.
 - **The held-out comparison** (`heldout.yml`): fresh captures that are not in the corpus,
@@ -142,17 +179,17 @@ checks.
 
 ### Checks on every publish
 
-Before publication the workflow builds and smoke-tests all six archives and checks both installers
+Before publication the workflow builds and smoke-tests all eight archives and checks both installers
 and `brew install`. After publication it installs from the release on Linux, macOS and Windows.
 Pull requests that change the workflow, `tools/release/` or `packaging/` and manual **dry-run** runs
-check the packages and installers without publishing. They also run the full six-target test suite,
+check the packages and installers without publishing. They also run the full eight-target test suite,
 as do official releases. Pre-releases skip that full suite.
 
 ## Homebrew
 
 [`packaging/homebrew/oxishark.rb.tmpl`](../packaging/homebrew/oxishark.rb.tmpl) is reviewed like
 any other file. On each release `tools/release/fill_formula.py` replaces only `{{VERSION}}` (the tag without its `v`) and the
-four `{{SHA256_...}}` placeholders from `SHA256SUMS`, fails if any placeholder is left, and the
+four `{{SHA256_...}}` placeholders (macOS, and Linux glibc) from `SHA256SUMS`, fails if any placeholder is left, and the
 result is attached to the release as `oxishark.rb`. CI audits it with `brew audit --strict` and
 installs it from the local archives with `brew install` and `brew test`.
 

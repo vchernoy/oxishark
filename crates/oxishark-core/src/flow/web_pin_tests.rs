@@ -19,8 +19,8 @@ use super::*;
 use std::fmt::Write as _;
 
 const GOLDEN: &str = include_str!("web_pin_golden.txt");
-const SEED: u64 = 0xcbf2_9ce4_8422_2325;
-const COMPATS: [Compat; 5] = [
+pub(super) const SEED: u64 = 0xcbf2_9ce4_8422_2325;
+pub(super) const COMPATS: [Compat; 5] = [
     Compat::V40,
     Compat::V42,
     Compat::V44,
@@ -28,16 +28,16 @@ const COMPATS: [Compat; 5] = [
     Compat::V46Early,
 ];
 
-fn fnv(hash: &mut u64, text: &str) {
+pub(super) fn fnv(hash: &mut u64, text: &str) {
     for byte in text.bytes().chain([0xff]) {
         *hash = (*hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
     }
 }
 
-struct Lcg(u64);
+pub(super) struct Lcg(pub(super) u64);
 
 impl Lcg {
-    fn next(&mut self) -> u64 {
+    pub(super) fn next(&mut self) -> u64 {
         self.0 = self
             .0
             .wrapping_mul(6_364_136_223_846_793_005)
@@ -45,23 +45,23 @@ impl Lcg {
         self.0 >> 33
     }
 
-    fn below(&mut self, n: usize) -> usize {
+    pub(super) fn below(&mut self, n: usize) -> usize {
         usize::try_from(self.next()).unwrap_or(0) % n.max(1)
     }
 }
 
 /// One message of a script: who sends it and what it is.
-type Item = (bool, Vec<u8>);
+pub(super) type Item = (bool, Vec<u8>);
 
-fn req(text: &str) -> Item {
+pub(super) fn req(text: &str) -> Item {
     (true, text.as_bytes().to_vec())
 }
 
-fn rsp(text: &str) -> Item {
+pub(super) fn rsp(text: &str) -> Item {
     (false, text.as_bytes().to_vec())
 }
 
-fn raw(from_client: bool, bytes: &[u8]) -> Item {
+pub(super) fn raw(from_client: bool, bytes: &[u8]) -> Item {
     (from_client, bytes.to_vec())
 }
 
@@ -126,11 +126,11 @@ fn long_request() -> Item {
 }
 
 /// A script: a name and the messages of a conversation in order.
-struct Script {
-    name: &'static str,
+pub(super) struct Script {
+    pub(super) name: &'static str,
     /// The port of the server, when the script is for one port.
-    port: Option<u16>,
-    items: Vec<Item>,
+    pub(super) port: Option<u16>,
+    pub(super) items: Vec<Item>,
 }
 
 fn nest(depth: usize) -> Vec<Item> {
@@ -515,7 +515,7 @@ fn scripts() -> Vec<Script> {
 
 /// How a script is cut into segments.
 #[derive(Clone, Copy)]
-enum Style {
+pub(super) enum Style {
     /// One segment for each message.
     Whole,
     /// The messages of a direction that follow each other go in one segment.
@@ -528,7 +528,7 @@ enum Style {
 
 /// What is done to the segments after the cut.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Spoil {
+pub(super) enum Spoil {
     None,
     Repeat,
     Swap,
@@ -544,17 +544,17 @@ enum Spoil {
 }
 
 #[derive(Clone)]
-struct Packet {
+pub(super) struct Packet {
     conv: u8,
-    from_client: bool,
-    flags: u8,
+    pub(super) from_client: bool,
+    pub(super) flags: u8,
     seq: u32,
     ack: u32,
     port: u16,
     /// The port of the client, when the script says.
     client: Option<u16>,
     window: u16,
-    payload: Vec<u8>,
+    pub(super) payload: Vec<u8>,
     /// How many of the payload bytes the capture keeps.
     keeps: Option<usize>,
     /// The IP datagram is the first of several (the flag of more fragments).
@@ -564,7 +564,7 @@ struct Packet {
 const PSH_ACK: u8 = 0x18;
 
 #[allow(clippy::too_many_lines)]
-fn segments(
+pub(super) fn segments(
     script: &Script,
     (style, spoil): (Style, Spoil),
     port: u16,
@@ -604,7 +604,11 @@ fn segments(
             seq: next[d],
             ack: next[1 - d],
             port,
-            client: (script.name == "hart_always").then_some(5094),
+            client: match script.name {
+                "hart_always" => Some(5094),
+                "owner_calls" | "owner_calls_cut" | "two_owners" => Some(443),
+                _ => None,
+            },
             window: 0x2000,
             payload,
             keeps: None,
@@ -725,7 +729,7 @@ fn frame_bytes(p: &Packet) -> (Vec<u8>, u32) {
 
 /// One way to run the table.
 #[derive(Clone, Copy)]
-struct Setup {
+pub(super) struct Setup {
     prefs: Prefs,
     tap: bool,
     /// 0: every field, 1: a few, 2: the plan of the packet list.
@@ -733,7 +737,7 @@ struct Setup {
     limits: Limits,
 }
 
-fn setups() -> [Setup; 5] {
+pub(super) fn setups() -> [Setup; 5] {
     let default = Setup {
         prefs: Prefs::default(),
         tap: false,
@@ -780,7 +784,7 @@ fn render(f: &Fields, out: &mut String) {
 }
 
 /// The hash of everything a run of `packets` through a table says, and how many fields it shows.
-fn run(compat: Compat, setup: Setup, packets: &[Packet]) -> (u64, usize, usize) {
+pub(super) fn run(compat: Compat, setup: Setup, packets: &[Packet]) -> (u64, usize, usize) {
     let mut flows = Flows::new(setup.prefs, setup.limits);
     if setup.tap {
         flows.tap_http();

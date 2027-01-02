@@ -67,7 +67,7 @@ Step 1 (graceful signals, #315): a bug against observed tshark behaviour, small,
 ## Live capture from an interface
 
 Implemented (issue #51): `crates/oxishark-input/src/live.rs`, used by `oxishark -i`. For the options see the
-[README](../README.md#live-capture), for the comparison [tshark-behaviour.md](tshark-behaviour.md#live-capture-51).
+[CLI reference](cli-reference.md#live-capture), for the comparison [tshark-behaviour.md](tshark-behaviour.md#live-capture-51).
 
 - **An external program.** `open_live` starts `dumpcap -q -i <interface> ... -w -`, or `tcpdump -U -i <interface> ... -w -`
   if there is no `dumpcap`, and reads its standard output like any other pipe. This process needs no rights, there is no

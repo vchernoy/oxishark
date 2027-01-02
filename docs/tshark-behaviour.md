@@ -2370,6 +2370,39 @@ dissected frame; `-Y` runs an optimized evaluator that must give the same answer
   `string(ip.src)[0:2] == "10"`. Numbers are decimal, also of a field that is shown in hexadecimal (`string(tcp.flags) == "24"`). From 4.4 on
   `dec()` does the same, except for signed fields (`ntp.ppoll`), which it and `hex()` refuse, and `hex()` writes hexadecimal with all digits of the field (`hex(ip.ttl) == "0x40"`, `hex(tcp.flags) == "0x0018"`).
   They take a field only, and no text, time, flag or bytes. A missing field counts as with `lower()` above.
+- **Functions of addresses** (4.4 and later; 4.0.17 and 4.2.2 say that they do not exist; measured on 4.4.19, 4.6.4 and 4.6.10 with
+  `tools/oracle/filter_addresses.py`): `ip_rfc1918(ip.src)` is true for a private IPv4 address, `ip_ula(ipv6.src)` for a unique local IPv6 one,
+  `ip_linklocal()` and `ip_multicast()` take both families. They give a flag: alone they ask whether it is true for some value, and `== 0`, `== False`
+  and `!= 1` work, but no calculation. Like other functions they do not stand on the left of `in`.
+  - `ip_special_name(ip.src) == "Private-Use"` has the name of the block in the IANA registry of special-purpose addresses, and
+    `ip_special_mask(ip.src) & 1` its properties: source 16, destination 8, forwardable 4, globally reachable 2, reserved by protocol 1. An address
+    outside all blocks has neither, so every comparison with it is false, `!=` too.
+  - All blocks are in `crates/oxishark-filter/src/addresses.rs`. Some are not what one may expect: `"This host on this network"` is 0.0.0.0
+    alone and has the quotation marks in its name, 192.0.0.0/24, 192.88.99.0/24 and 2001::/23 have no name of their own, and neither do
+    the multicast addresses.
+- **Floating-point numbers** (#1397; measured on 4.0.17, 4.2.2, 4.4.19, 4.6.4 and 4.6.10 with `tools/oracle/filter_numbers.py`):
+  `icmp.resptime` and `icmpv6.resptime`, the milliseconds from an echo request to its reply, are doubles. Comparisons, sets, ranges,
+  `+ - * /`, `abs()`, `max()`, `min()` and `string()` work with other doubles and with literals (`icmp.resptime / 3 > 21`,
+  `icmp.resptime in {0.5 .. 1.5}`), not with fields of another type. There is no `%` and no `&`. `*` and `/` are as exact as a double:
+  33.3 is found by `icmp.resptime == 33.3`, but not by `icmp.resptime * 3 == 99.9`.
+  - **`float()` and `double()`** (only 4.6) make such a number of an integer, a time, a flag or another double: `double(ip.ttl) / 10 == 6.4`,
+    `double(tcp.time_delta) * 1000 > 1.5`, `icmp.resptime < double(ip.ttl)`. `float()` rounds to single precision and the calculation goes on in
+    double precision, so `float(icmp.resptime) == 33.3` is false for 33.3. They take a field, a calculation that starts with one and `len()` or
+    `count()`, no literal, no `max(ip.ttl, 1)`, and do not stand on the left of `in`.
+  - **Literals:** `1.5`, `1e3`, `1.5e-3`, `64` and `0x40` everywhere. `1e+3` is one word from 4.2 on, `0x1p6` (times a power of two) has a
+    fraction (`0x1.8`) too. `0b101` is a number from 4.4 on, and a leading zero means octal there (`010` is 8, before 10). A point needs
+    digits on both sides (`.5` and `1.` are errors). What does not fit in a double (`1e400`) is an error too.
+  - **Infinity:** `inf` and `infinity` in any letter case are numbers in 4.0, 4.2 and 4.6, not in 4.4. In 4.6 they are numbers for a text field as
+    well, so `http.host == inf` is an error there without quotes, like `http.host == 1e5` from 4.4 on. A field can be divided by zero, which gives
+    infinity; 4.4 and later refuse to divide a constant by zero.
+  - **What is no number** (`0 / 0`, the response time 0 divided by 0): up to 4.4 it is equal to every number, and neither greater nor smaller. In 4.6
+    it is equal to itself only, and never in order with a number. The literal `nan` is taken by 4.2 and 4.6, where `<` with it is an error on 4.6.
+  - **`string()`** writes 17 significant digits up to 4.4 (`33.299999999999997`) and the fewest that give the same number in 4.6 (`33.3`).
+  - **Times** take a number without a point from 4.4 on, so `tcp.time_delta > 1e-3` and `frame.time_delta < 0x1` work. The part of a nanosecond is cut
+    off, and `12e-1` is 1.199999999 seconds. With a point and an exponent (`1.5e-3`) tshark does not see the exponent and compares with 1.5
+    seconds; oxishark reports that this is no time. Up to 4.2 a time has at most nine digits behind the point.
+  - Not copied: what tshark does with a time that is infinite or too large (`frame.time_relative > inf` is true for most packets), and the division
+    without blanks that 4.0 has (`ip.ttl/2 == 32`).
 - **Names of values** (#1449, #918; measured on the same five releases, also with random filters, `named` in the oracle): in a comparison with a
   field whose values have names (`-G values`), a literal that is no number is such a name: `ip.proto == TCP`, `dns.qry.type in {A, AAAA}`,
   `tls.handshake.type == "Client Hello"`. It has to be the whole name, in any letter case. Every release has its own names (`AAAA` came with 4.2).
@@ -2491,8 +2524,7 @@ dissected frame; `-Y` runs an optimized evaluator that must give the same answer
   `frame.time_epoch < 4000000000` gives an empty result on 4.2.2 (not checked on other versions) and is not in the oracle.
 - **tshark 4.4 and later:** `http.request.uri` is also set on the response frame, the URI of the request it answers, so `-Y http.request.uri` matches responses too ("The URI on a response", #64).
 - **Not supported (exit code 2, "not supported yet"):** the bytes of protocols above UDP and TCP other than DNS, DHCP and NTP (`http contains "x"`, `http[0:4]`,
-  `count(tls)`) and of other ones, `max()` and `min()` of protocols, the layers of some protocols (`dns.qry.name#1`, see above), raw bytes of a field (`@ip.src`), the functions `float()`,
-  `double()`, `ip_rfc1918()` and the others that start with `ip_`, and `*` and `/` on times (4.4 and later) (#1397). `matches` uses
+  `count(tls)`) and of other ones, `max()` and `min()` of protocols, the layers of some protocols (`dns.qry.name#1`, see above), raw bytes of a field (`@ip.src`), and `*` and `/` on times (4.4 and later) (#1397). `matches` uses
   our own matcher (a PCRE subset: classes, groups, `|`, `* + ? {n,m}`, lazy quantifiers, `\d \w \s \b`, `(?i)`; no back-references or
   look-ahead); group repetitions give up after about a thousand nested steps instead of overflowing the stack.
 - Text values of HTTP and DHCP fields keep their control characters, so `http.host == "a\tb"` finds a tab as in tshark (#1262); each output
@@ -3299,6 +3331,14 @@ summary and bytes. See `tools/oracle/text_summary.py` on 4.0.17,
 `-t` and `-u` say. Observed with eleven zones on 4.0.17, 4.2.2, 4.4.19 and 4.6.10 (`check_local` in `tools/oracle/time_fields.py`):
 
 - Up to 4.4 it is `Nov  4, 2023 17:13:20.000000000 EST`: the day in two columns, and the short name of the zone.
+- **Windows** (#1551; all 142 zones with tshark 4.6.10 on Windows Server 2022, `tools/windows/local_time.py`): without `TZ`, or with an
+  empty one, the time is in the zone of the settings. Its rules of today hold for the packets of every year: 2006-03-20 12:00 UTC is 08:00 in
+  New York, although the summer time began in April then, and a zone that has given up its summer time never had one. oxishark takes offset and
+  rules from the registry and has the same times. A `TZ` with an offset (`JST-9`, `EST5EDT`) works as elsewhere. Two things are not copied. A name such
+  as `America/New_York`, for which Windows has no file, is UTC with the summer time of the United States for tshark (13:00 for 12:00 UTC in July)
+  and plain UTC for oxishark. And tshark has the dates of the United States, those of before 2007 too, for the summer time of every `TZ`, whatever
+  rules stand in it (`CET-1CEST,M3.5.0,M10.5.0/3`), which oxishark obeys. Where a time has the name of its zone (`-T pdml`, `frame.time` up to 4.4),
+  that is the offset (`-0500`).
 - 4.6 writes `2023-11-04T17:13:20.000000000-0500` in `-T fields`, `json`, `ek` and `pdml`.
 
 `-e frame.time_utc` (4.2 and newer) is the same time in UTC: `Nov  4, 2023 21:13:20.000000000 UTC`, on 4.6 `2023-11-04T21:13:20.000000000Z`.

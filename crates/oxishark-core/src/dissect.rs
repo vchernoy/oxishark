@@ -629,7 +629,8 @@ pub struct Fields(
     Option<Box<TcpSeg>>,
 );
 
-/// What the packet list (see [`crate::info`]) needs from the conversation that no field holds.
+/// What the packet list (see [`crate::info`]) and filters need from the conversation that no field
+/// holds.
 #[derive(Debug, Clone, Copy, Default)]
 #[allow(clippy::struct_excessive_bools)]
 pub(crate) struct ListHint {
@@ -653,6 +654,8 @@ pub(crate) struct ListHint {
     /// The address of the TCP options, or of what is behind the header of an ICMP echo, and their
     /// length, while the frame is there.
     pub(crate) options: (usize, usize),
+    /// How many nanoseconds an echo reply took; up to 4.4 the field does not show all digits.
+    pub(crate) took: Option<i64>,
 }
 
 /// Operation shown for a complete ARP packet, including RFC 5227 cases.

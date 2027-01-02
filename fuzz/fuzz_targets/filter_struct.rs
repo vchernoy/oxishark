@@ -25,9 +25,13 @@ const SLICES: &[&str] = &[
 const LAYERS: &[&str] = &[
     "#0", "#1", "#2", "#[-1]", "#[1-2]", "#[2:]", "#[:2]", "#[-2:1]", "#[1,-1]", "#[2:2147483647]", "#[-2147483648]", "#-1", "#",
 ];
+const FUNCTIONS: [&str; 10] = [
+    "abs", "string", "hex", "vals", "ip_rfc1918", "ip_multicast", "ip_special_name", "ip_special_mask",
+    "float", "double",
+];
 const NUMS: &[&str] = &[
     "0", "1", "255", "256", "65535", "65536", "4294967295", "4294967296", "18446744073709551615",
-    "18446744073709551616", "-1", "0x", "0xffffffffffffffff", "0b101", "017", "1.5", "1e308", "1.7976931348623157e309", "10.0.0.0/8",
+    "18446744073709551616", "-1", "0x", "0xffffffffffffffff", "0b101", "017", "1.5", "1e308", "1.5e-3", "1e+9", "0x1.8p1", "inf", "nan", "1.7976931348623157e309", "10.0.0.0/8",
     "10.0.0.1", "10.0.0.0/33", "::1", "fe80::/10", "::/129", "00:11:22:33:44:55", "00:11:22", "ff:ff:ff:ff:ff:ff:ff", "1.2.3", "1.2.3.4.5",
     "\"2020-01-01\"", "2020-01-01T00:00:00Z", "UDP", "\"tcp\"", "Unassigned", "AAAA", "Reserved", "Set", "\"Not set\"", "True",
     "\"Best Effort (default)\"", "Spare",
@@ -129,7 +133,7 @@ impl G<'_> {
                 }
                 // (a chain of signs and braces that an integer keeps its type in)
                 7 => format!("{{{a} + 1}} * 3"),
-                14 | 15 => format!("{}({a})", ["abs", "string", "hex", "vals"][k / 16 % 4]),
+                14 | 15 => format!("{}({a})", FUNCTIONS[k / 16 % FUNCTIONS.len()]),
                 k => format!("{}({a})", ["len", "count", "upper", "lower"][k - 8]),
             };
         }
