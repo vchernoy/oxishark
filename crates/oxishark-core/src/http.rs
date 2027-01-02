@@ -679,12 +679,7 @@ fn headers(
             .take_while(|&&c| c == b' ' || c == b'\t')
             .count();
         let value = value.get(lead..).unwrap_or(&[]);
-        let shown = text_field(name).or_else(|| {
-            looks(wanted, name)
-                .then(|| new_text_field(name, wanted as u32))
-                .flatten()
-        });
-        if let Some(field) = shown {
+        if let Some(field) = header_text(name, wanted) {
             f.7.found = true;
             f.set_text(field, || plain(value));
         }
@@ -781,6 +776,16 @@ const fn hashed() -> [(u32, u64); 18] {
         i += 1;
     }
     out
+}
+
+/// The field that shows the value of a header as text, when the run keeps it (the eleven older
+/// ones are always found, they cost no more than they did).
+fn header_text(name: &[u8], wanted: u64) -> Option<&'static str> {
+    text_field(name).or_else(|| {
+        looks(wanted, name)
+            .then(|| new_text_field(name, wanted as u32))
+            .flatten()
+    })
 }
 
 /// Whether a header of this name can give a field that is kept, by its first letter.

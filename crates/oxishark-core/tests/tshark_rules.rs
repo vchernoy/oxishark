@@ -1029,6 +1029,12 @@ fn request_uri_parts_follow_tshark() {
             [&["/a"], &[], &["x=1&y=2"], &["x=1", "y=2"]],
             [&["/a"], &[], &["x=1&y=2"], &["x=1", "y=2"]],
         ),
+        // `!` separates, like the other sub-delimiters.
+        (
+            "/a!b?p!q",
+            [&["/a!b"], &["/a", "b"], &["p!q"], &["p", "q"]],
+            [&["/a!b"], &[], &["p!q"], &["p!q"]],
+        ),
         // A part ends at the first separator behind its first byte.
         (
             "/p?x=&=y&&z=1=2",
