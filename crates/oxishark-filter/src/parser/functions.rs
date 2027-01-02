@@ -8,9 +8,11 @@ use super::{
     PROTOCOL_BYTES, PROTOCOLS, Parser, Tok, err, is_sequence, looks_like_name, name, no_value,
     unknown_name,
 };
+use crate::addresses::About;
 use crate::ast::{Extreme, Operand, Written};
 use crate::error::{ErrorKind, FilterError};
 use crate::layers::FieldRef;
+use crate::number::Precision;
 use crate::registry::FRAME;
 use crate::value::{FieldType, Value};
 use oxishark_core::Compat;
@@ -88,18 +90,12 @@ fn first_type(t: &Term) -> Option<FieldType> {
 impl Parser<'_> {
     /// The error for a function that the release does not have or oxishark does not know.
     fn known(&self, f: &str, pos: usize) -> Result<(), FilterError> {
-        let release = match f {
+        match f {
             "len" | "count" | "upper" | "lower" | "string" => return Ok(()),
             "dec" | "hex" | "vals" if !self.compat.is_40_or_42() => return Ok(()),
-            "float" | "double" => matches!(self.compat, Compat::V46 | Compat::V46Early),
-            f => f.starts_with("ip_") && !self.compat.is_40_or_42() && ADDRESSES.contains(&f),
-        };
-        if release {
-            return err(
-                ErrorKind::Unsupported,
-                pos,
-                format!("the function {f}() is not supported yet"),
-            );
+            f if !self.compat.is_40_or_42() && About::of(f).is_some() => return Ok(()),
+            f if Precision::of(f, self.compat).is_some() => return Ok(()),
+            _ => {}
         }
         err(
             ErrorKind::Syntax,
@@ -153,6 +149,9 @@ impl Parser<'_> {
         if let "string" | "dec" | "hex" | "vals" = f.as_str() {
             return self.written(&f);
         }
+        if let Some(precision) = Precision::of(&f, self.compat) {
+            return self.float(precision);
+        }
         let whole = self.word_is("frame");
         let known = whole || self.protocol().is_some();
         if matches!(self.peek(), Some(Tok::Word(w)) if !known && PROTOCOLS.contains(&w.as_str())) {
@@ -183,6 +182,16 @@ impl Parser<'_> {
         };
         self.closed(&f, apos)?;
         let ty = arg.ty();
+        if let Some(about) = About::of(&f) {
+            return match about.refuses(ty) {
+                None => Ok(Operand::Address(about, Box::new(arg))),
+                Some(kind) => err(
+                    ErrorKind::Type,
+                    apos,
+                    format!("Only {kind} fields can be used as a parameter for {f}()"),
+                ),
+            };
+        }
         if f == "len" && picks(&arg) {
             return err(
                 ErrorKind::Type,
@@ -222,6 +231,32 @@ impl Parser<'_> {
             _ if nested => self.resolve(&t, None),
             _ => only_fields(function, pos),
         }
+    }
+
+    /// The rest of `float(a)` or `double(a)`. What it takes is calculated with the types that the
+    /// fields have, but a literal in front of them is a floating-point number already:
+    /// `double(ip.ttl + 1)`, not `double(1 + ip.ttl)` or `double(max(ip.ttl, 1))`.
+    fn float(&mut self, precision: Precision) -> Result<Operand, FilterError> {
+        let pos = self.pos();
+        let t = self.term()?;
+        self.closed(precision.name(), pos)?;
+        if t.is_constant() {
+            return self.constant(&t);
+        }
+        let like = Operand::Const(Value::Double(0.0.into()));
+        let a = self.resolve(&t, Some(&like))?;
+        if Precision::takes(a.ty()) && !no_value(&a) {
+            return Ok(Operand::Float(precision, Box::new(a)));
+        }
+        err(
+            ErrorKind::Type,
+            pos,
+            format!(
+                "{} does not support the {}() function",
+                name(&a),
+                precision.name()
+            ),
+        )
     }
 
     /// The rest of `string(field)`, `dec(field)`, `hex(field)` or `vals(field)`.
@@ -313,7 +348,7 @@ impl Parser<'_> {
         let x = self.given(a, like)?;
         let ty = like.filter(|_| a.is_constant()).map_or(x.ty(), Operand::ty);
         let fits = match ty {
-            FieldType::Uint(_) | FieldType::Int8 | FieldType::Time => true,
+            FieldType::Uint(_) | FieldType::Int8 | FieldType::Double | FieldType::Time => true,
             FieldType::Bool => self.compat.is_40_or_42(),
             _ => false,
         };
@@ -485,13 +520,3 @@ impl Parser<'_> {
         Ok(())
     }
 }
-
-/// The functions that tshark has for addresses from 4.4 on.
-const ADDRESSES: &[&str] = &[
-    "ip_linklocal",
-    "ip_multicast",
-    "ip_rfc1918",
-    "ip_special_mask",
-    "ip_special_name",
-    "ip_ula",
-];

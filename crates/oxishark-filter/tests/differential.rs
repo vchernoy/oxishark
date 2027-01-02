@@ -291,6 +291,12 @@ fn atoms(pool: &BTreeMap<&'static str, Vec<String>>) -> Vec<String> {
                 .collect(),
             FieldType::Mac => values.iter().take(3).cloned().collect(),
             FieldType::Int8 => vec!["-127".into(), "-1".into(), "0".into(), "127".into()],
+            FieldType::Double => values
+                .iter()
+                .take(3)
+                .cloned()
+                .chain(["0".to_owned(), "1.5".to_owned(), "6.4e1".to_owned()])
+                .collect(),
             FieldType::Uint(_) => values
                 .iter()
                 .take(3)
@@ -437,6 +443,8 @@ fn atoms(pool: &BTreeMap<&'static str, Vec<String>>) -> Vec<String> {
         "http.request.uri contains max(http.host, \"a\")",
         "max(frame.time_epoch, 5) > abs(-5)",
         "upper(hex(tcp.flags)) == \"0X0018\"",
+        "ip_rfc1918(ip.addr) and not ip_multicast(ip.dst)",
+        "ip_special_name(ip.src) != \"Private-Use\" or ip_special_mask(ipv6.src) & 1",
         "ip.proto == TCP",
         "ip.proto in {ICMP, UDP}",
         "dns.qry.type in {A, AAAA}",

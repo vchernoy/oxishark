@@ -14,10 +14,12 @@
 
 use crate::ast::{CmpOp, Expr, Extreme, Operand, Quant, SetItem, Test, Unit, Written};
 use crate::calc::{self, Limits};
+use crate::number::is_46;
 use crate::regex::Regex;
 use crate::registry::protocol_present;
 use crate::slice::SliceRange;
 use crate::value::{FieldType, Layer, Value, values_cmp, values_eq};
+use oxishark_core::stats::number_text;
 use oxishark_core::{Compat, Fields, dissect};
 use std::borrow::Cow;
 use std::cmp::Ordering;
@@ -114,9 +116,11 @@ pub(crate) fn operand_values(op: &Operand, fr: &Frame<'_>) -> Vec<Value> {
         }
         Operand::Written(how, d) => {
             let values = d.values(fr.number, fr.fields).into_iter();
-            let texts = values.filter_map(|v| written(*how, &v, d.ty));
+            let texts = values.filter_map(|v| written(*how, &v, d.ty, fr.compat));
             texts.map(|s| Value::Str(s.into_bytes())).collect()
         }
+        Operand::Address(about, a) => each(a, &|v| about.value(&v)),
+        Operand::Float(precision, a) => each(a, &|v| precision.value(&v)),
         Operand::Name(d, names) => {
             let values = d.values(fr.number, fr.fields).into_iter();
             let texts = values.filter_map(|v| names.text(&v).map(|s| Value::Str(s.into_bytes())));
@@ -144,7 +148,7 @@ fn extreme(which: Extreme, of: &[Operand], fr: &Frame<'_>) -> Option<Value> {
 }
 
 /// A value of a field of type `ty` as a text.
-fn written(how: Written, v: &Value, ty: FieldType) -> Option<String> {
+fn written(how: Written, v: &Value, ty: FieldType, compat: Compat) -> Option<String> {
     Some(match (how, v) {
         (Written::Hex, Value::Uint(x)) => {
             let digits = match ty {
@@ -155,6 +159,7 @@ fn written(how: Written, v: &Value, ty: FieldType) -> Option<String> {
         }
         (_, Value::Uint(x)) => x.to_string(),
         (_, Value::Int8(x)) => x.to_string(),
+        (_, Value::Double(x)) => number_text(x.get(), (!is_46(compat)).then_some(17)),
         (_, Value::V4(a, _)) => std::net::Ipv4Addr::from(*a).to_string(),
         (_, Value::V6(a, _)) => dissect::ipv6_addr(&a.to_be_bytes()),
         (_, Value::Mac(m)) => {
@@ -232,7 +237,9 @@ fn missing(op: &Operand, fr: &Frame<'_>) -> bool {
         | Operand::Count(_)
         | Operand::Extreme(..)
         | Operand::Abs(..)
-        | Operand::Name(..) => operand_values(op, fr).is_empty(),
+        | Operand::Name(..)
+        | Operand::Address(..)
+        | Operand::Float(..) => operand_values(op, fr).is_empty(),
         Operand::Frame | Operand::Const(_) => false,
     }
 }
@@ -267,6 +274,19 @@ fn mixed(a: &Value, b: &Value, compat: Compat) -> Option<bool> {
     }
 }
 
+/// How two floating-point values compare of which one is not a number (`icmp.resptime / 0` for a time
+/// of 0). Up to 4.4 it is equal to every other one (`Some(true)`). On 4.6 it is equal to its kind, and
+/// no test holds with a number.
+fn undefined(a: &Value, b: &Value, compat: Compat) -> Option<bool> {
+    let (Value::Double(a), Value::Double(b)) = (a, b) else {
+        return None;
+    };
+    match (a.get().is_nan(), b.get().is_nan()) {
+        (false, false) => None,
+        (a, b) => Some(a && b || !is_46(compat)),
+    }
+}
+
 fn cmp(l: &Operand, op: CmpOp, r: &Operand, fr: &Frame<'_>) -> bool {
     let (Some(mut lv), Some(mut rv)) = (present(l, fr), present(r, fr)) else {
         return false;
@@ -284,11 +304,14 @@ fn cmp(l: &Operand, op: CmpOp, r: &Operand, fr: &Frame<'_>) -> bool {
     let quant = if op.every() { Quant::All } else { Quant::Any };
     let longer = fr.compat == Compat::V40;
     quantified(quant, &lv, |a| {
-        quantified(quant, &rv, |b| match mixed(a, b, fr.compat) {
-            Some(true) => true,
+        quantified(quant, &rv, |b| {
             // (a test of every value asks whether the opposite holds for none)
-            Some(false) => op.every(),
-            None => op.passes(|| values_eq(a, b), || order(a, b, longer)),
+            match (mixed(a, b, fr.compat), undefined(a, b, fr.compat)) {
+                (Some(true), _) => true,
+                (Some(false), _) | (_, Some(false)) => op.every(),
+                (_, Some(true)) => op.passes(|| true, || Some(Ordering::Equal)),
+                _ => op.passes(|| values_eq(a, b), || order(a, b, longer)),
+            }
         })
     })
 }
@@ -355,7 +378,9 @@ fn members<'a>(items: &'a [SetItem], fr: &Frame<'_>) -> Vec<Members<'a>> {
 fn in_set(v: &Value, items: &[Members<'_>], (q, longer): (Quant, bool), fr: &Frame<'_>) -> bool {
     // (up to 4.0 a set is a comparison with each item, and these hold for every value)
     let mixed = |b: &Value| {
-        mixed(v, b, fr.compat).map(|m| m || fr.compat == Compat::V40 && q == Quant::All)
+        mixed(v, b, fr.compat)
+            .map(|m| m || fr.compat == Compat::V40 && q == Quant::All)
+            .or_else(|| undefined(v, b, fr.compat))
     };
     items.iter().any(|(first, last)| match last {
         None => first
@@ -378,6 +403,7 @@ fn non_zero(op: &Operand, v: &Value) -> bool {
         Value::Uint(x) => *x != 0,
         Value::Int(x) => *x != 0,
         Value::Int8(x) => *x != 0,
+        Value::Double(x) => x.get() != 0.0,
         Value::Bool(x) => *x,
         Value::Time(x) => *x != 0,
         Value::Str(s) => !s.is_empty(),
