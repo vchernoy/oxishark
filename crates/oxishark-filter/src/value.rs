@@ -390,25 +390,29 @@ pub(crate) fn parse_bytes(compat: Compat, t: &str) -> Result<Vec<u8>, String> {
 fn parse_iso_time(t: &str) -> Option<i128> {
     let t = t.strip_suffix("+0000").or_else(|| t.strip_suffix('Z'))?;
     let (date, clock) = t.split_once('T')?;
-    let mut d = date.split('-').map(|x| x.parse::<i64>().ok());
-    let (y, m, day) = (d.next()??, d.next()??, d.next()??);
-    if d.next().is_some() || !(1..=12).contains(&m) || !(1..=31).contains(&day) {
+    let mut parts = date.split('-').map(|x| x.parse::<i64>().ok());
+    let (year, month, day) = (parts.next()??, parts.next()??, parts.next()??);
+    if parts.next().is_some() || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
         return None;
     }
     let (hms, frac) = clock.split_once('.').unwrap_or((clock, ""));
-    let mut c = hms.split(':').map(|x| x.parse::<i64>().ok());
-    let (h, mi, sec) = (c.next()??, c.next()??, c.next()??);
-    if c.next().is_some() || h > 23 || mi > 59 || sec > 60 {
+    let mut clock_parts = hms.split(':').map(|x| x.parse::<i64>().ok());
+    let (hour, minute, second) = (
+        clock_parts.next()??,
+        clock_parts.next()??,
+        clock_parts.next()??,
+    );
+    if clock_parts.next().is_some() || hour > 23 || minute > 59 || second > 60 {
         return None;
     }
     // (days from civil, for the proleptic Gregorian calendar)
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + day - 1;
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = year.div_euclid(400);
+    let yoe = year - era * 400;
+    let doy = (153 * (if month > 2 { month - 3 } else { month + 9 }) + 2) / 5 + day - 1;
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     let days = era * 146_097 + doe - 719_468;
-    let secs = i128::from(days * 86_400 + h * 3600 + mi * 60 + sec);
+    let secs = i128::from(days * 86_400 + hour * 3600 + minute * 60 + second);
     let nanos = if frac.is_empty() {
         0
     } else {

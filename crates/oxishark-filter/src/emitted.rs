@@ -2,9 +2,9 @@
 //! values the dissector recorded under its own name (`tls.handshake.random`, `x509ce.notBefore`).
 //!
 //! The table is `emitted.txt`, one `name|kind` per line, kept in sorted order. The kinds are the
-//! tshark types as `tshark -G fields` reports them: `bytes` (FT_BYTES), `str` (FT_STRING), `none`
-//! (FT_NONE: a test can only say that the field is there), `reltime` (FT_RELATIVE_TIME), `abstime`
-//! (FT_ABSOLUTE_TIME: a literal is a date, as for `frame.time`) and `bool` (FT_BOOLEAN). `tools/oracle/filter_emitted.py` compares every
+//! tshark types as `tshark -G fields` reports them: `bytes` (`FT_BYTES`), `str` (`FT_STRING`), `none`
+//! (`FT_NONE`: a test can only say that the field is there), `reltime` (`FT_RELATIVE_TIME`), `abstime`
+//! (`FT_ABSOLUTE_TIME`: a literal is a date, as for `frame.time`) and `bool` (`FT_BOOLEAN`). `tools/oracle/filter_emitted.py` compares every
 //! line with tshark: the type, and the frames that a test of the field selects.
 
 use crate::registry::{FieldDef, Source};
@@ -17,17 +17,18 @@ static FIELDS: LazyLock<Vec<FieldDef>> = LazyLock::new(|| {
     TABLE
         .lines()
         .filter(|line| !line.is_empty())
-        .map(|line| {
-            let (name, kind) = line.split_once('|').expect("emitted.txt: name|kind");
+        .filter_map(|line| {
+            let (name, kind) = line.split_once('|')?;
             let (ty, source) = match kind {
                 "bytes" => (FieldType::Bytes, Source::Direct(name)),
                 "str" => (FieldType::Str, Source::Direct(name)),
                 "abstime" | "reltime" => (FieldType::Time, Source::Direct(name)),
                 "bool" => (FieldType::Bool, Source::Direct(name)),
                 "none" => (FieldType::Bool, Source::Present(name)),
-                _ => panic!("emitted.txt: unknown kind {kind}"),
+                // (the test below reads every line)
+                _ => return None,
             };
-            FieldDef { name, ty, source }
+            Some(FieldDef { name, ty, source })
         })
         .collect()
 });
@@ -55,7 +56,11 @@ mod tests {
             .map(|l| l.split('|').next().unwrap())
             .collect();
         assert!(names.windows(2).all(|w| w[0] < w[1]), "sort emitted.txt");
-        assert_eq!(fields().len(), names.len());
+        assert_eq!(
+            fields().len(),
+            names.len(),
+            "a line of emitted.txt is not name|kind"
+        );
         for f in fields() {
             assert!(
                 crate::registry::FIELDS.iter().all(|g| g.name != f.name),
