@@ -108,12 +108,6 @@ fn collect_needs(e: &Expr, out: &mut Needs) {
                 out.protocols.push("tls");
                 out.flows = true;
             }
-            // The layers of the frame say whether the data is there (the conversations decide it).
-            "data" => {
-                out.protocols.push("data");
-                out.fields.push("frame.protocols");
-                out.flows = true;
-            }
             // An extension header is a protocol of its own (`ipv6.fraghdr`) whose fields are
             // kept by name of the first part.
             "ipv6.hopopts" | "ipv6.routing" | "ipv6.fraghdr" | "ipv6.dstopts" => {

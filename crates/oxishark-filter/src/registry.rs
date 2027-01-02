@@ -326,7 +326,6 @@ pub const PROTOCOLS: &[&str] = &[
     "dhcp",
     "dhcpv6",
     "tls",
-    "data",
     // The certificate protocols tshark lists in `frame.protocols` below a TLS Certificate message.
     // A bare filter on them matches no frame (observed on 4.2.2 and 4.6.x), see `protocol_present`.
     "x509af",
@@ -418,11 +417,6 @@ pub fn protocol_present(name: &str, fields: &Fields) -> bool {
                 && !fields.chain().contains(&"ssdp")
         }
         "tls" => fields.chain().contains(&"tls") || has_prefix(fields, "tls"),
-        // The layer of the data that no dissector took; only the list of the layers of the frame
-        // has it (see `Fields::add_protocols`).
-        "data" => fields
-            .get_all("frame.protocols")
-            .any(|text| text.split(':').any(|layer| layer == "data")),
         "x509af" | "x509ce" | "x509if" | "x509sat" | "pkix1explicit" | "pkix1implicit"
         | "pkcs-1" => false,
         "_ws.malformed" | "_ws.short" | "_ws.unreassembled" => {

@@ -1026,7 +1026,7 @@ impl Fields {
 
     /// The colon-separated layers of the frame as tshark's `frame.protocols` lists them: the chain
     /// of the hierarchy statistics plus the layers that only this list has (see
-    /// [`Taps::unlisted_names`]).
+    /// `Taps::unlisted_names`).
     #[must_use]
     pub fn protocols_text(&self) -> String {
         let mut out = String::new();

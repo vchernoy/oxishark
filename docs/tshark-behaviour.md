@@ -6297,7 +6297,7 @@ Observed on tshark 4.2.2, 4.2.6, 4.4.19 and 4.6.10 with `corpus/synthetic/tls_tl
 - tshark 4.6.4 has none on TCP 34980 and 48898 and on UDP 34962 and 34980; 4.2.2, 4.4.19 and 4.6.10 have. TCP 7000 is `uci` on 4.6.4 and `gryphon` on the other three.
 - UDP 500 is `isakmp` only for a datagram of 28 bytes and more, the length of its header, on 4.0.17, 4.2.2, 4.4.19, 4.6.4 and 4.6.10. A shorter DNS message there is `dns`.
 
-## `frame.protocols` and the protocol `data` (#1241)
+## `frame.protocols` (#1241)
 
 Observed with tshark 4.0.17, 4.2.2, 4.4.19, 4.6.4 and 4.6.10 on the tracked captures and the generated ones
 (`tools/oracle/frame_protocols.py`), `tshark -n -T fields -e frame.protocols`.
@@ -6309,8 +6309,6 @@ Observed with tshark 4.0.17, 4.2.2, 4.4.19, 4.6.4 and 4.6.10 on the tracked capt
   (`ipv6:ipv6.hopopts`, `ipv6.fraghdr`), the packet that an ICMP error quotes (`icmp:ip:tcp`) and the
   data of an echo (`icmp:data`, `icmpv6:data`).
 - An IPv4 header whose quote has version 6 lists both (`icmp:ip:ipv6`).
-- `data` in a filter (`-Y data`) is true for a frame whose `frame.protocols` has the layer, whichever
-  position it is in.
 - Releases differ where a dissector is chosen by the data itself (`dtls`, `mbudp`, `modbus`, `iperf3`,
   `http2`, `ardp` in `corpus/detect` and `corpus/generated/edge_seed1.pcap`): for the same frame 4.0, 4.2,
   4.4 and 4.6 name other protocols. oxishark marks these frames (below).

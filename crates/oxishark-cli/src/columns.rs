@@ -98,23 +98,9 @@ pub(crate) fn check(o: &Options, named: bool) -> Result<(), CliError> {
 }
 
 /// Whether this filter names a column, or has such a name in a text, which is rare enough. The
-/// layers of a frame count: `frame.protocols`, and the protocol `data`, which is one of them.
+/// layers of a frame count: `frame.protocols`.
 pub(crate) fn in_filter(text: &str) -> bool {
-    text.contains("_ws.col.") || text.contains(PROTOCOLS) || names_data(text)
-}
-
-/// Whether `data` stands in the text as a name: alone or in front of `.len` and `.data`.
-fn names_data(text: &str) -> bool {
-    let name = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-');
-    let bytes = text.as_bytes();
-    text.match_indices("data").any(|(at, _)| {
-        let before = at.checked_sub(1).and_then(|i| bytes.get(i));
-        let after = &text[at + 4..];
-        !before.is_some_and(|b| name(*b))
-            && (after.bytes().next().is_none_or(|b| !name(b))
-                || after.starts_with(".len")
-                || after.starts_with(".data"))
-    })
+    text.contains("_ws.col.") || text.contains(PROTOCOLS)
 }
 
 /// What the filters of a run read of the list.
@@ -123,7 +109,7 @@ fn names_data(text: &str) -> bool {
 pub(crate) struct Read {
     pub(crate) any: bool,
     info: bool,
-    /// The layers of the frame (`frame.protocols`, `data`).
+    /// The layers of the frame (`frame.protocols`).
     protocols: bool,
     /// Another column that tshark may have another value for.
     judged: bool,
@@ -135,11 +121,7 @@ impl Read {
         let [number, time, source, destination, protocol, length, info] = registry::COLUMNS;
         let judged = reads(source) || reads(destination) || reads(protocol);
         let info = reads(info);
-        let protocols = filters
-            .iter()
-            .any(|f| f.references_field(PROTOCOLS) || f.needs().protocols.contains(&"data"))
-            || reads("data.len")
-            || reads("data.data");
+        let protocols = reads(PROTOCOLS);
         Self {
             any: info || judged || protocols || reads(number) || reads(time) || reads(length),
             info,

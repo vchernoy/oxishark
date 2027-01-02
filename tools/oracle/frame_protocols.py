@@ -30,9 +30,6 @@ FILTERS = (
     'frame.protocols matches "tcp:(data|http)$"',
     'frame.protocols == "eth:ethertype:ip:tcp"',
     'len(frame.protocols) > 24 && !(frame.protocols contains "icmp")',
-    "data",
-    "!data && tcp",
-    "data && udp",
 )
 # Preferences other than tshark's defaults change the layers of TCP.
 PREFERENCES = [f"tcp.{name}" for name in ("desegment_tcp_streams", "analyze_sequence_numbers")]
