@@ -38,6 +38,8 @@ on:
   pull_request:
     paths:
       - .github/workflows/release.yml
+      - tools/ci/changes.py
+      - tools/ci/test_changes.py
       - tools/release/**
       - packaging/**
 
@@ -76,8 +78,16 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
+      - id: detect
+        if: github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: python3 tools/ci/changes.py --metadata-only "$BASE" "$HEAD" "$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - id: version
         env:
+          DESCRIPTION_ONLY: ${{ steps.detect.outputs.metadata_only }}
           EVENT: ${{ github.event_name }}
           REF: ${{ github.ref }}
           REF_TYPE: ${{ github.ref_type }}

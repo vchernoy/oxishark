@@ -134,3 +134,28 @@ needs none. Locally, `python3 tools/ci/oracle.py` runs all of them on one machin
 - After a failure the other commands still run; the end of the output lists what failed.
 
 For more or fewer parts change the matrix, and the lanes in `test_dependabot_lanes.py`.
+
+
+## Description metadata only (#1560)
+
+On pull requests targeting main, the regular change detector can omit product checks for a
+literal description-value change in `crates/oxiwatch/Cargo.toml` or
+`packaging/homebrew/oxishark.rb.tmpl`. It compares raw bytes on both the PR diff and the actual
+merge checkout, requires an ordinary non-executable file, and permits only a single safe
+one-line literal with every other byte unchanged. The manifest is parsed as TOML; the formula
+literal cannot contain Ruby escapes, interpolation, or release-template substitution markers.
+Unfamiliar syntax, missing commits, a different merge checkout, mode changes, added, removed
+or renamed files, and detector failures never qualify. Changes to the detector and its tests
+run full checks, including release and Zeek dry runs. No product code may consume these metadata
+strings; the CI tests check that Rust does not reference `CARGO_PKG_DESCRIPTION`.
+
+The regular CI, release and Zeek PR workflows all require the whole diff to pass this proof.
+They omit expensive work only when all changed paths are proven description edits or existing,
+ordinarily modified prose files
+from #1543: README.md, THIRD-PARTY-NOTICES.md, and docs/live-input.md. They still run their
+regular site and TShark checks. A new, renamed, deleted, mode-changed or unlisted companion
+file leaves those workflows' original classification in place (including full regular CI for
+an accompanying manifest/formula edit).
+Their existing path filters and check names remain; the detector and its tests additionally
+trigger both workflows on a PR. No main push, manual run, tag, pre-release or official release
+uses the description shortcut; the normal formula audit continues to run before publication.
