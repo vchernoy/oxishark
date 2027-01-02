@@ -1,4 +1,4 @@
-# The fields of TLS and of certificates that tshark 4.0.17 does not have (`tshark -G fields`).
+# The fields of TLS, certificates and HTTP that tshark 4.0.17 does not have (`tshark -G fields`).
 pkix1explicit.oid
 pkixalgs.ECParameters
 pkixalgs.HashAlgorithm_element
@@ -75,3 +75,6 @@ x509af.subjectPublicKey.rsa
 x509ce.IPAddress.ipv4_mask
 x509ce.IPAddress.ipv6_mask
 x509ce.IPAddress.unknown
+http.content_range
+http.range
+http.request.uri.path.segment
