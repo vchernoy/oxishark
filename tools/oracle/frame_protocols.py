@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""`frame.protocols` (and the protocol `data`) against tshark (issue #1241).
+"""`frame.protocols` against tshark (issue #1241).
 
 `oxishark -T fields -e frame.protocols` puts `[oxishark] ` in front of the value of a frame whose
 layers tshark may list otherwise (data that another dissector may take, the body of an HTTP message,
 the protocols of a certificate, and so on). The check is on the others: in every capture of the
 corpora and in the ones that `packet_list.py` builds, a value without the mark must be equal to
-tshark's, and a display filter on the field (`-Y 'frame.protocols contains "http"'`, `-Y data`) may
+tshark's, and a display filter on the field (`-Y 'frame.protocols contains "http"'`) may
 select other frames than tshark's only among the marked ones. The share of frames without the mark
 must not fall either.
 
@@ -37,27 +37,52 @@ PREFERENCES = [f"tcp.{name}" for name in ("desegment_tcp_streams", "analyze_sequ
 LEAST = {"ordinary": 60.0, "all": 40.0}
 
 
+# tshark and oxishark end a read of a damaged or cut capture with 2 and print the frames before it.
+# Any other status (4: the command line or the file is refused) is a failure of the check.
+STATUS = (0, 2)
+
+
+class Failed(Exception):
+    """A command did not do what the check needs of it."""
+
+
 def run(exe, data, env, args):
+    """The status and the lines of a command; a status that is not expected is an error."""
     done = subprocess.run([exe, *args], input=data, env=env, capture_output=True, check=False)
-    return done.stdout.split(b"\n")
+    if done.returncode not in STATUS:
+        message = done.stderr.decode(errors="replace").strip()[:200]
+        raise Failed(f"{exe} {args} ended with status {done.returncode}: {message}")
+    return done.returncode, done.stdout.split(b"\n")
 
 
-def numbers(exe, data, env, args):
-    lines = run(exe, data, env, ["-nr", "-", "-Y", *args, "-T", "fields", "-e", "frame.number"])
+def both(data, env, args):
+    """What tshark and oxishark print for `args`, which must end alike."""
+    (a, want), (b, got) = run("tshark", data, env, args), run(CLI, data, env, args)
+    if a != b:
+        raise Failed(f"{args}: tshark ended with status {a}, oxishark with {b}")
+    return want, got
+
+
+def numbers(lines):
     return {int(line) for line in lines if line.strip().isdigit()}
 
 
 def compare(name, make, env):
     """Returns the name, the frames, the frames with the mark and the differences."""
-    data = make()
+    try:
+        return check(name, make(), env)
+    except Failed as error:
+        return name, 0, 0, [("command", str(error), "")]
+
+
+def check(name, data, env):
     runs = [["-nr", "-"]]
     if name.startswith("corpus/tcp_cases") or name in packet_list.ORDINARY_TCP:
         runs += [["-nr", "-", "-o", f"{preference}:FALSE"] for preference in PREFERENCES]
     count = marked = 0
     wrong = []
     for args in runs:
-        want = run("tshark", data, env, [*args, *FIELD])
-        got = run(CLI, data, env, [*args, *FIELD])
+        want, got = both(data, env, [*args, *FIELD])
         if len(want) != len(got):
             return name, 0, 0, [(args, len(want), len(got))]
         unsure = set()
@@ -68,10 +93,14 @@ def compare(name, make, env):
                 wrong.append((args, a, b))
         if args is runs[0]:
             count, marked = len(got) - 1, len(unsure)
+            if not count and name != packet_list.DAMAGED:
+                raise Failed(f"{name}: no frames")
         if "-o" in args:
             continue
         for text in FILTERS:
-            seen = numbers("tshark", data, env, [text]) ^ numbers(CLI, data, env, [text])
+            asked = ["-nr", "-", "-Y", text, "-T", "fields", "-e", "frame.number"]
+            want, got = both(data, env, asked)
+            seen = numbers(want) ^ numbers(got)
             wrong += [
                 ((*args, "-Y", text), number, "selected by one only") for number in seen - unsure
             ]
