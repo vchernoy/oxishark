@@ -5277,6 +5277,8 @@
 4.4,4.6|V|sll.etype|0xfbac|Allied Telesis Resiliency Link
 *|V|sll.etype|0xfff2|Cisco ACI ARP gleaning
 *|V|sll.etype|0xf1c1|802.1CB Frame Replication and Elimination for Reliability
+*|T|tcp.flags.res|Set|Not set
+*|T|tcp.flags.ae|Set|Not set
 *|T|tcp.flags.cwr|Set|Not set
 *|T|tcp.flags.ece|Set|Not set
 *|T|tcp.flags.urg|Set|Not set
@@ -5285,6 +5287,11 @@
 *|T|tcp.flags.reset|Set|Not set
 *|T|tcp.flags.syn|Set|Not set
 *|T|tcp.flags.fin|Set|Not set
+*|V|tcp.checksum.status|0|Bad
+*|V|tcp.checksum.status|1|Good
+*|V|tcp.checksum.status|2|Unverified
+*|V|tcp.checksum.status|3|Not present
+*|V|tcp.checksum.status|4|Illegal
 *|V|tls.record.content_type|20|Change Cipher Spec
 *|V|tls.record.content_type|21|Alert
 *|V|tls.record.content_type|22|Handshake
