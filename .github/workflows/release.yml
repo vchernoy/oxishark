@@ -539,7 +539,7 @@ jobs:
           case "$TARGET" in
             *linux-gnu)
               # The same glibc 2.17 link as the shipped binaries; the tests run on the runner.
-              cargo zigbuild test --workspace --locked --release --no-fail-fast --target "$TARGET.2.17"
+              cargo-zigbuild test --workspace --locked --release --no-fail-fast --target "$TARGET.2.17"
               ;;
             *linux-musl)
               export "CC_$(echo "$TARGET" | tr '-' '_')=musl-gcc"

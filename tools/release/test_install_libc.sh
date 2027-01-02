@@ -41,6 +41,12 @@ printf '%s\n' "$FAKE_LDD" >&2
 case "$FAKE_LDD" in musl*) exit 1 ;; esac
 printf '%s\n' "$FAKE_LDD"
 EOF
+# Apple Silicon runners answer "arm64 is available" to the Rosetta check of install.sh; the
+# cases that want an Intel Mac must not see that.
+cat > "$work/fakebin/sysctl" <<'EOF'
+#!/bin/sh
+echo 0
+EOF
 chmod +x "$work/fakebin/"*
 
 # --- A fake release: every archive holds three scripts that print the archive they came from. ---
