@@ -4,7 +4,7 @@ name: Release
 # other workflows, so tagging and publishing happen in the same run). See docs/releasing.md.
 #
 # 1. Automatic pre-release: on every push to main, if the workspace version in Cargo.toml has no
-#    tag yet (neither vX.Y.Z nor any vX.Y.Z-rc.N), the run builds all six targets, creates the tag
+#    tag yet (neither vX.Y.Z nor any vX.Y.Z-rc.N), the run builds all eight targets, creates the tag
 #    vX.Y.Z-rc.1 on that commit and publishes a GitHub pre-release. Otherwise it stops after
 #    reading the version. Pre-releases never update the Homebrew tap.
 # 2. Official release, only on request: Actions -> Release -> Run workflow on main with
@@ -105,6 +105,10 @@ jobs:
           # natively. macOS Intel is cross-built on Apple Silicon and runs there under Rosetta 2.
           - { target: x86_64-unknown-linux-musl, os: ubuntu-24.04, dependabot_lane: 0 }
           - { target: aarch64-unknown-linux-musl, os: ubuntu-24.04-arm, dependabot_lane: 1 }
+          # The glibc builds are linked against glibc 2.17 with zig (docs/releasing.md), so they run
+          # on old distributions. The runner's own glibc does not matter.
+          - { target: x86_64-unknown-linux-gnu, os: ubuntu-24.04, dependabot_lane: 3 }
+          - { target: aarch64-unknown-linux-gnu, os: ubuntu-24.04-arm, dependabot_lane: 2 }
           - { target: aarch64-apple-darwin, os: macos-15, dependabot_lane: 2 }
           - { target: x86_64-apple-darwin, os: macos-15, dependabot_lane: 3 }
           - { target: x86_64-pc-windows-msvc, os: windows-2022, dependabot_lane: 0 }
@@ -120,10 +124,15 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install the musl C toolchain (bundled libzstd is C)
-        if: runner.os == 'Linux'
+        if: endsWith(matrix.target, 'linux-musl')
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q musl-tools
+      # Pinned by version, not by hash, like the other tools here; Dependabot does not track these
+      # pins, so bump them by hand (keep ziglang and cargo-zigbuild compatible).
+      - name: Install zig and cargo-zigbuild (glibc 2.17 link, bundled libzstd is C)
+        if: endsWith(matrix.target, 'linux-gnu')
+        run: python -m pip install --quiet ziglang==0.17.1 cargo-zigbuild==0.25.1
       - name: Build
         shell: bash
         env:
@@ -131,10 +140,19 @@ jobs:
           # Smaller downloads; panics still print a message, only debug symbols are dropped.
           CARGO_PROFILE_RELEASE_STRIP: symbols
         run: |
-          if [ "$RUNNER_OS" = Linux ]; then
-            export "CC_$(echo "$TARGET" | tr '-' '_')=musl-gcc"
-          fi
-          cargo build --locked --release -p oxishark -p oxiwatch -p oxishark-mcp --target "$TARGET"
+          case "$TARGET" in
+            *linux-gnu)
+              # ".2.17": link against glibc 2.17 (the output stays in target/$TARGET/release).
+              cargo zigbuild --locked --release -p oxishark -p oxiwatch -p oxishark-mcp --target "$TARGET.2.17"
+              ;;
+            *linux-musl)
+              export "CC_$(echo "$TARGET" | tr '-' '_')=musl-gcc"
+              cargo build --locked --release -p oxishark -p oxiwatch -p oxishark-mcp --target "$TARGET"
+              ;;
+            *)
+              cargo build --locked --release -p oxishark -p oxiwatch -p oxishark-mcp --target "$TARGET"
+              ;;
+          esac
       - name: Package and smoke-test
         shell: bash
         env:
@@ -189,7 +207,7 @@ jobs:
           (cd assets && sha256sum -- *.tar.gz *.zip > SHA256SUMS)
           # Every per-target checksum computed on its builder must match.
           cat dist/*.sha256 | sort -k 2 | diff - <(sort -k 2 assets/SHA256SUMS)
-          test "$(wc -l < assets/SHA256SUMS)" -eq 6
+          test "$(wc -l < assets/SHA256SUMS)" -eq 8
           cp packaging/install.sh packaging/install.ps1 assets/
           python3 tools/release/fill_formula.py --template packaging/homebrew/oxishark.rb.tmpl \
             --version "${TAG#v}" --sums assets/SHA256SUMS --out assets/oxishark.rb
@@ -222,6 +240,10 @@ jobs:
           - { os: windows-2022, dependabot_lane: 1 }
           - { os: windows-11-arm, dependabot_lane: 2 }
     steps:
+      # The installer tests below use tools/release/test_install_libc.sh and docs/samples.
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
@@ -264,6 +286,87 @@ jobs:
           test "$("$RUNNER_TEMP/old-bin/oxishark" --version)" = "oxishark 0.0.2"
           test ! -e "$RUNNER_TEMP/old-bin/oxiwatch"
           test ! -e "$RUNNER_TEMP/old-bin/oxishark-mcp"
+      - name: install.sh chooses the glibc or the musl build, and OXISHARK_LIBC forces one
+        if: runner.os != 'Windows'
+        env:
+          OXISHARK_DOWNLOAD_BASE: http://127.0.0.1:8765
+          VERSION: ${{ needs.version.outputs.version }}
+          SHA: ${{ github.sha }}
+        run: |
+          # The choice with faked uname, getconf and ldd (every glibc around the minimum, Alpine, macOS).
+          sh tools/release/test_install_libc.sh
+          run_install() { dir=$1; shift; env "$@" OXISHARK_INSTALL_DIR="$dir" sh assets/install.sh; }
+          if [ "$RUNNER_OS" = Linux ]; then
+            cpu=$(uname -m)
+            # A current Ubuntu has glibc 2.39: the default is the glibc build.
+            out=$(run_install "$RUNNER_TEMP/libc-auto")
+            echo "$out"
+            echo "$out" | grep -q "downloading oxishark-$cpu-unknown-linux-gnu.tar.gz"
+            file -b "$RUNNER_TEMP/libc-auto/oxishark" | grep -q 'dynamically linked'
+            # OXISHARK_LIBC forces each archive, and the installed programs run.
+            for libc in musl gnu; do
+              out=$(run_install "$RUNNER_TEMP/libc-$libc" OXISHARK_LIBC=$libc)
+              echo "$out"
+              echo "$out" | grep -q "downloading oxishark-$cpu-unknown-linux-$libc.tar.gz"
+              for program in oxishark oxiwatch oxishark-mcp; do
+                test "$("$RUNNER_TEMP/libc-$libc/$program" --version)" = "$program $VERSION (${SHA:0:12})"
+              done
+            done
+            file -b "$RUNNER_TEMP/libc-musl/oxishark" | grep -Eq 'statically linked|static-pie linked'
+            file -b "$RUNNER_TEMP/libc-gnu/oxishark" | grep -q 'dynamically linked'
+            # A wrong value stops the installer before it downloads or writes anything.
+            if run_install "$RUNNER_TEMP/libc-bad" OXISHARK_LIBC=glibc 2> "$RUNNER_TEMP/libc-bad.log"; then
+              echo "::error::install.sh accepted OXISHARK_LIBC=glibc"; exit 1
+            fi
+            grep -q "OXISHARK_LIBC must be musl or gnu, not 'glibc'" "$RUNNER_TEMP/libc-bad.log"
+            test ! -e "$RUNNER_TEMP/libc-bad"
+          else
+            # macOS has one build: the variable is ignored with a note and does not fail the install.
+            out=$(run_install "$RUNNER_TEMP/libc-mac" OXISHARK_LIBC=gnu)
+            echo "$out"
+            echo "$out" | grep -q "OXISHARK_LIBC=gnu is ignored on macOS"
+            echo "$out" | grep -q "downloading oxishark-.*-apple-darwin.tar.gz"
+            test "$("$RUNNER_TEMP/libc-mac/oxishark" --version)" = "oxishark $VERSION (${SHA:0:12})"
+          fi
+      - name: install.sh in old-glibc and musl containers (Ubuntu 20.04, CentOS 7, Alpine)
+        if: runner.os == 'Linux'
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          SHA: ${{ github.sha }}
+        run: |
+          # The archive the installer must pick, and the programs must run there. CentOS 7 has
+          # glibc 2.17, the minimum; Alpine is musl (and has no curl: the wget path is tested).
+          check_in() {
+            image=$1
+            expect=$2
+            prepare=$3
+            for attempt in 1 2 3; do docker pull -q "$image" && break; sleep 10; done
+            echo "::group::$image (expects the $expect build)"
+            docker run --rm --network host -v "$PWD/assets:/assets:ro" -v "$PWD:/src:ro" \
+              -e OXISHARK_DOWNLOAD_BASE=http://127.0.0.1:8765 -e EXPECT="$expect" -e PREPARE="$prepare" \
+              -e WANT="oxishark $VERSION (${SHA:0:12})" "$image" sh -eu -c '
+                eval "$PREPARE"
+                cpu=$(uname -m)
+                try() { # try NAME [VARIABLE=value]: install, and check the archive and that it runs
+                  name=$1
+                  shift
+                  out=$(env "$@" OXISHARK_INSTALL_DIR=/tmp/$name sh /assets/install.sh)
+                  echo "$out"
+                  echo "$out" | grep -q "downloading oxishark-$cpu-unknown-linux-$libc.tar.gz"
+                  test "$(/tmp/$name/oxishark --version)" = "$WANT"
+                  test "$(/tmp/$name/oxiwatch --version)" = "oxiwatch ${WANT#oxishark }"
+                  test "$(/tmp/$name/oxishark-mcp --version)" = "oxishark-mcp ${WANT#oxishark }"
+                  /tmp/$name/oxishark -r /src/docs/samples/dns_basic.pcap -Y dns -T fields -e dns.qry.name | grep -q alpha.example
+                }
+                libc=$EXPECT; try default
+                libc=musl; try musl OXISHARK_LIBC=musl
+                if [ "$EXPECT" = gnu ]; then libc=gnu; try gnu OXISHARK_LIBC=gnu; fi
+              '
+            echo "::endgroup::"
+          }
+          check_in ubuntu:20.04 gnu 'apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -y -q curl ca-certificates'
+          check_in centos:7 gnu true
+          check_in alpine:3.20 musl true
       - name: install.ps1 (Windows PowerShell 5.1, as with irm | iex)
         if: runner.os == 'Windows'
         shell: powershell
@@ -405,6 +508,8 @@ jobs:
         include:
           - { target: x86_64-unknown-linux-musl, os: ubuntu-24.04, dependabot_lane: 3 }
           - { target: aarch64-unknown-linux-musl, os: ubuntu-24.04-arm, dependabot_lane: 0 }
+          - { target: x86_64-unknown-linux-gnu, os: ubuntu-24.04, dependabot_lane: 0 }
+          - { target: aarch64-unknown-linux-gnu, os: ubuntu-24.04-arm, dependabot_lane: 1 }
           - { target: aarch64-apple-darwin, os: macos-15, dependabot_lane: 1 }
           - { target: x86_64-apple-darwin, os: macos-15, dependabot_lane: 2 }
           - { target: x86_64-pc-windows-msvc, os: windows-2022, dependabot_lane: 3 }
@@ -417,19 +522,35 @@ jobs:
         with:
           targets: ${{ matrix.target }}
       - name: Install the musl C toolchain
-        if: runner.os == 'Linux'
+        if: endsWith(matrix.target, 'linux-musl')
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q musl-tools
+      - uses: actions/setup-python@v7
+        if: endsWith(matrix.target, 'linux-gnu')
+        with:
+          python-version: '3.12'
+      - name: Install zig and cargo-zigbuild
+        if: endsWith(matrix.target, 'linux-gnu')
+        run: python -m pip install --quiet ziglang==0.17.1 cargo-zigbuild==0.25.1
       - name: cargo test, release profile, release target
         shell: bash
         env:
           TARGET: ${{ matrix.target }}
         run: |
-          if [ "$RUNNER_OS" = Linux ]; then
-            export "CC_$(echo "$TARGET" | tr '-' '_')=musl-gcc"
-          fi
-          cargo test --workspace --locked --release --no-fail-fast --target "$TARGET"
+          case "$TARGET" in
+            *linux-gnu)
+              # The same glibc 2.17 link as the shipped binaries; the tests run on the runner.
+              cargo-zigbuild test --workspace --locked --release --no-fail-fast --target "$TARGET.2.17"
+              ;;
+            *linux-musl)
+              export "CC_$(echo "$TARGET" | tr '-' '_')=musl-gcc"
+              cargo test --workspace --locked --release --no-fail-fast --target "$TARGET"
+              ;;
+            *)
+              cargo test --workspace --locked --release --no-fail-fast --target "$TARGET"
+              ;;
+          esac
 
   heldout:
     name: "Official only: held-out comparison"

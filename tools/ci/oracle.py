@@ -40,6 +40,7 @@ SINGLE = {
     "oracle/run_all.py compare generated --mode reasm": 34,
     "oracle/run_all.py compare generated": 34,
     "oracle/record_fields.py": 34,
+    "oracle/tcp_fields.py": 60,
     "oracle/raw_json.py": 28,
     "oracle/tls_cuts.py": 26,
     "oracle/udp_fragments.py": 23,
