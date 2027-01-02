@@ -1362,6 +1362,13 @@ descending address text, not numeric order. In the 4.2 table the longest
 indented address can widen the first column beyond the All Addresses label.
 The 4.0.17 package lacks this tree.
 
+**In a tunnel** every IP header of the family counts, but with the addresses of the innermost header, of whatever family (#1541).
+So 10.0.0.1 > 10.0.0.2 with 192.168.0.1 > 192.168.0.2 inside gives `192.168.0.1` and `192.168.0.2` twice each and no row for the outer
+addresses, and IPv6 inside IPv4 puts IPv6 addresses into the IPv4 tree. This holds on 4.2.2 and 4.6.10 for `ip_hosts`, `ip_srcdst`, `dests`,
+`ip_ttl` (with the TTL of each header) and their IPv6 forms. A packet quoted by an ICMP error changes nothing. If the capture ends
+inside the inner header, its source counts when it is there, with the destination of the header around it. Not the same: on 4.2.2, when the
+capture ends one byte before the end of an inner source route, tshark has the last address of the route and `oxishark` the outer destination.
+
 ## All IPv6 addresses (`-z ipv6_hosts,tree`, #57)
 
 With `-n -q -r docs/samples/dns_basic.pcap -z ipv6_hosts,tree`, the
