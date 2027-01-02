@@ -16,7 +16,7 @@
 mod clock;
 mod data;
 pub(crate) mod icmp;
-pub use icmp::{EchoHistory, IcmpSrt, number_text, response_time};
+pub use icmp::{EchoHistory, IcmpSrt, number_text};
 pub(crate) mod fragments;
 mod hosts;
 mod times;

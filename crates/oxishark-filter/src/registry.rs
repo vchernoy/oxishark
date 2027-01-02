@@ -256,7 +256,13 @@ fn any_bits<'a>(
 fn direct(ty: FieldType, name: &str, fields: &Fields) -> Vec<Value> {
     fields
         .get_all(name)
-        .filter_map(|t| parse_field_text(ty, t))
+        .filter_map(|t| {
+            match ty {
+                FieldType::Double => fields.response_time().map(|x| Value::Double(x.into())),
+                _ => None,
+            }
+            .or_else(|| parse_field_text(ty, t))
+        })
         .collect()
 }
 

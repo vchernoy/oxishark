@@ -145,6 +145,7 @@ impl Reply {
             f.0.insert(at, (name, value));
             return;
         }
+        f.6.took = Some(self.nanos);
         f.0.splice(
             at..at,
             [
@@ -164,19 +165,13 @@ fn duration(nanos: i64) -> f64 {
     seconds as f64 * 1000.0 + rest as f64 / 1e6
 }
 
-/// The number behind the text of `icmp.resptime` or `icmpv6.resptime`, of which up to 4.4 the text
-/// does not have all digits. `None` if the text is not a number.
-#[must_use]
-#[allow(clippy::cast_possible_truncation)] // A whole number that fits.
-pub fn response_time(text: &str) -> Option<f64> {
-    let value: f64 = text.parse().ok()?;
-    let nanos = (value * 1e6).round();
-    // (from here on a double does not hold every nanosecond: 104 days)
-    Some(if nanos.abs() < 9e15 {
-        duration(nanos as i64)
-    } else {
-        value
-    })
+impl Fields {
+    /// The milliseconds of `icmp.resptime` or `icmpv6.resptime`, if the frame has one of them. Up to
+    /// 4.4 the text of the field does not have all digits.
+    #[must_use]
+    pub fn response_time(&self) -> Option<f64> {
+        self.6.took.map(duration)
+    }
 }
 
 /// `nanos` as milliseconds. Up to 4.4 the text has fifteen digits.
@@ -428,16 +423,19 @@ mod tests {
     use super::*;
 
     #[test]
+    #[allow(clippy::float_cmp)]
     fn the_number_behind_the_text() {
-        // 1.1 and 123456789.123457 ms have more digits than the text.
-        for nanos in [0, 1, -1, 100, 33_300_000, -64_000_000, 123_456_789_123_457] {
-            for shortest in [false, true] {
-                let text = milliseconds(nanos, shortest);
-                assert_eq!(response_time(&text), Some(duration(nanos)), "{text}");
-            }
-        }
-        assert_eq!(response_time("1e+300"), Some(1e300));
-        assert_eq!(response_time("none"), None);
+        let mut fields = Fields::default();
+        assert_eq!(fields.response_time(), None);
+        let reply = Reply {
+            request: 1,
+            nanos: 1_234_567_890_123_456,
+            ..Reply::default()
+        };
+        reply.apply(&mut fields);
+        let text = fields.get_all("icmp.resptime").next();
+        assert_eq!(text, Some("1234567890.12346"));
+        assert_eq!(fields.response_time(), Some(1_234_567_890.123_456));
         assert_eq!(number_text(33.3, Some(17)), "33.299999999999997");
         assert_eq!(number_text(-0.1, None), "-0.1");
         assert_eq!(number_text(0.5, Some(17)), "0.5");

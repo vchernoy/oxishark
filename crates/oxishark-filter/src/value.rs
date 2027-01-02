@@ -2,7 +2,6 @@
 
 use crate::number::{self, is_number, parse_integer};
 use oxishark_core::Compat;
-use oxishark_core::stats::response_time;
 use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::net::{Ipv4Addr, Ipv6Addr};
@@ -579,7 +578,7 @@ pub fn parse_field_text(ty: FieldType, text: &str) -> Option<Value> {
             t.map(Value::Uint)
         }
         // (the two response times are the only fields of this type)
-        FieldType::Double => response_time(text).map(|x| Value::Double(x.into())),
+        FieldType::Double => text.parse().ok().map(|x: f64| Value::Double(x.into())),
         FieldType::Bool => match text {
             "1" | "True" => Some(Value::Bool(true)),
             "0" | "False" => Some(Value::Bool(false)),

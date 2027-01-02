@@ -15,6 +15,8 @@ from filter_layers import CLI, passing
 # Nanoseconds from a request to its reply; the last ones come before their request.
 TIMES = (500_000, 1_000_000, 1_500_000, 2_000_000, 33_300_000, 64_000_000, 64_000_001, 100_000_000)
 TIMES += (123_456_789, 999_999_999, 10**9, 2_500_000_000, 1, 1000, 0, -1_500_000, -64_000_000)
+# More digits than the field shows up to 4.4.
+TIMES += (1_234_567_890_123_456, 1_000_000_000_000_001, 9_876_543_210_987_654)
 # Every one behind `icmp.resptime ==`, `<` and in a set.
 LITERALS = """\
 0 1 64 -64 +64 064 0100 08 0x40 0X40 0b1000000 64.0 64. .5 0.5 00.5 01.5 1.5 -1.5 +1.5 1.5.2 1.5f
