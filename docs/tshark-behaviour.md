@@ -2368,6 +2368,29 @@ dissected frame; `-Y` runs an optimized evaluator that must give the same answer
   - All blocks are in `crates/oxishark-filter/src/addresses.rs`. Some are not what one may expect: `"This host on this network"` is 0.0.0.0
     alone and has the quotation marks in its name, 192.0.0.0/24, 192.88.99.0/24 and 2001::/23 have no name of their own, and neither do
     the multicast addresses.
+- **Floating-point numbers** (#1397; measured on 4.0.17, 4.2.2, 4.4.19, 4.6.4 and 4.6.10 with `tools/oracle/filter_numbers.py`):
+  `icmp.resptime` and `icmpv6.resptime`, the milliseconds from an echo request to its reply, are doubles. Comparisons, sets, ranges,
+  `+ - * /`, `abs()`, `max()`, `min()` and `string()` work with other doubles and with literals (`icmp.resptime / 3 > 21`,
+  `icmp.resptime in {0.5 .. 1.5}`), not with fields of another type. There is no `%` and no `&`. `*` and `/` are as exact as a double:
+  33.3 is found by `icmp.resptime == 33.3`, but not by `icmp.resptime * 3 == 99.9`.
+  - **`float()` and `double()`** (only 4.6) make such a number of an integer, a time, a flag or another double: `double(ip.ttl) / 10 == 6.4`,
+    `double(tcp.time_delta) * 1000 > 1.5`, `icmp.resptime < double(ip.ttl)`. `float()` rounds to single precision and the calculation goes on in
+    double precision, so `float(icmp.resptime) == 33.3` is false for 33.3. They take a field, a calculation that starts with one and `len()` or
+    `count()`, no literal, no `max(ip.ttl, 1)`, and do not stand on the left of `in`.
+  - **Literals:** `1.5`, `.5`, `1e3`, `1.5e-3`, `64` and `0x40` everywhere. `1e+3` is one word from 4.2 on, `0x1p6` (times a power of two) has a
+    fraction (`0x1.8`) too. `0b101` is a number from 4.4 on, and a leading zero means octal there (`010` is 8, before 10). A point needs
+    digits behind it (`1.` is an error). What does not fit in a double (`1e400`) is an error too.
+  - **Infinity:** `inf` and `infinity` in any letter case are numbers in 4.0, 4.2 and 4.6, not in 4.4. In 4.6 they are numbers for a text field as
+    well, so `http.host == inf` is an error there without quotes, like `http.host == 1e5` from 4.4 on. A field can be divided by zero, which gives
+    infinity; 4.4 and later refuse to divide a constant by zero.
+  - **What is no number** (`0 / 0`, the response time 0 divided by 0): up to 4.4 it is equal to every number, and neither greater nor smaller. In 4.6
+    it is equal to itself only, and never in order with a number. The literal `nan` is taken by 4.2 and 4.6, where `<` with it is an error on 4.6.
+  - **`string()`** writes 17 significant digits up to 4.4 (`33.299999999999997`) and the fewest that give the same number in 4.6 (`33.3`).
+  - **Times** take a number without a point from 4.4 on, so `tcp.time_delta > 1e-3` and `frame.time_delta < 0x1` work. The part of a nanosecond is cut
+    off, and `12e-1` is 1.199999999 seconds. With a point and an exponent (`1.5e-3`) tshark does not see the exponent and compares with 1.5
+    seconds; oxishark reports that this is no time. Up to 4.2 a time has at most nine digits behind the point.
+  - Not copied: what tshark does with a time that is infinite or too large (`frame.time_relative > inf` is true for most packets), and the division
+    without blanks that 4.0 has (`ip.ttl/2 == 32`).
 - **Names of values** (#1449, #918; measured on the same five releases, also with random filters, `named` in the oracle): in a comparison with a
   field whose values have names (`-G values`), a literal that is no number is such a name: `ip.proto == TCP`, `dns.qry.type in {A, AAAA}`,
   `tls.handshake.type == "Client Hello"`. It has to be the whole name, in any letter case. Every release has its own names (`AAAA` came with 4.2).
@@ -2489,8 +2512,7 @@ dissected frame; `-Y` runs an optimized evaluator that must give the same answer
   `frame.time_epoch < 4000000000` gives an empty result on 4.2.2 (not checked on other versions) and is not in the oracle.
 - **tshark 4.4 and later:** `http.request.uri` is also set on the response frame, the URI of the request it answers, so `-Y http.request.uri` matches responses too ("The URI on a response", #64).
 - **Not supported (exit code 2, "not supported yet"):** the bytes of protocols above UDP and TCP other than DNS, DHCP and NTP (`http contains "x"`, `http[0:4]`,
-  `count(tls)`) and of other ones, `max()` and `min()` of protocols, the layers of some protocols (`dns.qry.name#1`, see above), raw bytes of a field (`@ip.src`), the functions `float()` and
-  `double()`, and `*` and `/` on times (4.4 and later) (#1397). `matches` uses
+  `count(tls)`) and of other ones, `max()` and `min()` of protocols, the layers of some protocols (`dns.qry.name#1`, see above), raw bytes of a field (`@ip.src`), and `*` and `/` on times (4.4 and later) (#1397). `matches` uses
   our own matcher (a PCRE subset: classes, groups, `|`, `* + ? {n,m}`, lazy quantifiers, `\d \w \s \b`, `(?i)`; no back-references or
   look-ahead); group repetitions give up after about a thousand nested steps instead of overflowing the stack.
 - Text values of HTTP and DHCP fields keep their control characters, so `http.host == "a\tb"` finds a tab as in tshark (#1262); each output

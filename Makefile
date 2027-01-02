@@ -195,6 +195,7 @@ oracle:
 	python3 tools/oracle/filters.py all
 	python3 tools/oracle/filter_layers.py
 	python3 tools/oracle/filter_addresses.py
+	python3 tools/oracle/filter_numbers.py
 	python3 tools/oracle/json_output.py
 	python3 tools/oracle/pdml.py
 	python3 tools/oracle/xml_text.py

@@ -3,6 +3,7 @@
 use crate::addresses::About;
 use crate::layers::FieldRef;
 use crate::names::Names;
+use crate::number::Precision;
 use crate::regex::Regex;
 use crate::slice::SliceRange;
 use crate::value::{FieldType, Value};
@@ -156,6 +157,8 @@ pub enum Operand {
     Name(FieldRef, Names),
     /// `ip_rfc1918(a)` and the other functions of an address.
     Address(About, Box<Operand>),
+    /// `float(a)` and `double(a)`: the number or the time in seconds as a floating-point number.
+    Float(Precision, Box<Operand>),
 }
 
 impl Operand {
@@ -177,6 +180,7 @@ impl Operand {
             Self::Len(..) | Self::Count(_) => FieldType::Uint(32),
             Self::Upper(_) | Self::Lower(_) | Self::Written(..) | Self::Name(..) => FieldType::Str,
             Self::Address(about, _) => about.ty(),
+            Self::Float(..) => FieldType::Double,
         }
     }
 
@@ -196,7 +200,8 @@ impl Operand {
             | Self::Abs(..)
             | Self::Written(..)
             | Self::Name(..)
-            | Self::Address(..) => 1,
+            | Self::Address(..)
+            | Self::Float(..) => 1,
         }
     }
 
@@ -220,7 +225,8 @@ impl Operand {
             | Self::Len(a, _)
             | Self::Upper(a)
             | Self::Lower(a)
-            | Self::Address(_, a) => a.each_field(f),
+            | Self::Address(_, a)
+            | Self::Float(_, a) => a.each_field(f),
         }
     }
 
@@ -243,7 +249,8 @@ impl Operand {
             | Self::Len(a, _)
             | Self::Upper(a)
             | Self::Lower(a)
-            | Self::Address(_, a) => a.reads_frame(),
+            | Self::Address(_, a)
+            | Self::Float(_, a) => a.reads_frame(),
         }
     }
 }

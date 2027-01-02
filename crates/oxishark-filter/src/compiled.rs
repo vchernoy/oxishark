@@ -195,9 +195,9 @@ fn group(e: &Expr, is_and: bool) -> Node {
 
 impl Leaf {
     fn lower(t: &Test) -> Leaf {
-        let mut bytes = false;
-        t.each_field(&mut |d| bytes |= d.ty == FieldType::Bytes);
-        if bytes {
+        let mut reference = false;
+        t.each_field(&mut |d| reference |= matches!(d.ty, FieldType::Bytes | FieldType::Double));
+        if reference {
             return Leaf::Other(Box::new(t.clone()));
         }
         match t {

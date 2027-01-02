@@ -3991,6 +3991,11 @@ static FIELDS: &[FieldDef] = &[
         source: Source::Direct("icmp.resp_to"),
     },
     FieldDef {
+        name: "icmp.resptime",
+        ty: FieldType::Double,
+        source: Source::Direct("icmp.resptime"),
+    },
+    FieldDef {
         name: "icmp.ident",
         ty: FieldType::Uint(16),
         source: Source::Direct("icmp.ident"),
@@ -4274,6 +4279,11 @@ static FIELDS: &[FieldDef] = &[
         name: "icmpv6.resp_to",
         ty: FieldType::Uint(32),
         source: Source::Direct("icmpv6.resp_to"),
+    },
+    FieldDef {
+        name: "icmpv6.resptime",
+        ty: FieldType::Double,
+        source: Source::Direct("icmpv6.resptime"),
     },
     FieldDef {
         name: "icmpv6.echo.identifier",
@@ -5990,6 +6000,7 @@ fn complete_fields(
             // Only the name alone is a test.
             _ if field.has_no_value() => ("presence", ""),
             FieldType::Int8 => ("integer", "== != < <= > >= in"),
+            FieldType::Double => ("number", "== != < <= > >= in"),
             FieldType::Uint(_) => ("integer", "== != < <= > >= in &"),
             FieldType::Bool => ("boolean", "== !="),
             FieldType::Str => ("string", "== != < <= > >= in contains matches"),
