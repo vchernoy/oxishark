@@ -1054,20 +1054,9 @@ impl Annotation {
                 out.add(name, || value.clone());
             }
         }
-        // Accurate ECN: the flags AE, CWR and ECE are a counter (`tcp.flags.ace`), which the
-        // string of the flags shows in their places.
-        let counter = seg
-            .filter(|_| self.marks.has(SegmentMarks::COUNTS_CE))
-            .map(|s| s.flags);
-        if let Some(flags) = counter {
-            out.add("tcp.flags.ace", || (flags >> 6 & 7).text());
-        }
+        let counter = self.counter(seg.map(|s| s.flags), &mut out);
         let mut out = out.into_fields();
-        if let Some(flags) = counter {
-            if let Some(text) = f.0.iter_mut().find(|(n, _)| *n == "tcp.flags.str") {
-                text.1 = crate::dissect::flags_text(flags, true);
-            }
-        }
+        Self::show_counter(counter, f);
         // Right after the TCP fields: where the dissector said they end.
         let at = f.segment().map_or(f.0.len(), |s| s.at).min(f.0.len());
         let chain_at = f
@@ -1127,6 +1116,21 @@ impl Annotation {
 
     /// Puts the TLS fields of the conversation in place of the ones that the segment alone has, which
     /// begin at `at`.
+    /// Accurate ECN: the flags AE, CWR and ECE are a counter (`tcp.flags.ace`), which the string
+    /// of the flags shows in their places. The flags of the segment, if they are a counter.
+    fn counter(&self, flags: Option<u16>, out: &mut Wanted<'_>) -> Option<u16> {
+        let flags = flags.filter(|_| self.marks.has(SegmentMarks::COUNTS_CE))?;
+        out.add("tcp.flags.ace", || (flags >> 6 & 7).text());
+        Some(flags)
+    }
+
+    fn show_counter(counter: Option<u16>, f: &mut Fields) {
+        let Some(flags) = counter else { return };
+        if let Some(text) = f.0.iter_mut().find(|(n, _)| *n == "tcp.flags.str") {
+            text.1 = crate::dissect::flags_text(flags, true);
+        }
+    }
+
     fn apply_tls(&self, f: &mut Fields, at: usize, tunnel: bool, show_flagged: bool) {
         if self.drop_payload || tunnel || self.tls.is_some() {
             f.forget_tls_malformed();
@@ -1823,11 +1827,10 @@ impl Flows {
         if ce {
             conv.note_ce(flags);
         }
-        if lines {
-            if flags & (SYN | ACK) == SYN | ACK && ta.as_ref().is_some_and(|ta| ta.flags != 0) {
-                // (messages of the conversation before may go on in this one)
-                conv.dirs[0].marks.set(Marks::RESUMED, true);
-            }
+        if lines && flags & (SYN | ACK) == SYN | ACK && ta.as_ref().is_some_and(|ta| ta.flags != 0)
+        {
+            // (messages of the conversation before may go on in this one)
+            conv.dirs[0].marks.set(Marks::RESUMED, true);
         }
         let mut ann = conv.segment(seg, dir, frame, ts, prefs, ta, fresh);
         (ann.since_first, ann.since_last) = (since_first, since_last);
