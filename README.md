@@ -1,5 +1,7 @@
 # oxishark
 
+[CI on main](https://github.com/vchernoy/oxishark/actions/workflows/ci.yml?query=branch%3Amain) · [Releases](https://github.com/vchernoy/oxishark/releases) · [crates.io](https://crates.io/crates/oxishark) · [MIT or Apache-2.0](#license)
+
 **Inspect a saved packet capture without uploading it.** OxiShark is an open-source packet analyzer written in Rust with `unsafe` forbidden in its own code ([what that does and does not cover](#code-quality)): a browser viewer for local, offline investigations and a CLI for scripted analysis using supported TShark flags and fields, with `oxiwatch` for Zeek-style logs and alerts and `oxishark-mcp` for AI agents (below). It is not a complete replacement for Wireshark.
 
 Three programs and a web app come from this repository: `oxishark` is the tshark-style command line; [`oxiwatch`](docs/oxiwatch.md) writes Zeek-style connection logs and alerts, also from a live capture; [`oxishark-mcp`](docs/mcp.md) is a read-only server that lets an AI agent query captures. The browser analyzer is the same dissectors built to WebAssembly.
