@@ -158,7 +158,8 @@ impl Read {
         compat: Compat,
     ) -> bool {
         let row = Row::new(frame, fields, (context, mac_names));
-        let layers = !row.line.exact || row.line.guessed || context.claimed || fields.protocols_unsure();
+        let layers =
+            !row.line.exact || row.line.guessed || context.claimed || fields.protocols_unsure();
         let doubted = (row.line.guessed && self.judged) || (layers && self.protocols);
         let sure = (row.line.exact || !self.info) && !doubted;
         let values = values(row, time, "");

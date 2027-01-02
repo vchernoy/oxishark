@@ -6318,6 +6318,10 @@ Observed with tshark 4.0.17, 4.2.2, 4.4.19, 4.6.4 and 4.6.10 on the tracked capt
 oxishark computes the value from the protocol chain and the layers it lists besides. It puts `[oxishark] `
 in front of the value (as the columns of the packet list do) and notes the number of such frames on
 standard error when tshark may list other layers: data that another dissector may take, the body of an
-HTTP message, several messages in one segment, the protocols of a certificate, and ICMP messages other
-than an echo (their quote and data are not all known yet). Without the mark the value was equal to
-tshark's on every frame of the corpora (`python3 tools/oracle/frame_protocols.py`).
+HTTP message, several messages in one segment, the protocols of a certificate, a datagram put together
+from fragments, ICMP messages other than an echo (their quote and data are not all known yet), from 4.4 on
+a payload that a dissector may want more of (`tcp:data`, `tcp:tls` without a record), and from 4.6 the data
+of an echo. Without the mark the value was equal to tshark's on every frame of the corpora and of the
+generated captures that `python3 tools/oracle/frame_protocols.py` reads, on 4.0.17, 4.2.2, 4.4.19, 4.6.4 and
+4.6.10. About half of the frames (47% on 4.2.2, 43% on 4.4 and 4.6; the corpora hold many random payloads)
+have no mark, 73% of the frames of ordinary captures on 4.2.2. On 4.0 only 7% (19% of the ordinary ones) have none: the list of 4.0 is marked more often (its lines are not all known), and the marks of the layers follow the list.

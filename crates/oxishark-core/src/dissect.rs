@@ -997,7 +997,9 @@ impl Fields {
             last = Some(layer);
         }
         // A datagram put together from fragments: its layers come from the reassembly.
-        if self.get("ip.reassembled.length").is_some() || self.get("ipv6.reassembled.length").is_some() {
+        if self.get("ip.reassembled.length").is_some()
+            || self.get("ipv6.reassembled.length").is_some()
+        {
             return true;
         }
         // A quote of an ICMP error: its layers are not all known, and a message of another kind
@@ -1300,6 +1302,7 @@ impl Fields {
 
     /// Counts a layer that is not in the chain, and notes its name for `frame.protocols` if a plan
     /// reads that. `at` is the length of the chain that is in front of it.
+    #[inline(never)]
     fn unlisted_layer(&mut self, name: &'static str, at: usize) {
         self.5.unlisted = self.5.unlisted.saturating_add(1);
         if !self.8.4.no_protocols {

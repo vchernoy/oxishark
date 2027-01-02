@@ -80,7 +80,8 @@ pub(crate) fn render(
     if lines {
         let stamp = clock.summary_time(o, compat);
         let listed = text::Row::new(fr, dissected, (notes, o.mac_names));
-        let unsure = plan.layers && (notes.claimed || listed.line.guessed || dissected.protocols_unsure());
+        let unsure =
+            plan.layers && (notes.claimed || listed.line.guessed || dissected.protocols_unsure());
         line = Some((listed.line.exact || !plan.judged) && !unsure);
         marks = unsure || (plan.layers && !listed.line.exact);
         if summary {

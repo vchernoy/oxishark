@@ -107,7 +107,10 @@ impl RowPlan {
             tree,
             services,
             judged: o.text_summary() || o.fields.iter().any(|name| crate::columns::is_judged(name)),
-            layers: o.fields.iter().any(|name| crate::columns::is_protocols(name)),
+            layers: o
+                .fields
+                .iter()
+                .any(|name| crate::columns::is_protocols(name)),
         })
     }
 }

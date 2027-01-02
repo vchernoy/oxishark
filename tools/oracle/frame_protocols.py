@@ -75,7 +75,9 @@ def compare(name, make, env):
             continue
         for text in FILTERS:
             seen = numbers("tshark", data, env, [text]) ^ numbers(CLI, data, env, [text])
-            wrong += [((*args, "-Y", text), number, "selected by one only") for number in seen - unsure]
+            wrong += [
+                ((*args, "-Y", text), number, "selected by one only") for number in seen - unsure
+            ]
     return name, count, marked, wrong
 
 
@@ -101,7 +103,9 @@ def main():
         if not count:
             continue
         share = 100 * (count - marked) / count
-        print(f"frame.protocols, {kind}: {count} frames, {share:.2f}% without the mark, on {release}")
+        print(
+            f"frame.protocols, {kind}: {count} frames, {share:.2f}% without the mark, on {release}"
+        )
         if not only and share < LEAST[kind] and not release.startswith("4.0"):
             failed += 1
             print(f"  fewer than {LEAST[kind]}%")
