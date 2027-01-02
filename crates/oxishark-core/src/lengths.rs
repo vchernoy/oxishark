@@ -321,31 +321,32 @@ impl Types {
         if !matched {
             return;
         }
-        for ip in fields
-            .5
-            .ip
-            .iter()
-            .filter(|ip| ip.src.is_v4() != self.ipv6 && !ip.error)
-        {
+        // In a tunnel every header of the family counts, with the addresses of the innermost one,
+        // of whatever family.
+        let headers = || fields.5.ip.iter().filter(|ip| !ip.error);
+        let Some((src, dst)) = headers().next_back().map(|ip| (ip.src, ip.dst)) else {
+            return;
+        };
+        for ip in headers().filter(|ip| !ip.cut && ip.src.is_v4() != self.ipv6) {
             self.elapsed = elapsed - *self.first.get_or_insert(elapsed);
             self.all.add(0, elapsed);
             if let Some(hops) = &mut self.hops {
                 hops.add(
                     [
-                        PathKey::Address(ip.src),
+                        PathKey::Address(src),
                         PathKey::Number(u16::from(ip.ttl)),
-                        PathKey::Address(ip.dst),
+                        PathKey::Address(dst),
                     ],
                     elapsed,
                 );
                 continue;
             }
             if let Some(hosts) = &mut self.hosts {
-                hosts.entry(ip.src).or_default().add(0, elapsed);
+                hosts.entry(src).or_default().add(0, elapsed);
                 self.destinations
                     .as_mut()
                     .unwrap_or(hosts)
-                    .entry(ip.dst)
+                    .entry(dst)
                     .or_default()
                     .add(0, elapsed);
                 continue;
@@ -367,7 +368,7 @@ impl Types {
             if let Some(ports) = &mut self.ports {
                 ports.add(
                     [
-                        PathKey::Address(ip.dst),
+                        PathKey::Address(dst),
                         PathKey::Transport(name.trim_start()),
                         PathKey::Number(port),
                     ],
@@ -527,6 +528,7 @@ mod tests {
             src: addr,
             dst: addr,
             error: false,
+            cut: false,
         });
         table.add(&frame, &fields);
         let text = table.render(crate::Compat::V46);

@@ -14,12 +14,14 @@ see how far off a differing table is. The threshold applies to identical tables.
 import concurrent.futures
 import glob
 import os
+import random
 import struct
 import subprocess
 import sys
 from pathlib import Path
 
 import ah
+import filter_layers
 import tshark_table
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -187,6 +189,25 @@ def hop_limits():
         sys.exit(f"Source TTL or hop limit differs: {first_diff(ref[1], got[1])}")
 
 
+def tunnel_trees():
+    """All address and type trees on random tunnels, whole and cut by the capture (#1541)."""
+    rng = random.Random(1541)
+    names = ("ptype", "ip_hosts", "ip_srcdst", "dests", "ip_ttl")
+    names += ("ipv6_ptype", "ipv6_hosts", "ipv6_srcdst", "ipv6_dests", "ipv6_hop")
+    args = ["-nqr", "-", *(word for name in names for word in ("-z", f"{name},tree"))]
+    for cut in (False, True, True, True):
+        whole = filter_layers.capture(rng)
+        data, at = bytearray(whole[:24]), 24
+        while at < len(whole):
+            *time, size, sent = struct.unpack_from("<4I", whole, at)
+            keep = rng.randrange(14, size + 1) if cut else size
+            data += struct.pack("<4I", *time, keep, sent) + whole[at + 16 : at + 16 + keep]
+            at += 16 + size
+        ref, got = [run([exe, *args], data) for exe in ("tshark", OURS)]
+        if ref[0] or ref != got:
+            sys.exit(f"Trees in tunnels differ (cut: {cut}): {first_diff(ref[1], got[1])}")
+
+
 def transport_types():
     data = bytearray(struct.pack("<IHH4I", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
     header = struct.pack(">HH", 5000, 6000) + bytes([4]) + bytes(11)
@@ -271,6 +292,7 @@ def main(subdir, minimum):
         if subdir == "synthetic":
             transport_types()
             hop_limits()
+            tunnel_trees()
         jobs.extend((f, ["-z", "plen,tree"]) for f in files)
         jobs.extend((f, ["-z", "ptype,tree"]) for f in files)
         jobs.extend((f, ["-z", "ipv6_ptype,tree"]) for f in files)
