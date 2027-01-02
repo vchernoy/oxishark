@@ -1,6 +1,6 @@
 # oxishark
 
-**Inspect a saved packet capture without uploading it.** OxiShark is an open-source packet analyzer written in Rust with `unsafe` forbidden in its own code ([what that does and does not cover](#code-quality)): a browser viewer for local, offline investigations and a CLI for scripted analysis using supported TShark flags and fields. It is not a complete replacement for Wireshark.
+**Inspect a saved packet capture without uploading it.** OxiShark is an open-source packet analyzer written in Rust with `unsafe` forbidden in its own code ([what that does and does not cover](#code-quality)): a browser viewer for local, offline investigations and a CLI for scripted analysis using supported TShark flags and fields, with `oxiwatch` for Zeek-style logs and alerts and `oxishark-mcp` for AI agents (below). It is not a complete replacement for Wireshark.
 
 Three programs and a web app come from this repository: `oxishark` is the tshark-style command line; [`oxiwatch`](docs/oxiwatch.md) writes Zeek-style connection logs and alerts, also from a live capture; [`oxishark-mcp`](docs/mcp.md) is a read-only server that lets an AI agent query captures. The browser analyzer is the same dissectors built to WebAssembly.
 
@@ -64,14 +64,14 @@ Use tshark or Wireshark when the capture holds a protocol from the list above, w
 
 Most code and documentation in this repository is written by AI agents under the maintainer's direction and checked against automated differential oracles, fuzzing targets, and CI; commits carry co-author attribution. What backs it, counted on `main` on 2027-01-02:
 
-- At least 1,582 Rust `#[test]` functions in `crates/` and about 255 Python test functions for the tools (counted with `grep` for `#[test]` and `def test_`), and a robustness test that feeds 200 thousand random mutations of known packets to the dissectors.
+- At least 1,627 Rust `#[test]` functions in `crates/` and 297 Python test functions for the tools (counted with `grep` for `#[test]` and `def test_`), and a robustness test that feeds 200 thousand random mutations of known packets to the dissectors.
 - The oracle compares OxiShark's output with tshark's field by field in CI, on the captures in `corpus/`, and its results are published ([how this is checked](#works-today)). The same captures are compared with five tshark releases, 4.0.17 to 4.6.10: the non-empty cells agree in 99.96% to 100% of cases on each corpus, and the oldest release, 4.0.17, is the lowest (99.96% of non-empty cells and 99.56% of exact rows on the generated corpus) ([counts](docs/tshark-versions.md#compatibility-counts)).
 - 40 cargo-fuzz targets run in a nightly workflow ([fuzzing](CONTRIBUTING.md#fuzzing)).
 - The clean-room rule for contributors and agents: tshark and Wireshark source code is not to be read, only public documentation and observed tshark output. Agents that write this code are instructed never to read that source; we cannot rule out what the training data of the models contained ([CLAUDE.md](CLAUDE.md), [CONTRIBUTING.md](CONTRIBUTING.md)).
 
 These checks show that the output agrees with tshark where it was compared. They do not show that the code is free of defects, and the limits above are real.
 
-**Not affiliated with Wireshark.** Wireshark and TShark are trademarks of their respective owners. OxiShark is an independent project; it is not affiliated with, endorsed by or sponsored by the Wireshark project. It is a clean-room, behaviour-compatible implementation: it is written from public documentation (RFCs and other specifications, the Wireshark and TShark user manuals and man pages, the field reference) and from observing the output of the `tshark` binary. The project's rule for contributors and agents is that Wireshark and TShark source code is not read. Agents that write this code are instructed never to read it and to use only its documentation and observed output; we cannot rule out what the training data of the models contained. Field names and output formats are reproduced so that the two programs can be compared and swapped. See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) for Zeek and the licences.
+**Not affiliated with Wireshark.** Wireshark and TShark are registered trademarks of the Wireshark Foundation. OxiShark is an independent project, not affiliated with or endorsed by them. It is a clean-room, behaviour-compatible implementation, implemented without reading Wireshark source: it is written from public documentation (RFCs and other specifications, the Wireshark and TShark user manuals and man pages, the field reference) and from observing the output of the `tshark` binary. The project's rule for contributors and agents is that Wireshark and TShark source code is not read. Agents that write this code are instructed never to read it and to use only its documentation and observed output; we cannot rule out what the training data of the models contained. Field names and output formats are reproduced so that the two programs can be compared and swapped. See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) for Zeek and the licences.
 
 ## First result in under a minute
 
@@ -203,6 +203,8 @@ With Homebrew on macOS or Linux:
 ```sh
 brew install vchernoy/oxishark/oxishark
 ```
+
+**Windows and CI.** Windows support is exercised, but less than Linux. On every change to Rust code, CI builds `oxishark` and `oxiwatch` on `windows-2022` and runs two Python checks there: Ctrl+C ends a live capture without losing packets, and the local time zone is read from the registry ([`ci.yml`](.github/workflows/ci.yml), job `live-windows`). The ordinary test suite and the tshark oracle run on Linux only. The [release workflow](.github/workflows/release.yml) builds both Windows targets (x64 on `windows-2022`, ARM64 on `windows-11-arm`), tests `install.ps1` with the built archives on both, and for official releases (not pre-releases) also runs `cargo test --workspace --release` on both before publishing; after publishing it installs the release with `install.ps1` on `windows-2022` and runs `--version` of the three programs. Live capture on Windows is not covered beyond the Ctrl+C check.
 
 Or download an archive directly:
 [Linux x86_64 (static musl)](https://github.com/vchernoy/oxishark/releases/latest/download/oxishark-x86_64-unknown-linux-musl.tar.gz),
