@@ -6338,8 +6338,11 @@ standard error when tshark may list other layers: data that another dissector ma
 HTTP message, several messages in one segment, the protocols of a certificate, a datagram put together
 from fragments, ICMP messages other than an echo (their quote and data are not all known yet), from 4.4 on
 a payload that a dissector may want more of (`tcp:data`, `tcp:tls` without a record), and from 4.6 the data
-of an echo, and a TLS record with no handshake in the frame (on ports whose own dissector reassembles
-the stream tshark shows `tcp` alone, or `tcp:tds:tls` on 1433). Without the mark the value was equal to
+of an echo, and a TLS record on a TCP port whose own dissector owns the stream. On ports 43, 79, 323, 389,
+427, 564, 647, 988, 1065, 1090, 1433, 1521, 3268, 5432 and 5672 tshark 4.0 to 4.6 shows a record with no handshake in the
+frame (application data, an alert), and on most of them also a complete ClientHello or ServerHello, as `tcp`
+alone (`tcp:tds:tls` on 1433 now and then), not as `tcp:tls`. oxishark marks every `tcp:tls` on these ports (the packet list has the same difference, unmarked: #1588) and every
+one with no handshake in the frame. Without the mark the value was equal to
 tshark's on every frame of the captures that `python3 tools/oracle/frame_protocols.py` reads (the
 corpora, the generated captures and synthetic ones), on 4.0.17, 4.2.2, 4.4.19, 4.6.4 and 4.6.10. That
 is what was measured, not a proof: a frame of another kind of traffic may still differ without the

@@ -210,6 +210,12 @@ struct Asked {
 /// The field of the layers of a frame, the only one that is not made by a dissector.
 pub const PROTOCOLS: &str = "frame.protocols";
 
+/// TCP ports whose dissector reassembles the stream itself: a TLS record there is not shown as TLS
+/// (observed with tshark 4.0 to 4.6, see `docs/tshark-behaviour.md`).
+const STREAM_PORTS: [u16; 15] = [
+    43, 79, 323, 389, 427, 564, 647, 988, 1065, 1090, 1433, 1521, 3268, 5432, 5672,
+];
+
 /// What a conversation adds to nearly every TCP segment and neither a statistic nor the summary of a
 /// frame reads, the payload of a segment and the parts of a request URI: their texts are only made
 /// for an output or a filter that has one of them.
@@ -1053,11 +1059,19 @@ impl Fields {
         if !self.compat().is_40_or_42() && text.ends_with(":tcp:data") {
             return true;
         }
-        // A TLS record with no handshake in the frame (application data, an alert) on a port whose
-        // own dissector reassembles its stream is not shown as TLS by tshark (`tcp` alone, or
-        // `tcp:tds:tls`), on every release tried.
-        if text.ends_with(":tcp:tls") && self.get("tls.handshake.type").is_none() {
-            return true;
+        // A TLS record on a port whose own dissector owns the stream is not shown as TLS by
+        // tshark (`tcp` alone, or `tcp:tds:tls` on 1433), on every release tried. Where the
+        // dissector of the port has nothing to do with it, a record with no handshake in the frame
+        // (application data, an alert) is not found by the TLS dissector either.
+        if text.ends_with(":tcp:tls") {
+            let port = |name| self.get(name).and_then(|v| v.parse::<u16>().ok());
+            let owned = [port("tcp.srcport"), port("tcp.dstport")]
+                .into_iter()
+                .flatten()
+                .any(|p| STREAM_PORTS.contains(&p));
+            if owned || self.get("tls.handshake.type").is_none() {
+                return true;
+            }
         }
         // (4.6 lets the heuristic dissectors look at the data of an echo)
         let echo_data = self.compat().is_46() && text.ends_with(":data");

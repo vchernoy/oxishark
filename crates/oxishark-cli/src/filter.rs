@@ -156,7 +156,6 @@ impl<'f> Lazy<'f> {
         if let Some(note) = &note {
             note.apply(dissected);
         }
-        dissected.add_protocols();
         if !self.printed || !self.filter.matches(fr, dissected) {
             return false;
         }
@@ -172,7 +171,6 @@ impl<'f> Lazy<'f> {
             if let Some(note) = &note {
                 note.apply(dissected);
             }
-            dissected.add_protocols();
         }
         true
     }

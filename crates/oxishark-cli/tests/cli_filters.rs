@@ -417,3 +417,70 @@ fn red_hat_records_are_recognised_in_a_file_and_not_on_a_pipe() {
     child.wait().unwrap();
     assert_eq!(row.as_deref(), Ok("ee:ee:ee:ee:ee:ee\n"));
 }
+
+/// `-Y` on the layers of a frame selects what the protocol's name does, whatever the output reads:
+/// the frames are dissected lazily for the filter and again for the output, or once.
+#[test]
+fn a_filter_on_the_layers_of_a_frame_selects_what_the_protocol_does() {
+    let path = format!(
+        "{}/../../web/examples/varied.pcap",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let by_field = r#"frame.protocols contains "dns""#;
+    let rows = |filter: &str, output: &[&str]| {
+        let mut args = vec!["-n", "-r", path.as_str(), "-Y", filter];
+        args.extend(output);
+        let out = Command::new(env!("CARGO_BIN_EXE_oxishark"))
+            .env("OXISHARK_COMPAT", "4.2.2")
+            .args(&args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    // A filter that reads the layers among other things, and output that reads them too.
+    let mixed = r#"dns && frame.protocols contains "dns""#;
+    let numbers = ["-T", "fields", "-e", "frame.number"];
+    assert_eq!(rows(mixed, &numbers), rows("dns", &numbers));
+    let both = [
+        "-T",
+        "fields",
+        "-e",
+        "frame.number",
+        "-e",
+        "frame.protocols",
+    ];
+    assert_eq!(
+        rows(mixed, &both).lines().count(),
+        rows("dns", &numbers).lines().count()
+    );
+    for output in [
+        &["-T", "fields", "-e", "frame.number"][..],
+        &["-T", "fields", "-e", "frame.number", "-e", "dns.id"][..],
+        &[
+            "-T",
+            "fields",
+            "-e",
+            "frame.protocols",
+            "-e",
+            "frame.number",
+        ][..],
+        &["-T", "json", "-e", "frame.number"][..],
+        &[][..],
+    ] {
+        let by_name = rows("dns", output);
+        assert!(by_name.lines().count() > 3, "{output:?}");
+        let got = rows(by_field, output);
+        if output.contains(&"frame.protocols") {
+            // (the value itself is in the output)
+            let numbers = |text: &str| -> Vec<String> {
+                text.lines()
+                    .filter_map(|l| l.rsplit('\t').next().map(str::to_owned))
+                    .collect()
+            };
+            assert_eq!(numbers(&got), numbers(&by_name), "{output:?}");
+        } else {
+            assert_eq!(got, by_name, "{output:?}");
+        }
+    }
+}
