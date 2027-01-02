@@ -4651,6 +4651,11 @@ static FIELDS: &[FieldDef] = &[
         source: Source::Direct("tcp.flags"),
     },
     FieldDef {
+        name: "tcp.flags.str",
+        ty: FieldType::Str,
+        source: Source::Direct("tcp.flags.str"),
+    },
+    FieldDef {
         name: "tcp.window_size_value",
         ty: FieldType::Uint(16),
         source: Source::Direct("tcp.window_size_value"),
@@ -4659,6 +4664,11 @@ static FIELDS: &[FieldDef] = &[
         name: "tcp.checksum",
         ty: FieldType::Uint(16),
         source: Source::Direct("tcp.checksum"),
+    },
+    FieldDef {
+        name: "tcp.checksum.status",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("tcp.checksum.status"),
     },
     FieldDef {
         name: "tcp.urgent_pointer",
@@ -5839,6 +5849,16 @@ static FIELDS: &[FieldDef] = &[
         name: "udp.port",
         ty: FieldType::Uint(16),
         source: Source::Union(&["udp.srcport", "udp.dstport"]),
+    },
+    FieldDef {
+        name: "tcp.flags.res",
+        ty: FieldType::Bool,
+        source: Source::Bits("tcp.flags", 0xe00, 0),
+    },
+    FieldDef {
+        name: "tcp.flags.ae",
+        ty: FieldType::Bool,
+        source: Source::Bits("tcp.flags", 0x100, 0),
     },
     FieldDef {
         name: "tcp.flags.fin",

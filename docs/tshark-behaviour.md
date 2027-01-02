@@ -32,6 +32,7 @@ Rules found by cross-checking (all in `crates/oxishark-core/src/dissect.rs` with
 - `ip.flags` and `ip.frag_offset` are one 16-bit word: both bytes are needed.
 - `ip.len` larger than the frame: tshark trusts it only within the frame length; with MF, `tcp.len` is not computed.
 - TCP: **[4.2]** shorter than 16 bytes gives only the ports (the window, bytes 14-16, is read before seq/ack), **[4.6]** from 14 bytes there are already seq/ack/`tcp.hdr_len`/flags. After that, fields are produced as bytes become available.
+- TCP flag string and checksum status (observed on 4.0.17 to 4.6.10, `-T fields -e tcp.flags.str -e tcp.checksum.status`): `tcp.flags.str` has one place per flag bit, twelve in all (`RRRACEUAPRSF`: three reserved bits, AE, CWR, ECE, URG, ACK, PSH, RST, SYN, FIN), a letter where the bit is set and U+00B7 where not, e.g. `·······AP···`; it exists wherever `tcp.flags` does. `tcp.flags.res` is true when any of the three reserved bits (0xe00) is set, `tcp.flags.ae` is bit 0x100. `tcp.checksum.status` is 2 (Unverified) in every frame that has `tcp.checksum`, as long as checksum checking is off (the default).
 - ARP: addresses only for a full packet; `hw_mac` when htype=1, `proto_ipv4` when ptype=0x0800.
 - IPv6 address: `::a.b.c.d` only for 6 zero groups (or `::ffff:a.b.c.d`), otherwise the usual form.
 
