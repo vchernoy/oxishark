@@ -30,3 +30,7 @@ workspace = true
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", features = ["fs"] }
+
+# The time zone of the machine, which is in the registry.
+[target.'cfg(windows)'.dependencies]
+windows-registry = "0.6"
