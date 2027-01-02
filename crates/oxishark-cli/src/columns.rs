@@ -119,6 +119,7 @@ fn names_data(text: &str) -> bool {
 
 /// What the filters of a run read of the list.
 #[derive(Clone, Copy, Default)]
+#[allow(clippy::struct_excessive_bools)]
 pub(crate) struct Read {
     pub(crate) any: bool,
     info: bool,
@@ -157,10 +158,9 @@ impl Read {
         compat: Compat,
     ) -> bool {
         let row = Row::new(frame, fields, (context, mac_names));
-        let layers = row.line.guessed || context.claimed || fields.protocols_unsure();
-        let sure = (row.line.exact || !self.info)
-            && !(row.line.guessed && self.judged)
-            && !(layers && self.protocols);
+        let layers = !row.line.exact || row.line.guessed || context.claimed || fields.protocols_unsure();
+        let doubted = (row.line.guessed && self.judged) || (layers && self.protocols);
+        let sure = (row.line.exact || !self.info) && !doubted;
         let values = values(row, time, "");
         add(fields, values, compat);
         sure

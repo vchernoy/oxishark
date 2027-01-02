@@ -1000,11 +1000,21 @@ impl Fields {
         // A quote of an ICMP error: its layers are not all known, and a message of another kind
         // than an echo may carry data.
         let kind = |name: &str| self.get(name).and_then(|v| v.parse::<u8>().ok());
+        // From 4.4 on, a payload that a dissector wants more of is shown as TCP alone, and data that
+        // a heuristic dissector takes is not `data`.
+        if !self.compat().is_40_or_42()
+            && (text.ends_with(":tcp:data")
+                || (text.ends_with(":tcp:tls") && self.get("tls.record.length").is_none()))
+        {
+            return true;
+        }
+        // (4.6 lets the heuristic dissectors look at the data of an echo)
+        let echo_data = self.compat().is_46() && text.ends_with(":data");
         if self.11.contains(&"icmp") {
-            return !matches!(kind("icmp.type"), Some(0 | 8));
+            return echo_data || !matches!(kind("icmp.type"), Some(0 | 8));
         }
         if self.11.contains(&"icmpv6") {
-            return kind("icmpv6.type").is_none_or(|kind| kind < 128 || kind == 134);
+            return echo_data || kind("icmpv6.type").is_none_or(|kind| kind < 128 || kind == 134);
         }
         false
     }
@@ -2392,10 +2402,10 @@ fn ipv4_layer<'a>(
     f: &mut Fields,
 ) -> Option<(&'a [u8], usize, bool)> {
     // A bogus version or IHL ends the hierarchy after just the first byte.
-    if !quoted {
-        f.layer("ip", (d.len(), rem), 1, 1);
-    } else {
+    if quoted {
         f.listed_layer("ip");
+    } else {
+        f.layer("ip", (d.len(), rem), 1, 1);
     }
     let b0 = byte(d, 0)?;
     if f.reads_layers() {
@@ -3549,6 +3559,7 @@ fn icmp_reads(d: &[u8], v6: bool) -> usize {
 
 /// `context`: the message is quoted in an error, it is the first piece of a fragmented packet, and
 /// all of that piece is there.
+#[allow(clippy::too_many_lines)]
 fn icmp(d: &[u8], reported: Option<usize>, context: (bool, bool, bool), f: &mut Fields, v6: bool) {
     let (quoted, fragmented, _) = context;
     if quoted {

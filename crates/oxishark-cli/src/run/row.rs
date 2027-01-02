@@ -82,7 +82,7 @@ pub(crate) fn render(
         let listed = text::Row::new(fr, dissected, (notes, o.mac_names));
         let unsure = plan.layers && (notes.claimed || listed.line.guessed || dissected.protocols_unsure());
         line = Some((listed.line.exact || !plan.judged) && !unsure);
-        marks = unsure;
+        marks = unsure || (plan.layers && !listed.line.exact);
         if summary {
             text::packet(row, &listed, stamp, format.unwrap_or_default());
         } else {

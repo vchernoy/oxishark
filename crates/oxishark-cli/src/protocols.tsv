@@ -3,6 +3,7 @@ Authentication Header	AH	ah	T	T	T
 Address Resolution Protocol	ARP/RARP	arp	T	T	T
 Basic Encoding Rules (ASN.1 X.690)	BER	ber	T	T	F
 4.2,4.4,4.6|Wireshark Columns	Columns	_ws.col	T	T	T
+Data	Data	data	T	T	F
 Datagram Congestion Control Protocol	DCCP	dccp	T	T	T
 Dynamic Host Configuration Protocol	DHCP/BOOTP	dhcp	T	T	T
 DHCPv6	DHCPv6	dhcpv6	T	T	T
