@@ -276,7 +276,13 @@ fn any_bits<'a>(
 fn direct(ty: FieldType, name: &str, fields: &Fields) -> Vec<Value> {
     fields
         .get_all(name)
-        .filter_map(|t| parse_field_text(ty, t))
+        .filter_map(|t| {
+            match ty {
+                FieldType::Double => fields.response_time().map(|x| Value::Double(x.into())),
+                _ => None,
+            }
+            .or_else(|| parse_field_text(ty, t))
+        })
         .collect()
 }
 
@@ -4011,6 +4017,11 @@ static FIELDS: &[FieldDef] = &[
         source: Source::Direct("icmp.resp_to"),
     },
     FieldDef {
+        name: "icmp.resptime",
+        ty: FieldType::Double,
+        source: Source::Direct("icmp.resptime"),
+    },
+    FieldDef {
         name: "icmp.ident",
         ty: FieldType::Uint(16),
         source: Source::Direct("icmp.ident"),
@@ -4294,6 +4305,11 @@ static FIELDS: &[FieldDef] = &[
         name: "icmpv6.resp_to",
         ty: FieldType::Uint(32),
         source: Source::Direct("icmpv6.resp_to"),
+    },
+    FieldDef {
+        name: "icmpv6.resptime",
+        ty: FieldType::Double,
+        source: Source::Direct("icmpv6.resptime"),
     },
     FieldDef {
         name: "icmpv6.echo.identifier",
@@ -6035,6 +6051,7 @@ fn complete_fields(
             // Only the name alone is a test.
             _ if field.has_no_value() => ("presence", ""),
             FieldType::Int8 => ("integer", "== != < <= > >= in"),
+            FieldType::Double => ("number", "== != < <= > >= in"),
             FieldType::Uint(_) => ("integer", "== != < <= > >= in &"),
             FieldType::Bool => ("boolean", "== !="),
             FieldType::Str => ("string", "== != < <= > >= in contains matches"),

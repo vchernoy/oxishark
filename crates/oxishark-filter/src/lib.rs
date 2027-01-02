@@ -66,6 +66,7 @@ pub mod error;
 pub mod eval;
 pub mod layers;
 pub mod names;
+pub mod number;
 pub mod parser;
 pub mod partial;
 pub mod problems;

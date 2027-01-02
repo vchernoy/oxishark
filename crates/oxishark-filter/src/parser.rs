@@ -25,10 +25,11 @@ use crate::ast::{Calc, CmpOp, Expr, Extreme, Operand, Quant, SetItem, Test, Unit
 use crate::dates;
 use crate::error::{ErrorKind, FilterError};
 use crate::layers::FieldRef;
+use crate::number::{is_46, is_number, takes_exponent};
 use crate::regex::Regex;
 use crate::registry::{FRAME, FieldDef, PROTOCOLS, data_of, lookup_as};
 use crate::slice::{self, SliceRange};
-use crate::value::{FieldType, LiteralError, Value, is_number, literal_as, parse_bytes, quoted_as};
+use crate::value::{FieldType, LiteralError, Value, literal_as, parse_bytes, quoted_as};
 use oxishark_core::Compat;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -228,7 +229,16 @@ fn quoted(
     Ok((Tok::Str(text), j + 1 - i))
 }
 
-fn lex(src: &str) -> Result<Vec<(Tok, usize)>, FilterError> {
+/// The length of the plus sign and the digits behind it in an exponent (`1.5e+2`), 0 without digits.
+fn exponent(behind: &[(usize, char)]) -> usize {
+    let digits = behind.iter().take_while(|(_, c)| c.is_ascii_digit());
+    match digits.count() {
+        0 => 0,
+        n => n + 1,
+    }
+}
+
+fn lex(src: &str, compat: Compat) -> Result<Vec<(Tok, usize)>, FilterError> {
     let mut out = Vec::new();
     let chars: Vec<(usize, char)> = src.char_indices().collect();
     let mut i = 0;
@@ -302,12 +312,15 @@ fn lex(src: &str) -> Result<Vec<(Tok, usize)>, FilterError> {
                 {
                     j += 1;
                 }
-                let start = pos;
-                let end = chars.get(j).map_or(src.len(), |&(p, _)| p);
-                (
-                    Tok::Word(src.get(start..end).unwrap_or("").to_string()),
-                    j - i,
-                )
+                let text = |j| {
+                    let end = chars.get(j).map_or(src.len(), |&(p, _)| p);
+                    src.get(pos..end).unwrap_or("")
+                };
+                // (4.0 does not know the plus sign of an exponent)
+                if compat != Compat::V40 && at(j) == Some('+') && takes_exponent(text(j)) {
+                    j += exponent(chars.get(j + 1..).unwrap_or_default());
+                }
+                (Tok::Word(text(j).to_string()), j - i)
             }
             _ => {
                 return err(
@@ -342,10 +355,10 @@ fn looks_like_name(word: &str) -> bool {
 
 /// Whether tshark from 4.4 on takes a word in the place of a field for a literal: a number, bytes
 /// with colons, an address, or hexadecimal digits that start with 0 (`0a`, but not `1a` or `0a-00`).
-fn is_plain_literal(word: &str) -> bool {
+fn is_plain_literal(word: &str, compat: Compat) -> bool {
     let hex = |t: &str| t.bytes().all(|b| b.is_ascii_hexdigit());
     let address = word.split('/').next().unwrap_or(word);
-    is_number(word)
+    is_number(compat, word)
         || word.contains(':')
         || word.starts_with('0') && hex(word)
         || address.parse::<std::net::Ipv4Addr>().is_ok()
@@ -746,6 +759,7 @@ impl Parser<'_> {
             | Operand::Written(..)
             | Operand::Name(..)
             | Operand::Address(..)
+            | Operand::Float(..)
                 if self.compat.is_40_or_42() =>
             {
                 err(
@@ -805,6 +819,18 @@ impl Parser<'_> {
         if !l.is_constant() && !r.is_constant() {
             self.check_sides(&lhs, &rhs, self.offset(r.at))?;
         }
+        let ordered = !matches!(
+            op,
+            CmpOp::AnyEq | CmpOp::AllEq | CmpOp::AnyNe | CmpOp::AllNe
+        );
+        let nan = |a: &Operand| matches!(a, Operand::Const(Value::Double(x)) if x.get().is_nan());
+        if ordered && is_46(self.compat) && (nan(&lhs) || nan(&rhs)) {
+            return err(
+                ErrorKind::Type,
+                self.offset(if nan(&lhs) { l.at } else { r.at }),
+                "NaN cannot be used in ordered comparisons",
+            );
+        }
         Ok(Expr::Test(Test::Cmp(lhs, op, rhs)))
     }
 
@@ -826,7 +852,13 @@ impl Parser<'_> {
                 "Left side of a comparison must be a field or function.",
             ),
             // Up to 4.2 every word can be a literal here, later one that no name looks like.
-            Some(w) if self.compat != Compat::V42 && looks_like_name(w) => unknown_name(w, pos),
+            Some(w)
+                if self.compat != Compat::V42
+                    && looks_like_name(w)
+                    && !is_number(self.compat, w) =>
+            {
+                unknown_name(w, pos)
+            }
             _ if self.compat == Compat::V42 && !matches!(l.bare().kind, Kind::Literal) => err(
                 ErrorKind::Syntax,
                 pos,
@@ -887,7 +919,9 @@ impl Parser<'_> {
     /// frame or a protocol.
     fn literal_for(&mut self, a: &Operand) -> Result<Value, FilterError> {
         match self.peek() {
-            Some(Tok::Word(w)) if a.is_protocol() && !self.compat.is_40_or_42() && is_number(w) => {
+            Some(Tok::Word(w))
+                if a.is_protocol() && !self.compat.is_40_or_42() && is_number(self.compat, w) =>
+            {
                 err(
                     ErrorKind::Type,
                     self.pos(),
@@ -1035,7 +1069,7 @@ impl Parser<'_> {
         let needle = match (lhs.ty(), self.peek()) {
             // Some bytes of the address, not a whole one.
             (FieldType::Mac, Some(Tok::Word(w))) if !self.starts_operand() => {
-                let bytes = if !self.compat.is_40_or_42() && is_number(w) {
+                let bytes = if !self.compat.is_40_or_42() && is_number(self.compat, w) {
                     Err(format!("{w} cannot be converted to an Ethernet address"))
                 } else {
                     parse_bytes(self.compat, w)
@@ -1226,6 +1260,7 @@ fn name(a: &Operand) -> String {
         Operand::Abs(a, _) => format!("abs({})", name(a)),
         Operand::Name(d, _) => format!("the names of {}", d.name),
         Operand::Address(about, a) => format!("{}({})", about.name(), name(a)),
+        Operand::Float(precision, a) => format!("{}({})", precision.name(), name(a)),
         Operand::Written(how, d) => {
             let f = match how {
                 Written::Plain => "string",
@@ -1296,7 +1331,7 @@ pub(crate) fn parse_as(
     compat: Compat,
     supplied: Supplied<'_>,
 ) -> Result<Expr, FilterError> {
-    let toks = lex(src)?;
+    let toks = lex(src, compat)?;
     if toks.is_empty() {
         return Ok(Expr::Always);
     }

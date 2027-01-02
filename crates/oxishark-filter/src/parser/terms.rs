@@ -12,7 +12,7 @@ use crate::ast::{Calc, Operand};
 use crate::calc::{self, Limits};
 use crate::error::{ErrorKind, FilterError};
 use crate::registry::PROTOCOLS;
-use crate::value::{FieldType, LiteralError};
+use crate::value::{FieldType, LiteralError, Value};
 use oxishark_core::Compat;
 
 /// One side of a comparison.
@@ -280,7 +280,7 @@ impl Parser<'_> {
         let constant = a.is_constant();
         let a = self.resolve(a, like)?;
         let ty = like.filter(|_| constant).map_or(a.ty(), Operand::ty);
-        if !(is_integer(ty) || ty == FieldType::Time) || no_value(&a) {
+        if !(is_integer(ty) || matches!(ty, FieldType::Time | FieldType::Double)) || no_value(&a) {
             return refused(&name(&a));
         }
         let Operand::Const(v) = a else {
@@ -304,7 +304,9 @@ impl Parser<'_> {
                 *p,
                 "a text is not a valid operand of a calculation",
             ),
-            Some((Tok::Word(w), p)) if !self.compat.is_40_or_42() && !is_plain_literal(w) => {
+            Some((Tok::Word(w), p))
+                if !self.compat.is_40_or_42() && !is_plain_literal(w, self.compat) =>
+            {
                 unknown_name(w, *p)
             }
             _ => self.resolve(t, like),
@@ -353,7 +355,9 @@ impl Parser<'_> {
         self.check_pair(op, &a, &b, whole.at)?;
         let limits = Limits::new(self.compat, ty);
         if let (Operand::Const(x), Operand::Const(y)) = (&a, &b) {
-            match calc::calculate(op, x, y, limits) {
+            let by_zero = matches!((op, y), (Calc::Div, Value::Double(y)) if y.get() == 0.0);
+            let refused = by_zero && !self.compat.is_40_or_42();
+            match calc::calculate(op, x, y, limits).filter(|_| !refused) {
                 Some(v) => return Ok(Operand::Const(v)),
                 None if !self.compat.is_40_or_42() => {
                     return err(
@@ -370,9 +374,10 @@ impl Parser<'_> {
 
     /// The error for an operand that no calculation or no `&` takes.
     fn check_part(&self, op: Calc, a: &Operand, at: usize) -> Result<(), FilterError> {
-        use FieldType::{Bytes, Ipv4, Ipv6, Mac, Time};
+        use FieldType::{Bytes, Double, Ipv4, Ipv6, Mac, Time};
         let fits = match a.ty() {
             ty if is_integer(ty) => true,
+            Double => !matches!(op, Calc::And | Calc::Rem),
             Time => {
                 let date = is_absolute(a, self.compat) == Some(true);
                 op != Calc::And && !(date && self.compat == Compat::V40)
@@ -392,11 +397,12 @@ impl Parser<'_> {
 
     /// The error for operands that do not go together.
     fn check_pair(&self, op: Calc, a: &Operand, b: &Operand, at: usize) -> Result<(), FilterError> {
-        use FieldType::{Bytes, Ipv4, Ipv6, Mac, Time};
+        use FieldType::{Bytes, Double, Ipv4, Ipv6, Mac, Time};
         let pos = self.offset(at);
         match (op, (a.ty(), b.ty())) {
             (_, (l, r)) if is_integer(l) && is_integer(r) => Ok(()),
-            (Calc::And, (Mac | Bytes, Mac | Bytes) | (Ipv4, Ipv4) | (Ipv6, Ipv6)) => Ok(()),
+            (_, (Double, Double))
+            | (Calc::And, (Mac | Bytes, Mac | Bytes) | (Ipv4, Ipv4) | (Ipv6, Ipv6)) => Ok(()),
             (Calc::Add | Calc::Sub, (Time, Time))
                 if self.compat != Compat::V42 || !date_and_duration(a, b, self.compat) =>
             {
