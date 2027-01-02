@@ -1059,7 +1059,9 @@ impl Fields {
         // Which ports, and which records, differs by release and by the bytes, so every `tcp:tls`
         // on a port of the decode tables of 4.0 to 5.0 is marked (the table, not the exact
         // behaviour). A record with no handshake in the frame (application data, an alert) is not
-        // found by the TLS dissector on any port but its own.
+        // found by the TLS dissector on any port but its own. (The no-handshake test looks
+        // redundant: a mutant without it gave no difference on any of the 65,535 ports on 4.0.17,
+        // 4.2.2 and 4.6.4 and the oracle did not fail; see #1604.)
         if text.ends_with(":tcp:tls") {
             let port = |name| self.get(name).and_then(|v| v.parse::<u16>().ok());
             let owned = [port("tcp.srcport"), port("tcp.dstport")]
