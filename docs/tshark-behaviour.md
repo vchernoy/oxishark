@@ -2408,6 +2408,17 @@ dissected frame; `-Y` runs an optimized evaluator that must give the same answer
     byte long, and version 6 is no `ip`. A total length below that of the header does not cut the data. A TCP header length below 20 makes the
     header as long as the segment.
   - In a datagram that is put together from fragments these protocols are those of the datagram, in the frame that completes it.
+- **One layer of a protocol:** `ip.src#2 == 10.0.0.1` tests the second IPv4 header of a tunnel, `ip#2` asks whether there is one, and `udp#1[0:2]`
+  reads its bytes. The `#` stands directly behind a field or a protocol (a space in front of it is allowed, not behind it). Measured on 4.0.17, 4.2.2, 4.4.19,
+  4.6.4 and 4.6.10 (`tools/oracle/filter_layers.py`), the same on all:
+  - Every protocol numbers its own layers from 1, in the order of the frame, with the packet that an ICMP error quotes. `#0` and a layer that
+    the frame does not have give no value. `frame` has one layer. An extension header is a protocol of its own, so `ipv6.opt.type#1` is that
+    of the first hop-by-hop and of the first destination options header.
+  - In brackets stand ranges as for bytes, several with commas: `#[2]`, `#[1-2]` (first and last), `#[2:3]` (three from the second on), `#[2:]`, `#[:2]`. But they
+    start at 0, where there is nothing (`#[:2]` is the first layer alone), and may go past the last layer.
+  - A negative number counts from the last layer **that has the field**: `#[-1]` is the last one. A range between two negative numbers (`#[-2--1]`) has nothing.
+  - `oxishark` knows the layers of `eth`, `vlan`, `arp`, `ip`, `ipv6` with its extension headers, `icmp`, `icmpv6`, `tcp`, `udp`, `dhcp`, `dhcpv6`, `ntp` and `frame`. For others, as
+    DNS and HTTP (where a layer can have several messages), for the trailer and the padding, and for an extension header without a field (`ipv6.dstopts#2`; `ipv6.dstopts.nxt#2` works) it says that it is not supported.
 - **`tcp.payload`** is everything behind the TCP header. It is missing in a segment with RST, and in the one whose FIN ends an HTTP message that was
   waiting for it.
 - **Bytes in a filter:** pairs with `:` or `-` between them, a text in quotes, or a character constant. Up to 4.2 a bare word is hexadecimal
@@ -2461,7 +2472,7 @@ dissected frame; `-Y` runs an optimized evaluator that must give the same answer
   `frame.time_epoch < 4000000000` gives an empty result on 4.2.2 (not checked on other versions) and is not in the oracle.
 - **tshark 4.4 and later:** `http.request.uri` is also set on the response frame, the URI of the request it answers, so `-Y http.request.uri` matches responses too ("The URI on a response", #64).
 - **Not supported (exit code 2, "not supported yet"):** the bytes of protocols above UDP and TCP other than DNS, DHCP and NTP (`http contains "x"`, `http[0:4]`,
-  `count(tls)`) and of other ones, `max()` and `min()` of protocols, one occurrence of a layer (`ip.src#1`), raw bytes of a field (`@ip.src`), the functions `float()`,
+  `count(tls)`) and of other ones, `max()` and `min()` of protocols, the layers of some protocols (`dns.qry.name#1`, see above), raw bytes of a field (`@ip.src`), the functions `float()`,
   `double()`, `ip_rfc1918()` and the others that start with `ip_`, and `*` and `/` on times (4.4 and later) (#1397). `matches` uses
   our own matcher (a PCRE subset: classes, groups, `|`, `* + ? {n,m}`, lazy quantifiers, `\d \w \s \b`, `(?i)`; no back-references or
   look-ahead); group repetitions give up after about a thousand nested steps instead of overflowing the stack.

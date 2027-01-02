@@ -70,8 +70,8 @@ fn build(n: &Node) -> Fun {
 fn leaf(l: &Leaf) -> Fun {
     match l.clone() {
         Leaf::Proto(p) => Box::new(move |cx| crate::registry::protocol_present(p, cx.fields)),
-        Leaf::Present(d) => Box::new(move |cx| c::present(d, cx)),
-        Leaf::BitAnd(d, m) => Box::new(move |cx| c::bit_and(d, m, cx)),
+        Leaf::Present(d) => Box::new(move |cx| c::present(&d, cx)),
+        Leaf::BitAnd(d, m) => Box::new(move |cx| c::bit_and(&d, m, cx)),
         Leaf::CmpConst {
             def,
             mask: None,
@@ -82,15 +82,15 @@ fn leaf(l: &Leaf) -> Fun {
             rhs.borrowed().is_some_and(same)
         }),
         Leaf::CmpConst { def, mask, op, rhs } => {
-            Box::new(move |cx| c::cmp_const(def, mask, op, &rhs, cx))
+            Box::new(move |cx| c::cmp_const(&def, mask, op, &rhs, cx))
         }
         Leaf::CmpFields(a, op, b) => Box::new(move |cx| c::cmp_fields(a, op, b, cx)),
-        Leaf::Contains(d, n) => Box::new(move |cx| c::contains(d, &n, cx)),
-        Leaf::Matches(d, re) => Box::new(move |cx| c::matches_re(d, &re, cx)),
+        Leaf::Contains(d, n) => Box::new(move |cx| c::contains(&d, &n, cx)),
+        Leaf::Matches(d, re) => Box::new(move |cx| c::matches_re(&d, &re, cx)),
         Leaf::FrameContains(n) => Box::new(move |cx| c::bytes_contain(cx.data, &n)),
         Leaf::FrameMatches(re) => Box::new(move |cx| c::frame_matches(&re, cx)),
-        Leaf::InUint(d, s) => Box::new(move |cx| c::in_uint(d, &s, cx)),
-        Leaf::In(d, items) => Box::new(move |cx| c::in_items(d, &items, cx)),
+        Leaf::InUint(d, s) => Box::new(move |cx| c::in_uint(&d, &s, cx)),
+        Leaf::In(d, items) => Box::new(move |cx| c::in_items(&d, &items, cx)),
         Leaf::Other(t) => Box::new(move |cx| c::other(&t, cx)),
     }
 }

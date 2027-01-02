@@ -20,6 +20,7 @@
 //! says which one is faster and so which one [`crate::Filter::matches`] uses.
 
 use crate::ast::{Calc, CmpOp, Expr, Operand, Quant, SetItem, Test};
+use crate::layers::FieldRef;
 use crate::regex::Regex;
 use crate::registry::{FieldDef, protocol_present};
 use crate::value::{FieldType, Val, Value, val_cmp, val_eq};
@@ -72,30 +73,30 @@ pub(crate) enum Leaf {
     /// A bare protocol name.
     Proto(&'static str),
     /// A bare field.
-    Present(&'static FieldDef),
+    Present(FieldRef),
     /// A bare `field & mask`.
-    BitAnd(&'static FieldDef, u64),
+    BitAnd(FieldRef, u64),
     /// `field [& mask] <op> literal`.
     CmpConst {
-        def: &'static FieldDef,
+        def: FieldRef,
         mask: Option<u64>,
         op: CmpOp,
         rhs: Value,
     },
-    /// A comparison of two fields, done as the reference does it, on borrowed values.
+    /// A comparison of two whole fields, done as the reference does it, on borrowed values.
     CmpFields(&'static FieldDef, CmpOp, &'static FieldDef),
     /// `field contains bytes`.
-    Contains(&'static FieldDef, Vec<u8>),
+    Contains(FieldRef, Vec<u8>),
     /// `field matches regex`.
-    Matches(&'static FieldDef, Regex),
+    Matches(FieldRef, Regex),
     /// `frame contains bytes`.
     FrameContains(Vec<u8>),
     /// `frame matches regex`.
     FrameMatches(Regex),
     /// `field in { integers }`.
-    InUint(&'static FieldDef, UintSet),
+    InUint(FieldRef, UintSet),
     /// `field in { literals }`.
-    In(&'static FieldDef, Vec<SetItem>),
+    In(FieldRef, Vec<SetItem>),
     /// Anything computed (slices, functions, `all`, a set of fields, bytes): the reference
     /// evaluator answers.
     Other(Box<Test>),
@@ -200,7 +201,7 @@ impl Leaf {
             return Leaf::Other(Box::new(t.clone()));
         }
         match t {
-            Test::Present(def) => Leaf::Present(def),
+            Test::Present(def) => Leaf::Present(def.clone()),
             Test::NonZero(a) => match masked(a) {
                 Some((def, Some(mask))) => Leaf::BitAnd(def, mask),
                 _ => Leaf::Other(Box::new(t.clone())),
@@ -214,7 +215,12 @@ impl Leaf {
                         rhs: v.clone(),
                     }
                 }
-                (Some((left, None)), Operand::Field(right)) => Leaf::CmpFields(left, *op, right),
+                (Some((left, None)), Operand::Field(right)) => {
+                    match (left.whole(), right.whole()) {
+                        (Some(left), Some(right)) => Leaf::CmpFields(left, *op, right),
+                        _ => Leaf::Other(Box::new(t.clone())),
+                    }
+                }
                 _ => Leaf::Other(Box::new(t.clone())),
             },
             // (an empty text is found nowhere)
@@ -222,17 +228,21 @@ impl Leaf {
                 Operand::Field(def),
                 Operand::Const(Value::Str(text) | Value::Bytes(text)),
                 Quant::Any,
-            ) if !text.is_empty() => Leaf::Contains(def, text.clone()),
+            ) if !text.is_empty() => Leaf::Contains(def.clone(), text.clone()),
             Test::Contains(Operand::Frame, Operand::Const(Value::Bytes(bytes)), _)
                 if !bytes.is_empty() =>
             {
                 Leaf::FrameContains(bytes.clone())
             }
             Test::Matches(Operand::Frame, re, _) => Leaf::FrameMatches(re.clone()),
-            Test::Matches(Operand::Field(def), re, Quant::Any) => Leaf::Matches(def, re.clone()),
+            Test::Matches(Operand::Field(def), re, Quant::Any) => {
+                Leaf::Matches(def.clone(), re.clone())
+            }
             Test::In(Operand::Field(def), items, Quant::Any) if items.iter().all(is_literal) => {
-                uint_set(def, items)
-                    .map_or_else(|| Leaf::In(def, items.clone()), |s| Leaf::InUint(def, s))
+                match uint_set(def, items) {
+                    Some(set) => Leaf::InUint(def.clone(), set),
+                    None => Leaf::In(def.clone(), items.clone()),
+                }
             }
             Test::Contains(..) | Test::Matches(..) | Test::In(..) => {
                 Leaf::Other(Box::new(t.clone()))
@@ -274,11 +284,11 @@ impl Leaf {
 }
 
 /// A field, or a field `&` an integer literal.
-fn masked(a: &Operand) -> Option<(&'static FieldDef, Option<u64>)> {
+fn masked(a: &Operand) -> Option<(FieldRef, Option<u64>)> {
     match a {
-        Operand::Field(d) => Some((d, None)),
+        Operand::Field(d) => Some((d.clone(), None)),
         Operand::Calc(Calc::And, a, m, _) => match (&**a, &**m) {
-            (Operand::Field(d), Operand::Const(Value::Uint(m))) => Some((d, Some(*m))),
+            (Operand::Field(d), Operand::Const(Value::Uint(m))) => Some((d.clone(), Some(*m))),
             _ => None,
         },
         _ => None,
@@ -294,7 +304,7 @@ fn is_literal(item: &SetItem) -> bool {
 }
 
 /// The items as integers, if the field only yields integers and every item is one.
-fn uint_set(d: &FieldDef, items: &[SetItem]) -> Option<UintSet> {
+fn uint_set(d: &FieldRef, items: &[SetItem]) -> Option<UintSet> {
     if !matches!(d.ty, FieldType::Uint(_)) {
         return None;
     }
@@ -326,11 +336,11 @@ fn uint_set(d: &FieldDef, items: &[SetItem]) -> Option<UintSet> {
     Some(set)
 }
 
-pub(crate) fn present(d: &FieldDef, cx: &Ctx<'_>) -> bool {
+pub(crate) fn present(d: &FieldRef, cx: &Ctx<'_>) -> bool {
     d.any_value(cx.number, cx.fields, &mut |_| true)
 }
 
-pub(crate) fn bit_and(d: &FieldDef, mask: u64, cx: &Ctx<'_>) -> bool {
+pub(crate) fn bit_and(d: &FieldRef, mask: u64, cx: &Ctx<'_>) -> bool {
     d.any_value(
         cx.number,
         cx.fields,
@@ -340,7 +350,7 @@ pub(crate) fn bit_and(d: &FieldDef, mask: u64, cx: &Ctx<'_>) -> bool {
 
 /// `field [& mask] <op> rhs`: the quantifiers of the reference, with early exit.
 pub(crate) fn cmp_const(
-    def: &FieldDef,
+    def: &FieldRef,
     mask: Option<u64>,
     op: CmpOp,
     rhs: &Value,
@@ -425,7 +435,7 @@ pub(crate) fn frame_matches(re: &Regex, cx: &Ctx<'_>) -> bool {
     !cx.data.is_empty() && re.is_match(cx.data)
 }
 
-pub(crate) fn contains(d: &FieldDef, needle: &[u8], cx: &Ctx<'_>) -> bool {
+pub(crate) fn contains(d: &FieldRef, needle: &[u8], cx: &Ctx<'_>) -> bool {
     d.any_value(cx.number, cx.fields, &mut |v| match v {
         Val::Str(s) => bytes_contain(s, needle),
         Val::Mac(m) => bytes_contain(&m, needle),
@@ -433,7 +443,7 @@ pub(crate) fn contains(d: &FieldDef, needle: &[u8], cx: &Ctx<'_>) -> bool {
     })
 }
 
-pub(crate) fn matches_re(d: &FieldDef, re: &Regex, cx: &Ctx<'_>) -> bool {
+pub(crate) fn matches_re(d: &FieldRef, re: &Regex, cx: &Ctx<'_>) -> bool {
     d.any_value(cx.number, cx.fields, &mut |v| match v {
         Val::Str(s) => re.is_match(s),
         Val::Mac(m) => re.is_match(&m),
@@ -441,7 +451,7 @@ pub(crate) fn matches_re(d: &FieldDef, re: &Regex, cx: &Ctx<'_>) -> bool {
     })
 }
 
-pub(crate) fn in_uint(d: &FieldDef, set: &UintSet, cx: &Ctx<'_>) -> bool {
+pub(crate) fn in_uint(d: &FieldRef, set: &UintSet, cx: &Ctx<'_>) -> bool {
     d.any_value(
         cx.number,
         cx.fields,
@@ -449,7 +459,7 @@ pub(crate) fn in_uint(d: &FieldDef, set: &UintSet, cx: &Ctx<'_>) -> bool {
     )
 }
 
-pub(crate) fn in_items(d: &FieldDef, items: &[SetItem], cx: &Ctx<'_>) -> bool {
+pub(crate) fn in_items(d: &FieldRef, items: &[SetItem], cx: &Ctx<'_>) -> bool {
     d.any_value(cx.number, cx.fields, &mut |v| {
         items.iter().any(|it| match it {
             SetItem::One(Operand::Const(x)) => x.borrowed().is_some_and(|x| val_eq(&v, &x)),

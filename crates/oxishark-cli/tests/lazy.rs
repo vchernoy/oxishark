@@ -32,6 +32,8 @@ const FILTERS: &[&str] = &[
     "tcp contains \"HTTP\" and len(tcp) >= 20",
     "ip matches \"example\" or count(ip) > 1",
     "tcp.payload contains \"GET\" or udp.payload",
+    "ip.src#1 == 127.0.0.1 or ip.ttl#2 or ipv6.src#[-1]",
+    "udp#1[2:2] == 00:35 or tcp.port#[1-2] == 80 or not eth#1",
     "dns contains \"example\" or dhcp contains 35:01:01",
     "len(ntp) == 48 or count(dhcpv6) > 0 or mdns[2] or llmnr[2]",
     "dns.flags.response == 1",

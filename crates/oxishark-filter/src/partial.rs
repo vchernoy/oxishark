@@ -204,6 +204,17 @@ mod tests {
             assert_eq!(f.matches_enum(&frame, &fields), want);
         }
         assert_eq!(partial("tcp.port in {1..3}", &fields, &view), None);
+        let second = partial("frame.number#2 in {1..3}", &fields, &view);
+        assert_eq!(second, Some(false));
+    }
+
+    #[test]
+    fn a_layer_is_known_if_its_start_is() {
+        let f = fields(&[("ip.@", "20:4500"), ("ip.ttl", "64")]);
+        let whole = V(&["ip.ttl", "ip.@"], &[]);
+        assert_eq!(partial("ip.ttl#1 == 64", &f, &whole), Some(true));
+        assert_eq!(partial("ip.ttl#2 == 64", &f, &whole), Some(false));
+        assert_eq!(partial("ip.ttl#1 == 64", &f, &V(&["ip.ttl"], &[])), None);
     }
 
     #[test]
