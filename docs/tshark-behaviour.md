@@ -2377,9 +2377,9 @@ dissected frame; `-Y` runs an optimized evaluator that must give the same answer
     `double(tcp.time_delta) * 1000 > 1.5`, `icmp.resptime < double(ip.ttl)`. `float()` rounds to single precision and the calculation goes on in
     double precision, so `float(icmp.resptime) == 33.3` is false for 33.3. They take a field, a calculation that starts with one and `len()` or
     `count()`, no literal, no `max(ip.ttl, 1)`, and do not stand on the left of `in`.
-  - **Literals:** `1.5`, `.5`, `1e3`, `1.5e-3`, `64` and `0x40` everywhere. `1e+3` is one word from 4.2 on, `0x1p6` (times a power of two) has a
+  - **Literals:** `1.5`, `1e3`, `1.5e-3`, `64` and `0x40` everywhere. `1e+3` is one word from 4.2 on, `0x1p6` (times a power of two) has a
     fraction (`0x1.8`) too. `0b101` is a number from 4.4 on, and a leading zero means octal there (`010` is 8, before 10). A point needs
-    digits behind it (`1.` is an error). What does not fit in a double (`1e400`) is an error too.
+    digits on both sides (`.5` and `1.` are errors). What does not fit in a double (`1e400`) is an error too.
   - **Infinity:** `inf` and `infinity` in any letter case are numbers in 4.0, 4.2 and 4.6, not in 4.4. In 4.6 they are numbers for a text field as
     well, so `http.host == inf` is an error there without quotes, like `http.host == 1e5` from 4.4 on. A field can be divided by zero, which gives
     infinity; 4.4 and later refuse to divide a constant by zero.
