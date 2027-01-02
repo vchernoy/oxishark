@@ -5,11 +5,11 @@ This repository is dual-licensed under `MIT OR Apache-2.0` (see
 
 ## Wireshark and TShark (no code used)
 
-Wireshark and TShark are trademarks of their respective owners. `oxishark` is an
-independent project. It is not affiliated with, endorsed by or sponsored by the
-Wireshark project.
+Wireshark and TShark are registered trademarks of the Wireshark Foundation.
+`oxishark` is an independent project, not affiliated with or endorsed by them.
 
-`oxishark` is a clean-room, behaviour-compatible implementation. It is written
+`oxishark` is a clean-room, behaviour-compatible implementation, implemented
+without reading Wireshark source. It is written
 from public documentation (RFCs and other specifications, the Wireshark and
 TShark user manuals and man pages, the field reference) and from observing the
 output of the `tshark` binary. The project's rule for contributors and agents is that Wireshark and
