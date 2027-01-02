@@ -210,6 +210,7 @@ oracle:
 	python3 tools/oracle/link_aggregates.py
 	python3 tools/oracle/long_io.py
 	python3 tools/oracle/io_dot.py
+	python3 tools/oracle/table_times.py
 	python3 tools/oracle/follow_udp.py
 	python3 tools/oracle/follow_tcp.py
 	python3 tools/oracle/export_objects.py

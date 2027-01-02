@@ -299,6 +299,10 @@ Use `-t r` (relative, default), `-t e` (epoch), `-t d` (previous input frame)
 or `-t dd` (previous displayed frame). UTC modes are `-t u` (clock),
 `-t ud` (calendar date and clock) and `-t udoy` (year, ordinal day and clock).
 For the corresponding local times, use `-t a`, `-t ad` or `-t adoy`.
+These modes also set the times of the tables: `-q -t ad -z io,stat,60` starts
+every interval with its date, and `-q -t ad -z conv,tcp` shows when each
+conversation began. `io,stat` refuses `-t e`, `-t d` and `-t dd`; `conv` takes
+the last two as `-t r`. The other statistics have no such times.
 The CLI reads `TZ` or the system zone on Unix. With no `TZ` on other
 platforms it uses UTC. A named zone requires installed zoneinfo files.
 An empty `TZ` selects UTC. The CLI reports an error for an unreadable zone.

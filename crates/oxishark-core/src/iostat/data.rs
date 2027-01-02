@@ -5,6 +5,7 @@
 
 use super::{IoStat, Layout};
 use crate::dissect::Compat;
+use crate::stats::Times;
 
 /// One interval.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,7 +49,7 @@ impl IoStat {
     /// The first `max_rows` intervals with their counters.
     #[must_use]
     pub fn data(&self, compat: Compat, max_rows: u64) -> IoData {
-        let l = Layout::new(self, compat);
+        let l = Layout::new(self, compat, Times::Relative);
         let (duration, interval) = l.texts();
         let take = l.nint.min(max_rows);
         let rows = (0..take)

@@ -19,6 +19,7 @@ pub(crate) mod icmp;
 pub use icmp::{EchoHistory, IcmpSrt};
 pub(crate) mod fragments;
 mod hosts;
+mod times;
 use crate::capture::Frame;
 use crate::dissect::{Compat, Fields, TapIp};
 use crate::flow::Addr;
@@ -28,6 +29,7 @@ pub use fragments::{UdpFragments, UdpPayloads};
 pub use hosts::{DNS_NAME_FIELDS, dns_answer_names, hosts_report, learn_dns_names, learn_name};
 use std::collections::HashMap;
 use std::fmt::Write as _;
+pub use times::{Times, WriteTime};
 
 /// Address and port of one transport endpoint.
 pub type Endpoint = (Addr, u16);
@@ -486,6 +488,18 @@ impl Table {
         label: impl Fn(Addr) -> String,
         service: impl Fn(Proto, u16) -> Option<&'a str>,
     ) -> String {
+        self.render_with_times(compat, label, service, Times::Relative)
+    }
+
+    /// Like [`Table::render_with_labels`], with the start of a conversation as `times` shows it.
+    #[must_use]
+    pub fn render_with_times<'a>(
+        &self,
+        compat: Compat,
+        label: impl Fn(Addr) -> String,
+        service: impl Fn(Proto, u16) -> Option<&'a str>,
+        times: Times<'_>,
+    ) -> String {
         let port = |number| Port(number, service(self.spec.proto, number));
         let mut order: Vec<&Row> = self.rows.iter().collect();
         order.sort_by_key(|r| std::cmp::Reverse(r.tx_frames + r.rx_frames));
@@ -506,16 +520,36 @@ impl Table {
         match self.spec.kind {
             Kind::Conv => {
                 let pad = if ports { "            " } else { "" };
+                let (total, kind, start) = match times {
+                    Times::Relative => ("Bytes", "   Relative    ", "     Start     "),
+                    Times::Epoch => ("Bytes", "      Relative       ", "        Start        "),
+                    Times::Local(_) | Times::Utc(_) => {
+                        ("Size ", "Absolute Time  ", "     Start     ")
+                    }
+                    Times::LocalDate(_) | Times::UtcDate(_) => {
+                        ("Size ", "Absolute Date  ", "    Start      ")
+                    }
+                };
                 let _ = writeln!(
                     s,
-                    "{pad}                                               |       <-      | |       ->      | |     Total     |    Relative    |   Duration   |"
+                    "{pad}                                               |       <-      | |       ->      | |     Total     | {kind}|   Duration   |"
                 );
                 let _ = writeln!(
                     s,
-                    "{pad}                                               | Frames  Bytes | | Frames  Bytes | | Frames  Bytes |      Start     |              |"
+                    "{pad}                                               | Frames  {total} | | Frames  {total} | | Frames  {total} | {start}|              |"
                 );
+                let base = self.base.unwrap_or(0);
                 for r in order {
                     conv_line(&mut s, r, ports, label(r.a), label(r.b), &port);
+                    let start = base.saturating_add(r.start);
+                    let _ = match times.write() {
+                        Some(text) => write!(s, "{}", text(i128::from(start), 0)),
+                        None if matches!(times, Times::Epoch) => {
+                            write!(s, "{:20.9}", to_sec(start))
+                        }
+                        None => write!(s, "{:14.9}", to_sec(r.start)),
+                    };
+                    let _ = writeln!(s, "   {:12.4}", to_sec(r.stop) - to_sec(r.start));
                 }
             }
             Kind::Endpoints => {
@@ -580,12 +614,6 @@ fn conv_line<'a>(
         format_size(r.tx_bytes),
         r.tx_frames + r.rx_frames,
         format_size(r.tx_bytes + r.rx_bytes),
-    );
-    let _ = writeln!(
-        s,
-        "{:14.9}   {:12.4}",
-        to_sec(r.start),
-        to_sec(r.stop) - to_sec(r.start)
     );
 }
 

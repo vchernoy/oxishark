@@ -1480,6 +1480,9 @@ tunnel (GRE with protocol 0x6558) is a second hit; we do not dissect tunnels yet
   is `src <-> dst` of its first packet, `<-` counts the other direction. `frame.len` is the byte count, not the captured
   length. Times are relative to the first frame of the capture, `start` has nine decimals and the duration four, both
   computed with the same `double` arithmetic as tshark.
+- **`-t`** (#1507; `tools/oracle/table_times.py`, the same on 4.0.17 to 4.6.10) changes the start of a conversation: a time of day under `Absolute Time`,
+  a date and time under `Absolute Date`, both in whole seconds and without a zone letter, and the heading of the byte counts is then `Size`; with `-t e` the seconds since 1970
+  as a `double` with nine decimals (`1700000000.900000095`). `-t d` and `-t dd` are the same as `-t r`. Digits (`-t ad.3`) change nothing.
 - Byte counts print as `format_size`: `7556 bytes`, `11 kB`, `3 MB` (a unit from 10 000 on, powers of 1000).
 - Several `-z` options print their tables in the **reverse** order of the command line, after the packet output.
 - **[4.6]** the endpoint tables use another layout (byte counts with units, other column widths); the conversation
@@ -1640,9 +1643,10 @@ compares `tshark -z io,stat,...` with oxishark byte for byte).
   the operator name, with an extra space on the left for odd padding.
   Width includes intermediate values. Lengths 1034 then 42 leave both MIN
   and AVG four digits wide, while reversing them leaves both three wide.
-  With narrow columns the minimum table width is 30 plus the displayed time
-  length for a whole capture and 25 plus the interval label's numeric width
-  otherwise. A single spare character becomes two.
+  With narrow columns the minimum table width is 30 plus the length of the
+  duration for a whole capture (its seconds before rounding, at most five digits)
+  and 25 plus the interval label's numeric width otherwise. A single spare
+  character becomes two.
 - **Interval.** Read like `strtod`, taken as microseconds rounded half up. An interval below 5e-7 (but not 0) or too large is an error
   (rc 1; rc 10 on 4.2.2). 0, a negative one or NaN: the whole capture is one row. So is an interval longer than the capture.
 - **Interval equal to duration** (#305). For two frames 19.355676 seconds apart,
@@ -1672,6 +1676,16 @@ compares `tshark -z io,stat,...` with oxishark byte for byte).
   current row, and only the frames that the filter of the column accepts move it (#1282). A frame stamped before the first
   frame takes the time of the last frame that any column counted. Up to 4.4 that time is one for all `io,stat` of a run;
   here every one has its own, as on 4.6 (not modelled). The duration is the largest relative time.
+- **Times of `-t`** (#1507; `tools/oracle/table_times.py`, 400 random captures in four zones on 4.0.17, 4.2.2, 4.4.19, 4.6.4 and
+  4.6.10). `-t a`, `ad`, `adoy`, `u`, `ud` and `udoy` put the start of each interval in place of its two ends, under `Time` or `Date and time`;
+  `-t d`, `dd` and `e` end with status 1 and `invalid -t operand. io,stat only supports -t <r|a|ad|adoy|u|ud|udoy>`.
+  - **4.6** counts from the first frame, prints as many decimals as the interval has (cut, not rounded) and a `Z` for UTC. The column of dates is
+    23 characters and the decimals wide. The column of a time of day keeps the width it has without `-t`, so the `Z` can stand one past it.
+  - **4.0 to 4.4** print whole seconds and no `Z`. They count from a whole second: that of the first frame that a column counted, less the whole seconds
+    of its relative time. A frame at 21.1 s in a capture that begins at 20.9 s makes the first interval start at 21. The column of dates is at least 21
+    wide, its rows are not padded, and the heading of `-t u` has neither its line break nor the word `Time`.
+  - **No frame counted:** 4.0 to 4.4 count from 1970. 4.6 prints a time that was never set (`1970-01-01 00:00:01.(11474836Z`);
+    oxishark prints the times of the intervals there.
 - **Frames.** Every frame of the capture counts, whatever `-Y` says (tshark ignores it), `-c` limits it. A column is `Frames and bytes`,
   with an empty filter or a display filter; the bytes are `frame.len`. Commas split the columns (4.6 keeps `{a,b}` together).
 - **Layout.** The table is drawn between `=` lines whose width follows the widest of: the interval label, the
@@ -3259,7 +3273,7 @@ summary and bytes. See `tools/oracle/text_summary.py` on 4.0.17,
 
 `-e frame.time_utc` (4.2 and newer) is the same time in UTC: `Nov  4, 2023 21:13:20.000000000 UTC`, on 4.6 `2023-11-04T21:13:20.000000000Z`.
 
-A `TZ` that names no zone (`Foo/Bar`, `garbage`, `posix/Europe/Paris`, `:`) is no error: tshark shows UTC, and 4.2.2 takes the letters at the start of `TZ` as the name (`Foo`); a number after them is the offset in hours to the west (`foo5bar` is `foo`, five hours behind). `oxishark` does the same (#1442). Not the same: `TZ=` (empty) is `Universal` with 4.2.2 and `UTC` here, and a name of more than seven letters is `UTC` here; a rule for summer time after the offset is ignored in that case.
+A `TZ` that names no zone (`Foo/Bar`, `garbage`, `posix/Europe/Paris`, `:`) is no error: tshark shows UTC, and 4.2.2 takes the letters at the start of `TZ` as the name (`Foo`); a number after them is the offset in hours to the west (`foo5` is `foo`, five hours behind). With a second name (`foo5bar`, and `EST5EDT` where the machine has no file of that name, as on Ubuntu 26.04) that is the one of summer time, from the second Sunday of March to the first one of November. `oxishark` does the same (#1442). Not the same: `TZ=` (empty) is `Universal` with 4.2.2 and `UTC` here, and a name of more than seven letters is `UTC` here. Where the machine has a file `posixrules`, the C library takes the dates from it, which differ before 2007.
 
 ### Dates in a display filter (#1241)
 

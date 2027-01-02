@@ -46,7 +46,7 @@ pub(crate) struct RowPlan {
     pub services: Option<reports::Services>,
     /// The list is printed, or a column of it that tshark may have another value for.
     pub judged: bool,
-    /// The zone of the machine, for PDML.
+    /// The zone of the machine, for PDML and for the tables with a local time.
     pub zone: Option<tz::TimeZone>,
     /// The columns of the list that the filters read.
     pub columns: crate::columns::Read,
@@ -92,7 +92,8 @@ impl RowPlan {
             .flat_map(|(_, filters)| filters.iter().flatten());
         let filters: Vec<_> = display_filter.into_iter().chain(filters).collect();
         let columns = crate::columns::Read::by(&filters);
-        let local = o.format.as_deref() == Some("pdml");
+        let local = o.format.as_deref() == Some("pdml")
+            || !tables.is_empty() && o.time_format.is_some_and(crate::hex::Time::is_local);
         Ok(Self {
             zone: local.then(crate::hex::local_zone).transpose()?,
             columns,
