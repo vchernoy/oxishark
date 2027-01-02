@@ -1,6 +1,6 @@
 # oxishark
 
-**Inspect a saved packet capture without uploading it.** OxiShark is an open-source packet analyzer written in safe Rust: a browser viewer for local, offline investigations and a CLI for scripted analysis using supported TShark flags and fields. It is not a complete replacement for Wireshark.
+**Inspect a saved packet capture without uploading it.** OxiShark is an open-source packet analyzer written in Rust with `unsafe` forbidden in its own code ([what that does and does not cover](#code-quality)): a browser viewer for local, offline investigations and a CLI for scripted analysis using supported TShark flags and fields. It is not a complete replacement for Wireshark.
 
 Three programs and a web app come from this repository: `oxishark` is the tshark-style command line; [`oxiwatch`](docs/oxiwatch.md) writes Zeek-style connection logs and alerts, also from a live capture; [`oxishark-mcp`](docs/mcp.md) is a read-only server that lets an AI agent query captures. The browser analyzer is the same dissectors built to WebAssembly.
 
@@ -10,7 +10,7 @@ Install on Linux or macOS: `curl -fsSL https://github.com/vchernoy/oxishark/rele
 
 Start with the same [DNS capture in the browser and CLI](#try-a-downloaded-capture-in-the-browser-and-cli), or explore [a guided DNS errors exercise](https://oxishark.org/?exercise=nxdomain).
 
-**Measured performance:** in one recorded Linux run on 2027-01-01 (a GitHub runner, 4 CPUs), the pre-release 0.3.1-rc.1 binary printed 38 fields byte-identical to tshark 4.2.2 and took 0.36 s against 5.31 s on a 107 MB selection of real traffic (`bigflows`), and 1.21 s against 15.90 s on a generated 500 MB capture (`gen500`): about 13 to 15 times faster. **Read this with it:** `bigflows` is a selection of whole HTTP, DNS, ICMP and ARP conversations, protocols OxiShark reads; it leaves out what OxiShark cannot read. On the whole public file (368 MB) a separate run on 2026-12-31 with release 0.3.0 found only 95.6% of the compared cells in agreement, because tshark also decodes the packets quoted inside sFlow samples and numbers TCP streams accordingly ([#591](../../issues/591)); with tshark's sFlow decoding off, 99.99% agreed in that run. The baseline is tshark 4.2.2; on macOS with tshark 5.0.0 the generated captures agree and `bigflows` does not ([#822](../../issues/822)). [Timings, memory and caveats](#latest-test-results).
+**Measured performance:** in one recorded Linux run on 2027-01-01 (a GitHub runner, 4 CPUs), the pre-release 0.3.1-rc.1 binary printed 38 fields byte-identical to tshark 4.2.2 and took 0.36 s against 5.31 s on a 107 MB selection of real traffic (`bigflows`), and 1.21 s against 15.90 s on a generated 500 MB capture (`gen500`): about 13 to 15 times faster. **Read this with it:** `bigflows` is a selection of whole HTTP, DNS, ICMP and ARP conversations, protocols OxiShark reads; it leaves out what OxiShark cannot read. On the whole public file (368 MB) a separate run on 2026-12-31 with release 0.3.0 found only 95.6% of the compared cells in agreement, because tshark also decodes the packets quoted inside sFlow samples and numbers TCP streams accordingly ([#591](../../issues/591)); with tshark's sFlow decoding off, 99.99% agreed in that run. The baseline is tshark 4.2.2; on macOS with tshark 5.0.0 the generated captures agree and `bigflows` does not ([#822](../../issues/822)). These numbers belong to the release and date named here; they will be replaced by numbers measured on a later release. [Timings, memory and caveats](#latest-test-results).
 
 This README describes `main`. The hosted analyzer and official releases can be behind it; check the [release page](https://github.com/vchernoy/oxishark/releases) or [build from source](#install-the-cli) for development features.
 
@@ -67,11 +67,11 @@ Most code and documentation in this repository is written by AI agents under the
 - At least 1,582 Rust `#[test]` functions in `crates/` and about 255 Python test functions for the tools (counted with `grep` for `#[test]` and `def test_`), and a robustness test that feeds 200 thousand random mutations of known packets to the dissectors.
 - The oracle compares OxiShark's output with tshark's field by field in CI, on the captures in `corpus/`, and its results are published ([how this is checked](#works-today)). The same captures are compared with five tshark releases, 4.0.17 to 4.6.10: the non-empty cells agree in 99.96% to 100% of cases on each corpus, and the oldest release, 4.0.17, is the lowest ([counts](docs/tshark-versions.md#compatibility-counts)).
 - 40 cargo-fuzz targets run in a nightly workflow ([fuzzing](CONTRIBUTING.md#fuzzing)).
-- The clean-room rule for contributors and agents: tshark and Wireshark source code is not to be read, only public documentation and observed tshark output, and the authors did not read it ([CLAUDE.md](CLAUDE.md), [CONTRIBUTING.md](CONTRIBUTING.md)).
+- The clean-room rule for contributors and agents: tshark and Wireshark source code is not to be read, only public documentation and observed tshark output. Agents that write this code are instructed never to read that source; we cannot rule out what the training data of the models contained ([CLAUDE.md](CLAUDE.md), [CONTRIBUTING.md](CONTRIBUTING.md)).
 
 These checks show that the output agrees with tshark where it was compared. They do not show that the code is free of defects, and the limits above are real.
 
-**Not affiliated with Wireshark.** Wireshark and TShark are trademarks of their respective owners. OxiShark is an independent project; it is not affiliated with, endorsed by or sponsored by the Wireshark project. It is a clean-room, behaviour-compatible implementation: it is written from public documentation (RFCs and other specifications, the Wireshark and TShark user manuals and man pages, the field reference) and from observing the output of the `tshark` binary. The project's rule for contributors and agents is that Wireshark and TShark source code is not read, and the authors did not read it. Field names and output formats are reproduced so that the two programs can be compared and swapped. See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) for Zeek and the licences.
+**Not affiliated with Wireshark.** Wireshark and TShark are trademarks of their respective owners. OxiShark is an independent project; it is not affiliated with, endorsed by or sponsored by the Wireshark project. It is a clean-room, behaviour-compatible implementation: it is written from public documentation (RFCs and other specifications, the Wireshark and TShark user manuals and man pages, the field reference) and from observing the output of the `tshark` binary. The project's rule for contributors and agents is that Wireshark and TShark source code is not read. Agents that write this code are instructed never to read it and to use only its documentation and observed output; we cannot rule out what the training data of the models contained. Field names and output formats are reproduced so that the two programs can be compared and swapped. See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) for Zeek and the licences.
 
 ## First result in under a minute
 
@@ -222,6 +222,8 @@ cargo install --locked --git https://github.com/vchernoy/oxishark oxishark oxiwa
 
 Recorded Linux benchmark, **2027-01-01**: the published pre-release **0.3.1-rc.1** static musl binary, a source release build of the same code (glibc) and TShark 4.2.2. The GitHub Ubuntu runner had an Intel Xeon CPU (4 logical CPUs, 16 GB RAM). All extracted the same 38 fields with TCP sessions on; the outputs were byte-identical and OxiShark reported zero flow evictions.
 
+Measured on 0.3.1-rc.1 (pre-release), 2027-01-01:
+
 | Capture | TShark 4.2.2 wall time | Released 0.3.1-rc.1 (musl) wall time | OxiShark source (glibc) wall time | Peak RSS: TShark / released |
 | --- | ---: | ---: | ---: | ---: |
 | `bigflows` (107 MB, subset of public real traffic) | 5.31 s | 0.36 s | 0.31 s | 330 / 12.0 MiB |
@@ -326,7 +328,7 @@ For command syntax, formats, supported fields, live input, logs, statistics and 
 ## The idea
 
 Protocol dissection means handling untrusted bytes: memory-safety bugs in Wireshark are found
-regularly. Here the dissectors are written in safe Rust, and correctness is decided by an **oracle**: tshark.
+regularly. Here the dissectors are written in Rust with `unsafe` forbidden, and correctness is decided by an **oracle**: tshark.
 For every field we have declared supported, the oracle compares our value with its
 value. The goal is set as a number and checked automatically, so new dissectors can be
 handed to agents: "bring the divergences for protocol X down to zero".
@@ -354,7 +356,7 @@ docs/                  notes on tshark behavior, benchmarks, profiling, the brow
 
 ## Code quality
 
-- `unsafe_code = "forbid"`; clippy `pedantic` + `indexing_slicing`/`unwrap_used`/`expect_used`/`panic`
+- `unsafe_code = "forbid"` in our own crates (the browser crate `oxishark-wasm` uses `deny`, because `#[wasm_bindgen]` expands to unsafe glue code). This covers our code only, not our dependencies: reading zstd archives links the C library libzstd (feature `compression`, used by the CLI, `oxiwatch`, `oxishark-mcp` and the browser build), and other dependencies may contain `unsafe` too. The next points are separate measures, not proofs: clippy `pedantic` + `indexing_slicing`/`unwrap_used`/`expect_used`/`panic`
   as warnings, `-D warnings` in CI. All byte access goes through `get(..)`, no panics on input.
 - Tests in `crates/oxishark-core/tests/robustness.rs`: all prefixes of known packets, 200 thousand
   random mutations, random bytes and garbage files. `cargo-fuzz` targets live in `fuzz/` (nightly toolchain, run by a

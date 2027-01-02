@@ -13,8 +13,9 @@ Wireshark project.
 from public documentation (RFCs and other specifications, the Wireshark and
 TShark user manuals and man pages, the field reference) and from observing the
 output of the `tshark` binary. The project's rule for contributors and agents is that Wireshark and
-TShark source code is not read, the authors did not read it, and none of it is
-included. Field names and output formats are reproduced for
+TShark source code is not read. Agents that write this code are instructed never
+to read it and to use only its documentation and observed output; we cannot rule
+out what the training data of the models contained. None of it is included. Field names and output formats are reproduced for
 compatibility. The rule is in [`CLAUDE.md`](CLAUDE.md) and
 [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
