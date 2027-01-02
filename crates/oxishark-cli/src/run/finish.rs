@@ -62,6 +62,8 @@ pub(crate) struct Ending<'a> {
     pub closed: &'a mut bool,
     pub out: &'a mut flush::Out,
     pub tables: &'a mut [StatTable],
+    /// The zone of the local times in the tables.
+    pub zone: Option<&'a tz::TimeZone>,
     /// A row was shown.
     pub printed: bool,
     pub stats: oxishark_input::Stats,
@@ -92,6 +94,7 @@ pub(crate) fn finalize(end: Ending<'_>) -> ExitCode {
         closed,
         out,
         tables,
+        zone,
         printed,
         stats,
         mut export,
@@ -140,7 +143,7 @@ pub(crate) fn finalize(end: Ending<'_>) -> ExitCode {
         out,
         resolved.unwrap_or(o),
         printed,
-        tables,
+        (tables, zone),
         (compat, mentions_frame),
         reader.report(),
     );

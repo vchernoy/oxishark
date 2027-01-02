@@ -1348,6 +1348,7 @@ fn stream_run(
         closed,
         out: &mut out,
         tables: &mut tables,
+        zone: plan.zone.as_ref(),
         printed: history.displayed.is_some(),
         stats,
         export,
@@ -1362,7 +1363,7 @@ fn finish(
     out: &mut impl Write,
     o: &Options,
     printed: bool,
-    tables: &mut [StatTable],
+    (tables, zone): (&mut [StatTable], Option<&tz::TimeZone>),
     (compat, mentions_frame): (oxishark_core::Compat, bool),
     reader_report: Option<ReadReport>,
 ) -> ExitCode {
@@ -1379,6 +1380,9 @@ fn finish(
     }
     let services = (o.services && compat != oxishark_core::Compat::V40)
         .then(|| reports::Services::for_profile(compat));
+    let mode = o.time_format.unwrap_or_default();
+    let stamp = |at, digits| mode.in_table((at, digits), zone);
+    let times = mode.of_table(&stamp);
     // Statistics are printed when the capture is done, last registered first (as tshark does).
     for (stat, _) in tables.iter_mut().rev() {
         let text = match stat {
@@ -1395,7 +1399,7 @@ fn finish(
                 text
             }
             Stat::Lengths(t) => t.render(),
-            Stat::Table(t) => t.render_with_labels(
+            Stat::Table(t) => t.render_with_times(
                 compat,
                 |address| {
                     let numeric = address.text();
@@ -1412,13 +1416,14 @@ fn finish(
                     };
                     services?.get(transport, port)
                 },
+                times,
             ),
             Stat::Io(t, _) => {
                 if t.text_limit_exceeded() {
                     eprintln!("oxishark: {IO_STAT_LIMIT}");
                     return ExitCode::from(2);
                 }
-                if let Sink::Failed(code) = sink(t.render_to(compat, out)) {
+                if let Sink::Failed(code) = sink(t.render_times_to(compat, times, out)) {
                     return code;
                 }
                 continue;

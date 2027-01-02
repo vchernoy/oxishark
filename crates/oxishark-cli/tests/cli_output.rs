@@ -710,8 +710,12 @@ fn filters_on_the_columns_of_the_list() {
             assert!(all.starts_with(want), "{filter} {quiet:?} {out}");
         }
     }
-    let time = ["-nr", "-", "-q", "-tdd", "-z", "plen,tree,ip"];
-    assert_eq!(run_as("4.6.10", &time, data).0, Some(2));
+    // (a table without times is the same with every `-t`)
+    let time = ["-nr", "-", "-q", "-z", "plen,tree,ip", "-tdd"];
+    assert_eq!(
+        run_as("4.6.10", &time, data),
+        run_as("4.6.10", &time[..5], data)
+    );
     for more in [&["-2"][..], &["-H", "/dev/null"]] {
         let (code, out, err) = show("4.6.10", protocol, more);
         assert!(code == Some(2) && out.is_empty(), "{more:?}");

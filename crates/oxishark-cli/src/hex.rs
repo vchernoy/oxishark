@@ -125,10 +125,7 @@ fn nameless() -> tz::TimeZone {
 impl Clock {
     pub(crate) fn new(mode: Option<Time>) -> Result<Self, tz::Error> {
         let mut clock = Self::default();
-        if matches!(
-            mode,
-            Some(Time::Local | Time::LocalDate | Time::LocalOrdinal)
-        ) {
+        if mode.is_some_and(Time::is_local) {
             clock.zone = Some(local_zone()?);
         }
         Ok(clock)
@@ -239,27 +236,7 @@ impl Clock {
                 write_hms(out, seconds);
             } else if utc_date || mode == Time::Utc || self.zone.is_some() {
                 let seconds = u64::try_from(seconds).unwrap_or_default();
-                let offset = self
-                    .zone
-                    .as_ref()
-                    .and_then(|zone| zone.find_local_time_type(i64::try_from(seconds).ok()?).ok())
-                    .map_or(0, tz::LocalTimeType::ut_offset);
-                if utc_date || matches!(mode, Time::LocalDate | Time::LocalOrdinal) {
-                    let day = crate::calendar::date(
-                        seconds,
-                        offset,
-                        matches!(mode, Time::UtcOrdinal | Time::LocalOrdinal),
-                    );
-                    let _ = write!(out, "{day} ");
-                }
-                let local = (i128::from(seconds) + i128::from(offset)).rem_euclid(86400);
-                let _ = write!(
-                    out,
-                    "{:02}:{:02}:{:02}",
-                    local / 3600,
-                    local / 60 % 60,
-                    local % 60
-                );
+                write_clock(out, seconds, mode, self.zone.as_ref());
             } else if let Ok(seconds) = u64::try_from(seconds) {
                 crate::output::put_number(out, seconds, 1, b'0');
             } else {
@@ -282,6 +259,64 @@ impl Clock {
             }
         }
         out.push(b'\n');
+    }
+}
+
+/// The date, when the mode has one, and the time of day of so many seconds since 1970.
+fn write_clock(out: &mut Vec<u8>, seconds: u64, mode: Time, zone: Option<&tz::TimeZone>) {
+    let offset = zone
+        .and_then(|zone| zone.find_local_time_type(i64::try_from(seconds).ok()?).ok())
+        .map_or(0, tz::LocalTimeType::ut_offset);
+    let ordinal = matches!(mode, Time::UtcOrdinal | Time::LocalOrdinal);
+    if ordinal || matches!(mode, Time::UtcDate | Time::LocalDate) {
+        let day = crate::calendar::date(seconds, offset, ordinal);
+        let _ = write!(out, "{day} ");
+    }
+    let local = (i128::from(seconds) + i128::from(offset)).rem_euclid(86400);
+    let _ = write!(
+        out,
+        "{:02}:{:02}:{:02}",
+        local / 3600,
+        local / 60 % 60,
+        local % 60
+    );
+}
+
+impl Time {
+    /// The time depends on the zone of the machine.
+    pub(crate) fn is_local(self) -> bool {
+        matches!(self, Self::Local | Self::LocalDate | Self::LocalOrdinal)
+    }
+
+    /// A time in the tables of the statistics, in nanoseconds since 1970, with so many digits after
+    /// the second.
+    pub(crate) fn in_table(self, (at, digits): (i128, u32), zone: Option<&tz::TimeZone>) -> String {
+        let mut out = Vec::new();
+        let second = 1_000_000_000;
+        let seconds = u64::try_from(at.div_euclid(second)).unwrap_or_default();
+        write_clock(&mut out, seconds, self, zone);
+        let fraction = u64::try_from(at.rem_euclid(second)).unwrap_or_default();
+        if digits > 0 {
+            let value = fraction / 10u64.pow(9 - digits.min(9));
+            let _ = write!(out, ".{value:0w$}", w = digits as usize);
+        }
+        String::from_utf8(out).unwrap_or_default()
+    }
+
+    /// How a table shows its times, which `text` writes.
+    pub(crate) fn of_table(
+        self,
+        text: &dyn Fn(i128, u32) -> String,
+    ) -> oxishark_core::stats::Times<'_> {
+        use oxishark_core::stats::Times;
+        match self {
+            Self::Relative | Self::Delta | Self::DisplayedDelta => Times::Relative,
+            Self::Epoch => Times::Epoch,
+            Self::Local => Times::Local(text),
+            Self::Utc => Times::Utc(text),
+            Self::LocalDate | Self::LocalOrdinal => Times::LocalDate(text),
+            Self::UtcDate | Self::UtcOrdinal => Times::UtcDate(text),
+        }
     }
 }
 
