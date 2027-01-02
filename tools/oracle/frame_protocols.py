@@ -13,6 +13,7 @@ must not fall either.
 """
 
 import os
+import struct
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -107,22 +108,71 @@ def check(name, data, env):
     return name, count, marked, wrong
 
 
-PORTS = (43, 79, 323, 389, 427, 443, 564, 647, 988, 1065, 1090, 1433, 1521, 3268, 5432, 8443)
+PORTS = (43, 79, 323, 389, 427, 443, 564, 647, 988, 1065, 1090, 1433, 1521, 3268, 5432, 5672, 8443)
+
+
+def extension(kind, data):
+    return struct.pack(">HH", kind, len(data)) + data
+
+
+def hello_records():
+    """A ClientHello (server name, versions, key share) and the ServerHello that answers it."""
+    name = b"example.com"
+    server_name = b"\x00" + struct.pack(">H", len(name)) + name
+    client_extensions = (
+        extension(0, struct.pack(">H", len(server_name)) + server_name)
+        + extension(43, b"\x04\x03\x04\x03\x03")
+        + extension(10, b"\x00\x04\x00\x1d\x00\x17")
+        + extension(13, b"\x00\x04\x04\x03\x08\x04")
+        + extension(51, struct.pack(">HHH", 36, 29, 32) + b"\x05" * 32)
+    )
+    client = (
+        b"\x03\x03"
+        + b"\x07" * 32
+        + b"\x20"
+        + b"\x09" * 32
+        + struct.pack(">H", 4)
+        + b"\x13\x01\x13\x02"
+        + b"\x01\x00"
+        + struct.pack(">H", len(client_extensions))
+        + client_extensions
+    )
+    server_extensions = extension(43, b"\x03\x04") + extension(
+        51, struct.pack(">HH", 29, 32) + b"\x06" * 32
+    )
+    server = (
+        b"\x03\x03"
+        + b"\x08" * 32
+        + b"\x20"
+        + b"\x09" * 32
+        + b"\x13\x01\x00"
+        + struct.pack(">H", len(server_extensions))
+        + server_extensions
+    )
+
+    def record(kind, body):
+        message = bytes([kind]) + struct.pack(">I", len(body))[1:] + body
+        return b"\x16\x03\x01" + struct.pack(">H", len(message)) + message
+
+    return record(1, client), record(2, server)
 
 
 def bare_tls():
-    """A TLS record with no handshake (application data, an alert) on ports of other protocols:
-    tshark shows `tcp` alone, or `tcp:tds:tls` on 1433, where the record is not found by the TLS
-    dissector."""
+    """TLS records on the ports of other protocols, with and without a handshake in the frame:
+    tshark shows `tcp` alone, or `tcp:tds:tls` on 1433, where the TLS dissector does not take the
+    stream. Application data, an alert, a ClientHello, a record and a hello in one segment, and
+    data after a handshake."""
     pcap = packet_list.Pcap()
-    records = (
-        bytes.fromhex("1703030005") + b"hello",
-        bytes.fromhex("1503030002") + bytes([1, 0]),
-        bytes.fromhex("1403030001") + bytes([1]),
-    )
+    data = bytes.fromhex("1703030005") + b"hello"
+    alert = bytes.fromhex("1503030002") + bytes([1, 0])
+    change = bytes.fromhex("1403030001") + bytes([1])
+    client, server = hello_records()
     for port in PORTS:
-        for record in records:
+        for record in (data, alert, change):
             pcap.tcp(port, ("c", record), ("s", record))
+        pcap.tcp(port, ("c", client), ("s", server))
+        pcap.tcp(port, ("c", change + client), ("s", server))
+        pcap.tcp(port, ("c", client), ("s", server), ("c", data), ("s", data))
     return bytes(pcap.out)
 
 
