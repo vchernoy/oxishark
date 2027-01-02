@@ -242,6 +242,7 @@ pub(super) fn scan(
             }
             info.add_fields(&mut fields);
             info.add_packet_fields(&mut fields);
+            fields.add_protocols();
             if let Some(clock) = &mut times {
                 clock.observe(&fr, info.precision.is_some(), true);
                 clock.add_fields(&mut fields);

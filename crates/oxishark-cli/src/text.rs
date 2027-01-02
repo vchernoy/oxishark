@@ -67,7 +67,7 @@ pub(crate) fn note(marked: u64, all: u64, list: bool) -> String {
 /// What standard error says when a filter read such values.
 pub(crate) fn filter_note((unsure, all): (u64, u64)) -> String {
     format!(
-        "oxishark: the filter read columns (_ws.col.*) that tshark may fill differently in {unsure} of {all} packets"
+        "oxishark: the filter read columns (_ws.col.*) or frame.protocols, which tshark may fill differently in {unsure} of {all} packets"
     )
 }
 

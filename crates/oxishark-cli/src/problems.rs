@@ -296,6 +296,7 @@ fn run(
                 }
                 info.interface.add_fields(&mut fields);
                 info.add_packet_fields(&mut fields);
+                fields.add_protocols();
                 let pass = scope.is_none_or(|scope| scope.matches(&frame, &fields));
                 data.scoped += u64::from(pass);
                 data.problems.count(&frame, &fields, pass);

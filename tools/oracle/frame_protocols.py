@@ -78,11 +78,31 @@ def compare(name, make, env):
     return name, count, marked, wrong
 
 
+PORTS = (43, 79, 323, 389, 427, 443, 564, 647, 988, 1065, 1090, 1433, 1521, 3268, 5432, 8443)
+
+
+def bare_tls():
+    """A TLS record with no handshake (application data, an alert) on ports of other protocols:
+    tshark shows `tcp` alone, or `tcp:tds:tls` on 1433, where the record is not found by the TLS
+    dissector."""
+    pcap = packet_list.Pcap()
+    records = (
+        bytes.fromhex("1703030005") + b"hello",
+        bytes.fromhex("1503030002") + bytes([1, 0]),
+        bytes.fromhex("1403030001") + bytes([1]),
+    )
+    for port in PORTS:
+        for record in records:
+            pcap.tcp(port, ("c", record), ("s", record))
+    return bytes(pcap.out)
+
+
 def main():
     env = tshark_table.our_env()
     release = env["OXISHARK_COMPAT"]
     only = sys.argv[1] if len(sys.argv) > 1 else ""
-    todo = [(name, make) for name, make in packet_list.captures() if only in name]
+    captures = [*packet_list.captures(), ("bare tls records", bare_tls)]
+    todo = [(name, make) for name, make in captures if only in name]
     totals = {"ordinary": [0, 0], "all": [0, 0]}
     failed = 0
     with ThreadPoolExecutor(os.cpu_count() or 4) as pool:

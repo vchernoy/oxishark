@@ -963,8 +963,17 @@ impl Fields {
 
     /// Puts `frame.protocols` among the fields, if the plan reads it: call it when everything
     /// that changes the chain (the conversations, see [`crate::Note::apply`]) is done.
+    #[inline]
     pub fn add_protocols(&mut self) {
-        if self.8.4.no_protocols || self.0.iter().any(|(n, _)| *n == PROTOCOLS) {
+        if !self.8.4.no_protocols {
+            self.add_protocols_slow();
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn add_protocols_slow(&mut self) {
+        if self.0.iter().any(|(n, _)| *n == PROTOCOLS) {
             return;
         }
         let text = self.protocols_text();
@@ -1007,10 +1016,13 @@ impl Fields {
         let kind = |name: &str| self.get(name).and_then(|v| v.parse::<u8>().ok());
         // From 4.4 on, a payload that a dissector wants more of is shown as TCP alone, and data that
         // a heuristic dissector takes is not `data`.
-        if !self.compat().is_40_or_42()
-            && (text.ends_with(":tcp:data")
-                || (text.ends_with(":tcp:tls") && self.get("tls.record.length").is_none()))
-        {
+        if !self.compat().is_40_or_42() && text.ends_with(":tcp:data") {
+            return true;
+        }
+        // A TLS record with no handshake in the frame (application data, an alert) on a port whose
+        // own dissector reassembles its stream is not shown as TLS by tshark (`tcp` alone, or
+        // `tcp:tds:tls`), on every release tried.
+        if text.ends_with(":tcp:tls") && self.get("tls.handshake.type").is_none() {
             return true;
         }
         // (4.6 lets the heuristic dissectors look at the data of an echo)
@@ -1293,11 +1305,18 @@ impl Fields {
 
     /// Notes a layer that `frame.protocols` lists and the chain does not have (those of an ICMP
     /// error's quote, which the hierarchy does not count), if a plan reads it.
+    #[inline]
     pub(crate) fn listed_layer(&mut self, name: &'static str) {
         if !self.8.4.no_protocols {
-            let at = u16::try_from(self.11.len()).unwrap_or(u16::MAX);
-            self.5.unlisted_names.push((at, name));
+            self.push_listed(name);
         }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn push_listed(&mut self, name: &'static str) {
+        let at = u16::try_from(self.11.len()).unwrap_or(u16::MAX);
+        self.5.unlisted_names.push((at, name));
     }
 
     /// Counts a layer that is not in the chain, and notes its name for `frame.protocols` if a plan

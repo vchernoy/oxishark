@@ -1379,6 +1379,7 @@ pub fn record_fields_with(
         note.apply(&mut fields);
     }
     info.interface.add_fields(&mut fields);
+    fields.add_protocols();
     fields
 }
 

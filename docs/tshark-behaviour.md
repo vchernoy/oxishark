@@ -6319,9 +6319,12 @@ standard error when tshark may list other layers: data that another dissector ma
 HTTP message, several messages in one segment, the protocols of a certificate, a datagram put together
 from fragments, ICMP messages other than an echo (their quote and data are not all known yet), from 4.4 on
 a payload that a dissector may want more of (`tcp:data`, `tcp:tls` without a record), and from 4.6 the data
-of an echo. Without the mark the value was equal to tshark's on every frame of the corpora and of the
-generated captures that `python3 tools/oracle/frame_protocols.py` reads, on 4.0.17, 4.2.2, 4.4.19, 4.6.4 and
-4.6.10. About half of the frames (47% on 4.2.2, 43% on 4.4 and 4.6; the corpora hold many random payloads)
+of an echo, and a TLS record with no handshake in the frame (on ports whose own dissector reassembles
+the stream tshark shows `tcp` alone, or `tcp:tds:tls` on 1433). Without the mark the value was equal to
+tshark's on every frame of the captures that `python3 tools/oracle/frame_protocols.py` reads (the
+corpora, the generated captures and synthetic ones), on 4.0.17, 4.2.2, 4.4.19, 4.6.4 and 4.6.10. That
+is what was measured, not a proof: a frame of another kind of traffic may still differ without the
+mark. In `-T json -e frame.protocols` a marked value is written with the mark (`"[oxishark] eth:..."`). About half of the frames (47% on 4.2.2, 43% on 4.4 and 4.6; the corpora hold many random payloads)
 have no mark, 73% of the frames of ordinary captures on 4.2.2. On 4.0 only 7% (19% of the ordinary ones) have none: the list of 4.0 is marked more often (its lines are not all known), and the marks of the layers follow the list.
 
 ## Display filters on fields that `-e` emits (#1548)

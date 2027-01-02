@@ -741,7 +741,7 @@ fn filters_on_columns_that_tshark_may_fill_differently() {
     );
     assert_eq!(code, Some(0), "{err}");
     assert!(out.contains("[oxishark] 1234 → 161"), "{out}");
-    let note = "oxishark: the filter read columns (_ws.col.*) that tshark may fill differently in 1 of 2 packets\n";
+    let note = "oxishark: the filter read columns (_ws.col.*) or frame.protocols, which tshark may fill differently in 1 of 2 packets\n";
     assert!(err.ends_with(note), "{err}");
     let (_, _, err) = run(&["-r", "-", "-Q", "-Y", "_ws.col.info"], &cap);
     assert_eq!(err, "");
