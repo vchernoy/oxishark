@@ -745,6 +745,7 @@ impl Parser<'_> {
             | Operand::Abs(..)
             | Operand::Written(..)
             | Operand::Name(..)
+            | Operand::Address(..)
                 if self.compat.is_40_or_42() =>
             {
                 err(
@@ -1224,6 +1225,7 @@ fn name(a: &Operand) -> String {
         Operand::Lower(a) => format!("lower({})", name(a)),
         Operand::Abs(a, _) => format!("abs({})", name(a)),
         Operand::Name(d, _) => format!("the names of {}", d.name),
+        Operand::Address(about, a) => format!("{}({})", about.name(), name(a)),
         Operand::Written(how, d) => {
             let f = match how {
                 Written::Plain => "string",

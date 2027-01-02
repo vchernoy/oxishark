@@ -25,6 +25,9 @@ const SLICES: &[&str] = &[
 const LAYERS: &[&str] = &[
     "#0", "#1", "#2", "#[-1]", "#[1-2]", "#[2:]", "#[:2]", "#[-2:1]", "#[1,-1]", "#[2:2147483647]", "#[-2147483648]", "#-1", "#",
 ];
+const FUNCTIONS: [&str; 8] = [
+    "abs", "string", "hex", "vals", "ip_rfc1918", "ip_multicast", "ip_special_name", "ip_special_mask",
+];
 const NUMS: &[&str] = &[
     "0", "1", "255", "256", "65535", "65536", "4294967295", "4294967296", "18446744073709551615",
     "18446744073709551616", "-1", "0x", "0xffffffffffffffff", "0b101", "017", "1.5", "1e308", "1.7976931348623157e309", "10.0.0.0/8",
@@ -129,7 +132,7 @@ impl G<'_> {
                 }
                 // (a chain of signs and braces that an integer keeps its type in)
                 7 => format!("{{{a} + 1}} * 3"),
-                14 | 15 => format!("{}({a})", ["abs", "string", "hex", "vals"][k / 16 % 4]),
+                14 | 15 => format!("{}({a})", FUNCTIONS[k / 16 % FUNCTIONS.len()]),
                 k => format!("{}({a})", ["len", "count", "upper", "lower"][k - 8]),
             };
         }

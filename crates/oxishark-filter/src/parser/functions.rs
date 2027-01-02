@@ -8,6 +8,7 @@ use super::{
     PROTOCOL_BYTES, PROTOCOLS, Parser, Tok, err, is_sequence, looks_like_name, name, no_value,
     unknown_name,
 };
+use crate::addresses::About;
 use crate::ast::{Extreme, Operand, Written};
 use crate::error::{ErrorKind, FilterError};
 use crate::layers::FieldRef;
@@ -91,8 +92,9 @@ impl Parser<'_> {
         let release = match f {
             "len" | "count" | "upper" | "lower" | "string" => return Ok(()),
             "dec" | "hex" | "vals" if !self.compat.is_40_or_42() => return Ok(()),
+            f if !self.compat.is_40_or_42() && About::of(f).is_some() => return Ok(()),
             "float" | "double" => matches!(self.compat, Compat::V46 | Compat::V46Early),
-            f => f.starts_with("ip_") && !self.compat.is_40_or_42() && ADDRESSES.contains(&f),
+            _ => false,
         };
         if release {
             return err(
@@ -183,6 +185,16 @@ impl Parser<'_> {
         };
         self.closed(&f, apos)?;
         let ty = arg.ty();
+        if let Some(about) = About::of(&f) {
+            return match about.refuses(ty) {
+                None => Ok(Operand::Address(about, Box::new(arg))),
+                Some(kind) => err(
+                    ErrorKind::Type,
+                    apos,
+                    format!("Only {kind} fields can be used as a parameter for {f}()"),
+                ),
+            };
+        }
         if f == "len" && picks(&arg) {
             return err(
                 ErrorKind::Type,
@@ -485,13 +497,3 @@ impl Parser<'_> {
         Ok(())
     }
 }
-
-/// The functions that tshark has for addresses from 4.4 on.
-const ADDRESSES: &[&str] = &[
-    "ip_linklocal",
-    "ip_multicast",
-    "ip_rfc1918",
-    "ip_special_mask",
-    "ip_special_name",
-    "ip_ula",
-];
