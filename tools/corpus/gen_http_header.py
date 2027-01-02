@@ -8,8 +8,8 @@
 - chunked bodies far bigger than anything the dissector holds (`Transfer-Encoding:  chunked` with
   two spaces, repeated `Connection` headers), cut into segments anywhere, followed by a second
   message in the last segment; among them single chunks of more than 256 KiB (#810);
-- the headers shown as text (`User-Agent`, `Cookie`, `Accept`, `Connection`...): blanks, control and other bytes in values,
-  empty, long and repeated ones, continuation lines, cuts inside a header, several messages;
+- the headers shown as text (`User-Agent`, `Cookie`, `Accept`, `Connection`...): blanks, control and
+  other bytes in values, empty, long and repeated ones, continuation lines, cuts inside a header, several messages;
 - request URIs made of separators, `?`, `#` and odd bytes.
 Every stream has its own port pair.
 Usage: gen_http_header.py <outdir> <seed>
