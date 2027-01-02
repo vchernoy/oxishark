@@ -169,7 +169,7 @@ and [SHA-256 checksums](https://oxishark.org/pkg/SHA256SUMS).
 
 ## Install the CLI
 
-Prebuilt binaries for Linux (x86_64 and arm64, static), macOS (Apple Silicon and Intel) and
+Prebuilt binaries for Linux (x86_64 and arm64, glibc and static musl), macOS (Apple Silicon and Intel) and
 Windows (x64 and ARM64) are attached to every
 [GitHub release](https://github.com/vchernoy/oxishark/releases) with a `SHA256SUMS` file. No Rust
 is needed. Archives since 0.0.3 include `oxishark` and [`oxiwatch`](docs/oxiwatch.md), which writes Zeek-style logs.
@@ -179,6 +179,14 @@ is not on your `PATH` (set `OXISHARK_VERSION` to install another release):
 
 ```sh
 curl -fsSL https://github.com/vchernoy/oxishark/releases/latest/download/install.sh | sh
+```
+
+On Linux the installer takes the glibc build (faster, needs glibc 2.17 or newer, so any distribution from about 2014
+on) and falls back to the fully static musl build where glibc is missing or older (Alpine, very old systems).
+To force one, set `OXISHARK_LIBC` to `musl` or `gnu` (Linux only; macOS and Windows have one build):
+
+```sh
+curl -fsSL https://github.com/vchernoy/oxishark/releases/latest/download/install.sh | OXISHARK_LIBC=musl sh
 ```
 
 On Windows (PowerShell, no admin rights; installs into `%LOCALAPPDATA%\oxishark\bin` and adds it
@@ -195,14 +203,19 @@ brew install vchernoy/oxishark/oxishark
 ```
 
 Or download an archive directly:
-[Linux x86_64](https://github.com/vchernoy/oxishark/releases/latest/download/oxishark-x86_64-unknown-linux-musl.tar.gz),
-[Linux arm64](https://github.com/vchernoy/oxishark/releases/latest/download/oxishark-aarch64-unknown-linux-musl.tar.gz),
+[Linux x86_64 (glibc 2.17+)](https://github.com/vchernoy/oxishark/releases/latest/download/oxishark-x86_64-unknown-linux-gnu.tar.gz),
+[Linux arm64 (glibc 2.17+)](https://github.com/vchernoy/oxishark/releases/latest/download/oxishark-aarch64-unknown-linux-gnu.tar.gz),
+[Linux x86_64 (static musl)](https://github.com/vchernoy/oxishark/releases/latest/download/oxishark-x86_64-unknown-linux-musl.tar.gz),
+[Linux arm64 (static musl)](https://github.com/vchernoy/oxishark/releases/latest/download/oxishark-aarch64-unknown-linux-musl.tar.gz),
 [macOS Apple Silicon](https://github.com/vchernoy/oxishark/releases/latest/download/oxishark-aarch64-apple-darwin.tar.gz),
 [macOS Intel](https://github.com/vchernoy/oxishark/releases/latest/download/oxishark-x86_64-apple-darwin.tar.gz),
 [Windows x64](https://github.com/vchernoy/oxishark/releases/latest/download/oxishark-x86_64-pc-windows-msvc.zip),
 [Windows ARM64](https://github.com/vchernoy/oxishark/releases/latest/download/oxishark-aarch64-pc-windows-msvc.zip).
 The macOS binaries are not notarized yet, so a copy downloaded with a browser has to be allowed
 once in System Settings → Privacy & Security (the installer and Homebrew are not affected).
+Pick the glibc archive for speed and the musl one when glibc is older than 2.17 or missing, or when you want a single
+file that needs nothing from the system; the musl build takes 1.1 to 1.6 times as long
+([measurements](docs/benchmarks.md#musl-or-glibc-on-linux)).
 See [releasing](docs/releasing.md) for how releases are built and checked.
 
 With Rust 1.85 or newer and Cargo installed, install the released programs from crates.io:
