@@ -2,7 +2,7 @@
 //! `Conv::dns`, and what they share with the HTTP half through `payload`) so that the code can
 //! move between modules without changing an answer. Conversations of TLS records (handshakes of
 //! TLS 1.2 and 1.3, a certificate over several records and segments, records of every type, the
-//! alerts, records that run past the end of a segment, bad versions and lengths, SSLv2 hellos, data
+//! alerts, records that run past the end of a segment, bad versions and lengths, `SSLv2` hellos, data
 //! without a hello) and of DNS messages (queries and answers, several to a segment, one over
 //! several segments, prefixes that lie, zero lengths, garbage, mDNS) are cut into segments in
 //! several ways, disturbed (repeated, swapped, lost, cut by the snaplen, sent again early, closed
@@ -107,6 +107,7 @@ fn s(body: Vec<u8>) -> Item {
     (false, body)
 }
 
+#[allow(clippy::too_many_lines)]
 fn tls_scripts() -> Vec<Script> {
     let script = |name, items| Script {
         name,
@@ -458,7 +459,7 @@ fn tls_scripts_more() -> Vec<Script> {
     let mut head = record(23, V12, &bytes(20, 1));
     head.extend(b"GE");
     let split = vec![
-        c(hello.clone()),
+        c(hello),
         s(record(22, V12, &server_hello(false, 0))),
         c(head),
         c(b"T /f HTTP/1.1\r\nHost: h\r\n\r\n".to_vec()),
