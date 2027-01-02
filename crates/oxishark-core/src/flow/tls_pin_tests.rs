@@ -423,8 +423,74 @@ fn dns_scripts() -> Vec<Script> {
     ]
 }
 
-fn report() -> String {
-    let mut got = String::new();
+/// Scripts added after the first recording (their lines come after the old ones).
+fn tls_scripts_more() -> Vec<Script> {
+    let script = |name, port, items| Script { name, port, items };
+    let first = record(22, V12, &bytes(100, 1));
+    let second = record(23, V12, &bytes(80, 2));
+    let reply = b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n".to_vec();
+    // a record in four pieces, the last one with the start of the next record behind it: when a
+    // piece goes missing, the segment that reaches past the end of the record is read from there
+    let mut end = first[80..].to_vec();
+    end.extend(&second[..15]);
+    let pieces = |end: Vec<u8>| {
+        vec![
+            c(first[..30].to_vec()),
+            c(first[30..55].to_vec()),
+            c(first[55..80].to_vec()),
+            c(end),
+            c(second[15..].to_vec()),
+            s(reply.clone()),
+        ]
+    };
+    let mut end_text = first[80..].to_vec();
+    end_text.extend(b"GET /tail HTTP/1.1\r\nHost: h\r\n\r\n");
+    // the conversation is started from the port that TLS owns
+    let hello = record(22, V10, &client_hello("example.org", false, 0));
+    let hello_from = vec![
+        c(hello.clone()),
+        s(record(22, V12, &server_hello(false, 0))),
+        s(record(22, V12, &certificate(300))),
+        c(record(23, V12, &bytes(40, 1))),
+        s(record(23, V12, &bytes(40, 2))),
+    ];
+    vec![
+        script("hole_tail", None, pieces(end)),
+        script("hole_tail_text", None, pieces(end_text)),
+        script("owner_calls", Some(12345), hello_from.clone()),
+        script("owner_calls_cut", Some(12345), {
+            let mut cut = Vec::new();
+            for (client, data) in hello_from {
+                let at = data.len() / 2;
+                cut.push((client, data[..at].to_vec()));
+                cut.push((client, data[at..].to_vec()));
+            }
+            cut
+        }),
+    ]
+}
+
+fn report_more(got: &mut String) {
+    let spoils = [
+        ("clean", Spoil::None),
+        ("lose", Spoil::Lose),
+        ("swap", Spoil::Swap),
+        ("reverse", Spoil::Reverse),
+        ("fragment", Spoil::Fragment),
+        ("repeat", Spoil::Repeat),
+    ];
+    lines(
+        got,
+        ("more", &tls_scripts_more(), [443, 7000, 993, 80]),
+        &spoils,
+    );
+}
+
+fn lines(
+    got: &mut String,
+    (group, scripts, ports): (&str, &[Script], [u16; 4]),
+    spoils: &[(&str, Spoil)],
+) {
     let styles = [
         ("whole", Style::Whole),
         ("joined", Style::Joined),
@@ -433,6 +499,45 @@ fn report() -> String {
         ("cut700", Style::Cut(700)),
         ("stream9", Style::Stream(9)),
     ];
+    let setups = setups();
+    for (n, script) in scripts.iter().enumerate() {
+        for (s, &(style_name, style)) in styles.iter().enumerate() {
+            for (k, &(spoil_name, spoil)) in spoils.iter().enumerate() {
+                let port = script.port.unwrap_or(ports[(n + s + k) % ports.len()]);
+                let wanted = spoil == Spoil::None
+                    || (matches!(style, Style::Whole | Style::Cut(40)) && (n + k) % 2 == 0)
+                    || (n + s) % 5 == k % 5;
+                // (a capture cut in pieces of a few bytes is long for the big scripts)
+                let size: usize = script.items.iter().map(|(_, d)| d.len()).sum();
+                let tiny = matches!(style, Style::Cut(3) | Style::Stream(9));
+                if !wanted || (tiny && size > 1500) {
+                    continue;
+                }
+                let mut rng = Lcg(SEED ^ ((n as u64) << 16 | (s as u64) << 8 | k as u64));
+                let packets = segments(
+                    script,
+                    (style, spoil),
+                    port,
+                    u8::try_from(n % 7).unwrap_or(0),
+                    &mut rng,
+                );
+                let mut line = format!("{group}.{}.{style_name}.{spoil_name}.{port}", script.name);
+                for compat in COMPATS {
+                    let mut hash = SEED;
+                    for setup in setups {
+                        let (h, _, _) = run(compat, setup, &packets);
+                        fnv(&mut hash, &h.to_string());
+                    }
+                    let _ = write!(line, " {:08x}", hash >> 32);
+                }
+                let _ = writeln!(got, "{line} frames={}", packets.len());
+            }
+        }
+    }
+}
+
+fn report() -> String {
+    let mut got = String::new();
     let spoils = [
         ("clean", Spoil::None),
         ("repeat", Spoil::Repeat),
@@ -444,47 +549,9 @@ fn report() -> String {
     ];
     let tls_ports: [u16; 4] = [443, 7000, 993, 80];
     let dns_ports: [u16; 4] = [53, 5353, 7000, 853];
-    let setups = setups();
-    for (group, scripts, ports) in [
-        ("tls", tls_scripts(), tls_ports),
-        ("dns", dns_scripts(), dns_ports),
-    ] {
-        for (n, script) in scripts.iter().enumerate() {
-            for (s, &(style_name, style)) in styles.iter().enumerate() {
-                for (k, &(spoil_name, spoil)) in spoils.iter().enumerate() {
-                    let port = ports[(n + s + k) % ports.len()];
-                    let wanted = spoil == Spoil::None
-                        || (matches!(style, Style::Whole | Style::Cut(40)) && (n + k) % 2 == 0)
-                        || (n + s) % 5 == k % 5;
-                    // (a capture cut in pieces of a few bytes is long for the big scripts)
-                    let size: usize = script.items.iter().map(|(_, d)| d.len()).sum();
-                    let tiny = matches!(style, Style::Cut(3) | Style::Stream(9));
-                    if !wanted || (tiny && size > 1500) {
-                        continue;
-                    }
-                    let mut rng = Lcg(SEED ^ ((n as u64) << 16 | (s as u64) << 8 | k as u64));
-                    let packets = segments(
-                        script,
-                        (style, spoil),
-                        port,
-                        u8::try_from(n % 7).unwrap_or(0),
-                        &mut rng,
-                    );
-                    let mut line =
-                        format!("{group}.{}.{style_name}.{spoil_name}.{port}", script.name);
-                    for compat in COMPATS {
-                        let mut hash = SEED;
-                        for setup in setups {
-                            let (h, _, _) = run(compat, setup, &packets);
-                            fnv(&mut hash, &h.to_string());
-                        }
-                        let _ = write!(line, " {:08x}", hash >> 32);
-                    }
-                    let _ = writeln!(got, "{line} frames={}", packets.len());
-                }
-            }
-        }
-    }
+    lines(&mut got, ("tls", &tls_scripts(), tls_ports), &spoils);
+    lines(&mut got, ("dns", &dns_scripts(), dns_ports), &spoils);
+    report_more(&mut got);
     got
 }
 

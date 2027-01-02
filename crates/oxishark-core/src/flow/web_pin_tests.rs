@@ -604,7 +604,11 @@ pub(super) fn segments(
             seq: next[d],
             ack: next[1 - d],
             port,
-            client: (script.name == "hart_always").then_some(5094),
+            client: match script.name {
+                "hart_always" => Some(5094),
+                "owner_calls" | "owner_calls_cut" => Some(443),
+                _ => None,
+            },
             window: 0x2000,
             payload,
             keeps: None,
