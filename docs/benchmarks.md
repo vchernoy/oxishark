@@ -213,34 +213,36 @@ Reading the results:
 
 Pre-release **v0.3.2-rc.1** (tag commit `062a95299b00`), the x86_64 Linux archives from its
 [release page](https://github.com/vchernoy/oxishark/releases/tag/v0.3.2-rc.1), measured against three tshark versions on
-one shared machine. This section is the newest measurement; the sections after it are earlier runs, kept as they were
-(with the notes they carried then). Nothing here covers aarch64, macOS or Windows, or any commit made on `main` after the tag.
+one shared virtual machine. This section is the newest measurement; the sections after it are earlier runs, kept as they were
+(with the notes they carried then). Part of the gain over tshark is less dissection work, not only speed (see [Caveats on speed](#caveats-on-speed); no trimmed-tshark run was made this time). Nothing here covers aarch64, macOS or Windows, or any commit made on `main` after the tag.
 Issues [#1536](https://github.com/vchernoy/oxishark/issues/1536), [#767](https://github.com/vchernoy/oxishark/issues/767)
 (musl against glibc), [#822](https://github.com/vchernoy/oxishark/issues/822), [#1552](https://github.com/vchernoy/oxishark/issues/1552),
 [#1555](https://github.com/vchernoy/oxishark/issues/1555) and [#1594](https://github.com/vchernoy/oxishark/issues/1594)
 (output differences below).
 
-**The wall times of this run are not published.** The machine was shared with other jobs and never quiet: the 1-minute load
-average was 5 to 30 (medians per cell in the last table). Wall time was recorded but is not used. The figures below are
-CPU time (user plus system seconds of the process, from `wait4`), which stayed within about 5% between repetitions in cells
-where wall time varied by a factor of two, and instruction counts, which do not depend on load. Other processes still
+**CPU time is the headline figure of this run, not wall time.** The machine was shared with other jobs and never quiet: the 1-minute load
+average was 5 to 30 (medians per cell in the wall-time table below). The headline figures are
+CPU time (user plus system seconds of the process, from `wait4`), which load disturbs less than wall time (over the 20 cells of the
+tables the largest of the 7 runs divided by the smallest was 1.03 to 1.14 in 18 cells, median 1.06, and 1.20 and 1.48 in two:
+tshark 4.2.2 and musl on `gen100` with sessions off; the medians are robust to that), and instruction counts, which do not depend
+on load. Wall medians are given too, with the load. Other processes still
 affect CPU time through shared caches and hyper-threads, so treat these as figures from a busy machine, not as a quiet-machine
 benchmark.
 
 | item | value |
 |---|---|
 | archives | `oxishark-x86_64-unknown-linux-gnu.tar.gz` (glibc) SHA-256 `e77f41ea6e1cfd28dc9173366049fa9cefdff2edfb29573732a4e0b9378b02b5`; `oxishark-x86_64-unknown-linux-musl.tar.gz` (static) SHA-256 `8841e7f032f406f9f0cdbfb062e01434119893c10a4b12508900d115ff08b791`; both checked against the release's `SHA256SUMS`; `oxishark --version` prints `0.3.2 (062a95299b00)` |
-| machine | Intel Xeon 2.10 GHz, 4 vCPU, 16 GB, Linux 6.18.44, a container shared with other jobs |
+| machine | Intel Xeon 2.10 GHz, 4 vCPU, 16 GB, Linux 6.18.44, a virtual machine shared with other jobs |
 | tshark 4.2.2 | Ubuntu 24.04 package `4.2.2-1.1build3` |
 | tshark 4.6.10 | Wireshark stable PPA, Ubuntu noble build |
-| tshark 5.0.1 | built from the official source tarball (SHA-256 `5be0b0432a0d9db9a178d71ac3f58b7fc6b53471bfcbdd18be93d4caf79aa251`, checked against wireshark.org), GCC 13.3, Release, tshark only. 5.0.1 is the newest stable on the Wireshark download page (tarball dated 2026-12-16); 4.6.11 of the same date is the old stable and was not measured |
-| compatibility profile | `OXISHARK_COMPAT` set to the version of the tshark compared with; oxishark has no 5.x profile, so 5.0.1 is compared with the 4.6.10 behaviour (`V46`). For the timing runs both oxishark builds used `4.6.10` |
-| captures | `gen100` (100,497,498 bytes, SHA-256 `ba825e29e3e6adf5c5cdc6290ed4d841301f77d4cadbb8fbc4476752709d6e0c`), `bigflows` (the 107 MB selection of `bigFlows.pcap` of `tools/bench/bigflows.py`), `gen10` for instruction counts. `gen500` was not timed in this run |
+| tshark 5.0.1 | built from the official source tarball (SHA-256 `5be0b0432a0d9db9a178d71ac3f58b7fc6b53471bfcbdd18be93d4caf79aa251`, checked against wireshark.org), GCC 13.3, Release, tshark only. 5.0.1 is the newest stable on the Wireshark download page (tarball dated 2026-12-16); 4.6.11 (old stable, same date) was not measured: no prebuilt Linux package of it was available (the PPA and Debian carry 4.6.10), and a source build would add a tshark that differs from 4.6.10 only by a patch release. Build: `cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_wireshark=OFF -DBUILD_tshark=ON` with every other program switched off, `-DENABLE_LUA=OFF -DENABLE_SMI=OFF -DENABLE_PLUGINS=ON`, then `ninja tshark`; `tshark -v` reports GCC 13.3.0, `-libsmi -Lua -MaxMind` and 0 plugins loaded |
+| compatibility profile | `OXISHARK_COMPAT` set to the version of the tshark compared with; oxishark has no 5.x profile, so 5.0.1 is compared with the 4.6.10 behaviour (`V46`). The timing runs used `4.6.10` for both oxishark builds against every tshark; the output agreement below was measured with the matching profile for each tshark (4.2.2 for 4.2.2, and so on). On `gen100` sessions on, the 4.2.2 profile needed about 2% less CPU time than the 4.6.10 profile (median of 7, glibc: 0.256 s and 0.260 s), so the timed configuration is slightly conservative for 4.2.2 |
+| captures | `gen100` (`python3 tools/bench/gen_proto.py OUT 100 1`: 100,497,498 bytes, 128,799 frames, SHA-256 `ba825e29e3e6adf5c5cdc6290ed4d841301f77d4cadbb8fbc4476752709d6e0c`), `bigflows` (the selection of `bigFlows.pcap` made by `tools/bench/bigflows.py`: 107,393,954 bytes, 152,957 of 791,615 frames, SHA-256 `108b1e821e3b4f6f31367f9417a66afda37bf2da1da4622c86bd1dcb3f26c5e7`), `gen10` for instruction counts (`gen_proto.py OUT 10 1`, SHA-256 `2df7c5931b66ccbdceaae3ebefa24bd1e4164058282a4c9fefed7f5ad32e381a`). `gen500` was not timed in this run |
 | fields and options | the 38 fields with TCP sessions on and the 29 without, exactly as in [Reproduce](#reproduce-same-output-tcp-sessions-on-in-both) |
 
-Method. Five programs (tshark 4.2.2, 4.6.10, 5.0.1, oxishark glibc, oxishark musl) ran in turn, 7 rounds per capture and mode;
+Method (scripts: [`cpu_compare.py`](../tools/bench/cpu_compare.py), [`instructions.sh`](../tools/bench/instructions.sh), [`peak_rss.c`](../tools/bench/peak_rss.c); the 140 raw runs with the load of each are in [`v0.3.2-rc.1-runs.jsonl`](../tools/bench/results/v0.3.2-rc.1-runs.jsonl)). Five programs (tshark 4.2.2, 4.6.10, 5.0.1, oxishark glibc, oxishark musl) ran in turn, 7 rounds per capture and mode;
 the order was reversed in every second round so that drift on the machine affects all of them alike. Input on standard input,
-output to `/dev/null`, `LC_ALL=C`. Every run recorded wall time, user plus system CPU time and peak resident memory from
+output to `/dev/null`, `LC_ALL=C`. Every run recorded wall time, user plus system CPU time from
 `wait4`, and the load average before and after. The tables give the median of the 7 runs (minimum in brackets). Instruction
 counts are `valgrind --tool=callgrind` totals of one run on `gen10` with sessions on, 38 fields.
 
@@ -277,20 +279,31 @@ Instruction counts, `gen10`, sessions on, 38 fields (two runs of each oxishark b
 
 The musl build executes 2.0% more instructions than the glibc build but needs 14 to 20% more CPU time in the table, so its cost
 is in cycles per instruction (memory allocation and copying), not in extra work; this is the gap of #767 and #1536. tshark got
-faster between releases: 4.6.10 needs 18 to 33% less CPU time than 4.2.2 in these cells, 5.0.1 a further 1 to 8% less than
-4.6.10 (11% fewer instructions on `gen10`) with about 4% more memory, so the speedup of oxishark shrinks against newer tshark.
+faster between releases: 4.6.10 needs 17 to 33% less CPU time than 4.2.2 in these cells, 5.0.1 a further 1 to 8% less than
+4.6.10 (11% fewer instructions on `gen10`) with 4 to 5% more memory, so the speedup of oxishark shrinks against newer tshark.
 
-Peak resident memory of the process, MiB, median (`ru_maxrss` from `wait4`):
+Peak resident memory of the process, MiB, median of 3 runs (`ru_maxrss` from `wait4`, measured with [`peak_rss.c`](../tools/bench/peak_rss.c),
+a 1 MiB parent; `/bin/true` reads 1.2 MiB). These are not comparable with the memory columns of the older sections, whose oxishark
+figures include about 10 MiB of a Python helper. The timing harness above is a Python parent too and reports about 14 MiB too
+much for every program (15.5 MiB for each oxishark cell); its `rss_kib` field is an upper bound only.
 
-| capture | mode | tshark 4.2.2 | tshark 4.6.10 | tshark 5.0.1 | oxishark (both builds) |
-|---|---|---:|---:|---:|---:|
-| gen100 | sessions-on | 302 | 345 | 360 | 15.5 |
-| gen100 | sessions-off | 166 | 209 | 220 | 15.5 |
-| bigflows | sessions-on | 329 | 388 | 408 | 15.5 |
-| bigflows | sessions-off | 173 | 237 | 248 | 15.5 |
+| capture | mode | tshark 4.2.2 | tshark 4.6.10 | tshark 5.0.1 | oxishark glibc | oxishark musl |
+|---|---|---:|---:|---:|---:|---:|
+| gen100 | sessions-on | 302 | 345 | 360 | 8.8 | 7.1 |
+| gen100 | sessions-off | 166 | 209 | 220 | 8.3 | 6.5 |
+| bigflows | sessions-on | 329 | 388 | 408 | 11.4 | 9.9 |
+| bigflows | sessions-off | 174 | 237 | 248 | 9.6 | 8.0 |
 
-Load average at the start of each run, per cell (median, maximum): gen100 sessions-on 5.6, 6.3; gen100 sessions-off 6.2, 18.1;
-bigflows sessions-on 29.1, 29.7; bigflows sessions-off 15.2, 28.5.
+Wall time, median of 7 in seconds, with the load at the start of the runs of the cell (median, maximum). This is the less
+flattering side: where the load was high, tshark and oxishark were disturbed unequally and the wall ratios differ from the CPU
+ratios.
+
+| capture | mode | 4.2.2 | 4.6.10 | 5.0.1 | glibc | musl | glibc vs 4.2.2, 4.6.10, 5.0.1 | musl vs 4.2.2, 4.6.10, 5.0.1 | musl / glibc | load |
+|---|---|---|---|---|---|---|---|---|---:|---|
+| gen100 | sessions-on | 4.08 | 3.45 | 3.49 | 0.31 | 0.33 | 13.1x, 11.1x, 11.2x | 12.2x, 10.4x, 10.5x | 1.07 | 5.6, 6.3 |
+| gen100 | sessions-off | 4.62 | 2.80 | 3.15 | 0.25 | 0.32 | 18.8x, 11.4x, 12.8x | 14.2x, 8.7x, 9.7x | 1.32 | 6.2, 18.1 |
+| bigflows | sessions-on | 14.90 | 10.81 | 10.61 | 0.89 | 1.04 | 16.7x, 12.1x, 11.9x | 14.3x, 10.4x, 10.2x | 1.17 | 29.1, 29.7 |
+| bigflows | sessions-off | 5.18 | 3.45 | 3.31 | 0.28 | 0.32 | 18.6x, 12.4x, 11.9x | 16.4x, 10.9x, 10.5x | 1.14 | 15.2, 28.5 |
 
 Output agreement. `python3 tools/bench/repro.py --captures gen100,gen500,bigflows --repeats 1 --no-trimmed --oxishark <musl>
 --released <glibc> --tshark <tshark>`, once per tshark, so the comparison is byte for byte and normalised cell by cell. The two
@@ -300,7 +313,7 @@ oxishark builds agree with each other in every cell. Results:
 |---|---|---|---|
 | 4.2.2 | identical | identical | identical |
 | 4.6.10 | identical | 2 of 2,906,323 populated cells differ: `tcp.reassembled.length` 1, `tcp.segment.count` 1 ([#1594](https://github.com/vchernoy/oxishark/issues/1594)) | identical |
-| 5.0.1 | identical | 15,641 of 2,906,447 differ: `tcp.analysis.bytes_in_flight` 15,497, `tcp.analysis.flags` 124, `http.request.uri` 12, `http.request.method` 6, `tcp.reassembled.length` 1, `tcp.segment.count` 1 ([#822](https://github.com/vchernoy/oxishark/issues/822)) | 244 of 2,176,099 differ: `http.request.uri` 200, `http.request.method` 42, `http.host` 1, `http.content_length` 1 ([#822](https://github.com/vchernoy/oxishark/issues/822)) |
+| 5.0.1 | identical | 15,641 of 2,906,447 (0.54%) differ: `tcp.analysis.bytes_in_flight` 15,497, `tcp.analysis.flags` 124, `http.request.uri` 12, `http.request.method` 6, `tcp.reassembled.length` 1, `tcp.segment.count` 1 ([#822](https://github.com/vchernoy/oxishark/issues/822)) | 244 of 2,176,099 differ: `http.request.uri` 200, `http.request.method` 42, `http.host` 1, `http.content_length` 1 ([#822](https://github.com/vchernoy/oxishark/issues/822)) |
 
 Running the oracle scripts of `make oracle` against 5.0.1 (an interrupted dry run on `main` at `23367d54`, not on the release
 archives) found two more differences, both in protocol output rather than in these 38 fields: DNS messages with more bytes than
