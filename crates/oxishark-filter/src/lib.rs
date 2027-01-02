@@ -61,6 +61,7 @@ mod calc;
 pub mod closures;
 mod compiled;
 pub mod dates;
+mod emitted;
 pub mod error;
 pub mod eval;
 pub mod layers;

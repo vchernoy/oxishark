@@ -395,7 +395,58 @@ pub(crate) fn parse_bytes(compat: Compat, t: &str) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
+/// `2025-01-01T00:00:00.123456789+0000` (or `Z`), how the dissector writes a time of a certificate,
+/// an OCSP response or a TLS handshake: nanoseconds since the epoch.
+fn parse_iso_time(t: &str) -> Option<i128> {
+    let t = t.strip_suffix("+0000").or_else(|| t.strip_suffix('Z'))?;
+    let (date, clock) = t.split_once('T')?;
+    let mut d = date.split('-').map(|x| x.parse::<i64>().ok());
+    let (y, m, day) = (d.next()??, d.next()??, d.next()??);
+    if d.next().is_some() || !(1..=12).contains(&m) || !(1..=31).contains(&day) {
+        return None;
+    }
+    let (hms, frac) = clock.split_once('.').unwrap_or((clock, ""));
+    let mut c = hms.split(':').map(|x| x.parse::<i64>().ok());
+    let (h, mi, sec) = (c.next()??, c.next()??, c.next()??);
+    if c.next().is_some() || h > 23 || mi > 59 || sec > 60 {
+        return None;
+    }
+    // (days from civil, for the proleptic Gregorian calendar)
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    let secs = i128::from(days * 86_400 + h * 3600 + mi * 60 + sec);
+    let nanos = if frac.is_empty() {
+        0
+    } else {
+        parse_time(&format!("0.{frac}"))?
+    };
+    secs.checked_mul(1_000_000_000)?.checked_add(nanos)
+}
+
+/// `May 18, 2033 03:33:20.000000000 UTC`, the other way that a dissector writes a date.
+fn parse_named_time(t: &str) -> Option<i128> {
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let t = t.strip_suffix(" UTC")?;
+    let (month, rest) = t.split_once(' ')?;
+    let (day, rest) = rest.trim_start().split_once(", ")?;
+    let (year, clock) = rest.split_once(' ')?;
+    let m = MONTHS.iter().position(|n| *n == month)? + 1;
+    parse_iso_time(&format!("{year}-{m:02}-{day:0>2}T{clock}Z"))
+}
+
 fn parse_time(t: &str) -> Option<i128> {
+    if t.ends_with(" UTC") {
+        return parse_named_time(t);
+    }
+    if t.contains('T') {
+        return parse_iso_time(t);
+    }
     let negative = t.starts_with('-');
     let t = t.strip_prefix('-').unwrap_or(t);
     let (int, frac) = t.split_once('.').unwrap_or((t, ""));
@@ -594,7 +645,10 @@ fn bytes_of_hex(text: &str) -> Option<Vec<u8>> {
     if text == "<MISSING>" {
         return Some(Vec::new());
     }
-    text.as_bytes()
+    // (some dissectors write an address with colons, `02:00:00:00:00:01`)
+    let plain: String = text.chars().filter(|&c| c != ':').collect();
+    plain
+        .as_bytes()
         .chunks(2)
         .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok())
         .collect()
@@ -633,6 +687,34 @@ pub(crate) fn parse_field_val(ty: FieldType, text: &str) -> Option<Val<'_>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dates_of_the_dissectors() {
+        let want = Some(Value::Time(1_735_689_600_000_000_000));
+        let text = |t| parse_field_text(FieldType::Time, t);
+        assert_eq!(text("2025-01-01T00:00:00.000000000+0000"), want);
+        assert_eq!(text("Jan  1, 2025 00:00:00.000000000 UTC"), want);
+        assert_eq!(
+            text("2023-11-14T22:13:20.123000000Z"),
+            Some(Value::Time(1_700_000_000_123_000_000))
+        );
+        assert_eq!(text("1970-01-01T00:00:00Z"), Some(Value::Time(0)));
+        assert_eq!(text("2025-13-01T00:00:00Z"), None);
+        assert_eq!(text("nonsense UTC"), None);
+    }
+
+    #[test]
+    fn bytes_with_colons() {
+        assert_eq!(
+            parse_field_text(FieldType::Bytes, "02:00:00:00:00:01"),
+            Some(Value::Bytes(vec![2, 0, 0, 0, 0, 1]))
+        );
+        assert_eq!(
+            parse_field_text(FieldType::Bytes, "0200"),
+            Some(Value::Bytes(vec![2, 0]))
+        );
+        assert_eq!(parse_field_text(FieldType::Bytes, "zz"), None);
+    }
 
     #[test]
     fn signed_byte_literals_and_field_limits() {
