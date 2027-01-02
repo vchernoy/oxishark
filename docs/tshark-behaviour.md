@@ -887,6 +887,13 @@ Observed on tshark 4.0.17, 4.2.6, 4.4.19 and 4.6.10 with `corpus/http_header` (t
 - With no `?` the path is shown only when it has a separator, and then it is the whole URI (`/a;b` gives the path `/a;b` and the segments `/a`, `b`); a path with no separator and no `?` gives nothing. With a `?` the segments are shown when the path has a separator. A query with no separator has its whole text as its only parameter, except that an empty query has none.
 - **[4.0]** There are no segments; the path and the query need a query with something in it (`/a?` gives nothing); the parameters are cut at every `&` and only there, and the empty ones are dropped.
 
+
+Known gap on 4.0.17 (found in the review of #1568). The new header and URI fields show up in a
+few cells of the 4.0.17 comparison that did not differ before: 4 cells of the `tcp_cases` reassembly
+captures (the spurious retransmission case) and 7 of the generated `http` stage0 captures, all of them
+cells that only differ by a field that is new (a counting by the reviewer, not a tshark observation). It moves the generated 4.0.17 mismatches from 418 to 487
+frames. A response ended by FIN (#1570) is one such case; the rest was not investigated.
+
 ### The full request URI (#1241)
 
 Observed on tshark 4.0.17, 4.2.2, 4.4.19 and 4.6.10 with `tools/oracle/full_uri.py` (random conversations of requests and

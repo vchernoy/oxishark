@@ -1512,12 +1512,6 @@ impl Fields {
         self.8.letters(names)
     }
 
-    /// False only when none of the fields with these hashes (see [`hashes`]) is kept: a bit test
-    /// for each, so that a field that is not kept may be said to be.
-    #[inline]
-    pub(crate) fn may_want_any<const N: usize>(&self, hashes: &[u32; N]) -> bool {
-        hashes.iter().any(|&hash| self.8.may_want(hash))
-    }
     #[inline(always)]
     #[allow(clippy::inline_always)] // see `FieldPlan::may_want`
     pub(crate) fn set_text(&mut self, name: &'static str, render: impl FnOnce() -> String) {

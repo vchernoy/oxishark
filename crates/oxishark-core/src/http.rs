@@ -219,8 +219,6 @@ pub(crate) const URI_PART_FIELDS: [&str; 4] = [
     "http.request.uri.query.parameter",
 ];
 
-const URI_PART_HASHES: [u32; 4] = crate::dissect::hashes(&URI_PART_FIELDS);
-
 /// Whether `c` splits the segments of a path and the parameters of a query: the sub-delimiters of
 /// RFC 3986 but `=` (observed on 4.0.17, 4.2.6, 4.4.19 and 4.6.10).
 fn splits(c: u8) -> bool {
@@ -259,7 +257,8 @@ fn parts(text: &[u8]) -> (Vec<&[u8]>, bool) {
 /// first and each part then ends at a NUL, as the whole URI does for `http.request.uri`.
 fn uri_parts(f: &mut Fields, uri: &[u8], tail: &[u8]) {
     // (nothing reads them in a summary or a statistic)
-    if !f.wants_on_request() || !f.may_want_any(&URI_PART_HASHES) {
+    // (the top bit of the gates of a plan: one of the four is kept)
+    if !f.wants_on_request() || f.letters(&HASHED) >> 63 == 0 {
         return;
     }
     let (path, query) = match uri.iter().position(|&c| c == b'?') {
@@ -627,6 +626,8 @@ fn headers(
     let mut awaited = Awaited::default();
     // (the header names that give a field that is kept)
     let wanted = wanted_texts(f);
+    // (a run that keeps none of the newer fields reads the lines as it always did)
+    let any_new = wanted as u32 != 0;
     // (each time the second of the two headers is read, whatever comes behind it)
     let both = |length: Option<u64>, coding, f: &mut Fields| {
         if length.is_some() && coding != Coding::Unsaid {
@@ -679,7 +680,12 @@ fn headers(
             .take_while(|&&c| c == b' ' || c == b'\t')
             .count();
         let value = value.get(lead..).unwrap_or(&[]);
-        if let Some(field) = header_text(name, wanted) {
+        let shown = if any_new {
+            header_text(name, wanted)
+        } else {
+            text_field(name)
+        };
+        if let Some(field) = shown {
             f.7.found = true;
             f.set_text(field, || plain(value));
         }
@@ -761,18 +767,23 @@ fn wanted_texts(f: &Fields) -> u64 {
     f.letters(&HASHED)
 }
 
-/// The hash and the bit of each field of [`TEXT_FIELDS`].
-const HASHED: [(u32, u64); 18] = hashed();
+/// The hash and the bit of each field of [`TEXT_FIELDS`], then of the [`URI_PART_FIELDS`].
+const HASHED: [(u32, u64); 22] = hashed();
 
 #[allow(clippy::indexing_slicing)] // (a loop over the fixed length of the table)
-const fn hashed() -> [(u32, u64); 18] {
+const fn hashed() -> [(u32, u64); 22] {
     let hashes = crate::dissect::hashes(&TEXT_FIELDS);
-    let mut out = [(0, 0); 18];
+    let uri = crate::dissect::hashes(&URI_PART_FIELDS);
+    let mut out = [(0, 0); 22];
     let mut i = 0;
     while i < 18 {
         // (and in the upper half the bit of the first letter, `a` being the lowest)
         let letter = TEXT_FIELDS[i].as_bytes()[5] - b'a';
         out[i] = (hashes[i], 1 << i | 1 << (32 + letter));
+        i += 1;
+    }
+    while i < 22 {
+        out[i] = (uri[i - 18], 1 << 63);
         i += 1;
     }
     out
@@ -797,6 +808,8 @@ fn looks(wanted: u64, name: &[u8]) -> bool {
 }
 
 /// The field that shows the value of a header as [`plain`] text.
+#[inline(always)]
+#[allow(clippy::inline_always)] // one call for each header line, as it was before the newer ones
 fn text_field(name: &[u8]) -> Option<&'static str> {
     const FIELDS: [(&[u8], &str); 11] = [
         (b"user-agent", "http.user_agent"),

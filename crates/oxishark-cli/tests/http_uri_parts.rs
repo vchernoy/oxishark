@@ -157,3 +157,79 @@ fn an_exclamation_mark_separates_and_4_0_cuts_at_ampersands_only() {
         "p!q|r\nx\n"
     );
 }
+
+/// The newer header fields (`http.connection` and the like), each asked for alone: what a run
+/// keeps decides which header lines are read, so a wrong bit would lose one field and keep another.
+const HEADER_FIELDS: [(&str, &str); 18] = [
+    ("http.accept", "Accept"),
+    ("http.accept_encoding", "Accept-Encoding"),
+    ("http.accept_language", "Accept-Language"),
+    ("http.cache_control", "Cache-Control"),
+    ("http.connection", "Connection"),
+    ("http.content_range", "Content-Range"),
+    ("http.last_modified", "Last-Modified"),
+    ("http.proxy_authenticate", "Proxy-Authenticate"),
+    ("http.proxy_authorization", "Proxy-Authorization"),
+    ("http.range", "Range"),
+    ("http.sec_websocket_accept", "Sec-WebSocket-Accept"),
+    ("http.sec_websocket_extensions", "Sec-WebSocket-Extensions"),
+    ("http.sec_websocket_key", "Sec-WebSocket-Key"),
+    ("http.sec_websocket_protocol", "Sec-WebSocket-Protocol"),
+    ("http.sec_websocket_version", "Sec-WebSocket-Version"),
+    ("http.transfer_encoding", "Transfer-Encoding"),
+    ("http.upgrade", "Upgrade"),
+    ("http.www_authenticate", "WWW-Authenticate"),
+];
+
+#[test]
+fn each_new_header_field_asked_for_alone_is_shown() {
+    let mut more = Vec::new();
+    for (i, (_, header)) in HEADER_FIELDS.iter().enumerate() {
+        more.extend(format!("{header}: value{i}\r\n").bytes());
+    }
+    // (an older header in front, one behind: the new ones are found in between)
+    let body = [b"User-Agent: ua\r\n".as_slice(), &more, b"Cookie: c\r\n"].concat();
+    let input = pcap(&[&request(b"/x", &body)]);
+    for (i, (field, _)) in HEADER_FIELDS.iter().enumerate() {
+        let shown = fields("4.2", &input, &["-e", field]);
+        assert_eq!(shown, format!("value{i}\n"), "{field}");
+        assert_eq!(selected("4.2", &input, field), "1 ", "{field}");
+        let (code, out, err) = run(
+            &[
+                "-r",
+                "-",
+                "-Y",
+                &format!("{field} == \"value{i}\""),
+                "-T",
+                "fields",
+                "-e",
+                "frame.number",
+            ],
+            &input,
+        );
+        assert_eq!(code, Some(0), "{err}");
+        assert_eq!(out, "1\n", "{field}");
+        // and nothing else is shown by the run: the other fields are not kept
+        let other = HEADER_FIELDS[(i + 1) % HEADER_FIELDS.len()].0;
+        let both = fields("4.2", &input, &["-e", field, "-e", other]);
+        assert_eq!(
+            both,
+            format!("value{i}\tvalue{}\n", (i + 1) % HEADER_FIELDS.len())
+        );
+    }
+}
+
+#[test]
+fn a_nul_in_the_uri_under_4_0_gives_no_parts() {
+    // (observed on tshark 4.0.17: the URI ends at the NUL before it is split, and nothing follows)
+    let input = pcap(&[&request(b"/a\0b?c\0d", b"")]);
+    let columns = [
+        "-e",
+        "http.request.uri.path",
+        "-e",
+        "http.request.uri.query",
+        "-e",
+        "http.request.uri.query.parameter",
+    ];
+    assert_eq!(fields("4.0", &input, &columns), "\t\t\n");
+}
