@@ -2358,6 +2358,16 @@ dissected frame; `-Y` runs an optimized evaluator that must give the same answer
   `string(ip.src)[0:2] == "10"`. Numbers are decimal, also of a field that is shown in hexadecimal (`string(tcp.flags) == "24"`). From 4.4 on
   `dec()` does the same, except for signed fields (`ntp.ppoll`), which it and `hex()` refuse, and `hex()` writes hexadecimal with all digits of the field (`hex(ip.ttl) == "0x40"`, `hex(tcp.flags) == "0x0018"`).
   They take a field only, and no text, time, flag or bytes. A missing field counts as with `lower()` above.
+- **Functions of addresses** (4.4 and later; 4.0.17 and 4.2.2 say that they do not exist; measured on 4.4.19, 4.6.4 and 4.6.10 with
+  `tools/oracle/filter_addresses.py`): `ip_rfc1918(ip.src)` is true for a private IPv4 address, `ip_ula(ipv6.src)` for a unique local IPv6 one,
+  `ip_linklocal()` and `ip_multicast()` take both families. They give a flag: alone they ask whether it is true for some value, and `== 0`, `== False`
+  and `!= 1` work, but no calculation. Like other functions they do not stand on the left of `in`.
+  - `ip_special_name(ip.src) == "Private-Use"` has the name of the block in the IANA registry of special-purpose addresses, and
+    `ip_special_mask(ip.src) & 1` its properties: source 16, destination 8, forwardable 4, globally reachable 2, reserved by protocol 1. An address
+    outside all blocks has neither, so every comparison with it is false, `!=` too.
+  - All blocks are in `crates/oxishark-filter/src/addresses.rs`. Some are not what one may expect: `"This host on this network"` is 0.0.0.0
+    alone and has the quotation marks in its name, 192.0.0.0/24, 192.88.99.0/24 and 2001::/23 have no name of their own, and neither do
+    the multicast addresses.
 - **Names of values** (#1449, #918; measured on the same five releases, also with random filters, `named` in the oracle): in a comparison with a
   field whose values have names (`-G values`), a literal that is no number is such a name: `ip.proto == TCP`, `dns.qry.type in {A, AAAA}`,
   `tls.handshake.type == "Client Hello"`. It has to be the whole name, in any letter case. Every release has its own names (`AAAA` came with 4.2).
@@ -2479,8 +2489,8 @@ dissected frame; `-Y` runs an optimized evaluator that must give the same answer
   `frame.time_epoch < 4000000000` gives an empty result on 4.2.2 (not checked on other versions) and is not in the oracle.
 - **tshark 4.4 and later:** `http.request.uri` is also set on the response frame, the URI of the request it answers, so `-Y http.request.uri` matches responses too ("The URI on a response", #64).
 - **Not supported (exit code 2, "not supported yet"):** the bytes of protocols above UDP and TCP other than DNS, DHCP and NTP (`http contains "x"`, `http[0:4]`,
-  `count(tls)`) and of other ones, `max()` and `min()` of protocols, the layers of some protocols (`dns.qry.name#1`, see above), raw bytes of a field (`@ip.src`), the functions `float()`,
-  `double()`, `ip_rfc1918()` and the others that start with `ip_`, and `*` and `/` on times (4.4 and later) (#1397). `matches` uses
+  `count(tls)`) and of other ones, `max()` and `min()` of protocols, the layers of some protocols (`dns.qry.name#1`, see above), raw bytes of a field (`@ip.src`), the functions `float()` and
+  `double()`, and `*` and `/` on times (4.4 and later) (#1397). `matches` uses
   our own matcher (a PCRE subset: classes, groups, `|`, `* + ? {n,m}`, lazy quantifiers, `\d \w \s \b`, `(?i)`; no back-references or
   look-ahead); group repetitions give up after about a thousand nested steps instead of overflowing the stack.
 - Text values of HTTP and DHCP fields keep their control characters, so `http.host == "a\tb"` finds a tab as in tshark (#1262); each output

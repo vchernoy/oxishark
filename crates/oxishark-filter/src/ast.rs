@@ -1,5 +1,6 @@
 //! The parsed filter: a tree of boolean combinations of typed tests.
 
+use crate::addresses::About;
 use crate::layers::FieldRef;
 use crate::names::Names;
 use crate::regex::Regex;
@@ -153,6 +154,8 @@ pub enum Operand {
     Written(Written, FieldRef),
     /// `vals(field)`: the names of its values, without those that have none.
     Name(FieldRef, Names),
+    /// `ip_rfc1918(a)` and the other functions of an address.
+    Address(About, Box<Operand>),
 }
 
 impl Operand {
@@ -173,6 +176,7 @@ impl Operand {
             Self::Frame | Self::Layer(_) | Self::Slice(..) => FieldType::Bytes,
             Self::Len(..) | Self::Count(_) => FieldType::Uint(32),
             Self::Upper(_) | Self::Lower(_) | Self::Written(..) | Self::Name(..) => FieldType::Str,
+            Self::Address(about, _) => about.ty(),
         }
     }
 
@@ -191,7 +195,8 @@ impl Operand {
             | Self::Count(_)
             | Self::Abs(..)
             | Self::Written(..)
-            | Self::Name(..) => 1,
+            | Self::Name(..)
+            | Self::Address(..) => 1,
         }
     }
 
@@ -214,7 +219,8 @@ impl Operand {
             | Self::Slice(a, ..)
             | Self::Len(a, _)
             | Self::Upper(a)
-            | Self::Lower(a) => a.each_field(f),
+            | Self::Lower(a)
+            | Self::Address(_, a) => a.each_field(f),
         }
     }
 
@@ -236,7 +242,8 @@ impl Operand {
             | Self::Slice(a, ..)
             | Self::Len(a, _)
             | Self::Upper(a)
-            | Self::Lower(a) => a.reads_frame(),
+            | Self::Lower(a)
+            | Self::Address(_, a) => a.reads_frame(),
         }
     }
 }

@@ -370,7 +370,6 @@ fn unsupported_syntax_is_reported_as_such() {
         "max(frame) == 1",
         "max(tcp.flags.syn, ip.ttl) == 1",
         "float(ip.ttl) == 64",
-        "ip_rfc1918(ip.src)",
         "http.host#1 == \"a\"",
         "dns#2",
         "ipv6.dstopts#2",
@@ -1390,6 +1389,49 @@ fn absolute_values() {
             ("abs(udp.srcport) != 5", [NO; 3]),
             ("abs(ip.ttl / 0) != 5", [NO; 3]),
             ("abs(abs(ip.ttl) - 100) == 36", [YES; 3]),
+        ],
+    );
+}
+
+/// The expected answers are those of tshark 4.0.17, 4.2.2 and 4.4.19 (4.6.10 as 4.4.19).
+#[test]
+fn functions_of_addresses() {
+    by_release(
+        HTTP,
+        &[
+            ("ip_rfc1918(ip.src)", [None, None, YES]),
+            ("ip_rfc1918(ip.src) == 0", [None, None, NO]),
+            ("ip_rfc1918(ip.src) == True", [None, None, YES]),
+            ("not ip_multicast(ip.addr)", [None, None, YES]),
+            ("ip_linklocal(ip.addr)", [None, None, NO]),
+            ("ip_rfc1918(max(ip.src, ip.dst))", [None, None, YES]),
+            ("ip_rfc1918(ip.src#2)", [None, None, NO]),
+            ("ip_ula(ipv6.src)", [None, None, NO]),
+            ("ip_ula(ipv6.src) != 1", [None, None, NO]),
+            (
+                "ip_special_name(ip.src) == \"Private-Use\"",
+                [None, None, YES],
+            ),
+            ("ip_special_name(ip.src) != \"Loopback\"", [None, None, YES]),
+            (
+                "lower(ip_special_name(ip.src)) contains \"private\"",
+                [None, None, YES],
+            ),
+            ("len(ip_special_name(ip.src)) == 11", [None, None, YES]),
+            ("ip_special_mask(ip.src) == 28", [None, None, YES]),
+            ("ip_special_mask(ip.src) & 1", [None, None, NO]),
+            ("ip_special_mask(ip.src) + 1 == 29", [None, None, YES]),
+            ("28 == ip_special_mask(ip.src)", [None, None, YES]),
+            ("ip_rfc1918(ipv6.src)", [None; 3]),
+            ("ip_ula(ip.src)", [None; 3]),
+            ("ip_multicast(eth.dst)", [None; 3]),
+            ("ip_linklocal(ip)", [None; 3]),
+            ("ip_rfc1918(10.0.0.1)", [None; 3]),
+            ("ip_rfc1918()", [None; 3]),
+            ("ip_rfc1918(ip.src, ip.dst)", [None; 3]),
+            ("ip_rfc1918(ip.src) + 1 == 2", [None; 3]),
+            ("ip_rfc1918(ip.src) in {1}", [None; 3]),
+            ("ip_rfc1918", [None; 3]),
         ],
     );
 }
