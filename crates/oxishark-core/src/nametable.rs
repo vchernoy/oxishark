@@ -6,14 +6,17 @@
 /// Hash of a field name. Different names may share it: a lookup always compares the text too.
 #[inline(always)]
 #[allow(clippy::inline_always)] // with a literal the whole computation becomes a constant
-pub(crate) fn name_hash(name: &str) -> u32 {
+pub(crate) const fn name_hash(name: &str) -> u32 {
     let b = name.as_bytes();
     let mix = if let (Some(head), Some(tail)) = (b.first_chunk::<8>(), b.last_chunk::<8>()) {
         u64::from_le_bytes(*head).rotate_left(23) ^ u64::from_le_bytes(*tail) ^ b.len() as u64
     } else {
-        b.iter()
-            .fold(b.len() as u64, |h, &c| h << 8 | u64::from(c))
-            .rotate_left(5)
+        let (mut h, mut rest) = (b.len() as u64, b);
+        while let [c, tail @ ..] = rest {
+            h = h << 8 | *c as u64;
+            rest = tail;
+        }
+        h.rotate_left(5)
     };
     (mix.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 32) as u32
 }

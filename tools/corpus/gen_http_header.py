@@ -8,8 +8,10 @@
 - chunked bodies far bigger than anything the dissector holds (`Transfer-Encoding:  chunked` with
   two spaces, repeated `Connection` headers), cut into segments anywhere, followed by a second
   message in the last segment; among them single chunks of more than 256 KiB (#810);
-- the headers shown as text (`User-Agent`, `Cookie`...): blanks, control and other bytes in values,
-  empty, long and repeated ones, continuation lines, cuts inside a header, several messages.
+- the headers shown as text (`User-Agent`, `Cookie`, `Accept`, `Connection`...): blanks, control and
+  other bytes in values, empty, long and repeated ones, continuation lines, cuts inside a header,
+  several messages;
+- request URIs made of separators, `?`, `#` and odd bytes.
 Every stream has its own port pair.
 Usage: gen_http_header.py <outdir> <seed>
 """
@@ -59,7 +61,27 @@ TEXT_HEADERS = [
     b"Cookie",
     b"Set-Cookie",
     b"Location",
+    b"Accept",
+    b"Accept-Encoding",
+    b"Accept-Language",
+    b"Connection",
+    b"Transfer-Encoding",
+    b"Cache-Control",
+    b"Last-Modified",
+    b"Upgrade",
+    b"Range",
+    b"Content-Range",
+    b"Proxy-Authenticate",
+    b"Proxy-Authorization",
+    b"WWW-Authenticate",
+    b"Sec-WebSocket-Accept",
+    b"Sec-WebSocket-Extensions",
+    b"Sec-WebSocket-Key",
+    b"Sec-WebSocket-Protocol",
+    b"Sec-WebSocket-Version",
 ]
+# The captures that cut the headers at every byte use these (the others would be 3 times bigger).
+CUT_HEADERS = TEXT_HEADERS[:7] + [b"Accept", b"Connection", b"Transfer-Encoding", b"Range"]
 
 
 def text_headers():
@@ -85,16 +107,39 @@ def text_headers():
     for side, start in starts.items():
         for name, value in values.items():
             for case in (bytes, bytes.lower, bytes.upper):
-                lines = b"".join(case(h) + b":" + value + b"\r\n" for h in TEXT_HEADERS)
+                # (a segment holds 64 KiB: the long value goes with fewer headers)
+                names = CUT_HEADERS if name == "long" else TEXT_HEADERS
+                lines = b"".join(case(h) + b":" + value + b"\r\n" for h in names)
                 out[f"{side}_{name}_{case.__name__}"] = [(side, "d", start + lines + pad)]
         lines = b"".join(h + b": 1\n" + h + b" : 2\r" + h + b": 3\r\n" for h in TEXT_HEADERS)
         out[f"{side}_repeated"] = [(side, "d", start + lines + pad + start + lines + pad)]
         lines = b"".join(h + b": 1\r\n\tb: 2\r\n " + h + b": 3\r\n" for h in TEXT_HEADERS)
         out[f"{side}_continued"] = [(side, "d", start + lines + pad)]
-        lines = b"".join(h + b": v\r\n" for h in TEXT_HEADERS)
+        lines = b"".join(h + b": v\r\n" for h in CUT_HEADERS)
         for at in range(len(start), len(start + lines) + 1):
             data = start + lines + pad
             out[f"{side}_cut_{at}"] = [(side, "d", data[:at]), (side, "d", data[at:] + data)]
+    return out
+
+
+def uris(rnd):
+    """Request URIs with `?`, separators (`&;+,...`), `#`, percent signs, empty and odd parts, and
+    the response that answers each (#1241: path, segments, query, parameters)."""
+    alphabet = b"ab/?&;+,=!$'()*#%:@.-_~\x00\x01\x7f\xc3\xa9[]{}|"
+    fixed = [b"/", b"/a?", b"?", b"?x=1", b"/a;b", b"/a?&", b"&&?&&", b";?;", b"/a?b?c;d;e", b"*"]
+    fixed += [b"", b"", b""]
+    out = {}
+    for n in range(120):
+        if n < len(fixed):
+            uri = fixed[n]
+        else:
+            uri = bytes(rnd.choice(alphabet) for _ in range(rnd.randrange(1, 24)))
+        # (an empty URI has a path when a separator follows anywhere in the data)
+        more = [b"", b"Accept: */*\r\n", b"X: a;b\r\n"][n % 3]
+        out[f"uri_{n}"] = [
+            ("c", "d", b"GET " + uri + b" HTTP/1.1\r\nHost: h\r\n" + more + b"\r\n"),
+            ("s", "d", b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"),
+        ]
     return out
 
 
@@ -215,7 +260,7 @@ def flow(w, n, steps, t, rnd):
 def generate(outdir, seed):
     os.makedirs(outdir, exist_ok=True)
     rnd = random.Random(seed * 7919 + 556)
-    cases = {**fin_cases(), **retransmissions(), **chunked(rnd), **text_headers()}
+    cases = {**fin_cases(), **retransmissions(), **chunked(rnd), **text_headers(), **uris(rnd)}
     w = PcapWriter(f"{outdir}/http_header_seed{seed}.pcap", linktype=1)
     t = 1_700_000_000.0
     for n, steps in enumerate(cases.values()):

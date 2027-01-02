@@ -217,14 +217,30 @@ const STREAM_PORTS: [u16; 15] = [
 ];
 
 /// What a conversation adds to nearly every TCP segment and neither a statistic nor the summary of a
-/// frame reads, and the payload of a segment: their texts are only made for an output or a filter
-/// that has one of them.
-const ON_REQUEST: [&str; 4] = [
+/// frame reads, the payload of a segment and the parts of a request URI: their texts are only made
+/// for an output or a filter that has one of them.
+const ON_REQUEST: [&str; 8] = [
     "tcp.window_size",
     "tcp.time_relative",
     "tcp.time_delta",
     "tcp.payload",
+    "http.request.uri.path",
+    "http.request.uri.path.segment",
+    "http.request.uri.query",
+    "http.request.uri.query.parameter",
 ];
+
+/// The hashes of field names, made when the program is built.
+#[allow(clippy::indexing_slicing)] // (a loop over the fixed length of both arrays)
+pub(crate) const fn hashes<const N: usize>(names: &[&str; N]) -> [u32; N] {
+    let mut out = [0; N];
+    let mut i = 0;
+    while i < N {
+        out[i] = name_hash(names[i]);
+        i += 1;
+    }
+    out
+}
 
 /// What a [`FieldPlan`] leaves out although it keeps everything else.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -249,6 +265,8 @@ struct Selection {
     bits: [u64; 64],
     /// The fields of TLS that none of the names needs.
     unread: Unread,
+    /// Made on first use: see [`FieldPlan::letters`].
+    letters: std::sync::OnceLock<u64>,
 }
 
 impl Selection {
@@ -275,6 +293,7 @@ impl Selection {
             protocols,
             bits,
             unread,
+            letters: std::sync::OnceLock::new(),
         }
     }
 
@@ -360,6 +379,21 @@ impl FieldPlan {
                         .is_some_and(|word| word >> (hash & 63) & 1 != 0)
             }
         }
+    }
+
+    /// The bits (the second of each pair) of the fields whose hash is given and that are kept, joined,
+    /// made once for a plan, not for each message.
+    pub(crate) fn letters(&self, names: &[(u32, u64)]) -> u64 {
+        let Some(s) = &self.0 else { return !0 };
+        *s.letters.get_or_init(|| {
+            if !s.protocols.is_empty() {
+                return !0;
+            }
+            names
+                .iter()
+                .filter(|&&(hash, _)| self.may_want(hash))
+                .fold(0, |all, &(_, bit)| all | bit)
+        })
     }
 
     fn keeps(&self, hash: u32, name: &str) -> bool {
@@ -1488,6 +1522,10 @@ impl Fields {
     pub(crate) fn wants(&self, name: &str) -> bool {
         self.8.wants(name)
     }
+    pub(crate) fn letters(&self, names: &[(u32, u64)]) -> u64 {
+        self.8.letters(names)
+    }
+
     #[inline(always)]
     #[allow(clippy::inline_always)] // see `FieldPlan::may_want`
     pub(crate) fn set_text(&mut self, name: &'static str, render: impl FnOnce() -> String) {

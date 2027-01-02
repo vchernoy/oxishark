@@ -189,13 +189,14 @@ fn is_start(l: &[u8]) -> bool {
 
 /// Request line `METHOD SP URI SP VERSION`; the fields are split at the first two spaces and the
 /// URI can be present and empty even when there is no version field.
-fn request_line(l: &[u8], truncated: bool, f: &mut Fields) -> bool {
+fn request_line(l: &[u8], rest: &[u8], truncated: bool, f: &mut Fields) -> bool {
     let Some(m) = method(l) else { return false };
     let mut parts = l.splitn(3, |&c| c == b' ');
     parts.next();
     ascii(f, "http.request.method", m);
     let uri = parts.next().unwrap_or(&[]);
     ascii(f, "http.request.uri", uri);
+    uri_parts(f, uri, rest.get(m.len()..).unwrap_or_default());
     if f.tracks_uris() {
         f.5.http.push(Msg::Request {
             target: Target::new(plain(uri)),
@@ -208,6 +209,99 @@ fn request_line(l: &[u8], truncated: bool, f: &mut Fields) -> bool {
         ascii(f, "http.request.version", parts.next().unwrap_or(&[]));
     }
     true
+}
+
+/// Names of the fields [`uri_parts`] makes.
+pub(crate) const URI_PART_FIELDS: [&str; 4] = [
+    "http.request.uri.path",
+    "http.request.uri.path.segment",
+    "http.request.uri.query",
+    "http.request.uri.query.parameter",
+];
+
+/// Whether `c` splits the segments of a path and the parameters of a query: the sub-delimiters of
+/// RFC 3986 but `=` (observed on 4.0.17, 4.2.6, 4.4.19 and 4.6.10).
+fn splits(c: u8) -> bool {
+    matches!(
+        c,
+        b'!' | b'$' | b'&' | b'\'' | b'(' | b')' | b'*' | b'+' | b',' | b';'
+    )
+}
+
+/// The parts of `text` between separators, and whether there was a separator. A part ends at the
+/// first separator behind its first byte (so `&a` is one part), and an empty rest is no part.
+fn parts(text: &[u8]) -> (Vec<&[u8]>, bool) {
+    let (mut out, mut found, mut start) = (Vec::new(), false, 0);
+    while start < text.len() {
+        let next = text
+            .get(start + 1..)
+            .and_then(|r| r.iter().position(|&c| splits(c)));
+        if let Some(i) = next {
+            out.push(text.get(start..start + 1 + i).unwrap_or_default());
+            found = true;
+            start += i + 2;
+        } else {
+            out.push(text.get(start..).unwrap_or_default());
+            break;
+        }
+    }
+    (out, found)
+}
+
+/// The fields of the parts of a request URI: `http.request.uri.path` and `.query` when the URI
+/// has a `?` (either may be empty), the segments of the path and the parameters of the query, cut
+/// at the separators of [`splits`]. Without a `?` the path is there only when it has segments,
+/// and then it is the whole URI. An empty URI has a path, also empty, when a separator follows
+/// anywhere in the data. 4.0 differs. A response to the request shows none of them (observed on
+/// 4.0.17, 4.2.6, 4.4.19 and 4.6.10, `.path.segment` from 4.2 on). The URI is cut into its parts
+/// first and each part then ends at a NUL, as the whole URI does for `http.request.uri`.
+fn uri_parts(f: &mut Fields, uri: &[u8], tail: &[u8]) {
+    // (nothing reads them in a summary or a statistic)
+    // (the top bit of the gates of a plan: one of the four is kept)
+    if !f.wants_on_request() || f.letters(&HASHED) >> 63 == 0 {
+        return;
+    }
+    let (path, query) = match uri.iter().position(|&c| c == b'?') {
+        Some(at) => (uri.get(..at).unwrap_or_default(), uri.get(at + 1..)),
+        None => (uri, None),
+    };
+    if f.compat() == Compat::V40 {
+        // 4.0 has no segments, needs a query with something in it, cuts the parameters at every
+        // `&` without the empty ones, and cuts the URI at a NUL before it splits it.
+        let text = plain_text(uri);
+        let query = text.split_once('?').filter(|(_, q)| !q.is_empty());
+        if let Some((path, query)) = query {
+            f.set_text("http.request.uri.path", || path.to_owned());
+            f.set_text("http.request.uri.query", || query.to_owned());
+            for parameter in query.split('&').filter(|p| !p.is_empty()) {
+                f.set_text("http.request.uri.query.parameter", || parameter.to_owned());
+            }
+        }
+        return;
+    }
+    if uri.is_empty() {
+        // Observed: a separator anywhere in the rest of the data, in a header, in the body or in
+        // the messages that follow, gives the path of a URI with nothing in it.
+        if tail.iter().any(|&c| splits(c)) {
+            f.set_text("http.request.uri.path", String::new);
+        }
+        return;
+    }
+    let (segments, found) = parts(path);
+    if query.is_some() || found {
+        f.set_text("http.request.uri.path", || plain(path));
+        if found {
+            for segment in segments {
+                f.set_text("http.request.uri.path.segment", || plain(segment));
+            }
+        }
+    }
+    if let Some(query) = query {
+        f.set_text("http.request.uri.query", || plain(query));
+        for parameter in parts(query).0 {
+            f.set_text("http.request.uri.query.parameter", || plain(parameter));
+        }
+    }
 }
 
 /// `http.request.full_uri` of a request whose headers were read: the last `Host` with the URI behind
@@ -530,6 +624,8 @@ fn headers(
 ) -> (Option<u64>, Coding, End) {
     let (mut length, mut coding) = carry;
     let mut awaited = Awaited::default();
+    // (the header names that give a field that is kept)
+    let wanted = wanted_texts(f);
     // (each time the second of the two headers is read, whatever comes behind it)
     let both = |length: Option<u64>, coding, f: &mut Fields| {
         if length.is_some() && coding != Coding::Unsaid {
@@ -582,7 +678,7 @@ fn headers(
             .take_while(|&&c| c == b' ' || c == b'\t')
             .count();
         let value = value.get(lead..).unwrap_or(&[]);
-        if let Some(field) = text_field(name) {
+        if let Some(field) = header_text(name, wanted) {
             f.7.found = true;
             f.set_text(field, || plain(value));
         }
@@ -633,7 +729,85 @@ fn headers(
     }
 }
 
+/// The fields of [`new_text_field`].
+const TEXT_FIELDS: [&str; 18] = [
+    "http.accept",
+    "http.accept_encoding",
+    "http.accept_language",
+    "http.cache_control",
+    "http.connection",
+    "http.content_range",
+    "http.last_modified",
+    "http.proxy_authenticate",
+    "http.proxy_authorization",
+    "http.range",
+    "http.sec_websocket_accept",
+    "http.sec_websocket_extensions",
+    "http.sec_websocket_key",
+    "http.sec_websocket_protocol",
+    "http.sec_websocket_version",
+    "http.transfer_encoding",
+    "http.upgrade",
+    "http.www_authenticate",
+];
+
+/// The fields of [`TEXT_FIELDS`] that are kept, one bit each by their place there: all of them for
+/// a message with no field found yet (any field found makes something of it). Made once for a plan.
+fn wanted_texts(f: &Fields) -> u64 {
+    if !f.7.found {
+        return !0;
+    }
+    f.letters(&HASHED)
+}
+
+/// The hash and the bit of each field of [`TEXT_FIELDS`], then of the [`URI_PART_FIELDS`].
+const HASHED: [(u32, u64); 22] = hashed();
+
+#[allow(clippy::indexing_slicing)] // (a loop over the fixed length of the table)
+const fn hashed() -> [(u32, u64); 22] {
+    let hashes = crate::dissect::hashes(&TEXT_FIELDS);
+    let uri = crate::dissect::hashes(&URI_PART_FIELDS);
+    let mut out = [(0, 0); 22];
+    let mut i = 0;
+    while i < 18 {
+        // (and in the upper half the bit of the first letter, `a` being the lowest)
+        let letter = TEXT_FIELDS[i].as_bytes()[5] - b'a';
+        out[i] = (hashes[i], 1 << i | 1 << (32 + letter));
+        i += 1;
+    }
+    while i < 22 {
+        out[i] = (uri[i - 18], 1 << 63);
+        i += 1;
+    }
+    out
+}
+
+/// The field that shows the value of a header as text, when the run keeps it (the eleven older
+/// ones are always found, they cost no more than they did).
+#[inline(always)]
+#[allow(clippy::inline_always)] // one call for each header line
+fn header_text(name: &[u8], wanted: u64) -> Option<&'static str> {
+    let old = text_field(name);
+    // (a run that keeps none of the newer fields reads the lines as it always did)
+    if old.is_some() || wanted as u32 == 0 {
+        return old;
+    }
+    looks(wanted, name)
+        .then(|| new_text_field(name, wanted as u32))
+        .flatten()
+}
+
+/// Whether a header of this name can give a field that is kept, by its first letter.
+fn looks(wanted: u64, name: &[u8]) -> bool {
+    name.first().is_some_and(|&c| {
+        let at = c.to_ascii_lowercase().wrapping_sub(b'a');
+        at < 26 && wanted >> (32 + at) & 1 != 0
+    })
+}
+
 /// The field that shows the value of a header as [`plain`] text.
+#[inline(always)]
+#[allow(clippy::inline_always)] // one call for each header line, as it was before the newer ones
 fn text_field(name: &[u8]) -> Option<&'static str> {
     const FIELDS: [(&[u8], &str); 11] = [
         (b"user-agent", "http.user_agent"),
@@ -650,6 +824,58 @@ fn text_field(name: &[u8]) -> Option<&'static str> {
     ];
     let field = FIELDS.iter().find(|(n, _)| name.eq_ignore_ascii_case(n));
     field.map(|&(_, field)| field)
+}
+
+/// The fields for the headers that were added later than the eleven of [`text_field`]: the lines
+/// of a run that keeps none of them are not compared with these names at all.
+fn new_text_field(name: &[u8], wanted: u32) -> Option<&'static str> {
+    type Group = &'static [(&'static [u8], &'static str, u8)];
+    const A: Group = &[
+        (b"accept", "http.accept", 0),
+        (b"accept-encoding", "http.accept_encoding", 1),
+        (b"accept-language", "http.accept_language", 2),
+    ];
+    const C: Group = &[
+        (b"cache-control", "http.cache_control", 3),
+        (b"connection", "http.connection", 4),
+        (b"content-range", "http.content_range", 5),
+    ];
+    const L: Group = &[(b"last-modified", "http.last_modified", 6)];
+    const P: Group = &[
+        (b"proxy-authenticate", "http.proxy_authenticate", 7),
+        (b"proxy-authorization", "http.proxy_authorization", 8),
+    ];
+    const R: Group = &[(b"range", "http.range", 9)];
+    const S: Group = &[
+        (b"sec-websocket-accept", "http.sec_websocket_accept", 10),
+        (
+            b"sec-websocket-extensions",
+            "http.sec_websocket_extensions",
+            11,
+        ),
+        (b"sec-websocket-key", "http.sec_websocket_key", 12),
+        (b"sec-websocket-protocol", "http.sec_websocket_protocol", 13),
+        (b"sec-websocket-version", "http.sec_websocket_version", 14),
+    ];
+    const T: Group = &[(b"transfer-encoding", "http.transfer_encoding", 15)];
+    const U: Group = &[(b"upgrade", "http.upgrade", 16)];
+    const W: Group = &[(b"www-authenticate", "http.www_authenticate", 17)];
+    let group: Group = match name.first()?.to_ascii_lowercase() {
+        b'a' => A,
+        b'c' => C,
+        b'l' => L,
+        b'p' => P,
+        b'r' => R,
+        b's' => S,
+        b't' => T,
+        b'u' => U,
+        b'w' => W,
+        _ => return None,
+    };
+    let field = group.iter().find(|&&(n, _, at)| {
+        n.len() == name.len() && wanted >> at & 1 != 0 && name.eq_ignore_ascii_case(n)
+    });
+    field.map(|&(_, field, _)| field)
 }
 
 /// Whether the header carries a token of NTLM or Kerberos.
@@ -741,7 +967,8 @@ fn message(
     }
     f.7.no_headers_yet();
     let fields_before = f.0.len();
-    let kind_request = request_line(first, pos + first.len() == d.len(), f);
+    let rest = d.get(pos..).unwrap_or_default();
+    let kind_request = request_line(first, rest, pos + first.len() == d.len(), f);
     let status = status_code(first);
     let kind_response = status.is_some();
     let code = status.flatten();

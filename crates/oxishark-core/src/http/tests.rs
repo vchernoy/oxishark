@@ -45,3 +45,22 @@ fn every_type_is_found_in_any_case() {
         assert!(!listed(other));
     }
 }
+
+/// `TEXT_FIELDS` is the set of fields `new_text_field` gives, whatever the case of the header name,
+/// and a bit of the mask is the place of the field in it.
+#[test]
+fn every_new_text_field_is_found_by_its_header() {
+    use super::{TEXT_FIELDS, new_text_field, text_field};
+    for (at, name) in TEXT_FIELDS.iter().enumerate() {
+        let header = name.trim_start_matches("http.").replace('_', "-");
+        for h in [header.clone(), header.to_uppercase()] {
+            assert_eq!(new_text_field(h.as_bytes(), !0), Some(*name), "{h}");
+            assert_eq!(new_text_field(h.as_bytes(), 1 << at), Some(*name), "{h}");
+            assert_eq!(new_text_field(h.as_bytes(), !(1 << at)), None, "{h}");
+            assert_eq!(text_field(h.as_bytes()), None, "{h}");
+        }
+    }
+    assert_eq!(new_text_field(b"etag", !0), None);
+    assert_eq!(new_text_field(b"", !0), None);
+    assert_eq!(text_field(b"Cookie"), Some("http.cookie"));
+}
