@@ -9,8 +9,9 @@
 # On Linux there are two builds: glibc (faster, needs glibc 2.17 or newer) and fully static musl
 # (runs everywhere). The installer takes glibc when `getconf GNU_LIBC_VERSION` (or, failing
 # that, `ldd --version`) reports 2.17 or newer, and musl otherwise (Alpine, very old systems).
-# Releases before the glibc build (up to 0.3.1) only have musl archives; for those the
-# installer takes musl.
+# Releases without glibc archives use musl. Before replacing any installed program, the installer
+# checks every new executable on the destination filesystem. If an automatically selected glibc
+# build does not run, use musl instead; a forced build that does not run is an error.
 # No root access is needed. Settings, all optional:
 #
 #   OXISHARK_VERSION        release to install, for example 0.1.0 (default: the latest release)
@@ -33,6 +34,7 @@ die() { printf 'oxishark installer: error: %s\n' "$*" >&2; exit 1; }
 min_glibc=2.17
 
 libc=${OXISHARK_LIBC:-}
+forced=$libc
 case "$libc" in
   "" | musl | gnu) ;;
   *) die "OXISHARK_LIBC must be musl or gnu, not '$libc'" ;;
@@ -69,7 +71,6 @@ version_at_least() {
 case "$(uname -s)" in
   Linux)
     glibc=$(glibc_version)
-    forced=${OXISHARK_LIBC:-}
     if [ -z "$libc" ]; then
       if [ -n "$glibc" ] && version_at_least "$glibc" "$min_glibc"; then
         libc=gnu
@@ -132,10 +133,18 @@ else
 fi
 
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT INT TERM
+stage=
+cleanup() {
+  if [ -n "$stage" ]; then rm -rf "$stage"; fi
+  rm -rf "$tmp"
+}
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 fetch "$base/SHA256SUMS" "$tmp/SHA256SUMS" || die "could not download $base/SHA256SUMS"
-# Releases up to 0.3.1 have no glibc archive: unless it was asked for, use the musl one.
+# Releases without glibc archives: unless one was asked for, use the musl archive.
 if [ "$libc" = gnu ] && ! awk -v name="$archive" '$2 == name || $2 == "*" name { found = 1 } END { exit !found }' "$tmp/SHA256SUMS"; then
   [ -z "$forced" ] || die "this release has no glibc build ($archive); use OXISHARK_LIBC=musl"
   say "this release has no glibc build; installing the musl build"
@@ -145,38 +154,75 @@ if [ "$libc" = gnu ] && ! awk -v name="$archive" '$2 == name || $2 == "*" name {
 fi
 [ -z "$libc" ] || [ -z "$libc_note" ] || say "Linux build: $libc ($libc_note)"
 
-say "downloading $archive from $base"
-fetch "$base/$archive" "$tmp/$archive" || die "could not download $base/$archive"
+while :; do
+  say "downloading $archive from $base"
+  fetch "$base/$archive" "$tmp/$archive" || die "could not download $base/$archive"
 
-expected=$(awk -v name="$archive" '$2 == name || $2 == "*" name { print $1 }' "$tmp/SHA256SUMS")
-[ -n "$expected" ] || die "SHA256SUMS has no entry for $archive"
-actual=$(sha256 "$tmp/$archive")
-[ "$actual" = "$expected" ] || die "checksum mismatch for $archive (expected $expected, got $actual)"
+  expected=$(awk -v name="$archive" '$2 == name || $2 == "*" name { print $1 }' "$tmp/SHA256SUMS")
+  [ -n "$expected" ] || die "SHA256SUMS has no entry for $archive"
+  actual=$(sha256 "$tmp/$archive")
+  [ "$actual" = "$expected" ] || die "checksum mismatch for $archive (expected $expected, got $actual)"
 
-mkdir -p "$tmp/unpacked"
-tar -xzf "$tmp/$archive" -C "$tmp/unpacked"
-[ -f "$tmp/unpacked/oxishark" ] || die "$archive holds no oxishark executable"
-# Older releases omit oxiwatch (<= 0.0.2) and/or oxishark-mcp (<= 0.2.0).
-programs=oxishark
-has_watch=0
-has_mcp=0
-if [ -f "$tmp/unpacked/oxiwatch" ]; then
-  programs="$programs oxiwatch"
-  has_watch=1
-fi
-if [ -f "$tmp/unpacked/oxishark-mcp" ]; then
-  programs="$programs oxishark-mcp"
-  has_mcp=1
-fi
-mkdir -p "$dir"
-# Write next to the target, then rename, so a running copy is never half-overwritten.
-for program in $programs; do
-  cp "$tmp/unpacked/$program" "$dir/.$program.new"
-  chmod 755 "$dir/.$program.new"
+  mkdir -p "$tmp/unpacked"
+  tar -xzf "$tmp/$archive" -C "$tmp/unpacked"
+  [ -f "$tmp/unpacked/oxishark" ] || die "$archive holds no oxishark executable"
+  # Older releases omit oxiwatch (<= 0.0.2) and/or oxishark-mcp (<= 0.2.0).
+  programs=oxishark
+  has_watch=0
+  has_mcp=0
+  if [ -f "$tmp/unpacked/oxiwatch" ]; then
+    programs="$programs oxiwatch"
+    has_watch=1
+  fi
+  if [ -f "$tmp/unpacked/oxishark-mcp" ]; then
+    programs="$programs oxishark-mcp"
+    has_mcp=1
+  fi
+
+  mkdir -p "$dir"
+  # An independent, private staging directory on the destination filesystem. /tmp may be mounted
+  # noexec and a running installed program must not be overwritten until every new program runs.
+  # Check target directories first: mv would otherwise move a program inside a directory, not
+  # replace it. Leave all installed programs alone in that case as well.
+  for program in $programs; do
+    [ ! -d "$dir/$program" ] || die "$dir/$program is a directory; existing installation unchanged"
+  done
+  stage=$(mktemp -d "$dir/.oxishark-install.XXXXXX")
+  for program in $programs; do
+    cp "$tmp/unpacked/$program" "$stage/$program"
+    chmod 755 "$stage/$program"
+  done
+
+  failed=
+  for program in $programs; do
+    if version=$("$stage/$program" --version); then
+      printf '%s\n' "$version" > "$stage/$program.version"
+    else
+      failed=$program
+      break
+    fi
+  done
+  [ -n "$failed" ] || break
+
+  # A compatible version from getconf/ldd does not guarantee the GNU loader is available (NixOS,
+  # 32-bit userland on a 64-bit kernel). Only a failed executable preflight of auto-selected GNU
+  # warrants a fallback. Download, checksum, extraction and staging failures remain fatal.
+  if [ "$libc" = gnu ] && [ -z "$forced" ]; then
+    say "$failed from $archive does not run; falling back to the musl build"
+    rm -rf "$stage" "$tmp/unpacked"
+    stage=
+    libc=musl
+    archive="oxishark-$arch-unknown-linux-musl.tar.gz"
+  else
+    die "$failed from $archive does not run; existing installation unchanged"
+  fi
 done
+
+# Every available executable passed before the first replacement. Rename on the same filesystem
+# so a running copy is never half-overwritten. Report the version already obtained at preflight.
 for program in $programs; do
-  mv -f "$dir/.$program.new" "$dir/$program"
-  version=$("$dir/$program" --version) || die "$dir/$program does not run"
+  mv -f "$stage/$program" "$dir/$program"
+  version=$(cat "$stage/$program.version")
   say "installed $version to $dir/$program"
 done
 if [ "$has_watch" = 0 ]; then

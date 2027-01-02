@@ -76,6 +76,7 @@ THREADED = {
     "oracle/run_all.py flags loopback": 19,
     "oracle/run_all.py stats loopback": 11,
     "oracle/filter_layers.py": 9,
+    "oracle/filter_emitted.py": 120,
     "oracle/filter_addresses.py": 5,
     "oracle/filter_numbers.py": 9,
 }
