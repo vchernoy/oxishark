@@ -11,7 +11,7 @@
 # version from a Linux archive URL as "64-unknown-linux-musl", but reads vX.Y.Z correctly, and
 # brew audit rejects a version line it can read from the URL. fill_formula.py removes the marker.
 class Oxishark < Formula
-  desc "Packet analyzer in safe Rust whose dissected fields are checked against tshark"
+  desc "Packet analyzer with no unsafe code of its own, checked against tshark"
   homepage "https://oxishark.org/"
   license any_of: ["MIT", "Apache-2.0"]
 
