@@ -194,6 +194,7 @@ oracle:
 	python3 -m unittest discover -s tools/oracle -p 'test_filters.py'
 	python3 tools/oracle/filters.py all
 	python3 tools/oracle/filter_layers.py
+	python3 tools/oracle/filter_addresses.py
 	python3 tools/oracle/json_output.py
 	python3 tools/oracle/pdml.py
 	python3 tools/oracle/xml_text.py

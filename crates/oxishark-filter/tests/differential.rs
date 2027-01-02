@@ -437,6 +437,8 @@ fn atoms(pool: &BTreeMap<&'static str, Vec<String>>) -> Vec<String> {
         "http.request.uri contains max(http.host, \"a\")",
         "max(frame.time_epoch, 5) > abs(-5)",
         "upper(hex(tcp.flags)) == \"0X0018\"",
+        "ip_rfc1918(ip.addr) and not ip_multicast(ip.dst)",
+        "ip_special_name(ip.src) != \"Private-Use\" or ip_special_mask(ipv6.src) & 1",
         "ip.proto == TCP",
         "ip.proto in {ICMP, UDP}",
         "dns.qry.type in {A, AAAA}",

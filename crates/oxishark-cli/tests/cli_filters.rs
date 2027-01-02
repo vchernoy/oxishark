@@ -233,6 +233,10 @@ fn the_frame_time_is_local() {
         ("4.6.10", "EST5", "1969-12-31T19:00:01.000000000-0500\n"),
         ("4.6.10", "", "1970-01-01T00:00:01.000000000+0000\n"),
     ] {
+        // (on Windows that is the zone of the machine, `tools/windows/local_time.py`)
+        if cfg!(windows) && zone.is_empty() {
+            continue;
+        }
         assert_eq!(
             time(version, zone, &fields),
             (Some(0), want.to_owned(), String::new()),
@@ -245,6 +249,9 @@ fn the_frame_time_is_local() {
         ("4.6.10", "EST5", "Dec 31, 1969 19:00:01.000000000 EST"),
         ("4.6.10", "", "Jan  1, 1970 00:00:01.000000000 UTC"),
     ] {
+        if cfg!(windows) && zone.is_empty() {
+            continue;
+        }
         let (_, out, _) = time(version, zone, &["-Tpdml", "-eframe.number"]);
         let want = format!("show=\"{want}\" showname=\"Captured Time\" value=\"1.000000000\"");
         assert!(out.contains(&want), "{version} {zone} {out}");

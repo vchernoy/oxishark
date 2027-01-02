@@ -32,6 +32,8 @@ mod summary;
 mod text;
 mod time_fields;
 mod two_pass;
+#[cfg(any(windows, test))]
+mod windows_zone;
 
 use args::{Command, Options};
 use oxishark_core::dissect::FieldPlan;
