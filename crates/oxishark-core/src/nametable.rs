@@ -11,10 +11,10 @@ pub(crate) const fn name_hash(name: &str) -> u32 {
     let mix = if let (Some(head), Some(tail)) = (b.first_chunk::<8>(), b.last_chunk::<8>()) {
         u64::from_le_bytes(*head).rotate_left(23) ^ u64::from_le_bytes(*tail) ^ b.len() as u64
     } else {
-        let (mut h, mut i) = (b.len() as u64, 0);
-        while i < b.len() {
-            h = h << 8 | b[i] as u64;
-            i += 1;
+        let (mut h, mut rest) = (b.len() as u64, b);
+        while let [c, tail @ ..] = rest {
+            h = h << 8 | *c as u64;
+            rest = tail;
         }
         h.rotate_left(5)
     };

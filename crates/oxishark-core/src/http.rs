@@ -239,11 +239,11 @@ fn parts(text: &[u8]) -> (Vec<&[u8]>, bool) {
             .get(start + 1..)
             .and_then(|r| r.iter().position(|&c| splits(c)));
         if let Some(i) = next {
-            out.push(&text[start..start + 1 + i]);
+            out.push(text.get(start..start + 1 + i).unwrap_or_default());
             found = true;
             start += i + 2;
         } else {
-            out.push(&text[start..]);
+            out.push(text.get(start..).unwrap_or_default());
             break;
         }
     }
@@ -263,7 +263,7 @@ fn uri_parts(f: &mut Fields, uri: &[u8], tail: &[u8]) {
         return;
     }
     let (path, query) = match uri.iter().position(|&c| c == b'?') {
-        Some(at) => (&uri[..at], Some(&uri[at + 1..])),
+        Some(at) => (uri.get(..at).unwrap_or_default(), uri.get(at + 1..)),
         None => (uri, None),
     };
     if f.compat() == Compat::V40 {
@@ -625,8 +625,8 @@ fn headers(
 ) -> (Option<u64>, Coding, End) {
     let (mut length, mut coding) = carry;
     let mut awaited = Awaited::default();
-    // (the header names that can give a field that is kept, by their first letter)
-    let letters = wanted_letters(f);
+    // (the header names that give a field that is kept)
+    let wanted = wanted_texts(f);
     // (each time the second of the two headers is read, whatever comes behind it)
     let both = |length: Option<u64>, coding, f: &mut Fields| {
         if length.is_some() && coding != Coding::Unsaid {
@@ -679,11 +679,12 @@ fn headers(
             .take_while(|&&c| c == b' ' || c == b'\t')
             .count();
         let value = value.get(lead..).unwrap_or(&[]);
-        let looked = name.first().is_some_and(|&c| {
-            let at = c.to_ascii_lowercase().wrapping_sub(b'a');
-            at < 26 && letters >> at & 1 != 0
+        let shown = text_field(name).or_else(|| {
+            looks(wanted, name)
+                .then(|| new_text_field(name, wanted as u32))
+                .flatten()
         });
-        if let Some(field) = looked.then(|| text_field(name)).flatten() {
+        if let Some(field) = shown {
             f.7.found = true;
             f.set_text(field, || plain(value));
         }
@@ -734,127 +735,131 @@ fn headers(
     }
 }
 
-/// The fields of [`text_field`].
-const TEXT_FIELDS: [&str; 29] = [
+/// The fields of [`new_text_field`].
+const TEXT_FIELDS: [&str; 18] = [
     "http.accept",
     "http.accept_encoding",
     "http.accept_language",
-    "http.authorization",
     "http.cache_control",
     "http.connection",
-    "http.content_encoding",
     "http.content_range",
-    "http.content_type",
-    "http.cookie",
-    "http.date",
     "http.last_modified",
-    "http.location",
     "http.proxy_authenticate",
     "http.proxy_authorization",
     "http.range",
-    "http.referer",
     "http.sec_websocket_accept",
     "http.sec_websocket_extensions",
     "http.sec_websocket_key",
     "http.sec_websocket_protocol",
     "http.sec_websocket_version",
-    "http.server",
-    "http.set_cookie",
     "http.transfer_encoding",
     "http.upgrade",
-    "http.user_agent",
     "http.www_authenticate",
-    "http.x_forwarded_for",
 ];
 
-/// The first letters of the header names (one bit each, `a` is bit 0) that a scan of the lines of
-/// a header section has to look at: all of them for a message with no start line (any field found
-/// makes something of it), else the ones of the fields that are kept. Made for each section, so
-/// that the lines of a message nobody reads the headers of cost no more than a letter test.
-fn wanted_letters(f: &Fields) -> u32 {
-    const BITS: [u32; 29] = {
-        let mut out = [0; 29];
-        let mut i = 0;
-        while i < 29 {
-            // (the name behind `http.`)
-            out[i] = 1 << (TEXT_FIELDS[i].as_bytes()[5] - b'a');
-            i += 1;
-        }
-        out
-    };
+/// The fields of [`TEXT_FIELDS`] that are kept, one bit each by their place there: all of them for
+/// a message with no field found yet (any field found makes something of it). Made once for a plan.
+fn wanted_texts(f: &Fields) -> u64 {
     if !f.7.found {
         return !0;
     }
-    if !f.may_want_any(&TEXT_HASHES) {
-        return 0;
-    }
-    let mut letters = 0;
-    for (bit, hash) in BITS.iter().zip(TEXT_HASHES) {
-        if f.may_want_any(&[hash]) {
-            letters |= bit;
-        }
-    }
-    letters
+    f.letters(&HASHED)
 }
 
-const TEXT_HASHES: [u32; 29] = crate::dissect::hashes(&TEXT_FIELDS);
+/// The hash and the bit of each field of [`TEXT_FIELDS`].
+const HASHED: [(u32, u64); 18] = hashed();
+
+#[allow(clippy::indexing_slicing)] // (a loop over the fixed length of the table)
+const fn hashed() -> [(u32, u64); 18] {
+    let hashes = crate::dissect::hashes(&TEXT_FIELDS);
+    let mut out = [(0, 0); 18];
+    let mut i = 0;
+    while i < 18 {
+        // (and in the upper half the bit of the first letter, `a` being the lowest)
+        let letter = TEXT_FIELDS[i].as_bytes()[5] - b'a';
+        out[i] = (hashes[i], 1 << i | 1 << (32 + letter));
+        i += 1;
+    }
+    out
+}
+
+/// Whether a header of this name can give a field that is kept, by its first letter.
+fn looks(wanted: u64, name: &[u8]) -> bool {
+    name.first().is_some_and(|&c| {
+        let at = c.to_ascii_lowercase().wrapping_sub(b'a');
+        at < 26 && wanted >> (32 + at) & 1 != 0
+    })
+}
 
 /// The field that shows the value of a header as [`plain`] text.
 fn text_field(name: &[u8]) -> Option<&'static str> {
-    type Group = &'static [(&'static [u8], &'static str)];
-    const A: Group = &[
-        (b"accept", "http.accept"),
-        (b"accept-encoding", "http.accept_encoding"),
-        (b"accept-language", "http.accept_language"),
-        (b"authorization", "http.authorization"),
-    ];
-    const C: Group = &[
+    const FIELDS: [(&[u8], &str); 11] = [
+        (b"user-agent", "http.user_agent"),
         (b"content-type", "http.content_type"),
         (b"content-encoding", "http.content_encoding"),
-        (b"cookie", "http.cookie"),
-        (b"connection", "http.connection"),
-        (b"cache-control", "http.cache_control"),
-        (b"content-range", "http.content_range"),
-    ];
-    const L: Group = &[
-        (b"location", "http.location"),
-        (b"last-modified", "http.last_modified"),
-    ];
-    const P: Group = &[
-        (b"proxy-authenticate", "http.proxy_authenticate"),
-        (b"proxy-authorization", "http.proxy_authorization"),
-    ];
-    const R: Group = &[(b"referer", "http.referer"), (b"range", "http.range")];
-    const S: Group = &[
         (b"server", "http.server"),
+        (b"referer", "http.referer"),
+        (b"cookie", "http.cookie"),
         (b"set-cookie", "http.set_cookie"),
-        (b"sec-websocket-accept", "http.sec_websocket_accept"),
-        (b"sec-websocket-extensions", "http.sec_websocket_extensions"),
-        (b"sec-websocket-key", "http.sec_websocket_key"),
-        (b"sec-websocket-protocol", "http.sec_websocket_protocol"),
-        (b"sec-websocket-version", "http.sec_websocket_version"),
+        (b"location", "http.location"),
+        (b"date", "http.date"),
+        (b"authorization", "http.authorization"),
+        (b"x-forwarded-for", "http.x_forwarded_for"),
     ];
-    const U: Group = &[
-        (b"user-agent", "http.user_agent"),
-        (b"upgrade", "http.upgrade"),
+    let field = FIELDS.iter().find(|(n, _)| name.eq_ignore_ascii_case(n));
+    field.map(|&(_, field)| field)
+}
+
+/// The fields for the headers that were added later than the eleven of [`text_field`]: the lines
+/// of a run that keeps none of them are not compared with these names at all.
+fn new_text_field(name: &[u8], wanted: u32) -> Option<&'static str> {
+    type Group = &'static [(&'static [u8], &'static str, u8)];
+    const A: Group = &[
+        (b"accept", "http.accept", 0),
+        (b"accept-encoding", "http.accept_encoding", 1),
+        (b"accept-language", "http.accept_language", 2),
     ];
-    // (the first byte picks at most seven names to compare: this runs for every header line)
+    const C: Group = &[
+        (b"cache-control", "http.cache_control", 3),
+        (b"connection", "http.connection", 4),
+        (b"content-range", "http.content_range", 5),
+    ];
+    const L: Group = &[(b"last-modified", "http.last_modified", 6)];
+    const P: Group = &[
+        (b"proxy-authenticate", "http.proxy_authenticate", 7),
+        (b"proxy-authorization", "http.proxy_authorization", 8),
+    ];
+    const R: Group = &[(b"range", "http.range", 9)];
+    const S: Group = &[
+        (b"sec-websocket-accept", "http.sec_websocket_accept", 10),
+        (
+            b"sec-websocket-extensions",
+            "http.sec_websocket_extensions",
+            11,
+        ),
+        (b"sec-websocket-key", "http.sec_websocket_key", 12),
+        (b"sec-websocket-protocol", "http.sec_websocket_protocol", 13),
+        (b"sec-websocket-version", "http.sec_websocket_version", 14),
+    ];
+    const T: Group = &[(b"transfer-encoding", "http.transfer_encoding", 15)];
+    const U: Group = &[(b"upgrade", "http.upgrade", 16)];
+    const W: Group = &[(b"www-authenticate", "http.www_authenticate", 17)];
     let group: Group = match name.first()?.to_ascii_lowercase() {
         b'a' => A,
         b'c' => C,
-        b'd' => &[(b"date", "http.date")],
         b'l' => L,
         b'p' => P,
         b'r' => R,
         b's' => S,
-        b't' => &[(b"transfer-encoding", "http.transfer_encoding")],
+        b't' => T,
         b'u' => U,
-        b'w' => &[(b"www-authenticate", "http.www_authenticate")],
-        b'x' => &[(b"x-forwarded-for", "http.x_forwarded_for")],
+        b'w' => W,
         _ => return None,
     };
-    let field = group.iter().find(|(n, _)| name.eq_ignore_ascii_case(n));
-    field.map(|&(_, field)| field)
+    let field = group.iter().find(|&&(n, _, at)| {
+        n.len() == name.len() && wanted >> at & 1 != 0 && name.eq_ignore_ascii_case(n)
+    });
+    field.map(|&(_, field, _)| field)
 }
 
 /// Whether the header carries a token of NTLM or Kerberos.
