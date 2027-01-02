@@ -371,7 +371,11 @@ fn unsupported_syntax_is_reported_as_such() {
         "max(tcp.flags.syn, ip.ttl) == 1",
         "float(ip.ttl) == 64",
         "ip_rfc1918(ip.src)",
-        "tcp.port#1 == 80",
+        "http.host#1 == \"a\"",
+        "dns#2",
+        "ipv6.dstopts#2",
+        "ssdp#1",
+        "@ip.src == 0a:00:00:01",
     ] {
         assert_eq!(kind(e), ErrorKind::Unsupported, "{e}");
     }
@@ -1726,4 +1730,91 @@ fn texts_of_flags() {
         ("http.request matches \"true\"", [None; 4]),
         ("vals(tcp.flags.syn) == \"Set\"", [None, None, NO, YES]),
     ]);
+}
+
+#[test]
+fn one_layer_of_a_protocol() {
+    // UDP in IPv4 in IPv4 in IPv6. Only the first IPv4 layer has a `ip.ttl`, for the test.
+    let tunnel = &[
+        ("eth.@", "14:0200"),
+        ("eth.type", "0x86dd"),
+        ("ipv6.@", "40:60"),
+        ("ip.version", "6"),
+        ("ipv6.src", "fe80::1"),
+        ("ip.@", "20:4500"),
+        ("ip.version", "4"),
+        ("ip.src", "10.0.0.1"),
+        ("ip.dst", "10.0.0.2"),
+        ("ip.ttl", "64"),
+        ("ip.@", "20:4510"),
+        ("ip.version", "4"),
+        ("ip.src", "192.168.0.1"),
+        ("ip.dst", "192.168.0.2"),
+        ("udp.@", "8:0001"),
+        ("udp.srcport", "5000"),
+    ];
+    by_release(
+        tunnel,
+        &[
+            ("ip.src#1 == 10.0.0.1 and ip.src#2 == 192.168.0.1", [YES; 3]),
+            ("ip.src#1 == 192.168.0.1 or ip.src#3", [NO; 3]),
+            ("ip.addr #2 == 192.168.0.2", [YES; 3]),
+            ("ip.src#0 or ip.src#99", [NO; 3]),
+            ("ip.src#[-1] == 192.168.0.1", [YES; 3]),
+            ("ip.src#[-2] == 10.0.0.1", [YES; 3]),
+            ("ip.src#[-3]", [NO; 3]),
+            // Ranges may go beyond the last layer.
+            ("count(ip.src#[1-2]) == 2", [YES; 3]),
+            ("count(ip.src#[2:9]) == 1", [YES; 3]),
+            ("count(ip.src#[:2]) == 1", [YES; 3]),
+            ("count(ip.src#[2,1,1]) == 2", [YES; 3]),
+            ("count(ip.src#[-2:]) == 2", [YES; 3]),
+            ("ip.src#[-2--1]", [NO; 3]),
+            ("ip.src#[2:2147483647]", [NO; 3]),
+            // The last layer is the last one with the field.
+            ("ip.ttl#[-1] == 64 and !ip.ttl#2", [YES; 3]),
+            ("ip.ttl#1 == ip.ttl#2", [NO; 3]),
+            // IPv6 numbers its own layers.
+            ("count(ip.version#1) == 2", [YES; 3]),
+            ("ip.version#2 == 4 and !(ip.version#2 == 6)", [YES; 3]),
+            ("count(ip.version#[-1]) == 2", [YES; 3]),
+            // Everything that a field can do.
+            ("ip.src#2[0] == c0", [YES; 3]),
+            ("len(ip.src#2) == 4 and !(len(ip.src#3) == 4)", [YES; 3]),
+            ("all ip.addr#2 == 192.168.0.0/24", [YES; 3]),
+            ("ip.addr#2 not in {10.0.0.0/8}", [YES; 3]),
+            ("ip.ttl#1 & 64 and max(ip.ttl#1, 3) == 64", [YES; 3]),
+            ("192.168.0.1 == ip.src#2", [None, YES, YES]),
+            // The protocol itself.
+            ("ip#2 and udp#1 and !ip#3 and !udp#2", [YES; 3]),
+            ("ip#2[0:2] == 45:10 and !(ip#1[0:2] == 45:10)", [YES; 3]),
+            ("frame#1 and !frame#2", [YES; 3]),
+            ("ip.src#", [None; 3]),
+            ("ip.src#x", [None; 3]),
+            ("ip.src#08", [None; 3]),
+            ("ip.src#[]", [None; 3]),
+            ("ip.src#[3-2]", [None; 3]),
+            ("ip.src#1#2", [None; 3]),
+            ("5#1 == ip.ttl", [None; 3]),
+        ],
+    );
+    // The options of two extension headers.
+    by_release(
+        &[
+            ("ipv6.@", "40:60"),
+            ("ipv6.hopopts.nxt", "60"),
+            ("ipv6.opt.type", "5"),
+            ("ipv6.dstopts.nxt", "60"),
+            ("ipv6.opt.type", "30"),
+            ("ipv6.dstopts.nxt", "17"),
+            ("ipv6.opt.type", "1"),
+        ],
+        &[
+            ("count(ipv6.opt.type#1) == 2", [YES; 3]),
+            ("ipv6.opt.type#2 == 1 and ipv6.opt.type#[-1] == 1", [YES; 3]),
+            ("count(ipv6.opt.type#[-1]) == 1", [YES; 3]),
+            ("ipv6.hopopts.nxt#1 == 60 and !ipv6.hopopts.nxt#2", [YES; 3]),
+            ("ipv6.dstopts.nxt#2 == 17", [YES; 3]),
+        ],
+    );
 }

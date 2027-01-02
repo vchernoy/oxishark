@@ -459,6 +459,15 @@ fn atoms(pool: &BTreeMap<&'static str, Vec<String>>) -> Vec<String> {
         "frame not in {00:01}",
         "len(frame) == frame.cap_len",
         "len(frame[14:]) > 40",
+        "ip.src#1 == 10.0.0.1 or ip.src#2 in {10.0.0.0/8}",
+        "count(ip.addr#[-1]) == 2",
+        "all ip.addr#[1-2] != 10.0.0.1",
+        "ip#1 contains 00:01 and not udp#2",
+        "udp#[1:][0:2] == 00:35",
+        "ip.version#2 == ip.version#1",
+        "ipv6.opt.type#[-1] == 1",
+        "max(tcp.port#1, udp.port#1) > 80",
+        "frame#2 or frame#1 contains \"GET\"",
     ] {
         out.push(e.to_owned());
     }

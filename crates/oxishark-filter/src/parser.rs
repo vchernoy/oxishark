@@ -24,8 +24,9 @@ use crate::Supplied;
 use crate::ast::{Calc, CmpOp, Expr, Extreme, Operand, Quant, SetItem, Test, Unit, Written};
 use crate::dates;
 use crate::error::{ErrorKind, FilterError};
+use crate::layers::FieldRef;
 use crate::regex::Regex;
-use crate::registry::{FieldDef, PROTOCOLS, data_of, lookup_as};
+use crate::registry::{FRAME, FieldDef, PROTOCOLS, data_of, lookup_as};
 use crate::slice::{self, SliceRange};
 use crate::value::{FieldType, LiteralError, Value, is_number, literal_as, parse_bytes, quoted_as};
 use oxishark_core::Compat;
@@ -61,6 +62,8 @@ enum Tok {
     DotDot,
     /// `[0:3]`: brackets with everything between them.
     Slice(Vec<SliceRange>),
+    /// `#2` or `#[1-2]`: some layers of a protocol.
+    Layers(Vec<SliceRange>),
     Word(String),
     Str(Vec<u8>),
     Char(u8),
@@ -172,6 +175,31 @@ fn brackets(
     Ok((Tok::Slice(ranges), end - i))
 }
 
+/// The number of a layer, `#2`, at character `i` (byte `pos`), and its length in characters.
+fn layer(
+    src: &str,
+    chars: &[(usize, char)],
+    i: usize,
+    pos: usize,
+) -> Result<(Tok, usize), FilterError> {
+    let digits = chars.iter().skip(i + 1);
+    let n = digits.take_while(|(_, c)| c.is_ascii_digit()).count();
+    let syntax = |message| FilterError {
+        kind: ErrorKind::Syntax,
+        offset: pos,
+        message,
+    };
+    if n == 0 {
+        return Err(syntax(match chars.get(i + 1) {
+            Some((_, c)) => format!("Expected digit or \"[\", not \"{c}\""),
+            None => "Unexpected end of filter expression.".to_owned(),
+        }));
+    }
+    let number = src.get(pos + 1..=pos + n).unwrap_or_default();
+    let ranges = slice::parse(number).map_err(syntax)?;
+    Ok((Tok::Layers(ranges), n + 1))
+}
+
 /// The text in quotes, normal or raw (`r"..."`), that starts at character `i` (byte `pos`), and
 /// its length in characters.
 fn quoted(
@@ -236,11 +264,16 @@ fn lex(src: &str) -> Result<Vec<(Tok, usize)>, FilterError> {
             ('*', ..) => (Tok::Star, 1),
             ('/', ..) => (Tok::Slash, 1),
             ('%', ..) => (Tok::Percent, 1),
-            ('#' | '@', ..) => {
+            ('#', Some('['), _) => match brackets(src, &chars, i + 1, pos + 1)? {
+                (Tok::Slice(ranges), len) => (Tok::Layers(ranges), len + 1),
+                other => other,
+            },
+            ('#', ..) => layer(src, &chars, i, pos)?,
+            ('@', ..) => {
                 return err(
                     ErrorKind::Unsupported,
                     pos,
-                    "the occurrence of a protocol (`#`) and raw values (`@`) are not supported yet",
+                    "raw values (`@`) are not supported yet",
                 );
             }
             ('[', ..) => brackets(src, &chars, i, pos)?,
@@ -464,6 +497,9 @@ impl Parser<'_> {
                 }
                 if let Some(p) = PROTOCOLS.iter().find(|p| **p == w) {
                     self.i += 1;
+                    if matches!(self.peek(), Some(Tok::Layers(_))) {
+                        return layers_unknown(p, pos);
+                    }
                     // tshark reads the bytes of a protocol in all of these.
                     if matches!(self.peek(), Some(Tok::Slice(_)))
                         || self.word_is("contains")
@@ -578,24 +614,36 @@ impl Parser<'_> {
     /// A field or a function call with its slices.
     fn sliced(&mut self) -> Result<Operand, FilterError> {
         let pos = self.pos();
-        let a = match self.field() {
-            Some(def) => {
-                self.i += 1;
-                Operand::Field(def)
-            }
-            None if self.word_is("frame") => {
-                self.i += 1;
-                Operand::Frame
-            }
-            None => match self.protocol() {
-                Some(def) => {
-                    self.i += 1;
-                    Operand::Layer(def)
-                }
-                None => self.function()?,
-            },
+        let a = match self.part_of_frame()? {
+            Some(a) => a,
+            None => self.function()?,
         };
         self.slices(a, pos)
+    }
+
+    /// A field or the bytes of the frame or of a protocol, maybe in some of its layers alone, if
+    /// that comes next.
+    fn part_of_frame(&mut self) -> Result<Option<Operand>, FilterError> {
+        let pos = self.pos();
+        let (a, def) = match (self.field(), self.protocol()) {
+            (Some(def), _) => (Operand::Field(def.into()), def),
+            _ if self.word_is("frame") => (Operand::Frame, &FRAME),
+            (_, Some(def)) => (Operand::Layer(def.into()), def),
+            _ => return Ok(None),
+        };
+        self.i += 1;
+        let Some(Tok::Layers(ranges)) = self.peek().cloned() else {
+            return Ok(Some(a));
+        };
+        self.i += 1;
+        let Some(part) = FieldRef::from(def).in_layers(ranges) else {
+            return layers_unknown(def.name, pos);
+        };
+        Ok(Some(match a {
+            Operand::Field(_) => Operand::Field(part),
+            Operand::Frame if !part.has_layers() => Operand::Frame,
+            _ => Operand::Layer(part),
+        }))
     }
 
     /// The slices behind the operand `a`, which starts at `pos`.
@@ -686,6 +734,7 @@ impl Parser<'_> {
     fn alone(&self, a: Operand, pos: usize) -> Result<Expr, FilterError> {
         match a {
             Operand::Field(def) => Ok(Expr::Test(Test::Present(def))),
+            Operand::Layer(def) if def.has_layers() => Ok(Expr::Test(Test::Present(def))),
             Operand::Frame => Ok(Expr::Proto("frame")),
             Operand::Layer(def) => Ok(Expr::Proto(def.name)),
             Operand::Len(..)
@@ -738,7 +787,7 @@ impl Parser<'_> {
                 return Ok(Expr::Test(Test::Cmp(lhs, op, rhs)));
             }
             let rhs = self.resolve(r, None)?;
-            if let Operand::Field(def) = rhs {
+            if let Operand::Field(def) = &rhs {
                 if def.has_no_value() {
                     return self.valueless(def, "this", self.offset(r.at));
                 }
@@ -1096,7 +1145,8 @@ impl Parser<'_> {
         }
         self.i += 1;
         let there = match &lhs {
-            Operand::Field(def) => Expr::Test(Test::Present(def)),
+            Operand::Field(def) => Expr::Test(Test::Present(def.clone())),
+            Operand::Layer(def) if def.has_layers() => Expr::Test(Test::Present(def.clone())),
             Operand::Name(..) => Expr::Test(Test::NonZero(lhs.clone())),
             Operand::Layer(def) => Expr::Proto(def.name),
             _ => Expr::Always,
@@ -1123,6 +1173,15 @@ impl Parser<'_> {
             (false, _) => test(items, self.quant()),
         })
     }
+}
+
+/// The error for a `#` behind a name whose protocol has no known layers.
+fn layers_unknown<T>(name: &str, pos: usize) -> Result<T, FilterError> {
+    err(
+        ErrorKind::Unsupported,
+        pos,
+        format!("the layers of {name} (`#`) are not supported yet"),
+    )
 }
 
 const PROTOCOL_BYTES: &str = "the bytes of this protocol are not supported yet";
@@ -1212,6 +1271,7 @@ fn describe(t: &Tok) -> String {
         Tok::Tilde => "~",
         Tok::DotDot => "..",
         Tok::Slice(_) => "[",
+        Tok::Layers(_) => "#",
         Tok::Word(w) => return format!("\"{w}\""),
         Tok::Str(s) => return format!("\"{}\"", String::from_utf8_lossy(s)),
         Tok::Char(c) => return format!("'{}'", *c as char),

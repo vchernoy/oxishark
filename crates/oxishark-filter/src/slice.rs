@@ -19,6 +19,25 @@ enum End {
 }
 
 impl SliceRange {
+    /// Whether the range has the layer with this number, the first being 1. `last` is the highest
+    /// number, which is `-1` too. Unlike [`Self::resolve`] the range may go beyond it, and one
+    /// between two negative numbers has nothing.
+    pub(crate) fn holds(self, layer: usize, last: usize) -> bool {
+        let (Ok(layer), Ok(last)) = (i32::try_from(layer), i32::try_from(last)) else {
+            return false;
+        };
+        let start = match self.start {
+            at if at < 0 => at.saturating_add(last).saturating_add(1),
+            at => at,
+        };
+        layer >= start
+            && match self.end {
+                End::Length(n) => start.checked_add(n - 1).is_some_and(|last| layer <= last),
+                End::Last(last) => layer <= last,
+                End::Rest => true,
+            }
+    }
+
     /// The positions of the range in a value of `n` units. `None` if it does not lie in the value
     /// as a whole: a range is never cut short, it then gives nothing.
     #[must_use]

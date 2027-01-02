@@ -63,6 +63,7 @@ mod compiled;
 pub mod dates;
 pub mod error;
 pub mod eval;
+pub mod layers;
 pub mod names;
 pub mod parser;
 pub mod partial;
@@ -219,7 +220,9 @@ impl Filter {
         // Large alert selectors are standalone frame sets. The frame number is always
         // known, so a summary scan can use the same index as a full dissection.
         match &self.node {
-            compiled::Node::Leaf(compiled::Leaf::InUint(d, set)) if d.name == "frame.number" => {
+            compiled::Node::Leaf(compiled::Leaf::InUint(d, set))
+                if d.name == "frame.number" && !d.has_layers() =>
+            {
                 Some(set.contains(number))
             }
             _ => partial::eval(&self.expr, &self.frame(number, &[], fields), view),

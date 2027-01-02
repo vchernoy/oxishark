@@ -660,6 +660,7 @@ impl StatsFragments {
                 src,
                 dst,
                 error: false,
+                cut: false,
             });
         }
         if let Some(u) = note.udp {
