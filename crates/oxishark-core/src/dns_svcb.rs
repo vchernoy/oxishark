@@ -7,7 +7,7 @@
 use std::net::{Ipv4Addr, Ipv6Addr};
 
 use crate::Compat;
-use crate::dissect::{Fields, be16, byte, slice};
+use crate::dissect::{Fields, be16};
 use crate::dns::owner;
 use crate::dns_rr::{hex, text};
 
@@ -30,9 +30,7 @@ fn record(d: &[u8], (at, rdlen): (usize, usize), f: &mut Fields) -> bool {
         return false;
     };
     f.set("dns.svcb.targetname", target);
-    // The data of a record that runs past the message ends with the message.
-    let end = (at + rdlen).min(d.len());
-    while pos < end {
+    while pos < at + rdlen {
         if f.tree_full() {
             f.exception(false);
             return false;
@@ -42,15 +40,17 @@ fn record(d: &[u8], (at, rdlen): (usize, usize), f: &mut Fields) -> bool {
             None => return false,
         }
     }
-    f.check((d.len(), f.12), at + rdlen)
+    // (a parameter may take more than the record)
+    true
 }
 
 /// One parameter at `pos`: where the next one starts.
 fn param(d: &[u8], pos: usize, f: &mut Fields) -> Option<usize> {
+    f.take(d, pos, 1)?;
     f.set("dns.svcb.svcparam", 1);
-    let key = be16(d, pos)?;
+    let key = number(d, pos, f)?;
     f.set("dns.svcb.svcparam.key", key);
-    let len = be16(d, pos + 2)?;
+    let len = number(d, pos + 2, f)?;
     f.set("dns.svcb.svcparam.value.length", len);
     let start = pos + 4;
     let end = start + usize::from(len);
@@ -60,7 +60,8 @@ fn param(d: &[u8], pos: usize, f: &mut Fields) -> Option<usize> {
             start,
             end,
             |d, p, f| {
-                f.set("dns.svcb.svcparam.mandatory.key", be16(d, p)?);
+                let key = number(d, p, f)?;
+                f.set("dns.svcb.svcparam.mandatory.key", key);
                 Some(p + 2)
             },
             f,
@@ -70,7 +71,7 @@ fn param(d: &[u8], pos: usize, f: &mut Fields) -> Option<usize> {
             start,
             end,
             |d, p, f| {
-                let n = byte(d, p)?;
+                let n = *f.take(d, p, 1)?.first()?;
                 f.set("dns.svcb.svcparam.alpn.length", n);
                 let s = f.take(d, p + 1, usize::from(n))?;
                 f.set("dns.svcb.svcparam.alpn", text(s));
@@ -82,7 +83,8 @@ fn param(d: &[u8], pos: usize, f: &mut Fields) -> Option<usize> {
         // (`ohttp`, RFC 9540: a parameter without a value)
         8 if matches!(f.compat(), Compat::V46 | Compat::V46Early) => Some(start),
         3 => {
-            f.set("dns.svcb.svcparam.port", be16(d, start)?);
+            let port = number(d, start, f)?;
+            f.set("dns.svcb.svcparam.port", port);
             Some(start + 2)
         }
         4 => list(
@@ -90,18 +92,26 @@ fn param(d: &[u8], pos: usize, f: &mut Fields) -> Option<usize> {
             start,
             end,
             |d, p, f| {
-                let a = <[u8; 4]>::try_from(slice(d, p, 4)?).ok()?;
+                let a = <[u8; 4]>::try_from(f.take(d, p, 4)?).ok()?;
                 f.set("dns.svcb.svcparam.ipv4hint.ip", Ipv4Addr::from(a));
                 Some(p + 4)
             },
             f,
         ),
+        // (4.0 shows the bytes of the configurations of Encrypted Client Hello, later releases read
+        // them as they do in TLS)
+        5 if f.compat() == Compat::V40 => {
+            let v = f.take(d, start, usize::from(len))?;
+            f.set("dns.svcb.svcparam.echconfig", bytes(v));
+            Some(end)
+        }
+        5 => crate::tls_handshake::ech_configs(d, (start, end), f),
         6 => list(
             d,
             start,
             end,
             |d, p, f| {
-                let a = <[u8; 16]>::try_from(slice(d, p, 16)?).ok()?;
+                let a = <[u8; 16]>::try_from(f.take(d, p, 16)?).ok()?;
                 f.set("dns.svcb.svcparam.ipv6hint.ip", Ipv6Addr::from(a));
                 Some(p + 16)
             },
@@ -114,14 +124,7 @@ fn param(d: &[u8], pos: usize, f: &mut Fields) -> Option<usize> {
         }
         32769 => {
             let v = f.take(d, start, usize::from(len))?;
-            f.set(
-                "dns.svcb.svcparam.odohconfig",
-                if v.is_empty() {
-                    "<MISSING>".to_string()
-                } else {
-                    hex(v)
-                },
-            );
+            f.set("dns.svcb.svcparam.odohconfig", bytes(v));
             Some(end)
         }
         _ => {
@@ -131,6 +134,20 @@ fn param(d: &[u8], pos: usize, f: &mut Fields) -> Option<usize> {
             }
             Some(end)
         }
+    }
+}
+
+/// The number at `at`, when the message has it.
+fn number(d: &[u8], at: usize, f: &mut Fields) -> Option<u16> {
+    be16(f.take(d, at, 2)?, 0)
+}
+
+/// A byte string field: an empty one reads `<MISSING>`.
+fn bytes(raw: &[u8]) -> String {
+    if raw.is_empty() {
+        "<MISSING>".to_string()
+    } else {
+        hex(raw)
     }
 }
 

@@ -825,6 +825,7 @@ pub(crate) fn dissect_tcp(
         return None;
     }
     let mut pos = skip;
+    let before = f.0.len();
     while let Some(len) = be16(d, pos) {
         let (start, len) = (pos + 2, usize::from(len));
         pos = start + len;
@@ -834,6 +835,13 @@ pub(crate) fn dissect_tcp(
             f.16 = None;
         }
         if pos > d.len() {
+            // The conversation puts the message together and then replaces the `dns.*` fields of
+            // the segment: what else the records gave has to go here.
+            let mut i = 0;
+            f.0.retain(|(name, _)| {
+                i += 1;
+                i <= before || !(crate::tls::is_field(name) || *name == crate::http::MALFORMED)
+            });
             return Some((start - 2, pos));
         }
     }

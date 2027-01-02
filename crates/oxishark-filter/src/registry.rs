@@ -358,6 +358,8 @@ fn has_prefix(fields: &Fields, name: &str) -> bool {
             // `ipv6.*` fields without an IPv6 layer: they do not make `ipv6` present.
             r.starts_with('.')
                 && !is_note(n)
+                // (an HTTPS record of DNS can hold configurations of Encrypted Client Hello)
+                && !(name == "tls" && (r.starts_with(".ech") || r.starts_with(".malformed")))
                 && !(name == "ipv6"
                     && ["opt", "hopopts", "routing", "fraghdr", "dstopts"]
                         .iter()

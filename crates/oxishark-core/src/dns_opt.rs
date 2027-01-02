@@ -143,6 +143,10 @@ fn zone_version(d: &[u8], (at, len): (usize, usize), f: &mut Fields) -> Option<u
 }
 
 fn subnet(d: &[u8], (at, len): (usize, usize), f: &mut Fields) -> Option<usize> {
+    if len > 4 + 16 {
+        // ("Length too long for any type of IP address", also of an unknown family)
+        f.malformed_item();
+    }
     let family = be16(d, at)?;
     f.set("dns.opt.client.family", family);
     f.set("dns.opt.client.netmask", byte(d, at + 2)?);
