@@ -2307,6 +2307,9 @@ mod web;
 mod analysis_pin_tests;
 #[cfg(test)]
 #[cfg(target_pointer_width = "64")]
+mod tls_pin_tests;
+#[cfg(test)]
+#[cfg(target_pointer_width = "64")]
 mod web_pin_tests;
 
 #[cfg(test)]

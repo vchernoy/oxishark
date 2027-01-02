@@ -12,8 +12,8 @@ MARKER = "# PRERELEASE-ONLY"
 PLACEHOLDERS = {
     "SHA256_MACOS_ARM64": "oxishark-aarch64-apple-darwin.tar.gz",
     "SHA256_MACOS_X86_64": "oxishark-x86_64-apple-darwin.tar.gz",
-    "SHA256_LINUX_ARM64": "oxishark-aarch64-unknown-linux-musl.tar.gz",
-    "SHA256_LINUX_X86_64": "oxishark-x86_64-unknown-linux-musl.tar.gz",
+    "SHA256_LINUX_ARM64": "oxishark-aarch64-unknown-linux-gnu.tar.gz",
+    "SHA256_LINUX_X86_64": "oxishark-x86_64-unknown-linux-gnu.tar.gz",
 }
 
 

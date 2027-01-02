@@ -23,9 +23,39 @@ profile and build/machine facts; shared-runner variation is not a tight latency 
 
 **Every recorded result names what was measured**, or it cannot be compared or bisected later: the commit (short
 SHA, and whether the tree had local changes), the build (`cargo build --release` and `rustc --version`, or the
-release version and asset of a downloaded binary; musl and glibc builds differ in speed), the tshark version, the
+release version and asset of a downloaded binary; musl and glibc builds differ in speed, see
+[musl or glibc on Linux](#musl-or-glibc-on-linux)), the tshark version, the
 capture, the options, the number of runs, the date and the machine. `tools/bench/repro.py` prints all of it. What
 an older table did not record is marked "not recorded".
+
+## musl or glibc on Linux
+
+Each release has two Linux builds: a fully static musl one (`oxishark-<cpu>-unknown-linux-musl.tar.gz`, runs on any
+Linux) and a glibc one (`oxishark-<cpu>-unknown-linux-gnu.tar.gz`, needs glibc 2.17 or newer, which every
+distribution from about 2014 on has). `install.sh` takes the glibc build wherever it runs, and the musl build
+otherwise; `OXISHARK_LIBC=musl` or `gnu` forces one. **Pick glibc for speed and musl when glibc is missing or too old
+(Alpine, very old systems) or when one file that depends on nothing is worth more than up to 59 % more time (1.10 to 1.59 times, table below).**
+
+The reason is [#767](https://github.com/vchernoy/oxishark/issues/767): the allocator and `memcpy` of musl are slower
+than those of glibc. CPU time on 100 MB of `gen_proto.py` on stdin (`-n`, output to `/dev/null`, user plus sys,
+best of 7, interleaved), the same commit built for glibc and for musl, in seconds and, in brackets, the ratio to glibc.
+Mimalloc and jemalloc are allocators tried for the musl build only; they were measured, not shipped.
+
+| Output | glibc | musl | musl + mimalloc | musl + jemalloc |
+|---|---:|---:|---:|---:|
+| `-T fields` | 0.297 | 0.352 (1.19) | 0.315 (1.06) | 0.321 (1.08) |
+| `-T json` | 0.491 | 0.620 (1.26) | 0.619 (1.26) | 0.602 (1.23) |
+| `-T ek` | 0.480 | 0.620 (1.29) | 0.597 (1.24) | 0.588 (1.23) |
+| packet list | 0.371 | 0.483 (1.30) | 0.421 (1.13) | 0.414 (1.12) |
+| `-z conv,tcp -z io,phs` | 0.372 | 0.474 (1.27) | 0.413 (1.11) | 0.428 (1.15) |
+| `-T psml` | 0.420 | 0.613 (1.46) | 0.518 (1.23) | 0.519 (1.24) |
+| `-T pdml` (22 fields) | 0.808 | 1.288 (1.59) | 1.047 (1.30) | 1.021 (1.26) |
+
+On a 400k-frame capture with 20k interleaved flows (288 MB), text mode, the musl build takes 1.10 to 1.22 times the
+glibc time. Peak memory is the same (13 MiB on the 100 MB outputs); the glibc binary is 7.19 MB and the musl one 7.31 MB.
+An allocator alone does not bring musl within 5 % of glibc, which is why the glibc build is offered instead. The glibc
+archives are linked against glibc 2.17 (see [releasing](releasing.md#the-glibc-builds)); the table above was measured
+with a build on the machine's own glibc, and the 2.17 link was not timed separately.
 
 ## Reproduce: same output, TCP sessions on in both
 
