@@ -151,7 +151,11 @@ impl Parser<'_> {
         };
         if matches!(
             def.ty,
-            FieldType::Str | FieldType::Bytes | FieldType::Time | FieldType::Mac
+            FieldType::Str
+                | FieldType::Bytes
+                | FieldType::Time
+                | FieldType::Mac
+                | FieldType::Double
         ) {
             return Ok(None);
         }
