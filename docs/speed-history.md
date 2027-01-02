@@ -1,7 +1,7 @@
 # Speed history against tshark
 
 One row per benchmark run, newest last, so the trend over time is visible. Speed is tshark wall time
-divided by oxishark wall time on the same capture (the 2027-01-02 row is the exception: it gives CPU-time ratios, because the machine was busy), fields and options, both reading stdin with
+divided by oxishark wall time on the same capture (the first 2027-01-02 row is the exception: it gives CPU-time ratios, because the machine was busy; the second gives wall-time ratios from a quiet machine), fields and options, both reading stdin with
 `-n`; memory is peak RSS. Methods and full tables are in [benchmarks.md](benchmarks.md); agreement
 numbers are in [protocol coverage](protocol-coverage.md) and [blind checks](blind-checks.md).
 
@@ -36,3 +36,4 @@ useful trend. The deterministic regression check is separate (`make perf-check`,
 | 2027-01-01 | 0.3.1-rc.1 (`36c79c84`) | 4.2.2 | Linux: the same captures | sessions on / off, 38 / 29 fields | 13.2× to 14.9× / 16.2× to 17.2× | 12–19 / 303–929 MiB (on) | same run; released x86_64-unknown-linux-musl archive; byte-identical |
 | 2027-01-01 | 0.3.1-rc.1 (`36c79c84`) | 5.0.0 | macOS: gen100, gen500 | sessions on / off, 38 / 29 fields | 15.3× to 18.2× / 20.9× to 22.0× | 7–21 / 299–1082 MiB (on) | GitHub macos-15, Apple M1 (virtual), 3 CPUs; released aarch64-apple-darwin archive; byte-identical; spread up to 42% |
 | 2027-01-02 | 0.3.2-rc.1 (`062a95299b00`), glibc and static musl archives | 4.2.2 / 4.6.10 / 5.0.1 | Linux: gen100, bigflows | sessions on / off, 38 / 29 fields | **CPU-time ratios, not wall**: glibc 14.7× to 17.6× / 18.7× to 18.8× (4.2.2), 12.2× to 12.9× / 12.4× to 12.7× (4.6.10), 11.3× to 12.2× / 11.9× to 12.5× (5.0.1); musl 12.8× to 14.7× / 16.2× to 16.3× (4.2.2) | 7–11 / 166–408 MiB (process alone) | Xeon 2.10 GHz, 4 vCPU, shared virtual machine, load 5–30: wall time was not quiet and is in [benchmarks.md](benchmarks.md#v032-rc1-2027-01-02); output identical to 4.2.2, not fully to 4.6.10 or 5.0.1 on bigflows |
+| 2027-01-02 | 0.3.2-rc.1 (`062a95299b00`), glibc and static musl archives | 4.2.2 / 4.6.10 / 5.0.1 | Linux: gen100, bigflows | sessions on / off, 38 / 29 fields | **wall-time ratios, quiet machine** (load 0.13–1.08, median of 14 runs, spread up to 2×): glibc 14.5× to 18.3× / 16.9× to 18.2× (4.2.2); musl 10.3× to 15.1× / 15.9× to 16.0× (4.2.2) | not measured in this run | same machine as the row above, after a restart with other jobs paused; [benchmarks.md](benchmarks.md#v032-rc1-2027-01-02) |
