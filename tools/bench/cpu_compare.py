@@ -107,9 +107,17 @@ def summary(path):
                 continue
             runs[(r["cap"], r["mode"], r["tool"])].append(r)
     cells = sorted({k[:2] for k in runs})
-    tools = sorted({k[2] for k in runs})
+    all_tools = sorted({k[2] for k in runs})
     for cap, mode in cells:
         print(f"{cap} {mode}")
+        # A tool with no accepted run in this cell (for example every attempt was discarded by
+        # --max-load) is printed as n/a and left out of the ratios and spreads.
+        tools = [t for t in all_tools if runs.get((cap, mode, t))]
+        for t in all_tools:
+            if t not in tools:
+                print(f"  {t}: n/a (no accepted runs)")
+        if not tools:
+            continue
         for key in ("cpu", "wall"):
             med = {t: statistics.median(r[key] for r in runs[(cap, mode, t)]) for t in tools}
             low = {t: min(r[key] for r in runs[(cap, mode, t)]) for t in tools}
