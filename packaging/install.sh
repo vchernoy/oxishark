@@ -6,13 +6,21 @@
 # Detects the OS (Linux or macOS) and CPU (x86_64 or arm64), downloads the matching archive and
 # SHA256SUMS from the release, checks the SHA-256 and installs the programs it holds into
 # ~/.local/bin (older releases lack oxiwatch and/or oxishark-mcp).
+# On Linux there are two builds: glibc (faster, needs glibc 2.17 or newer) and fully static musl
+# (runs everywhere). The installer takes glibc when `getconf GNU_LIBC_VERSION` (or, failing
+# that, `ldd --version`) reports 2.17 or newer, and musl otherwise (Alpine, very old systems).
+# Releases before the glibc build (up to 0.3.1) only have musl archives; for those the
+# installer takes musl.
 # No root access is needed. Settings, all optional:
 #
 #   OXISHARK_VERSION        release to install, for example 0.1.0 (default: the latest release)
 #   OXISHARK_INSTALL_DIR    where to put the programs (default: $HOME/.local/bin)
 #   OXISHARK_DOWNLOAD_BASE  URL of the directory that holds the archives (default: the release)
+#   OXISHARK_LIBC           Linux only: musl or gnu, to force that build instead of the
+#                           detected one (ignored, with a note, on macOS)
 #
-# Example: curl -fsSL .../install.sh | OXISHARK_VERSION=0.1.0 sh
+# Examples: curl -fsSL .../install.sh | OXISHARK_VERSION=0.1.0 sh
+#           curl -fsSL .../install.sh | OXISHARK_LIBC=musl sh
 
 set -eu
 
@@ -21,9 +29,67 @@ repo="https://github.com/vchernoy/oxishark"
 say() { printf 'oxishark installer: %s\n' "$*"; }
 die() { printf 'oxishark installer: error: %s\n' "$*" >&2; exit 1; }
 
+# The oldest glibc the glibc build runs on (it is built against this one, see docs/releasing.md).
+min_glibc=2.17
+
+libc=${OXISHARK_LIBC:-}
+case "$libc" in
+  "" | musl | gnu) ;;
+  *) die "OXISHARK_LIBC must be musl or gnu, not '$libc'" ;;
+esac
+
+# Print the version of the glibc of this system (for example 2.35), or nothing if it is not glibc.
+glibc_version() {
+  version=$(getconf GNU_LIBC_VERSION 2>/dev/null || true)
+  case "$version" in
+    "glibc "*) version=${version#glibc } ;;
+    *)
+      # No getconf (or not the GNU one): glibc's ldd names GNU libc or GLIBC on its first line;
+      # musl's ldd prints something else and exits with an error.
+      version=$(ldd --version 2>&1 | head -n 1 || true)
+      case "$version" in
+        *GNU\ libc* | *GLIBC*) version=${version##* } ;;
+        *) version= ;;
+      esac
+      ;;
+  esac
+  printf '%s\n' "$version" | sed -n 's/^\([0-9][0-9]*\.[0-9][0-9]*\).*/\1/p'
+}
+
+# Succeed if version $1 (major.minor) is at least $2.
+version_at_least() {
+  have_major=${1%%.*}
+  have_minor=${1#*.}
+  need_major=${2%%.*}
+  need_minor=${2#*.}
+  [ "$have_major" -gt "$need_major" ] ||
+    { [ "$have_major" -eq "$need_major" ] && [ "$have_minor" -ge "$need_minor" ]; }
+}
+
 case "$(uname -s)" in
-  Linux) os=unknown-linux-musl ;;
-  Darwin) os=apple-darwin ;;
+  Linux)
+    glibc=$(glibc_version)
+    forced=${OXISHARK_LIBC:-}
+    if [ -z "$libc" ]; then
+      if [ -n "$glibc" ] && version_at_least "$glibc" "$min_glibc"; then
+        libc=gnu
+      else
+        libc=musl
+      fi
+      libc_note="detected ${glibc:+glibc }${glibc:-no glibc}"
+    else
+      libc_note="forced by OXISHARK_LIBC"
+      if [ "$libc" = gnu ] && { [ -z "$glibc" ] || ! version_at_least "$glibc" "$min_glibc"; }; then
+        say "warning: the glibc build needs glibc $min_glibc or newer, and this system has ${glibc:-none}"
+      fi
+    fi
+    os=unknown-linux-$libc
+    ;;
+  Darwin)
+    os=apple-darwin
+    [ -z "$libc" ] || say "OXISHARK_LIBC=$libc is ignored on macOS (there is one build)"
+    libc=
+    ;;
   *) die "unsupported OS $(uname -s); on Windows use install.ps1, otherwise build from source" ;;
 esac
 
@@ -68,9 +134,18 @@ fi
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT INT TERM
 
+fetch "$base/SHA256SUMS" "$tmp/SHA256SUMS" || die "could not download $base/SHA256SUMS"
+# Releases up to 0.3.1 have no glibc archive: unless it was asked for, use the musl one.
+if [ "$libc" = gnu ] && ! awk -v name="$archive" '$2 == name || $2 == "*" name { found = 1 } END { exit !found }' "$tmp/SHA256SUMS"; then
+  [ -z "$forced" ] || die "this release has no glibc build ($archive); use OXISHARK_LIBC=musl"
+  say "this release has no glibc build, using the static musl build"
+  libc=musl
+  archive="oxishark-$arch-unknown-linux-musl.tar.gz"
+fi
+[ -z "$libc" ] || say "Linux build: $libc ($libc_note)"
+
 say "downloading $archive from $base"
 fetch "$base/$archive" "$tmp/$archive" || die "could not download $base/$archive"
-fetch "$base/SHA256SUMS" "$tmp/SHA256SUMS" || die "could not download $base/SHA256SUMS"
 
 expected=$(awk -v name="$archive" '$2 == name || $2 == "*" name { print $1 }' "$tmp/SHA256SUMS")
 [ -n "$expected" ] || die "SHA256SUMS has no entry for $archive"

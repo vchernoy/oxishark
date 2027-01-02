@@ -3,8 +3,8 @@
 Used by .github/workflows/release.yml once per target. Steps:
 
 1. check that each executable really is a self-contained build for the requested target (static
-   on Linux musl, no libzstd or non-system libraries on macOS, no MSVC runtime or zstd DLL on
-   Windows);
+   on Linux musl; on Linux glibc only the glibc libraries and no symbol newer than glibc 2.17; no
+   libzstd or non-system libraries on macOS, no MSVC runtime or zstd DLL on Windows);
 2. write ``oxishark-<target>.tar.gz`` (``.zip`` on Windows) with all three executables, both
    licence files and the README, plus ``<archive>.sha256`` in ``sha256sum`` format;
 3. unpack the archive into an empty directory and run ``--version`` of all three programs
@@ -19,6 +19,7 @@ import argparse
 import hashlib
 import os
 import platform
+import re
 import shutil
 import struct
 import subprocess
@@ -32,6 +33,11 @@ ROOT = Path(__file__).resolve().parents[2]
 SAMPLES = [ROOT / "docs/samples/dns_basic.pcap", ROOT / "docs/samples/dns_basic.pcapng"]
 EXPECTED = b"1\talpha.example\n3\tbeta.example\n"
 PROGRAMS = ["oxishark", "oxiwatch", "oxishark-mcp"]
+# The glibc builds are linked against this glibc (cargo zigbuild --target <triple>.2.17), so they
+# run on every system with this glibc or a newer one. packaging/install.sh has the same number.
+MIN_GLIBC = (2, 17)
+# The only shared libraries a glibc build may need: all of them are part of glibc itself.
+GLIBC_LIBRARIES = {"libc.so.6", "libm.so.6", "libpthread.so.0", "libdl.so.2", "librt.so.1"}
 EXTRA_FILES = ["LICENSE-APACHE", "LICENSE-MIT", "README.md"]
 QUERY = ["-Y", "dns", "-T", "fields", "-e", "frame.number", "-e", "dns.qry.name"]
 # The query column of the dns.log that oxiwatch writes for the same captures.
@@ -56,6 +62,36 @@ def check_linux(binary: Path, target: str) -> None:
         fail(f"{binary.name} is not a {arch} executable")
     if "interpreter" in description:
         fail(f"{binary.name} needs a dynamic loader")
+
+
+def check_linux_gnu(binary: Path, target: str) -> None:
+    description = subprocess.check_output(["file", "-b", str(binary)], text=True).strip()
+    print(f"file: {description}")
+    arch = {"x86_64": "x86-64", "aarch64": "ARM aarch64"}[target.split("-", maxsplit=1)[0]]
+    if arch not in description:
+        fail(f"{binary.name} is not a {arch} executable")
+    if "dynamically linked" not in description:
+        fail(f"{binary.name} is not a dynamically linked glibc executable")
+    dynamic = subprocess.check_output(["readelf", "-d", "-W", str(binary)], text=True)
+    needed = re.findall(r"\(NEEDED\)\s+Shared library: \[([^\]]+)\]", dynamic)
+    print(f"needed libraries: {' '.join(needed)}")
+    for library in needed:
+        if library not in GLIBC_LIBRARIES and not library.startswith("ld-linux"):
+            fail(f"{binary.name} needs {library}, which is not part of glibc")
+    symbols = subprocess.check_output(["readelf", "--dyn-syms", "-W", str(binary)], text=True)
+    versions = {
+        tuple(int(part) for part in found.split("."))
+        for found in re.findall(r"GLIBC_(\d+(?:\.\d+)+)", symbols)
+    }
+    newest = max(versions, default=(0,))
+    print(f"newest glibc symbol version: {'.'.join(map(str, newest))}")
+    if newest > MIN_GLIBC:
+        fail(
+            f"{binary.name} needs glibc {'.'.join(map(str, newest))}, "
+            f"newer than {'.'.join(map(str, MIN_GLIBC))}"
+        )
+    if "GLIBCXX" in symbols or "CXXABI" in symbols:
+        fail(f"{binary.name} needs the C++ runtime")
 
 
 def check_macos(binary: Path, target: str) -> None:
@@ -248,7 +284,9 @@ def main() -> None:
     )
     args = parser.parse_args()
     target = args.target
-    if "linux" in target:
+    if target.endswith("linux-gnu"):
+        check = check_linux_gnu
+    elif "linux" in target:
         check = check_linux
     elif "apple" in target:
         check = check_macos

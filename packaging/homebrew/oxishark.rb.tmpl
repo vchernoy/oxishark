@@ -8,7 +8,7 @@
 # published copy by hand.
 #
 # Lines marked PRERELEASE-ONLY are kept only for a pre-release: Homebrew reads a pre-release
-# version from a Linux archive URL as "64-unknown-linux-musl", but reads vX.Y.Z correctly, and
+# version from a Linux archive URL as "64-unknown-linux-gnu", but reads vX.Y.Z correctly, and
 # brew audit rejects a version line it can read from the URL. fill_formula.py removes the marker.
 class Oxishark < Formula
   desc "Packet analyzer in safe Rust whose dissected fields are checked against tshark"
@@ -26,14 +26,17 @@ class Oxishark < Formula
     end
   end
 
+  # Linux: the glibc archives (built against glibc 2.17, faster than the static musl ones).
+  # Homebrew on Linux documents glibc 2.13 or newer as its requirement, so only systems with
+  # 2.13 to 2.16 (such as Debian 7 and Ubuntu 12.04) are left out; they use install.sh instead.
   on_linux do
     on_arm do
-      url "https://github.com/vchernoy/oxishark/releases/download/v{{VERSION}}/oxishark-aarch64-unknown-linux-musl.tar.gz"
+      url "https://github.com/vchernoy/oxishark/releases/download/v{{VERSION}}/oxishark-aarch64-unknown-linux-gnu.tar.gz"
       version "{{VERSION}}" # PRERELEASE-ONLY
       sha256 "{{SHA256_LINUX_ARM64}}"
     end
     on_intel do
-      url "https://github.com/vchernoy/oxishark/releases/download/v{{VERSION}}/oxishark-x86_64-unknown-linux-musl.tar.gz"
+      url "https://github.com/vchernoy/oxishark/releases/download/v{{VERSION}}/oxishark-x86_64-unknown-linux-gnu.tar.gz"
       version "{{VERSION}}" # PRERELEASE-ONLY
       sha256 "{{SHA256_LINUX_X86_64}}"
     end
