@@ -79,7 +79,7 @@ pub(super) fn is_absolute(a: &Operand, compat: Compat) -> Option<bool> {
             "frame.time" | "frame.time_utc" => true,
             // (4.0 has the epoch time as a duration)
             "frame.time_epoch" => compat != Compat::V40,
-            _ => false,
+            name => crate::emitted::is_absolute(name),
         }),
         Operand::Calc(_, a, b, _) => absolute(a).or_else(|| absolute(b)),
         Operand::Neg(a) | Operand::Abs(a, _) => absolute(a),

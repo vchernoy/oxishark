@@ -169,10 +169,10 @@ and [SHA-256 checksums](https://oxishark.org/pkg/SHA256SUMS).
 
 ## Install the CLI
 
-Prebuilt binaries for Linux (x86_64 and arm64, glibc and static musl), macOS (Apple Silicon and Intel) and
+Prebuilt binaries for Linux (x86_64 and arm64, static musl), macOS (Apple Silicon and Intel) and
 Windows (x64 and ARM64) are attached to every
-[GitHub release](https://github.com/vchernoy/oxishark/releases) with a `SHA256SUMS` file. No Rust
-is needed. Archives since 0.0.3 include `oxishark` and [`oxiwatch`](docs/oxiwatch.md), which writes Zeek-style logs.
+[GitHub release](https://github.com/vchernoy/oxishark/releases) with a `SHA256SUMS` file. Linux releases
+that include glibc builds list them alongside the static musl archives. No Rust is needed. Archives since 0.0.3 include `oxishark` and [`oxiwatch`](docs/oxiwatch.md), which writes Zeek-style logs.
 Starting with 0.3.0 they also include [`oxishark-mcp`](docs/mcp.md). On Linux or macOS, this installs the programs
 from the latest release into `~/.local/bin` after checking the SHA-256, and says so if that folder
 is not on your `PATH` (set `OXISHARK_VERSION` to install another release):
@@ -181,9 +181,11 @@ is not on your `PATH` (set `OXISHARK_VERSION` to install another release):
 curl -fsSL https://github.com/vchernoy/oxishark/releases/latest/download/install.sh | sh
 ```
 
-On Linux the installer takes the glibc build (faster, needs glibc 2.17 or newer, so any distribution from about 2014
-on) and falls back to the fully static musl build where glibc is missing or older (Alpine, very old systems).
-To force one, set `OXISHARK_LIBC` to `musl` or `gnu` (Linux only; macOS and Windows have one build):
+For Linux releases with glibc archives, the updated installer selects the glibc build (faster, needs glibc 2.17 or
+newer) when it is compatible. It uses the fully static musl build if glibc is missing, older or cannot run the new
+programs. It checks each new program before replacing the installed copy; explicitly forcing an incompatible
+build fails without replacing it. To force one with the updated installer, set `OXISHARK_LIBC` to `musl` or `gnu`
+(Linux only; macOS and Windows have one build):
 
 ```sh
 curl -fsSL https://github.com/vchernoy/oxishark/releases/latest/download/install.sh | OXISHARK_LIBC=musl sh
@@ -203,8 +205,6 @@ brew install vchernoy/oxishark/oxishark
 ```
 
 Or download an archive directly:
-[Linux x86_64 (glibc 2.17+)](https://github.com/vchernoy/oxishark/releases/latest/download/oxishark-x86_64-unknown-linux-gnu.tar.gz),
-[Linux arm64 (glibc 2.17+)](https://github.com/vchernoy/oxishark/releases/latest/download/oxishark-aarch64-unknown-linux-gnu.tar.gz),
 [Linux x86_64 (static musl)](https://github.com/vchernoy/oxishark/releases/latest/download/oxishark-x86_64-unknown-linux-musl.tar.gz),
 [Linux arm64 (static musl)](https://github.com/vchernoy/oxishark/releases/latest/download/oxishark-aarch64-unknown-linux-musl.tar.gz),
 [macOS Apple Silicon](https://github.com/vchernoy/oxishark/releases/latest/download/oxishark-aarch64-apple-darwin.tar.gz),
@@ -213,8 +213,11 @@ Or download an archive directly:
 [Windows ARM64](https://github.com/vchernoy/oxishark/releases/latest/download/oxishark-aarch64-pc-windows-msvc.zip).
 The macOS binaries are not notarized yet, so a copy downloaded with a browser has to be allowed
 once in System Settings → Privacy & Security (the installer and Homebrew are not affected).
-Pick the glibc archive for speed and the musl one when glibc is older than 2.17 or missing, or when you want a single
-file that needs nothing from the system; the musl build takes 1.1 to 1.6 times as long
+For the faster glibc build, look for `oxishark-x86_64-unknown-linux-gnu.tar.gz` or
+`oxishark-aarch64-unknown-linux-gnu.tar.gz` in the [GitHub release assets](https://github.com/vchernoy/oxishark/releases).
+Older releases without those assets only offer the static musl build. Pick musl when glibc is older than 2.17,
+missing or incompatible, or when you want a single file that needs nothing from the system; the musl build takes
+1.1 to 1.6 times as long
 ([measurements](docs/benchmarks.md#musl-or-glibc-on-linux)).
 See [releasing](docs/releasing.md) for how releases are built and checked.
 

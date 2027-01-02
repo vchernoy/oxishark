@@ -700,7 +700,7 @@ impl IpLabels {
     }
 }
 
-pub(crate) use tcp::{reads_on, tunnelled};
+pub(crate) use tcp::{flags_text, reads_on, tunnelled};
 pub use udp_ports::{DnsPorts, UdpPorts, UdpProtocol};
 
 #[derive(Debug, Clone)]
