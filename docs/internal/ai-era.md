@@ -1,13 +1,13 @@
 # Research: what is fundamentally better than tshark/Wireshark in the AI era
 
-Status: research (issue [#18](../../../../issues/18)), not implemented. Related to [#6](../../../../issues/6) (output formats),
-[#8](../../../../issues/8) (benchmarks), [#13](../../../../issues/13) (plugins), [#23](../../../../issues/23) (browser, Wasm).
+Status: research (issue [#18](https://github.com/vchernoy/oxishark/issues/18)), not implemented. Related to [#6](https://github.com/vchernoy/oxishark/issues/6) (output formats),
+[#8](https://github.com/vchernoy/oxishark/issues/8) (benchmarks), [#13](https://github.com/vchernoy/oxishark/issues/13) (plugins), [#23](https://github.com/vchernoy/oxishark/issues/23) (browser, Wasm).
 Date: 2026-12-20. Data about external projects comes from web search; the code of other people's repositories was not downloaded or run,
 so the state and quality of those projects was not verified.
 
 Update of 2026-12-23, where this page is out of date: a server with its own dissectors in Rust,
 [Fireshark](https://lobehub.com/mcp/hendrikreh-fireshark), exists now according to the survey in
-[#782](../../../../issues/782) (its code was not checked), and the core is no longer free of dependencies (`memchr`, and optional
+[#782](https://github.com/vchernoy/oxishark/issues/782) (its code was not checked), and the core is no longer free of dependencies (`memchr`, and optional
 decompression crates).
 
 ## 1. Summary

@@ -3298,6 +3298,14 @@ summary and bytes. See `tools/oracle/text_summary.py` on 4.0.17,
 `-t` and `-u` say. Observed with eleven zones on 4.0.17, 4.2.2, 4.4.19 and 4.6.10 (`check_local` in `tools/oracle/time_fields.py`):
 
 - Up to 4.4 it is `Nov  4, 2023 17:13:20.000000000 EST`: the day in two columns, and the short name of the zone.
+- **Windows** (#1551; all 142 zones with tshark 4.6.10 on Windows Server 2022, `tools/windows/local_time.py`): without `TZ`, or with an
+  empty one, the time is in the zone of the settings. Its rules of today hold for the packets of every year: 2006-03-20 12:00 UTC is 08:00 in
+  New York, although the summer time began in April then, and a zone that has given up its summer time never had one. oxishark takes offset and
+  rules from the registry and has the same times. A `TZ` with an offset (`JST-9`, `EST5EDT`) works as elsewhere. Two things are not copied. A name such
+  as `America/New_York`, for which Windows has no file, is UTC with the summer time of the United States for tshark (13:00 for 12:00 UTC in July)
+  and plain UTC for oxishark. And tshark has the dates of the United States, those of before 2007 too, for the summer time of every `TZ`, whatever
+  rules stand in it (`CET-1CEST,M3.5.0,M10.5.0/3`), which oxishark obeys. Where a time has the name of its zone (`-T pdml`, `frame.time` up to 4.4),
+  that is the offset (`-0500`).
 - 4.6 writes `2023-11-04T17:13:20.000000000-0500` in `-T fields`, `json`, `ek` and `pdml`.
 
 `-e frame.time_utc` (4.2 and newer) is the same time in UTC: `Nov  4, 2023 21:13:20.000000000 UTC`, on 4.6 `2023-11-04T21:13:20.000000000Z`.

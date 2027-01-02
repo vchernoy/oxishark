@@ -67,6 +67,8 @@ pub(crate) struct Clock {
 /// The zone of `TZ`, or of the system without it.
 pub(crate) fn local_zone() -> Result<tz::TimeZone, tz::Error> {
     match std::env::var("TZ") {
+        #[cfg(windows)]
+        Ok(zone) if zone.is_empty() => Ok(of_windows()),
         // (tshark 4.2.2 calls it `Universal`: the name is too long for this crate.)
         Ok(zone) if zone.is_empty() => tz::TimeZone::from_posix_tz("UTC0"),
         // A `TZ` that names nothing is not an error for the C library: the time is UTC, and the
@@ -76,8 +78,17 @@ pub(crate) fn local_zone() -> Result<tz::TimeZone, tz::Error> {
             .unwrap_or_else(|_| unnamed(&zone))),
         // A small container has no zone file; the C library takes UTC there.
         Err(_) if cfg!(unix) && !std::path::Path::new("/etc/localtime").exists() => Ok(named_utc()),
+        #[cfg(windows)]
+        Err(_) => Ok(of_windows()),
+        #[cfg(not(windows))]
         Err(_) => tz::TimeZone::local(),
     }
+}
+
+/// The zone that Windows is set to, which an empty `TZ` means there too.
+#[cfg(windows)]
+fn of_windows() -> tz::TimeZone {
+    crate::windows_zone::read().unwrap_or_else(named_utc)
 }
 
 /// The zone of a `TZ` like `EST5EDT`, with a summer time and not its dates, when no file has that

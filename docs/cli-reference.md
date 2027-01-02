@@ -140,8 +140,12 @@ statistics filters and the browser.
 `-e frame.time` is the date and time in the zone of the machine (set `TZ` for
 another one), as the imitated release writes it: `2023-11-04T17:13:20.000000000-0500`
 by default, `Nov  4, 2023 17:13:20.000000000 EST` up to 4.4. Without `TZ` and
-`/etc/localtime`, as on Windows, it is UTC. `-e frame.time_utc` is the same in
-UTC (not on 4.0).
+`/etc/localtime` it is UTC. `-e frame.time_utc` is the same in UTC (not on 4.0).
+
+On Windows the zone is the one in the settings, with the rules of this year for the packets
+of all years, as with tshark. `TZ` takes only an offset with rules there
+(`EST5EDT,M3.2.0,M11.1.0`), as there are no files for names such as `America/New_York`: with
+such a name the time is UTC.
 
 Filters compare these times with dates: `-Y 'frame.time >= "2023-11-14 22:13:20"'`,
 `-Y 'frame.time in {"2023-11-14" .. "2023-11-15 12:00"}'`. A date without a zone is in
@@ -1279,7 +1283,7 @@ oxishark -r capture.pcap -T ek -e frame.number -e tcp.srcport -e http.host
 Both formats currently require explicit `-e` fields. Values are arrays of strings,
 including repeated values. Absent fields are omitted. EK writes an index record
 and a document per frame. The date of the index is the date of the packet in the zone of the
-machine (`TZ`, or `/etc/localtime`), as with tshark, and it follows daylight saving time.
+machine (`TZ`, `/etc/localtime` or the settings of Windows), as with tshark, and it follows daylight saving time.
 Use `--index-offset +09:00` for a fixed zone instead, for example
 `--index-offset -03:30` west of UTC, or `TZ=UTC` for the date in UTC. The fixed offset applies to the index
 date only. It does not follow daylight saving changes or alter timestamps.
