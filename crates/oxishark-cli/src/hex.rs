@@ -71,11 +71,20 @@ pub(crate) fn local_zone() -> Result<tz::TimeZone, tz::Error> {
         Ok(zone) if zone.is_empty() => tz::TimeZone::from_posix_tz("UTC0"),
         // A `TZ` that names nothing is not an error for the C library: the time is UTC, and the
         // letters at its start are the name of the zone.
-        Ok(zone) => Ok(tz::TimeZone::from_posix_tz(&zone).unwrap_or_else(|_| unnamed(&zone))),
+        Ok(zone) => Ok(tz::TimeZone::from_posix_tz(&zone)
+            .or_else(|_| summer_time(&zone))
+            .unwrap_or_else(|_| unnamed(&zone))),
         // A small container has no zone file; the C library takes UTC there.
         Err(_) if cfg!(unix) && !std::path::Path::new("/etc/localtime").exists() => Ok(named_utc()),
         Err(_) => tz::TimeZone::local(),
     }
+}
+
+/// The zone of a `TZ` like `EST5EDT`, with a summer time and not its dates, when no file has that
+/// name: the C library takes the dates of the United States.
+fn summer_time(text: &str) -> Result<tz::TimeZone, tz::Error> {
+    let text = text.strip_prefix(':').unwrap_or(text);
+    tz::TimeZone::from_posix_tz(&format!("{text},M3.2.0,M11.1.0"))
 }
 
 /// The zone that the C library makes of a `TZ` that names no zone: its name is the letters at the

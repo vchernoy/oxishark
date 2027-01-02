@@ -3273,7 +3273,7 @@ summary and bytes. See `tools/oracle/text_summary.py` on 4.0.17,
 
 `-e frame.time_utc` (4.2 and newer) is the same time in UTC: `Nov  4, 2023 21:13:20.000000000 UTC`, on 4.6 `2023-11-04T21:13:20.000000000Z`.
 
-A `TZ` that names no zone (`Foo/Bar`, `garbage`, `posix/Europe/Paris`, `:`) is no error: tshark shows UTC, and 4.2.2 takes the letters at the start of `TZ` as the name (`Foo`); a number after them is the offset in hours to the west (`foo5bar` is `foo`, five hours behind). `oxishark` does the same (#1442). Not the same: `TZ=` (empty) is `Universal` with 4.2.2 and `UTC` here, and a name of more than seven letters is `UTC` here; a rule for summer time after the offset is ignored in that case.
+A `TZ` that names no zone (`Foo/Bar`, `garbage`, `posix/Europe/Paris`, `:`) is no error: tshark shows UTC, and 4.2.2 takes the letters at the start of `TZ` as the name (`Foo`); a number after them is the offset in hours to the west (`foo5` is `foo`, five hours behind). With a second name (`foo5bar`, and `EST5EDT` where the machine has no file of that name, as on Ubuntu 26.04) that is the one of summer time, from the second Sunday of March to the first one of November. `oxishark` does the same (#1442). Not the same: `TZ=` (empty) is `Universal` with 4.2.2 and `UTC` here, and a name of more than seven letters is `UTC` here. Where the machine has a file `posixrules`, the C library takes the dates from it, which differ before 2007.
 
 ### Dates in a display filter (#1241)
 
