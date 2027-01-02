@@ -6,6 +6,9 @@
 //! unless the field has 64, from 4.4 on it always has 64. What does not fit, and a division by
 //! zero, has no value: `ip.ttl / 0 == 1` is false, and `ip.ttl / 0 != 1` is true as for a field
 //! whose values are all different from 1.
+//!
+//! Floating-point numbers are calculated in double precision, and there a division by zero has a
+//! value: infinity, or for `0.0 / 0` one that is not a number.
 
 use crate::ast::Calc;
 use crate::value::{FieldType, Value};
@@ -93,6 +96,17 @@ pub(crate) fn calculate(op: Calc, x: &Value, y: &Value, limits: Limits) -> Optio
         (Calc::Sub, Value::Time(a), Value::Time(b)) => {
             return Some(Value::Time(a.checked_sub(*b)?));
         }
+        (_, Value::Double(a), Value::Double(b)) => {
+            let (a, b) = (a.get(), b.get());
+            let x = match op {
+                Calc::Add => a + b,
+                Calc::Sub => a - b,
+                Calc::Mul => a * b,
+                Calc::Div => a / b,
+                Calc::And | Calc::Rem => return None,
+            };
+            return Some(Value::Double(x.into()));
+        }
         _ => {}
     }
     match (Whole::of(x), Whole::of(y)) {
@@ -144,6 +158,7 @@ pub(crate) fn absolute(v: &Value, limits: Limits, compat: Compat) -> Option<Valu
     match (v, Whole::of(v)) {
         (Value::Time(t), _) if compat.is_40_or_42() && *t > -SECOND => Some(v.clone()),
         (Value::Time(t), _) => Some(Value::Time(t.checked_abs()?)),
+        (Value::Double(x), _) => Some(Value::Double(x.get().abs().into())),
         (Value::Bool(_), _) | (_, Some(Whole::Unsigned(_))) => Some(v.clone()),
         (_, Some(Whole::Signed(x))) => limits.signed(x.checked_abs()?),
         _ => None,
@@ -152,8 +167,10 @@ pub(crate) fn absolute(v: &Value, limits: Limits, compat: Compat) -> Option<Valu
 
 /// `-v`.
 pub(crate) fn negate(v: &Value, limits: Limits) -> Option<Value> {
-    if let Value::Time(t) = v {
-        return Some(Value::Time(t.checked_neg()?));
+    match v {
+        Value::Time(t) => return Some(Value::Time(t.checked_neg()?)),
+        Value::Double(x) => return Some(Value::Double((-x.get()).into())),
+        _ => {}
     }
     match Whole::of(v)? {
         Whole::Unsigned(x) => limits.signed(-limits.half(x)?),

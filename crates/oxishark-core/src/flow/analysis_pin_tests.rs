@@ -15,6 +15,8 @@
 //! `flow_analysis_is_unchanged` to a file for one run, run it twice to see that the bytes are the
 //! same, and take the write out; `touch` this file before the next run, as `include_str!` may not
 //! see a file that was written in the same second.
+//! (The `ecn_7_*` lines were recorded again after `tcp.flags.str` and `tcp.flags.ace`, which show
+//! the counter of accurate ECN.)
 
 use super::*;
 use std::fmt::Write as _;

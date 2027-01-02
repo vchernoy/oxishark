@@ -30,6 +30,9 @@ pub(crate) enum Source {
     /// `(value of base & mask) >> shift`, one value per value of `base`. A [`FieldType::Bool`]
     /// field yields whether the masked bits are non-zero; it exists whenever `base` does.
     Bits(&'static str, u64, u32),
+    /// A flag bit of `tcp.flags` that does not exist where `tcp.flags.ace` does: in accurate ECN
+    /// the flags AE, CWR and ECE are a counter.
+    TcpFlagBit(u64),
     /// A bit group of `dns.flags` that tshark does not show for every DNS-like packet:
     /// `show_if` is the set of flag bits one of which must be set for the field to exist (0 for any
     /// packet; 0x8000 leaves it out of queries), `not_llmnr` fields do not
@@ -56,7 +59,10 @@ impl FieldDef {
     /// Whether this field is derived from the flags of an IP, TCP or DNS header.
     #[must_use]
     pub fn is_header_flag(&self) -> bool {
-        matches!(self.source, Source::Bits(..) | Source::DnsBits { .. })
+        matches!(
+            self.source,
+            Source::Bits(..) | Source::TcpFlagBit(_) | Source::DnsBits { .. }
+        )
     }
 
     /// Whether the field only says that something is there (tshark's `FT_NONE`): a filter can use
@@ -78,6 +84,11 @@ impl FieldDef {
             | Source::Layer(n)
             | Source::Bits(n, _, _) => f(n),
             Source::Union(names) => names.iter().for_each(|n| f(n)),
+            Source::TcpFlagBit(_) => {
+                for n in ["tcp.flags", "tcp.flags.ace"] {
+                    f(n);
+                }
+            }
             Source::DnsBits { .. } => {
                 for n in ["dns.flags", "udp.srcport", "udp.dstport"] {
                     f(n);
@@ -113,6 +124,10 @@ impl FieldDef {
             // (a test of a protocol's bytes runs on the values)
             Source::Layer(_) => false,
             Source::Bits(base, mask, shift) => any_bits(ty, fields, base, mask, shift, 0, false, f),
+            Source::TcpFlagBit(mask) => {
+                fields.get_all("tcp.flags.ace").next().is_none()
+                    && any_bits(ty, fields, "tcp.flags", mask, 0, 0, false, f)
+            }
             Source::DnsBits {
                 mask,
                 shift,
@@ -141,6 +156,11 @@ impl FieldDef {
                 .map(|(length, data)| Value::Layer(Layer { length, data }))
                 .collect(),
             Source::Bits(base, mask, shift) => bits(self.ty, fields, base, mask, shift, 0, false),
+            Source::TcpFlagBit(mask) if fields.get_all("tcp.flags.ace").next().is_some() => {
+                let _ = mask;
+                Vec::new()
+            }
+            Source::TcpFlagBit(mask) => bits(self.ty, fields, "tcp.flags", mask, 0, 0, false),
             Source::DnsBits {
                 mask,
                 shift,
@@ -256,7 +276,13 @@ fn any_bits<'a>(
 fn direct(ty: FieldType, name: &str, fields: &Fields) -> Vec<Value> {
     fields
         .get_all(name)
-        .filter_map(|t| parse_field_text(ty, t))
+        .filter_map(|t| {
+            match ty {
+                FieldType::Double => fields.response_time().map(|x| Value::Double(x.into())),
+                _ => None,
+            }
+            .or_else(|| parse_field_text(ty, t))
+        })
         .collect()
 }
 
@@ -3991,6 +4017,11 @@ static FIELDS: &[FieldDef] = &[
         source: Source::Direct("icmp.resp_to"),
     },
     FieldDef {
+        name: "icmp.resptime",
+        ty: FieldType::Double,
+        source: Source::Direct("icmp.resptime"),
+    },
+    FieldDef {
         name: "icmp.ident",
         ty: FieldType::Uint(16),
         source: Source::Direct("icmp.ident"),
@@ -4274,6 +4305,11 @@ static FIELDS: &[FieldDef] = &[
         name: "icmpv6.resp_to",
         ty: FieldType::Uint(32),
         source: Source::Direct("icmpv6.resp_to"),
+    },
+    FieldDef {
+        name: "icmpv6.resptime",
+        ty: FieldType::Double,
+        source: Source::Direct("icmpv6.resptime"),
     },
     FieldDef {
         name: "icmpv6.echo.identifier",
@@ -4651,6 +4687,11 @@ static FIELDS: &[FieldDef] = &[
         source: Source::Direct("tcp.flags"),
     },
     FieldDef {
+        name: "tcp.flags.str",
+        ty: FieldType::Str,
+        source: Source::Direct("tcp.flags.str"),
+    },
+    FieldDef {
         name: "tcp.window_size_value",
         ty: FieldType::Uint(16),
         source: Source::Direct("tcp.window_size_value"),
@@ -4659,6 +4700,11 @@ static FIELDS: &[FieldDef] = &[
         name: "tcp.checksum",
         ty: FieldType::Uint(16),
         source: Source::Direct("tcp.checksum"),
+    },
+    FieldDef {
+        name: "tcp.checksum.status",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("tcp.checksum.status"),
     },
     FieldDef {
         name: "tcp.urgent_pointer",
@@ -5841,6 +5887,21 @@ static FIELDS: &[FieldDef] = &[
         source: Source::Union(&["udp.srcport", "udp.dstport"]),
     },
     FieldDef {
+        name: "tcp.flags.res",
+        ty: FieldType::Bool,
+        source: Source::Bits("tcp.flags", 0xe00, 0),
+    },
+    FieldDef {
+        name: "tcp.flags.ace",
+        ty: FieldType::Uint(8),
+        source: Source::Direct("tcp.flags.ace"),
+    },
+    FieldDef {
+        name: "tcp.flags.ae",
+        ty: FieldType::Bool,
+        source: Source::TcpFlagBit(0x100),
+    },
+    FieldDef {
         name: "tcp.flags.fin",
         ty: FieldType::Bool,
         source: Source::Bits("tcp.flags", 0x1, 0),
@@ -5873,12 +5934,12 @@ static FIELDS: &[FieldDef] = &[
     FieldDef {
         name: "tcp.flags.ece",
         ty: FieldType::Bool,
-        source: Source::Bits("tcp.flags", 0x40, 0),
+        source: Source::TcpFlagBit(0x40),
     },
     FieldDef {
         name: "tcp.flags.cwr",
         ty: FieldType::Bool,
-        source: Source::Bits("tcp.flags", 0x80, 0),
+        source: Source::TcpFlagBit(0x80),
     },
     FieldDef {
         name: "ip.flags.rb",
@@ -5990,6 +6051,7 @@ fn complete_fields(
             // Only the name alone is a test.
             _ if field.has_no_value() => ("presence", ""),
             FieldType::Int8 => ("integer", "== != < <= > >= in"),
+            FieldType::Double => ("number", "== != < <= > >= in"),
             FieldType::Uint(_) => ("integer", "== != < <= > >= in &"),
             FieldType::Bool => ("boolean", "== !="),
             FieldType::Str => ("string", "== != < <= > >= in contains matches"),
@@ -6022,6 +6084,7 @@ mod tests {
                 | Source::Present(n)
                 | Source::True(n)
                 | Source::Bits(n, _, _) => vec![n],
+                Source::TcpFlagBit(_) => vec!["tcp.flags", "tcp.flags.ace"],
                 Source::DnsBits { .. } => vec!["dns.flags"],
                 Source::Union(l) => l.to_vec(),
             };

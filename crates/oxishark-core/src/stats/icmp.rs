@@ -145,6 +145,7 @@ impl Reply {
             f.0.insert(at, (name, value));
             return;
         }
+        f.6.took = Some(self.nanos);
         f.0.splice(
             at..at,
             [
@@ -155,23 +156,40 @@ impl Reply {
     }
 }
 
-/// `nanos` as milliseconds the way `tshark` prints a double. Up to 4.4 that is fifteen significant
-/// digits without trailing zeros; 4.6 takes the fewest digits that read back as the same double. Both
-/// use an exponent below `1e-4` and for many zeros behind the digits, 4.6 for six (`1e+06`, but
-/// `1100000`).
+/// `nanos` as milliseconds: whole seconds and the rest, both truncated toward zero, then summed as
+/// doubles.
 #[allow(clippy::cast_precision_loss)] // The value is a double on tshark's side too.
-fn milliseconds(nanos: i64, shortest: bool) -> String {
-    // Whole seconds and the rest, both truncated toward zero, then summed as doubles.
+fn duration(nanos: i64) -> f64 {
     let seconds = nanos / 1_000_000_000;
     let rest = nanos % 1_000_000_000;
-    let value = seconds as f64 * 1000.0 + rest as f64 / 1e6;
+    seconds as f64 * 1000.0 + rest as f64 / 1e6
+}
+
+impl Fields {
+    /// The milliseconds of `icmp.resptime` or `icmpv6.resptime`, if the frame has one of them. Up to
+    /// 4.4 the text of the field does not have all digits.
+    #[must_use]
+    pub fn response_time(&self) -> Option<f64> {
+        self.6.took.map(duration)
+    }
+}
+
+/// `nanos` as milliseconds. Up to 4.4 the text has fifteen digits.
+fn milliseconds(nanos: i64, shortest: bool) -> String {
+    number_text(duration(nanos), (!shortest).then_some(15))
+}
+
+/// A finite number the way `tshark` writes a double: with up to `digits` significant digits without
+/// trailing zeros, or, as 4.6 does, the fewest digits that read back as the same double. Both use an
+/// exponent below `1e-4` and for many zeros behind the digits, 4.6 for six (`1e+06`, but `1100000`).
+#[must_use]
+pub fn number_text(value: f64, digits: Option<usize>) -> String {
     if value == 0.0 {
         return "0".into();
     }
-    let text = if shortest {
-        format!("{:e}", value.abs())
-    } else {
-        format!("{:.14e}", value.abs())
+    let text = match digits {
+        None => format!("{:e}", value.abs()),
+        Some(n) => format!("{:.*e}", n.saturating_sub(1), value.abs()),
     };
     let (mantissa, exponent) = text.split_once('e').unwrap_or((&text, "0"));
     let exponent: i32 = exponent.parse().unwrap_or(0);
@@ -183,11 +201,7 @@ fn milliseconds(nanos: i64, shortest: bool) -> String {
         digits_kept
     };
     let sign = if value < 0.0 { "-" } else { "" };
-    let limit = if shortest {
-        i32::try_from(digits_kept.len() + 5).unwrap_or(i32::MAX)
-    } else {
-        15
-    };
+    let limit = i32::try_from(digits.unwrap_or(digits_kept.len() + 5)).unwrap_or(i32::MAX);
     if exponent < -4 || exponent >= limit {
         let (first, rest) = digits_kept.split_at(1);
         let point = if rest.is_empty() { "" } else { "." };
@@ -407,6 +421,25 @@ Minimum   Maximum   Mean      Median    SDeviation     Min Frame Max Frame
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[allow(clippy::float_cmp)]
+    fn the_number_behind_the_text() {
+        let mut fields = Fields::default();
+        assert_eq!(fields.response_time(), None);
+        let reply = Reply {
+            request: 1,
+            nanos: 1_234_567_890_123_456,
+            ..Reply::default()
+        };
+        reply.apply(&mut fields);
+        let text = fields.get_all("icmp.resptime").next();
+        assert_eq!(text, Some("1234567890.12346"));
+        assert_eq!(fields.response_time(), Some(1_234_567_890.123_456));
+        assert_eq!(number_text(33.3, Some(17)), "33.299999999999997");
+        assert_eq!(number_text(-0.1, None), "-0.1");
+        assert_eq!(number_text(0.5, Some(17)), "0.5");
+    }
 
     #[test]
     fn response_time_prints_like_a_double() {

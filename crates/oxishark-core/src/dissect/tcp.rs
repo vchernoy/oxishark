@@ -24,6 +24,28 @@ fn mark_end(f: &mut Fields) {
     }
 }
 
+/// The twelve flag bits as tshark's `tcp.flags.str` shows them: one place per bit, its letter when
+/// the bit is set and a middle dot when not (`·······AP···` for ACK and PSH). With `counts` (accurate
+/// ECN, see `Conv::counts_ce`) the places of AE, CWR and ECE hold the counter instead: `-5-`.
+pub(crate) fn flags_text(v: u16, counts: bool) -> String {
+    const LETTERS: &[u8; 12] = b"RRRACEUAPRSF";
+    let mut text = String::with_capacity(12 * 2);
+    for (i, letter) in LETTERS.iter().enumerate() {
+        if counts && i == 3 {
+            text.push('-');
+            text.push(char::from(b'0' + (v >> 6 & 7) as u8));
+            text.push('-');
+        } else if counts && (i == 4 || i == 5) {
+            // (the counter took these places)
+        } else if v & (0x800 >> i) != 0 {
+            text.push(char::from(*letter));
+        } else {
+            text.push('\u{b7}');
+        }
+    }
+    text
+}
+
 /// `fragmented`: IPv4 first fragment (MF set) -- tshark cannot know the segment length then.
 #[allow(clippy::too_many_lines)]
 pub(super) fn tcp(
@@ -135,12 +157,15 @@ pub(super) fn tcp(
     }
     if let Some(v) = be16(d, 12) {
         f.set_text("tcp.flags", || hex_number(v & 0x0fff, 4));
+        f.set_text("tcp.flags.str", || flags_text(v, false));
     }
     if let Some(v) = be16(d, 14) {
         f.set("tcp.window_size_value", v);
     }
     if let Some(v) = be16(d, 16) {
         f.set_text("tcp.checksum", || hex_number(v, 4));
+        // 2 is "Unverified": tshark does not check the TCP checksum unless asked to.
+        f.set("tcp.checksum.status", 2);
     }
     if let Some(v) = be16(d, 18) {
         f.set("tcp.urgent_pointer", v);
@@ -210,5 +235,35 @@ pub(super) fn tcp(
         if fragmented || rep.is_some_and(|rep| rep > payload.len()) {
             f.unreassembled_from(above);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::flags_text;
+
+    #[test]
+    fn flag_strings_follow_the_bits() {
+        // Observed on tshark 4.2.2 to 4.6.10 (`-e tcp.flags.str`).
+        assert_eq!(flags_text(0x000, false), "\u{b7}".repeat(12));
+        assert_eq!(
+            flags_text(0x018, false),
+            "\u{b7}\u{b7}\u{b7}\u{b7}\u{b7}\u{b7}\u{b7}AP\u{b7}\u{b7}\u{b7}"
+        );
+        assert_eq!(flags_text(0x002, false), "\u{b7}".repeat(10) + "S\u{b7}");
+        // (accurate ECN: the counter 5 is CWR and AE; the three places hold it)
+        assert_eq!(
+            flags_text(0x150, true),
+            "\u{b7}\u{b7}\u{b7}-5-\u{b7}A\u{b7}\u{b7}\u{b7}\u{b7}"
+        );
+        assert_eq!(
+            flags_text(0x000, true),
+            "\u{b7}\u{b7}\u{b7}-0-\u{b7}\u{b7}\u{b7}\u{b7}\u{b7}\u{b7}"
+        );
+        assert_eq!(flags_text(0x0ff, false), "\u{b7}\u{b7}\u{b7}\u{b7}CEUAPRSF");
+        assert_eq!(
+            flags_text(0xf00, false),
+            "RRRA\u{b7}\u{b7}\u{b7}\u{b7}\u{b7}\u{b7}\u{b7}\u{b7}"
+        );
     }
 }

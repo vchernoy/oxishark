@@ -5,7 +5,7 @@
 
 use oxishark_filter::{ErrorKind, Filter};
 
-use oxishark_core::{Fields, Frame};
+use oxishark_core::{Compat, Fields, Frame};
 
 fn fields(pairs: &[(&'static str, &str)]) -> Fields {
     let mut f = Fields::default();
@@ -369,7 +369,6 @@ fn unsupported_syntax_is_reported_as_such() {
         "max(tcp) == 1",
         "max(frame) == 1",
         "max(tcp.flags.syn, ip.ttl) == 1",
-        "float(ip.ttl) == 64",
         "http.host#1 == \"a\"",
         "dns#2",
         "ipv6.dstopts#2",
@@ -1432,6 +1431,221 @@ fn functions_of_addresses() {
             ("ip_rfc1918(ip.src) + 1 == 2", [None; 3]),
             ("ip_rfc1918(ip.src) in {1}", [None; 3]),
             ("ip_rfc1918", [None; 3]),
+        ],
+    );
+}
+
+/// An echo reply (tshark 4.0.17, 4.2.2 and 4.4.19; 4.6.10 as 4.4.19).
+#[test]
+fn floating_point_numbers() {
+    let reply = |ms| {
+        [
+            ("dns.time", "0.001000000"),
+            ("ip.ttl", "64"),
+            ("icmp.@", "8"),
+            ("icmp.type", "0"),
+            ("icmp.resp_to", "1"),
+            ("icmp.resptime", ms),
+        ]
+    };
+    by_release(
+        &reply("64"),
+        &[
+            ("icmp.resptime", [YES; 3]),
+            ("icmp.resptime == 64", [YES; 3]),
+            ("icmp.resptime == 6.4e1", [YES; 3]),
+            ("icmp.resptime == 0x40", [YES; 3]),
+            ("icmp.resptime == 0x1p6", [YES; 3]),
+            ("icmp.resptime == 064", [YES, YES, NO]),
+            ("icmp.resptime == 0100", [NO, NO, YES]),
+            ("icmp.resptime == 0b1000000", [None, None, YES]),
+            ("icmp.resptime == 6.4e+1", [None, YES, YES]),
+            ("icmp.resptime == 6.4e +1", [None; 3]),
+            ("icmp.resptime == 1.5.2", [None; 3]),
+            ("icmp.resptime == 1e400", [None; 3]),
+            ("icmp.resptime != 63.999", [YES; 3]),
+            ("icmp.resptime > -1.5", [YES; 3]),
+            ("icmp.resptime > 63.5 and icmp.resptime < 64.5", [YES; 3]),
+            ("63.5 < icmp.resptime < 64.5", [None, YES, YES]),
+            ("icmp.resptime in {0.5..1.5, 64}", [YES; 3]),
+            ("icmp.resptime in {64.5..65}", [NO; 3]),
+            ("icmp.resptime not in {1..65.5}", [NO; 3]),
+            ("icmpv6.resptime not in {1}", [YES, NO, NO]),
+            ("all icmp.resptime >= 64", [YES; 3]),
+            ("icmp.resptime#1 == 64", [YES; 3]),
+            ("count(icmp.resptime) == 1", [YES; 3]),
+            ("icmpv6.resptime != 1", [NO; 3]),
+            ("icmp.resptime == icmpv6.resptime", [NO; 3]),
+            // Calculations.
+            ("icmp.resptime / 3 > 21.3", [YES; 3]),
+            ("icmp.resptime * 1.5 == 96", [YES; 3]),
+            ("icmp.resptime + 0.5 - 64 == 0.5", [YES; 3]),
+            ("-icmp.resptime == -64", [YES; 3]),
+            ("icmp.resptime == 128 / 2.0", [YES; 3]),
+            ("128 / icmp.resptime == 2", [None, None, YES]),
+            ("icmp.resptime - 64", [NO; 3]),
+            ("icmp.resptime - 63.5", [YES; 3]),
+            ("icmp.resptime / 0 > 1e308", [YES; 3]),
+            ("icmp.resptime < 1 / 0", [YES, YES, None]),
+            ("icmp.resptime < 1e308 * 10", [YES; 3]),
+            ("icmp.resptime % 10 == 4", [None; 3]),
+            ("icmp.resptime & 1", [None; 3]),
+            ("icmp.resptime + ip.ttl == 128", [None; 3]),
+            ("icmp.resptime + dns.time > 1", [None; 3]),
+            // Functions.
+            ("abs(icmp.resptime - 100) == 36", [YES; 3]),
+            ("icmp.resptime == abs(-64)", [YES; 3]),
+            ("max(icmp.resptime, 64.5) == 64.5", [YES; 3]),
+            ("max(icmpv6.resptime, 64) == icmp.resptime", [YES; 3]),
+            ("max(icmp.resptime, ip.ttl) == 64", [None; 3]),
+            ("string(icmp.resptime) == \"64\"", [YES; 3]),
+            ("dec(icmp.resptime) == \"64\"", [None; 3]),
+            ("upper(icmp.resptime) == \"64\"", [None; 3]),
+            // What does not go with a number.
+            ("icmp.resptime == ip.ttl", [None; 3]),
+            ("ip.ttl == icmp.resptime", [None; 3]),
+            ("icmp.resptime == icmp.resp_to", [None; 3]),
+            ("icmp.resptime == \"64\"", [None; 3]),
+            ("icmp.resptime == 'a'", [None; 3]),
+            ("icmp.resptime == True", [None; 3]),
+            ("icmp.resptime == GET", [None; 3]),
+            ("icmp.resptime contains \"6\"", [None; 3]),
+            ("icmp.resptime matches \"6\"", [None; 3]),
+            ("icmp.resptime[0] == 6", [None; 3]),
+            ("ip.ttl == 64.0", [None; 3]),
+            ("ip.ttl * 1.5 == 96", [None; 3]),
+        ],
+    );
+    // The text of the frame has fifteen digits, the value of the field all of them.
+    by_release(
+        &reply("33.3"),
+        &[
+            ("icmp.resptime == 33.3", [YES; 3]),
+            ("icmp.resptime * 3 == 99.9", [NO; 3]),
+        ],
+    );
+}
+
+/// Infinity and what is not a number (tshark 4.0.17, 4.2.2, 4.4.19 and 4.6.10).
+#[test]
+fn special_floating_point_numbers() {
+    let cases: &[(&str, [Option<bool>; 4])] = &[
+        ("icmp.resptime < inf", [YES, YES, None, YES]),
+        ("icmp.resptime > -Infinity", [YES, YES, None, YES]),
+        ("inf > icmp.resptime", [None, YES, None, YES]),
+        ("icmp.resptime + inf > 1", [YES, YES, None, YES]),
+        ("icmp.resptime == nan", [None, YES, None, NO]),
+        ("icmp.resptime != nan", [None, NO, None, YES]),
+        ("icmp.resptime < nan", [None, NO, None, None]),
+        ("icmp.resptime in {nan .. 1}", [None, YES, None, NO]),
+        // (0 / 0)
+        ("icmp.resptime / 0", [YES; 4]),
+        ("icmp.resptime / 0 == 1", [YES, YES, YES, NO]),
+        ("icmp.resptime / 0 === 1", [YES; 4]),
+        ("icmp.resptime / 0 != 1", [NO, NO, NO, YES]),
+        ("icmp.resptime / 0 !== 1", [NO; 4]),
+        ("icmp.resptime / 0 <= 1", [YES, YES, YES, NO]),
+        ("icmp.resptime / 0 > 1", [NO; 4]),
+        ("all icmp.resptime / 0 > 1", [NO, NO, NO, YES]),
+        ("icmp.resptime / 0 == icmp.resptime / 0", [YES; 4]),
+        ("icmp.resptime / 0 < icmp.resptime / 0", [NO; 4]),
+        ("icmp.resptime / 0 == nan", [None, YES, None, YES]),
+        ("max(icmp.resptime / 0, 1) == 1", [YES, YES, YES, YES]),
+        ("max(1, icmp.resptime / 0) == 1", [None, YES, YES, NO]),
+        // A word like any other before 4.6.
+        ("http.host == inf", [NO, NO, NO, None]),
+        ("http.host == 1e5", [NO, NO, None, None]),
+        ("http.host == 0e5", [NO; 4]),
+    ];
+    let reply = [("icmp.type", "0"), ("icmp.resptime", "0")];
+    for (expr, [v40, v42, v44, v46]) in cases {
+        for (compat, want) in RELEASES.iter().zip([v40, v42, v44, v46, v46]) {
+            assert_eq!(
+                answer(*compat, expr, &[], &reply),
+                *want,
+                "{expr} on {compat:?}"
+            );
+        }
+    }
+}
+
+/// `float()` and `double()`, which only tshark 4.6 has (4.6.4 and 4.6.10).
+#[test]
+fn numbers_made_floating_point() {
+    let reply = [
+        ("dns.time", "0.000500000"),
+        ("ip.ttl", "64"),
+        ("ip.src", "10.0.0.1"),
+        ("icmp.type", "0"),
+        ("icmp.resptime", "33.3"),
+    ];
+    for (expr, want) in [
+        ("float(ip.ttl) == 64", YES),
+        ("double(ip.ttl) / 10 == 6.4", YES),
+        ("double(dns.time) * 1000 == 0.5", YES),
+        ("double(ip.ttl - 100) == -36", YES),
+        ("double(-ip.ttl) == -64", YES),
+        ("double({ip.ttl + 1}) == 65", YES),
+        ("float(len(ip.src)) == 4", YES),
+        ("double(float(ip.ttl)) == 64", YES),
+        ("double(icmp.resptime) == 33.3", YES),
+        ("float(icmp.resptime) == 33.3", NO),
+        ("float(icmp.resptime) == 33.299999237060546875", YES),
+        ("float(icmp.resptime) * 3 == 99.899997711181640625", YES),
+        ("icmp.resptime < double(ip.ttl)", YES),
+        ("icmp.resptime in {double(ip.ttl), 33.3}", YES),
+        ("max(icmp.resptime, double(ip.ttl)) == 64", YES),
+        ("double(max(icmp.resptime, 64)) == 64", YES),
+        ("double(ip.ttl)", YES),
+        ("double(udp.srcport)", NO),
+        ("double(udp.srcport) != 1", NO),
+        ("double(ip.ttl / 0) != 1", NO),
+        ("double(ip.ttl) == ip.ttl", None),
+        ("double(ip.ttl) / ip.ttl == 1", None),
+        ("double(1 + ip.ttl) == 65", None),
+        ("double(max(ip.ttl, 1)) == 64", None),
+        ("double(ip.ttl) % 2 == 0", None),
+        ("double(ip.ttl) in {64}", None),
+        ("double(ip.ttl) contains \"6\"", None),
+        ("string(double(ip.ttl)) == \"64\"", None),
+        ("double(ip.src) == 1", None),
+        ("double(http.host) == 1", None),
+        ("double(ip) == 1", None),
+        ("double(5) == 5", None),
+        ("double(1 + 2) == 3", None),
+        ("double(max(1, 2)) == 2", None),
+        ("double() == 1", None),
+        ("double(ip.ttl, 1) == 1", None),
+        ("DOUBLE(ip.ttl) == 64", None),
+    ] {
+        for compat in RELEASES {
+            let has = matches!(compat, Compat::V46Early | Compat::V46);
+            let want = want.filter(|_| has);
+            assert_eq!(
+                answer(compat, expr, &[], &reply),
+                want,
+                "{expr} on {compat:?}"
+            );
+        }
+    }
+}
+
+/// Times with an exponent (tshark 4.0.17, 4.2.2 and 4.4.19; 4.6.10 as 4.4.19).
+#[test]
+fn times_as_numbers() {
+    by_release(
+        &[("dns.time", "0.001000000")],
+        &[
+            ("dns.time == 1e-3", [None, None, YES]),
+            ("dns.time < 1e-3", [None, None, NO]),
+            ("1e-4 < dns.time < 1e0", [None, None, YES]),
+            ("dns.time in {1e-4 .. 1e-2}", [None, None, YES]),
+            ("dns.time + 1e0 > 1", [None, None, YES]),
+            ("dns.time < 0x1", [None, None, YES]),
+            ("dns.time == 0.001", [YES; 3]),
+            ("dns.time == 0.0010000009", [None, None, YES]),
+            ("dns.time == 1.", [None; 3]),
+            ("dns.time < 1e", [None; 3]),
         ],
     );
 }
